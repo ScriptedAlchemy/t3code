@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 
 import { parsePiDiscoveredCommands } from "./commands.ts";
 

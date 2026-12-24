@@ -1,20 +1,20 @@
 import { render } from "../../../test/render";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import "~/index.css";
 
-const { refresh, assetUrlState } = vi.hoisted(() => ({
-  refresh: vi.fn<() => Promise<string | null>>(),
-  assetUrlState: vi.fn<() => import("~/assets/assetUrls").AssetUrlState>(),
+const { refresh, assetUrlState } = rs.hoisted(() => ({
+  refresh: rs.fn<() => Promise<string | null>>(),
+  assetUrlState: rs.fn<() => import("~/assets/assetUrls").AssetUrlState>(),
 }));
 
-vi.mock(import("~/assets/assetUrls"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/assets/assetUrls"), () => ({
+  ...rs.requireActual<typeof import("~/assets/assetUrls")>("~/assets/assetUrls"),
   useAssetUrlRefresh: () => refresh,
   useAssetUrlState: assetUrlState,
 }));
 // The real source view highlights through a worker pool; the text it receives is what matters here.
 // Never load the original: its highlighter graph can outlast waitFor on a cold CI browser.
-vi.mock(import("./ReadOnlySourcePreview"), () => ({
+rs.mock(import("./ReadOnlySourcePreview"), () => ({
   default: ({ text, wordWrap }: { text: string; wordWrap?: boolean }) => (
     <pre data-word-wrap={String(wordWrap)}>{text}</pre>
   ),
@@ -23,9 +23,9 @@ vi.mock(import("./ReadOnlySourcePreview"), () => ({
 // The Word engine compiles about 30 MB of WebAssembly in a fresh worker per document, which took
 // 10-17 s per test on loaded CI runners. These tests cover fetching, preparation and remounts, so
 // the stand-in shows the prepared body's text instead of laying it out.
-vi.mock(import("./office/WordDocument"), async () => {
-  const { use } = await import("react");
-  const { default: Zip } = await import("jszip");
+rs.mock(import("./office/WordDocument"), () => {
+  const { use } = rs.requireActual<typeof import("react")>("react");
+  const Zip = rs.requireActual<typeof import("jszip")>("jszip");
   const texts = new WeakMap<ArrayBuffer, Promise<string>>();
   const read = (bytes: ArrayBuffer) =>
     Zip.loadAsync(bytes)
@@ -42,7 +42,6 @@ vi.mock(import("./office/WordDocument"), async () => {
 
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { type OfficeWorkerResult } from "./officePreviewProtocol";
-import spreadsheetWorkerUrl from "./office/spreadsheet.worker.ts?worker&url";
 import { WORD_LIMITS } from "./officeArchive";
 import { previewFailureText } from "./previewFailureMessages";
 
@@ -55,7 +54,7 @@ it.each([false])(
     for (let i = 0; i < 4096; i++)
       archive.file(`entry-${i}${directories ? "/" : ".txt"}`, "", { dir: directories });
     const bytes = await archive.generateAsync({ type: "arraybuffer" });
-    const load = vi.spyOn(JSZip, "loadAsync");
+    const load = rs.spyOn(JSZip, "loadAsync");
     try {
       await expect(prepareOffice(bytes, "docx")).rejects.toThrow("2,048 entries");
       expect(load).not.toHaveBeenCalled();
@@ -79,7 +78,7 @@ it("rejects oversized embedded images before decoding pixels and retains ordinar
   const bytes = await blob.arrayBuffer();
   new DataView(bytes).setUint32(16, 12000);
   new DataView(bytes).setUint32(20, 12000);
-  const decode = vi.spyOn(globalThis, "createImageBitmap");
+  const decode = rs.spyOn(globalThis, "createImageBitmap");
   try {
     await expect(officeImageBitmap(new Blob([bytes]))).rejects.toThrow("pixel limit");
     expect(decode).not.toHaveBeenCalled();
@@ -386,7 +385,7 @@ it("keeps spreadsheet dates on their calendar day west of UTC", async () => {
     '<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>46023</v></c></row></sheetData></worksheet>',
   );
   const bytes = await archive.generateAsync({ type: "arraybuffer" });
-  const workerModule = new URL(spreadsheetWorkerUrl, location.href).href;
+  const workerModule = new URL("/test/browser-workers/spreadsheet.js", location.href).href;
   // Give the worker a west-of-UTC default while preserving explicit format options.
   const bootstrap = URL.createObjectURL(
     new Blob(
@@ -394,7 +393,7 @@ it("keeps spreadsheet dates on their calendar day west of UTC", async () => {
         `
     const NativeURL = URL;
     globalThis.URL = class extends NativeURL {
-      constructor(input, base) { super(input, base?.startsWith("blob:") ? ${JSON.stringify(location.href)} : base); }
+      constructor(input, base) { super(input, String(base).startsWith("blob:") ? ${JSON.stringify(location.href)} : base); }
     };
     const format = Date.prototype.toLocaleDateString;
     Date.prototype.toLocaleDateString = function(locale, options) {
@@ -469,7 +468,7 @@ it.each([100])("prepares all %i pages of a table-heavy Word report", async (page
     />,
   );
   // The first Office preview in the file loads the lazy viewer chain and the preparation worker.
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("page " + pages), {
+  await rs.waitFor(() => expect(screen.container.textContent).toContain("page " + pages), {
     timeout: 10_000,
   });
   expect(screen.container.textContent).not.toContain("Preview limited");
@@ -493,16 +492,16 @@ it.each([
       sizeBytes={file.size}
     />,
   );
-  const password = screen.getByLabelText("File password");
+  const password = screen.getByLabel("File password");
   await password.fill("wrong");
   await screen.getByRole("button", { name: "Unlock" }).click();
   await expect.element(screen.getByText("Incorrect password. Try again.")).toBeVisible();
-  await expect.element(password).toHaveFocus();
+  await expect.element(password).toBeFocused();
   await password.fill("open me");
   await screen.getByRole("button", { name: "Unlock" }).click();
   if (kind === "docx") await expect.element(screen.getByText(content)).toBeVisible();
   else {
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       const frame = screen.container.querySelector("iframe");
       expect(frame?.getAttribute("srcdoc")).toContain(content);
     });

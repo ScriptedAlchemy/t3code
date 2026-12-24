@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   EnvironmentId,
   EventId,
@@ -27,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as FeatureHostLayers from "../plugins/FeatureHostLayers.ts";
+import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as EventSink from "./EventSink.ts";
@@ -513,6 +514,7 @@ const layerHost = Layer.mergeAll(
   RuntimeLayer.layerProjectionMaintenanceProvided,
 ).pipe(
   Layer.provide(FeatureHostLayers.layerEvents),
+  Layer.provide(PeekabooAccess.layerTest(undefined)),
   Layer.provideMerge(layerDatabase),
   Layer.provide(NodeCrypto.layer),
   Layer.provide(

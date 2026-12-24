@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests exercise the real native loopback listener without an OpenAI account.
 import * as NodeHttp from "node:http";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { codexAuthDeliveryUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { receiveCodexAuthCallback, cancelCodexAuthCallback } from "./CodexAuthCallback.ts";

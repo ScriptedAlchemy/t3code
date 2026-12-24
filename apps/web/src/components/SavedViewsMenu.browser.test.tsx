@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { act, render, type Screen } from "../../test/render";
 import type { PullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
@@ -8,8 +8,8 @@ import { SavedViewsMenu, type SavedView } from "./SavedViewsMenu";
 
 const PULL_REQUEST_SAVED_VIEWS_KEY = PULL_REQUEST_SAVED_VIEWS.storageKey;
 
-const { toastAdd } = vi.hoisted(() => ({ toastAdd: vi.fn() }));
-vi.mock("./ui/toast", () => ({ toastManager: { add: toastAdd } }));
+const { toastAdd } = rs.hoisted(() => ({ toastAdd: rs.fn() }));
+rs.mock("./ui/toast", () => ({ toastManager: { add: toastAdd } }));
 
 const reviewing = {
   involvement: "reviewing",
@@ -21,7 +21,7 @@ const reviewing = {
 
 function setup() {
   localStorage.clear();
-  const onApply = vi.fn();
+  const onApply = rs.fn();
   toastAdd.mockClear();
   return {
     onApply,
@@ -30,7 +30,7 @@ function setup() {
     ),
     [Symbol.dispose]() {
       localStorage.clear();
-      vi.restoreAllMocks();
+      rs.restoreAllMocks();
     },
   };
 }
@@ -130,7 +130,7 @@ describe("SavedViewsMenu", () => {
       JSON.stringify([{ id: "team", name, preferences: reviewing }]),
     );
     const tooltipDirection = () =>
-      vi.waitFor(() => {
+      rs.waitFor(() => {
         const label = [...document.querySelectorAll<HTMLElement>("[data-slot='tooltip-popup'] *")]
           .filter((element) => element.textContent === name)
           .at(-1);

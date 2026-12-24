@@ -1,12 +1,14 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
+  EnvironmentAuthorizationError,
   EnvironmentId,
   ProjectCodeQuery,
   type PullRequestRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
+import { FeatureClientProvider, useFeatureClient } from "@t3tools/plugin-api/feature-client";
 import type {
   PullRequestCodePathOptions,
   PullRequestCodePosition,
@@ -17,13 +19,17 @@ import type {
   PullRequestRevisionFile,
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredPullRequestCodeView } from "@t3tools/plugin-api/ui-registry";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AtomRegistry } from "effect/reactivity";
+import { useMessages } from "gt-react";
 import { useContext, useInsertionEffect, useRef } from "react";
 
 import { HostFeatureClientProvider } from "~/federation/featureClient";
+import { unavailableFeatureClient } from "~/federation/unavailableFeatureClient";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveFileDiffPath } from "~/lib/diffRendering";
 import { useThreadShell } from "~/state/entities";
@@ -32,6 +38,7 @@ import { serverEnvironment } from "~/state/server";
 import { pullRequestFeatureScope } from "./pullRequestDetail.logic";
 
 const decodeQuery = Schema.decodeUnknownOption(ProjectCodeQuery, { onExcessProperty: "error" });
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 const maxBytes = 1024 * 1024;
 
 // A whole-PR file read follows the current head. Only trust its lines if the bytes
@@ -70,6 +77,7 @@ export function ActiveReviewLayout({
     options?: PullRequestCodePathOptions,
   ) => Promise<PullRequestCodeRevealResult>;
 }) {
+  const m = useMessages();
   const linked = threadRef?.environmentId === props.environmentId ? threadRef : null;
   const thread = useThreadShell(linked);
   const host = reference.host ?? (URL.canParse(props.url) ? new URL(props.url).host : null);
@@ -149,16 +157,26 @@ export function ActiveReviewLayout({
     const atom = projectCode.query(target);
     const result = await Effect.runPromiseExit(
       AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
-        Effect.timeout("20 seconds"),
+        // The server ends plugin queries at 18 seconds. The rest is for a slow connection to
+        // deliver the answer, or the reason there is none.
+        Effect.timeout("30 seconds"),
       ),
       { signal: AbortSignal.any([active, signal]) },
     );
     if (active.aborted || signal.aborted) return { ok: false, code: "cancelled" };
     if (!registry.get(projectCode.query.permissionAtom(props.environmentId)))
       return { ok: false, code: "forbidden" };
-    return Exit.isSuccess(result)
-      ? { ok: true, value: result.value }
-      : { ok: false, code: "unavailable" };
+    if (Exit.isSuccess(result)) return { ok: true, value: result.value };
+    const error = Option.getOrUndefined(Cause.findErrorOption(result.cause));
+    if (Cause.isTimeoutError(error)) return { ok: false, code: "deadline" };
+    if (isAuthorizationError(error)) return { ok: false, code: "forbidden" };
+    if (error instanceof Error && "pluginFailure" in error)
+      return {
+        ok: false,
+        code: error.pluginFailure === "timed-out" ? "deadline" : "unavailable",
+        message: errorDisplayMessage(error, m) ?? error.message,
+      };
+    return { ok: false, code: "unavailable" };
   });
   const view = {
     ...props,
@@ -166,9 +184,15 @@ export function ActiveReviewLayout({
     revealLocation,
     queryProjectCode: canQuery ? queryProjectCode : undefined,
   };
-  if (scope === null) return <layout.Component {...view} />;
+  if (scope === null) {
+    return (
+      <FeatureClientProvider client={unavailableFeatureClient}>
+        <layout.Component {...view} />
+      </FeatureClientProvider>
+    );
+  }
   return (
-    <HostFeatureClientProvider key={JSON.stringify(scope)} scope={scope}>
+    <HostFeatureClientProvider pluginId={layout.pluginId} key={JSON.stringify(scope)} scope={scope}>
       <LinkedReviewLayout {...view} layout={layout} scope={scope} />
     </HostFeatureClientProvider>
   );

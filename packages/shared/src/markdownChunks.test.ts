@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { toHtml } from "hast-util-to-html";
 import remarkGfm from "remark-gfm";

@@ -14,6 +14,7 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
 import type { FeatureDomainCommandDefinition } from "./featureDomain.ts";
+import type { FeatureServiceDefinition } from "./featureServices.ts";
 import type { FeatureSubscription, FeatureSubscriptionOptions } from "./featureSubscription.ts";
 
 export interface FeatureScope {
@@ -65,7 +66,10 @@ export interface FeatureInvocationOptions<Scope extends FeatureReadScope = Featu
 }
 
 export interface FeatureCommandOptions extends FeatureInvocationOptions<FeatureScope> {
-  /** Reuse this ID and input to recover an uncertain response. A new ID is a new mutation. */
+  /**
+   * Reuse this ID and input to recover an uncertain response. A new ID is a new mutation.
+   * T3 reserves `feature-` followed by 64 lowercase hex digits for its own IDs and refuses it here.
+   */
   readonly commandId: string;
   readonly expectedRevision?: number;
 }
@@ -151,6 +155,17 @@ export interface ProjectSymbolSearch {
 
 export interface FeatureClient {
   readonly projectSymbolSearch?: ProjectSymbolSearch;
+  /**
+   * Calls a web service the named plugin declared for the mounted scope. `localId` is the alias
+   * the plugin declared for the dependency, and only a web provider can satisfy it. Present only
+   * inside a mounted contribution; server data stays behind the authorized operation RPC.
+   */
+  readonly service?: <Input, Output, Error>(
+    pluginId: string,
+    localId: string,
+    definition: FeatureServiceDefinition<Input, Output, Error>,
+    input: Input,
+  ) => Promise<FeatureResult<Output, Error>>;
   readonly subscriptionAvailability: (
     identity: FeaturePluginIdentity,
     subscription: Pick<FeatureSubscription<unknown>, "localId" | "version" | "domainId">,

@@ -10,7 +10,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

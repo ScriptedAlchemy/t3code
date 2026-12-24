@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { T3ProjectFileFromJson } from "./t3ProjectFile.ts";
 

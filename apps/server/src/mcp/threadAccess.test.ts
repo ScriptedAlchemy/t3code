@@ -1,12 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   CommandId,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
+  ThreadPolicyRefusal,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +23,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
-import { assertTargetWithinLimits, readThread } from "./threadAccess.ts";
+import { assertTargetWithinLimits, dispatchFailure, readThread } from "./threadAccess.ts";
 
 const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
 const claudeCode: McpInvocationContext.McpClientCaller = {
@@ -57,6 +59,26 @@ const makeThreadsLayer = () => {
     Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
   );
 };
+
+it.each([
+  { reason: "unavailable", guidance: "Restore its plugin" },
+  { reason: "incompatible", guidance: "compatible plugin version" },
+  { reason: "invalid-config", guidance: "Correct it before sending" },
+  { reason: "stale-binding", guidance: "Refresh the thread" },
+  { reason: "busy", guidance: "Finish or cancel queued and active work" },
+] as const)(
+  "preserves actionable policy refusal guidance for MCP: $reason",
+  ({ reason, guidance }) => {
+    const refusal = Object.assign(new ThreadPolicyRefusal({ threadId: bareId, reason }), {
+      cause: new Error("private-plugin-config"),
+    });
+    const failure = dispatchFailure(refusal);
+
+    expect(failure.code).toBe("invalid_request");
+    expect(failure.message).toContain(guidance);
+    expect(failure.message).not.toContain("private-plugin-config");
+  },
+);
 
 const readBare = (
   existing: ReadonlyArray<ThreadId>,
@@ -140,3 +162,19 @@ it.effect("tells callers when an environmentId was passed as threadId", () =>
     expect(error.message).not.toContain("t3_environment_links");
   }),
 );
+
+it("tells an agent why a thread cannot take its message", () => {
+  const send = { commandId: CommandId.make("command:send"), threadId: bareId };
+  for (const error of [
+    new Orchestrator.OrchestratorSteerBlockedByQuestionError({
+      ...send,
+      requestIds: [RuntimeRequestId.make("request:question")],
+    }),
+    new Orchestrator.OrchestratorSubagentThreadReadOnlyError(send),
+  ]) {
+    expect(dispatchFailure(error)).toMatchObject({
+      code: "thread_not_sendable",
+      message: error.message,
+    });
+  }
+});

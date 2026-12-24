@@ -203,7 +203,7 @@ export function AssistantCitationChip({
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
     onSave: (comment: string) => boolean;
-    onSaveAndSend?: (comment: string) => boolean;
+    onSaveAndSend?: (comment: string, event: { readonly isTrusted: boolean }) => boolean;
     onDraftChange?: (comment: string) => void;
     onRestoreFocus?: () => void;
   };
@@ -389,8 +389,8 @@ export function AssistantCitationChip({
                 }}
                 {...(commentEditor.onSaveAndSend
                   ? {
-                      onSubmitAndSend: (comment: string) => {
-                        if (!commentEditor.onSaveAndSend?.(comment)) return false;
+                      onSubmitAndSend: (comment, event) => {
+                        if (!commentEditor.onSaveAndSend?.(comment, event)) return false;
                         commentEditor.onOpenChange(false);
                         return true;
                       },

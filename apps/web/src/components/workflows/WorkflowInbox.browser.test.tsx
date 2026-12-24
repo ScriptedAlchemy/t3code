@@ -6,12 +6,14 @@ import {
   type WorkflowQuestion,
   type WorkflowRun,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page as browserPage, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page as browserPage } from "@rstest/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { WorkflowInbox } from "./WorkflowInbox";
+
+import { pressKeys } from "../../../test/browserActions";
 
 const environmentId = EnvironmentId.make("laptop");
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
@@ -40,7 +42,7 @@ const question = (runId: string, minute: number): WorkflowQuestion => ({
   thread: null,
 });
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   live: { query: "live" },
   snapshot: { workflows: [], runs: [], questions: [] } as {
     workflows: ReadonlyArray<unknown>;
@@ -61,8 +63,8 @@ const state = vi.hoisted(() => ({
 }));
 const canOperate = Atom.make(true);
 
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -77,10 +79,10 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/query"), () => ({
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: ((request: unknown) => {
-    const answered = (data: unknown) => ({ data, error: null, isPending: false, refresh: vi.fn() });
+    const answered = (data: unknown) => ({ data, error: null, isPending: false, refresh: rs.fn() });
     if (request === null) return answered(null);
     if (request === state.live) return answered(state.snapshot);
     const runId = (request as { runId?: string }).runId ?? "";
@@ -99,12 +101,14 @@ vi.mock(import("../../state/query"), async (original) => ({
       failure:
         state.lookupError === null ? new WorkflowRequestError({ message }) : new Error("offline"),
       isPending: false,
-      refresh: vi.fn(),
+      refresh: rs.fn(),
     };
   }) as never,
 }));
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => (value: { readonly input: unknown }) => {
     state.commands.push(value.input);
     if (state.fail === null) state.onAnswer?.();
@@ -116,7 +120,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   }) as never,
 }));
 // Doubles for the Issues and Pull requests pages' own views: no tracker is read or written.
-vi.mock("../issue/IssueDetailPanel", () => ({
+rs.mock("../issue/IssueDetailPanel", () => ({
   IssueDetailPanel: ({ reference }: { readonly reference: { scope: string; key: string } }) => (
     <div>
       <p>{`Issue view ${reference.scope}#${reference.key}`}</p>
@@ -124,7 +128,7 @@ vi.mock("../issue/IssueDetailPanel", () => ({
     </div>
   ),
 }));
-vi.mock("../pullRequest/PullRequestDetailPanel", () => ({
+rs.mock("../pullRequest/PullRequestDetailPanel", () => ({
   PullRequestDetailPanel: ({
     reference,
   }: {
@@ -137,23 +141,23 @@ vi.mock("../pullRequest/PullRequestDetailPanel", () => ({
     </div>
   ),
 }));
-vi.mock("./WorkflowThreadPane", () => ({
+rs.mock("./WorkflowThreadPane", () => ({
   default: () => null,
   WorkflowThreadTabLabel: () => "Agent",
-  useOpenThreadPage: () => vi.fn(),
+  useOpenThreadPage: () => rs.fn(),
 }));
-vi.mock(import("../../state/peerLinks"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/peerLinks"), () => ({
+  ...rs.requireActual<typeof import("../../state/peerLinks")>("../../state/peerLinks"),
   useLinkedEnvironments: (() => new Map()) as never,
 }));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: ((id: EnvironmentId | null) =>
     id === environmentId ? { environmentId, label: "Laptop" } : null) as never,
 }));
 // The run detail is the Runs view's own; here only where it shows and how it comes back matters.
-vi.mock(import("./WorkflowRunFeed"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./WorkflowRunFeed"), () => ({
+  ...rs.requireActual<typeof import("./WorkflowRunFeed")>("./WorkflowRunFeed"),
   WorkflowRunFeed: (({
     node,
     onDecide,
@@ -175,7 +179,7 @@ vi.mock(import("./WorkflowRunFeed"), async (original) => ({
     </div>
   )) as never,
 }));
-vi.mock("../ChatMarkdown", () => ({
+rs.mock("../ChatMarkdown", () => ({
   default: ({ text }: { readonly text: string }) => <div>{text}</div>,
 }));
 
@@ -216,32 +220,32 @@ describe("WorkflowInbox", () => {
         scope="needs-you"
         selectedRunId={null}
         runOpen={false}
-        onOpenRunDetail={vi.fn()}
-        onCloseRunDetail={vi.fn()}
-        onOpenRun={vi.fn()}
+        onOpenRunDetail={rs.fn()}
+        onCloseRunDetail={rs.fn()}
+        onOpenRun={rs.fn()}
         shownTab={null}
-        onOpenReference={vi.fn()}
-        onCloseLinked={vi.fn()}
-        onOpenThread={vi.fn()}
-        onOpenDefinitions={vi.fn()}
+        onOpenReference={rs.fn()}
+        onCloseLinked={rs.fn()}
+        onOpenThread={rs.fn()}
+        onOpenDefinitions={rs.fn()}
       />,
     );
     await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
 
     // A number arms the choice; nothing is sent until Enter.
-    await userEvent.keyboard("1");
+    await pressKeys("1");
     expect(state.commands).toEqual([]);
     await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
 
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     await expect
       .element(screen.getByText("This question is no longer open", { exact: false }))
       .toBeVisible();
     expect(selectedRow()).toContain("#1 Crash");
 
     state.fail = null;
-    await userEvent.keyboard("1");
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("1");
+    await pressKeys("{Enter}");
     await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
     // The answered row keeps its place, showing what was said.
     expect(document.querySelector("[role=option]")?.textContent).toContain("Bug");

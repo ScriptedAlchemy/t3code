@@ -1,25 +1,28 @@
 import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
+
 type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
   presentationsAtom: Symbol("presentationsAtom"),
   hostPressureAtom: Symbol("hostPressureAtom"),
 }));
-vi.mock("../../state/presentation", () => ({
+rs.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
   environmentHostPressureAtom: state.hostPressureAtom,
 }));
-vi.mock("@effect/atom-react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@effect/atom-react")>();
+rs.mock("@effect/atom-react", () => {
+  const actual = rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
     ...actual,
     useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
@@ -38,11 +41,11 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
     },
   };
 });
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
   useQuietThreadShell: () => null,
 }));
-vi.mock("../chat/useForceStopThread", () => ({
+rs.mock("../chat/useForceStopThread", () => ({
   useForceStopThread: () => ({
     canForceStop: false,
     stoppingThreadId: null,
@@ -85,7 +88,11 @@ describe("SidebarHostPressureWarning", () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
     await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     const trigger = screen.getByRole("button", { name: "cups is low on memory" });
-    expect(trigger.element().textContent).toBe("");
+    expect(
+      within(screen.container).getByRole("button", {
+        name: accessibleName("cups is low on memory", false),
+      }).textContent,
+    ).toBe("");
     await trigger.click();
     await expect
       .element(page.getByRole("heading", { name: "cups is low on memory" }))
@@ -100,7 +107,7 @@ describe("SidebarHostPressureWarning", () => {
     const trigger = screen.getByRole("button", { name: "cups is overloaded" });
     await trigger.click();
     await page.getByRole("button", { name: "Until it clears" }).click();
-    await expect.element(trigger).not.toBeInTheDocument();
+    await expect.element(trigger).not.toBeAttached();
 
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.

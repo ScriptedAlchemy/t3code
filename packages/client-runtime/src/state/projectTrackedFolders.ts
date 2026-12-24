@@ -3,6 +3,11 @@ import {
   type ProjectTrackedFolder,
   type WorkspaceScannedFolder,
 } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+
+/** Why plugins cannot read one of a project's folders, and how to repair it. */
+export const pluginRefusedFolderMessage = (path: string) =>
+  msg`Plugins cannot read ${{ path }}. Its .git points to a repository that does not name this folder. If you moved a worktree, run ${{ repair: "git worktree repair" }} in the folder. If its Git directory is stored elsewhere, set ${{ setting: "core.worktree" }} to the folder.`;
 
 /**
  * Folders a project's `.code-workspace` file lists that the project does not cover yet. The

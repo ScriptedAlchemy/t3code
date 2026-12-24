@@ -5,7 +5,7 @@ import {
   type ThreadPolicySelection,
   type EnvironmentId,
   type ThreadId,
-  type ThreadPolicyRebindRequest,
+  ThreadPolicyRebindRequest,
   type ThreadPolicyRebindResult,
   type ThreadPolicyRecoveryResult,
 } from "@t3tools/contracts";
@@ -27,6 +27,7 @@ import {
   provideAtomRuntime,
   type AtomCommand,
 } from "./runtime.ts";
+import { matchesThreadPolicyReceipt } from "../rpc/threadPolicies.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 
 type PendingRebinds = ReadonlyArray<ThreadPolicyRebindRequest>;
@@ -45,8 +46,9 @@ const CHAT_SELECTION: ThreadPolicySelection = {
   config: BUILTIN_CHAT_POLICY_BINDING.config,
 };
 
+const sameRequest = Schema.toEquivalence(ThreadPolicyRebindRequest);
 const sameEntries = (a: PendingRebinds, b: PendingRebinds) =>
-  a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
+  a.length === b.length && a.every((entry, index) => sameRequest(entry, b[index]!));
 
 const sameThread = (
   entry: ThreadPolicyRebindRequest,
@@ -96,43 +98,48 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
     );
   });
   const read = (registry: AtomRegistry.AtomRegistry) => update(registry, (stored) => stored);
-  const forget = (registry: AtomRegistry.AtomRegistry, commandId: CommandId) =>
+  const forget = (registry: AtomRegistry.AtomRegistry, request: ThreadPolicyRebindRequest) =>
     update(registry, (stored) =>
-      stored.some((entry) => entry.commandId === commandId)
-        ? stored.filter((entry) => entry.commandId !== commandId)
+      stored.some((entry) => sameRequest(entry, request))
+        ? stored.filter((entry) => !sameRequest(entry, request))
         : stored,
     ).pipe(provideAtomRuntime(registry, input.runtime), Effect.ignore);
 
   const recover: AtomCommand<
     ThreadPolicyRecoveryInput,
     ThreadPolicyRebindResult,
-    SendError | ThreadPolicyRecoveryStorageError | E
+    SendError | ThreadPolicyOperationError | ThreadPolicyRecoveryStorageError | E
   > = {
     label: "environment-data:commands:thread:recover-policy",
     run: Effect.fn("ThreadPolicyRecovery.recover")(
       function* (registry: AtomRegistry.AtomRegistry, target: ThreadPolicyRecoveryInput) {
+        const { environmentId, projectId, threadId, expectedBindingRevision } = target;
         const random = yield* SecureRandom.SecureRandom;
         const candidate: ThreadPolicyRebindRequest = {
-          scope: {
-            environmentId: target.environmentId,
-            projectId: target.projectId,
-            threadId: target.threadId,
-          },
+          scope: { environmentId, projectId, threadId },
           commandId: CommandId.make(yield* random.uuidV4()),
-          expectedBindingRevision: target.expectedBindingRevision,
+          expectedBindingRevision,
           selection: CHAT_SELECTION,
         };
         const findPending = (stored: PendingRebinds) =>
-          stored.find((entry) => sameThread(entry, target.environmentId, target.threadId));
+          stored.find((entry) => sameThread(entry, environmentId, threadId));
         const pending = yield* update(registry, (stored) =>
           findPending(stored) === undefined ? [...stored, candidate] : stored,
         );
         const request = findPending(pending) ?? candidate;
+        if (request.scope.projectId !== projectId)
+          return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
         const sent = yield* Effect.exit(input.send(registry, request));
-        if (Exit.isSuccess(sent) || isDefiniteRebindFailure(sent.cause)) {
-          yield* forget(registry, request.commandId);
+        if (Exit.isFailure(sent)) {
+          if (isDefiniteRebindFailure(sent.cause, request !== candidate, request.scope.threadId)) {
+            yield* forget(registry, request);
+          }
+          return yield* Effect.failCause(sent.cause);
         }
-        return Exit.isSuccess(sent) ? sent.value : yield* Effect.failCause(sent.cause);
+        if (!matchesThreadPolicyReceipt(sent.value, request))
+          return yield* new ThreadPolicyOperationError({ code: "internal" });
+        yield* forget(registry, request);
+        return sent.value;
       },
       (effect, registry) => effect.pipe(provideAtomRuntime(registry, input.runtime)),
     ),
@@ -156,8 +163,12 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
           (entry) => entry.scope.environmentId === target.environmentId,
         )) {
           const receipt = yield* Effect.exit(input.lookup(registry, request));
-          if (Exit.isSuccess(receipt) && receipt.value.status !== "missing") {
-            yield* forget(registry, request.commandId);
+          if (
+            Exit.isSuccess(receipt) &&
+            receipt.value.status !== "missing" &&
+            matchesThreadPolicyReceipt(receipt.value, request)
+          ) {
+            yield* forget(registry, request);
           }
         }
       },
@@ -195,8 +206,16 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
 }
 
 const isOperationError = Schema.is(ThreadPolicyOperationError);
-const isDefiniteRebindFailure = (cause: Cause.Cause<unknown>) =>
-  Option.exists(
-    Cause.findErrorOption(cause),
-    (error) => isOperationError(error) && error.code !== "unavailable" && error.code !== "internal",
-  );
+const isDefiniteRebindFailure = (
+  cause: Cause.Cause<unknown>,
+  retrying: boolean,
+  threadId: ThreadId,
+) =>
+  Option.exists(Cause.findErrorOption(cause), (error) => {
+    if (!isOperationError(error)) return false;
+    if (error.refusal && error.refusal.threadId !== threadId) return false;
+    // A denied retry says nothing about a previous send that lost its reply.
+    return retrying
+      ? error.code === "refused"
+      : error.code !== "unavailable" && error.code !== "internal";
+  });

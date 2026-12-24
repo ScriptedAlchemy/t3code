@@ -42,7 +42,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { use, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { OperatorActionContext } from "./useOperatorAction";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
@@ -79,7 +80,7 @@ const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.title.trim();
 
 export interface QueuedRunsControlHandle {
-  steerNext: (repeat: boolean) => boolean;
+  steerNext: (repeat: boolean, confirmOperatorSend?: () => void) => boolean;
   editLatest: (repeat: boolean) => boolean;
 }
 
@@ -132,6 +133,7 @@ export function QueuedRunsControl({
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun);
+  const captureOperatorAction = use(OperatorActionContext);
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
@@ -165,6 +167,7 @@ export function QueuedRunsControl({
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
       key: run.id,
       message,
+      waitingForRequestThreadId: queued[serverIndex]!.waitingForRequestThreadId,
       runId: run.id,
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
@@ -187,6 +190,7 @@ export function QueuedRunsControl({
     ...optimisticQueued.map((message) => ({
       key: message.id,
       message: undefined,
+      waitingForRequestThreadId: undefined,
       runId: null,
       messageId: null,
       startsOwnTurn: false,
@@ -200,7 +204,7 @@ export function QueuedRunsControl({
     })),
   ];
 
-  const sendQueuedMessage = async (queuedRunId: RunId) => {
+  const sendQueuedMessage = async (queuedRunId: RunId, confirmOperatorSend?: () => void) => {
     const startsOwnTurn = queued.some(
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
     );
@@ -220,6 +224,7 @@ export function QueuedRunsControl({
         : null;
     steerInFlightRef.current = false;
     setBusyRunId(null);
+    if (result?._tag === "Success") confirmOperatorSend?.();
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -234,7 +239,7 @@ export function QueuedRunsControl({
   };
 
   useImperativeHandle(ref, () => ({
-    steerNext(repeat) {
+    steerNext(repeat, confirmOperatorSend) {
       const next = queued[0];
       if (!next) return optimisticQueued.length > 0;
       // Keep the chord whenever a queued head exists, even if blocked or being edited,
@@ -245,7 +250,7 @@ export function QueuedRunsControl({
       ) {
         return true;
       }
-      if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
+      if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id, confirmOperatorSend);
       return true;
     },
     // Leave the key to caret navigation while editing.
@@ -353,6 +358,7 @@ export function QueuedRunsControl({
               <QueuedMessage
                 environmentId={props.environmentId}
                 message={item.message}
+                waitingForRequestThreadId={item.waitingForRequestThreadId}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
                 isEditing={isEditing}
@@ -419,9 +425,12 @@ export function QueuedRunsControl({
                         size="xs"
                         variant="ghost-muted"
                         disabled={item.runId === null || busyRunId !== null}
-                        onClick={() => {
+                        onClick={(event) => {
                           if (item.runId !== null) {
-                            void sendQueuedMessage(item.runId);
+                            void sendQueuedMessage(
+                              item.runId,
+                              captureOperatorAction("sent", event),
+                            );
                           }
                         }}
                       >
@@ -585,6 +594,7 @@ function QueuedMessageText({ text }: { readonly text: string }) {
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
   readonly message: QueuedRunMessage | undefined;
+  readonly waitingForRequestThreadId: ThreadId | undefined;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
   readonly isEditing: boolean;
@@ -635,6 +645,7 @@ function QueuedMessage(props: {
           }
         : null;
   const bodyVisible = fold === null || expanded;
+  const requestThreadId = props.waitingForRequestThreadId;
 
   return (
     <>
@@ -709,6 +720,15 @@ function QueuedMessage(props: {
           </div>
         ) : null}
       </div>
+      {requestThreadId === undefined ? null : (
+        <p className="me-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Clock3Icon aria-hidden className="size-3" />
+          <T>Waiting for its request to start</T>
+          <InlineButton tone="muted" onClick={() => props.onOpenThread(requestThreadId)}>
+            <T>Open request</T>
+          </InlineButton>
+        </p>
+      )}
       <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">

@@ -3,7 +3,7 @@ import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import * as NodeProcess from "node:process";
 import * as NodeVM from "node:vm";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

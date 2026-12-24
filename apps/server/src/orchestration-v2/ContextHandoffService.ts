@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { restartCutReason } from "@t3tools/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -27,13 +28,19 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { conversationEvidenceText } from "@t3tools/provider-core/server/conversationEvidence";
+import {
+  canReplayPrompt,
+  conversationEvidenceText,
+} from "@t3tools/provider-core/server/conversationEvidence";
 import {
   historicalMessageProvenance,
   messageProvenanceLabel,
 } from "@t3tools/provider-core/server/messageProvenance";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  createOrchestrationV2TurnItemVisibility,
+  isUndeliveredQueuedMessage,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import { freshTailMessages } from "./ContextHandoffDelivery.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
@@ -158,6 +165,12 @@ export function visibleConversationItems(
   return items.filter(visible);
 }
 
+/** A run as a fork that inherited it has it, even after the source rolls it back. */
+export const asInheritedRun = (run: OrchestrationV2Run): OrchestrationV2Run =>
+  run.status === "rolled_back"
+    ? { ...run, status: run.startedAt === null ? "cancelled" : "completed" }
+    : run;
+
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
 /** Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary. */
@@ -171,14 +184,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     const inheritedRunIds = new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
     const throughRuns = source.runs
       .filter((run) => run.ordinal <= throughRun.ordinal && inheritedRunIds.has(run.id))
-      .map((run) =>
-        run.status === "rolled_back"
-          ? {
-              ...run,
-              status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
-            }
-          : run,
-      );
+      .map(asInheritedRun);
     const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
       turnItemRunIds: [
         ...throughRuns.map((run) => run.id),
@@ -222,6 +228,27 @@ export const readInheritedHandoffItems = Effect.fn(
   return segments.flat();
 });
 
+/** The messages a thread's agent has as history, oldest first: inherited ones, then its own. */
+export const readThreadHistoryMessages = Effect.fn(
+  "orchestrationV2.contextHandoff.readThreadHistoryMessages",
+)(function* (
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+  threadId: ThreadId,
+) {
+  const { thread, runs, attempts } = yield* projectionStore.getThreadRecords(threadId, [
+    "runs",
+    "attempts",
+  ]);
+  const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+    turnItemTypes: ["user_message", "assistant_message"],
+  });
+  const own = turnItemsSinceContextBoundary({ runs, turnItems });
+  return [
+    ...(own.boundary > 0 ? [] : yield* readInheritedHandoffItems(projectionStore, thread)),
+    ...visibleConversationItems({ runs, attempts }, own.turnItems),
+  ].filter((item) => item.type === "user_message" || item.type === "assistant_message");
+});
+
 /** What a portable fork from `throughRun` of `source` carries: inherited rows, then its own. */
 export const readForkHistoryItems = Effect.fn(
   "orchestrationV2.contextHandoff.readForkHistoryItems",
@@ -244,7 +271,13 @@ function userMessageLabel(item: Extract<OrchestrationV2TurnItem, { type: "user_m
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
-      return `- ${userMessageLabel(item)}: ${compactText(item.text)}`;
+      return canReplayPrompt(item)
+        ? `- ${userMessageLabel(item)}: ${compactText(item.text)}`
+        : null;
+    case "error": {
+      const reason = item.runId === null ? undefined : restartCutReason([item], item.runId);
+      return reason === undefined ? null : `- ${conversationEvidenceText(reason)}`;
+    }
     case "assistant_message":
       return `- Assistant: ${compactText(item.text)}`;
     case "command_execution":
@@ -293,6 +326,7 @@ const SIDE_CHAT_DIGEST_TYPES = [
   "file_change",
   "checkpoint",
   "handoff",
+  "error",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 export interface SideChatDigestLine {
@@ -383,7 +417,9 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   const sections = items.flatMap((item) => {
     switch (item.type) {
       case "user_message":
-        return [{ label: userMessageLabel(item), body: conversationEvidenceText(item.text) }];
+        return canReplayPrompt(item)
+          ? [{ label: userMessageLabel(item), body: conversationEvidenceText(item.text) }]
+          : [];
       case "assistant_message":
         return [{ label: "Assistant", body: conversationEvidenceText(item.text) }];
       default:
@@ -644,11 +680,18 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
+      const items = input.items.filter(
+        (item) =>
+          "skipped" in item ||
+          item.runId === null ||
+          !isUndeliveredQueuedMessage(item, runsById.get(item.runId)),
+      );
       const coverage = handoffCoverage({
         ...input,
+        items,
         threadId: input.sourceThreadId ?? input.threadId,
       });
-      const messages = input.items.flatMap((item) => {
+      const messages = items.flatMap((item) => {
         if ("skipped" in item) return [];
         const message = historicalMessage(limitCommandOutput(withReplySources(item)));
         if (message === null) return [];

@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   attachThreadFindTimeline,
@@ -22,8 +22,8 @@ const threadKey = "env-1:thread-1";
 
 function setup() {
   closeThreadFind();
-  const navigate = vi.fn();
-  const readPosition = vi.fn(() => ({ entryId: "entry-9", occurrence: 1 }));
+  const navigate = rs.fn();
+  const readPosition = rs.fn(() => ({ entryId: "entry-9", occurrence: 1 }));
   return { navigate, readPosition, timeline: { threadKey, navigate, readPosition } };
 }
 
@@ -55,8 +55,8 @@ describe("thread find store", () => {
     const { navigate, readPosition, timeline } = setup();
     const sideChat = {
       threadKey: "env-1:side-chat",
-      navigate: vi.fn(),
-      readPosition: vi.fn(() => undefined),
+      navigate: rs.fn(),
+      readPosition: rs.fn(() => undefined),
     };
     const detachMain = attachThreadFindTimeline(timeline);
     const detachSideChat = attachThreadFindTimeline(sideChat);

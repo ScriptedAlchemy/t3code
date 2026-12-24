@@ -1,14 +1,14 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const mocks = vi.hoisted(() => ({
-  setPinnedSpy: vi.fn<(input: { environmentId: EnvironmentId; pinned: boolean }) => void>(),
+const mocks = rs.hoisted(() => ({
+  setPinnedSpy: rs.fn<(input: { environmentId: EnvironmentId; pinned: boolean }) => void>(),
 }));
 
-vi.mock(import("~/state/server"), async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("~/state/server"), () => {
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     primaryServerKeybindingsAtom: Atom.make([
       {
@@ -26,7 +26,7 @@ vi.mock(import("~/state/server"), async () => {
   } as never;
 });
 
-vi.mock(
+rs.mock(
   import("~/connection/catalog"),
   () =>
     ({
@@ -34,7 +34,7 @@ vi.mock(
     }) as never,
 );
 
-vi.mock(import("~/state/use-atom-command"), () => ({
+rs.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => async (input: { environmentId: EnvironmentId; pinned: boolean }) => {
     mocks.setPinnedSpy(input);
     return { _tag: "Success" as const };
@@ -45,6 +45,9 @@ import "~/index.css";
 import { render } from "../../test/render";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
+
+import { within } from "@testing-library/dom";
+import { asLocator, pressKeys } from "../../test/browserActions";
 
 const PRIMARY = EnvironmentId.make("env-primary");
 const STUDIO = EnvironmentId.make("env-studio");
@@ -108,7 +111,7 @@ function SelectorHarness({
 
 it("pins from an open selector without selecting or jumping rows, then reorders on reopen", async () => {
   mocks.setPinnedSpy.mockReset();
-  const onEnvironmentChange = vi.fn();
+  const onEnvironmentChange = rs.fn();
 
   await using screen = await render(
     <SelectorHarness onEnvironmentChange={onEnvironmentChange} />,
@@ -120,9 +123,8 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   await trigger.click();
 
   const optionLabels = () =>
-    page
-      .getByRole("option")
-      .elements()
+    within(document.body)
+      .queryAllByRole("option")
       .map((element) => element.textContent?.trim());
 
   await expect.poll(optionLabels).toEqual(["VPS", "This machine", "Studio"]);
@@ -130,13 +132,13 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
 
   const pinStudio = document.querySelector<HTMLButtonElement>('button[title^="Pin Studio"]');
   expect(pinStudio).not.toBeNull();
-  await userEvent.click(pinStudio!);
+  await asLocator(pinStudio!).click();
 
   // Pinning must not select the row, close the popup, or jump rows while the menu stays open.
   expect(onEnvironmentChange).not.toHaveBeenCalled();
   expect(optionLabels()).toEqual(["VPS", "This machine", "Studio"]);
 
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   await trigger.click();
 
   await expect.poll(optionLabels).toEqual(["Studio", "VPS", "This machine"]);
@@ -144,18 +146,18 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
 
   // Keyboard users can toggle pin on the highlighted row using the thread.pin shortcut.
   // Base UI focuses the highlighted row a moment after opening; keys sent before that only move focus.
-  await expect.element(page.getByRole("option", { name: "This machine" })).toHaveFocus();
+  await expect.element(page.getByRole("option", { name: "This machine" })).toBeFocused();
   await expect
     .element(page.getByRole("option", { name: "This machine" }))
     .toHaveAttribute("data-highlighted", "");
-  await userEvent.keyboard("{ArrowUp}");
+  await pressKeys("{ArrowUp}");
   await expect
     .element(page.getByRole("option", { name: "VPS" }))
     .toHaveAttribute("data-highlighted", "");
-  await userEvent.keyboard("{Alt>}{Shift>}p{/Shift}{/Alt}");
+  await pressKeys("{Alt>}{Shift>}p{/Shift}{/Alt}");
   expect(mocks.setPinnedSpy).toHaveBeenLastCalledWith({ environmentId: VPS, pinned: false });
   expect(onEnvironmentChange).not.toHaveBeenCalled();
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   await trigger.click();
   await expect.poll(optionLabels).toEqual(["Studio", "This machine", "VPS"]);
 });

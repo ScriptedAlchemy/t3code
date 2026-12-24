@@ -108,7 +108,7 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {
   ...shared,
-  description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
+  description: "Delete a project, plugin data too. Nonempty: `force: true`. Files stay.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -163,7 +163,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Create one top-level thread, binding workspace before its first turn. Task in message. Inherit project/model/modes if omitted (outside threads give projectId or scratch); modes cannot exceed yours. Retry lost/failed calls with same clientRequestId. Follow via t3_thread_read or t3_thread_wait; cite its link.",
+    "Create one top-level thread, binding workspace before its first turn. Task in message. Inherit project/model/modes if omitted (outside threads give projectId or scratch); modes cannot exceed yours. A clientRequestId names one request for good. Follow via t3_thread_read or t3_thread_wait; cite its link.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as KeyedLock from "./KeyedLock.ts";
 
@@ -42,6 +43,58 @@ describe("KeyedLock", () => {
         "second",
         "third",
       ]);
+    }),
+  );
+
+  it.effect("gives up on a busy key after its limit and leaves the lock usable", () =>
+    Effect.gen(function* () {
+      const lock = yield* KeyedLock.make<string>();
+      const tryKey = KeyedLock.withLockWithin(
+        lock,
+        "key",
+        "1 second",
+        Effect.map(lock.activeKeys, (keys) => `locked:${keys.join()}`),
+        Effect.succeed("busy"),
+      );
+      const holder = yield* lock
+        .withLock("key", Effect.never)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const waiting = yield* tryKey.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      assert.equal(yield* Fiber.join(waiting), "busy");
+
+      yield* Fiber.interrupt(holder);
+      assert.equal(yield* tryKey, "locked:key");
+      assert.deepEqual(yield* lock.activeKeys, []);
+    }),
+  );
+
+  it.effect("takes a free key even with a zero limit", () =>
+    Effect.gen(function* () {
+      const lock = yield* KeyedLock.make<string>();
+      const free = yield* KeyedLock.withLockWithin(
+        lock,
+        "free",
+        0,
+        Effect.succeed("locked"),
+        Effect.succeed("busy"),
+      );
+      assert.equal(free, "locked");
+
+      const holder = yield* lock
+        .withLock("busy", Effect.never)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const busy = yield* KeyedLock.withLockWithin(
+        lock,
+        "busy",
+        0,
+        Effect.succeed("locked"),
+        Effect.succeed("busy"),
+      );
+      assert.equal(busy, "busy");
+
+      yield* Fiber.interrupt(holder);
+      assert.deepEqual(yield* lock.activeKeys, []);
     }),
   );
 

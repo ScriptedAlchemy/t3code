@@ -2,7 +2,7 @@ import * as NodeModule from "node:module";
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 const require = NodeModule.createRequire(import.meta.url);
 const { transformSync } = require("@babel/core");

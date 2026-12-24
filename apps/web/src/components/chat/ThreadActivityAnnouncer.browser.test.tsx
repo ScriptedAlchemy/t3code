@@ -1,6 +1,6 @@
 import { MessageId, RunId } from "@t3tools/contracts";
 import { type ComponentProps } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import type { TimelineEntry } from "../../session-logic";
@@ -79,7 +79,7 @@ describe("ThreadActivityAnnouncer", () => {
       await screen.rerender(announcer(props));
       heard.push([status.textContent, detail.textContent]);
     }
-    await act(() => vi.advanceTimersByTime(2_000));
+    await act(() => rs.advanceTimersByTime(2_000));
     heard.push([status.textContent, detail.textContent]);
 
     expect(heard).toEqual([

@@ -1,7 +1,9 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, rs } from "@rstest/core";
 import { createDeviceStreamClient } from "./stream.ts";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  rs.unstubAllGlobals();
+});
 
 it("delivers borrowed decoded frames, reports presentation failure, and discards late output", async () => {
   let decoderOutput: VideoFrameOutputCallback | undefined;
@@ -23,18 +25,18 @@ it("delivers borrowed decoded frames, reports presentation failure, and discards
       this.state = "closed";
     }
   }
-  vi.stubGlobal("VideoDecoder", Decoder);
-  vi.stubGlobal("EncodedVideoChunk", vi.fn());
-  vi.stubGlobal(
+  rs.stubGlobal("VideoDecoder", Decoder);
+  rs.stubGlobal("EncodedVideoChunk", rs.fn());
+  rs.stubGlobal(
     "WebSocket",
     class {
       close() {}
     },
   );
   const envelope = new Uint8Array([0, 0, 0, 5, 1, 1, 0x64, 0, 0x1f]);
-  vi.stubGlobal(
+  rs.stubGlobal(
     "fetch",
-    vi.fn(
+    rs.fn(
       async (url: string) =>
         new Response(
           url.includes("avcc")
@@ -47,13 +49,13 @@ it("delivers borrowed decoded frames, reports presentation failure, and discards
         ),
     ),
   );
-  const present = vi.fn(() => true);
+  const present = rs.fn(() => true);
   const events = {
-    onStatus: vi.fn(),
-    onScreen: vi.fn(),
-    onUnauthorized: vi.fn(),
-    onMjpegFallback: vi.fn(),
-    onInputConnected: vi.fn(),
+    onStatus: rs.fn(),
+    onScreen: rs.fn(),
+    onUnauthorized: rs.fn(),
+    onMjpegFallback: rs.fn(),
+    onInputConnected: rs.fn(),
   };
   const client = createDeviceStreamClient(
     {
@@ -74,7 +76,7 @@ it("delivers borrowed decoded frames, reports presentation failure, and discards
   const frame = {
     displayWidth: 1170,
     displayHeight: 2532,
-    close: vi.fn(),
+    close: rs.fn(),
   } as unknown as VideoFrame;
   decoderOutput?.(frame);
   expect(present).toHaveBeenCalledExactlyOnceWith(frame, 1170, 2532);

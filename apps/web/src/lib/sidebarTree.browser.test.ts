@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+
 import { installSidebarTree } from "./sidebarTree";
+import { asLocator } from "../../test/browserActions";
 
 function setup() {
   const root = document.createElement("div");
@@ -39,7 +40,7 @@ describe("sidebar keyboard navigation", () => {
     const first = tree.row("first");
     const second = tree.row("second");
     const last = tree.row("last");
-    const activate = vi.fn();
+    const activate = rs.fn();
     tree.root.addEventListener("click", activate);
     tree.install();
     first.focus();
@@ -92,7 +93,7 @@ describe("sidebar keyboard navigation", () => {
     tree.root.append(spacer);
     for (const target of [text, spacer]) {
       first.focus();
-      await userEvent.click(target);
+      await asLocator(target).click();
       expect(document.activeElement).toBe(document.body);
       // A status change re-renders the list while the user works elsewhere.
       tree.row(`second-${target.tagName}`);

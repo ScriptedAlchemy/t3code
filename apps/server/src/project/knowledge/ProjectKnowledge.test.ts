@@ -2,8 +2,9 @@ import * as HolographicMemory from "./HolographicMemory.ts";
 import { deliveredKnowledgeForHistory, resolveKnowledgeComposer } from "./composer.ts";
 import { readKnowledgeDeliveryState } from "./delivery.ts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import * as FeaturePlanners from "../../plugins/FeaturePlanners.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   ComposerContextId,
   CommandId,
@@ -1620,21 +1621,12 @@ it.effect.each(["rolled", "edited", "deleted", "project-deleted", "archive"] as 
         });
       });
       yield* createProject(projectId);
-      const deliveredFact = Effect.fn("test.deliveredFact")(function* (key: string) {
-        const sourceThreadId = ThreadId.make(`${key}-source-thread`);
-        const sourceMessageId = MessageId.make(`${key}-source-message`);
-        yield* apply(thread(sourceThreadId, projectId));
-        yield* apply(
-          message(sourceThreadId, sourceMessageId, "user", `${key}: tenant IDs in cache keys`),
-        );
-        const source = yield* knowledge.readSource({
-          projectId,
-          threadId: sourceThreadId,
-          messageId: sourceMessageId,
-        });
-        if (source.state !== "available") return yield* Effect.die("source unavailable");
+      const deliverFact = Effect.fn("test.deliverFact")(function* (
+        key: string,
+        sources: Extract<ProjectKnowledgeMutation, { action: "create" }>["sources"],
+      ) {
         const fact = yield* knowledge.mutate(
-          { ...createFact(projectId, key), sources: [source.source] },
+          { ...createFact(projectId, key), sources },
           { kind: "user" },
         );
         const record = {
@@ -1678,8 +1670,25 @@ it.effect.each(["rolled", "edited", "deleted", "project-deleted", "archive"] as 
           threadIds: [threadId],
           runIds: [RunId.make(`${key}-run`)],
         });
-        return { sourceThreadId, sourceMessageId, current, retained, factId: fact.id };
+        return { current, retained, factId: fact.id };
       });
+      const deliveredFact = Effect.fn("test.deliveredFact")(function* (key: string) {
+        const sourceThreadId = ThreadId.make(`${key}-source-thread`);
+        const sourceMessageId = MessageId.make(`${key}-source-message`);
+        yield* apply(thread(sourceThreadId, projectId));
+        yield* apply(
+          message(sourceThreadId, sourceMessageId, "user", `${key}: tenant IDs in cache keys`),
+        );
+        const source = yield* knowledge.readSource({
+          projectId,
+          threadId: sourceThreadId,
+          messageId: sourceMessageId,
+        });
+        if (source.state !== "available") return yield* Effect.die("source unavailable");
+        return { sourceThreadId, sourceMessageId, ...(yield* deliverFact(key, [source.source])) };
+      });
+      // Cites no thread, so only the project's deletion makes it unavailable.
+      const uncitedFact = (key: string) => deliverFact(key, [{ kind: "user" }]);
       const edited = yield* deliveredFact("edited");
       const deleted = yield* deliveredFact("deleted");
       const rolled = yield* deliveredFact("rolled");
@@ -1803,7 +1812,7 @@ it.effect.each(["rolled", "edited", "deleted", "project-deleted", "archive"] as 
         assert.include(replay.textByItem.get("removed-source-replay"), "Source unavailable");
         assert.deepEqual(replay.factIdsByItem.get("removed-source-replay"), []);
       }
-      const uncited = yield* deliveredFact("project-deleted");
+      const uncited = yield* uncitedFact("project-deleted");
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       if (removal === "archive") {
         const archived = yield* deliveredFact("archived");
@@ -1824,9 +1833,26 @@ it.effect.each(["rolled", "edited", "deleted", "project-deleted", "archive"] as 
         );
         return;
       }
-      if (removal === "project-deleted") {
-        for (let index = 0; index < 51; index++) yield* deliveredFact(`page-${index}`);
+      // More receipts than one scrub page holds.
+      for (let index = 0; index < 51; index++) yield* uncitedFact(`page-${index}`);
+      // T3 deletes a project's threads first. Their scrub leaves the uncited receipts alone.
+      const liveThreads = yield* sql<{ readonly id: ThreadId }>`
+        SELECT thread_id AS id FROM orchestration_v2_projection_threads
+        WHERE project_id = ${projectId} AND deleted_at IS NULL`;
+      for (const { id } of liveThreads) {
+        const records = yield* projections.getThreadRecords(id, []);
+        yield* apply({
+          id: EventId.make(`delete-with-project:${id}`),
+          threadId: id,
+          type: "thread.deleted",
+          occurredAt: at(5),
+          payload: { ...records.thread, deletedAt: at(5) },
+        });
       }
+      yield* worker.drain();
+      const unscrubbed = sql`SELECT attempt_id FROM project_knowledge_deliveries
+        WHERE project_id = ${projectId} AND items_json LIKE '%Cache keys include tenant IDs.%'`;
+      assert.lengthOf(yield* unscrubbed, 52);
       yield* sink.commitProjectCommand({
         commandId: CommandId.make("delete-delivery-project"),
         projectId,
@@ -1854,16 +1880,7 @@ it.effect.each(["rolled", "edited", "deleted", "project-deleted", "archive"] as 
         { state: "unavailable", reason: "deleted" },
       );
       yield* worker.drain();
-      if (removal === "project-deleted")
-        assert.deepEqual(
-          yield* sql`SELECT attempt_id FROM project_knowledge_deliveries WHERE attempt_id = 'project-deleted-attempt' AND items_json LIKE '%Cache keys include tenant IDs.%'`,
-          [],
-        );
-      if (removal === "project-deleted")
-        assert.deepEqual(
-          yield* sql`SELECT attempt_id FROM project_knowledge_deliveries WHERE project_id = ${projectId} AND items_json LIKE '%Cache keys include tenant IDs.%'`,
-          [],
-        );
+      assert.deepEqual(yield* unscrubbed, []);
       const afterDelete = yield* uncited.retained;
       assert.notInclude(afterDelete[0]?.items[0]?.text, "Cache keys include tenant IDs.");
       assert.include(afterDelete[0]?.items[0]?.text, "Source unavailable");
@@ -2846,6 +2863,58 @@ it.effect("a selected recall planner sees only statistics and cannot promote or 
       Effect.provideService(HostProcess.Environment, { T3CODE_PROJECT_MEMORY_PLAN: entry }),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "uses the installed memory planner before a local container and refuses malformed decisions",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("installed-memory");
+      const calls: Array<unknown> = [];
+      const planner = FeaturePlanners.FeaturePlanners.of({
+        publish: () => Effect.void,
+        invoke: (request) =>
+          Effect.sync(() => {
+            calls.push(request);
+            return [
+              { index: 1, eligible: calls.length === 1 ? true : "yes" },
+              { index: 0, eligible: false },
+            ];
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+        yield* createProject(projectId);
+        for (const id of ["a", "b"])
+          yield* knowledge.mutate(createFact(projectId, id), { kind: "user" });
+        const query = "cache keys tenant";
+        const recall = (key: string) =>
+          knowledge.recall({
+            projectId,
+            threadId: ThreadId.make("reader"),
+            requestId: CommandId.make(key),
+            query,
+            composer: { text: query, records: [] },
+            knowledgeAllowance: 48000,
+          });
+        assert.deepEqual(attachedFactIds(yield* recall("first")), ["b"]);
+        assert.deepEqual(yield* recall("malformed"), { _tag: "Omitted", reason: "failed" });
+        assert.lengthOf(calls, 2);
+        assert.deepInclude(calls[0], {
+          pluginId: "example/memory",
+          projectId,
+          id: "t3/project-memory-plan",
+        });
+        assert.notInclude(JSON.stringify(calls), "tenant");
+      }).pipe(
+        Effect.provide(layerTest),
+        Effect.provideService(FeaturePlanners.FeaturePlanners, planner),
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_PROJECT_MEMORY_PLUGIN: "example/memory",
+          T3CODE_PROJECT_MEMORY_PLAN: "absent.cjs",
+        }),
+      );
+    }),
 );
 
 it.effect("recall preserves trust order for equally covered eligible near-duplicates", () =>

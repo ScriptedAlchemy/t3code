@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 
 import { isInstalledPluginEntry } from "./host";
 import { composeUiPlugins, type RemoteLoader } from "./uiPlugins";
+import { rememberLoadedFeatures } from "./unloadedFeatures";
 
 const decodeBrowser = Schema.decodeUnknownSync(BrowserFeatureSelection, {
   onExcessProperty: "error",
@@ -40,6 +41,7 @@ export function initializeInstalledFeatures(
     if (!isInstalledPluginEntry(release.artifacts.web.entry))
       throw new Error("Expected a verified feature browser artifact.");
   }
+  rememberLoadedFeatures(features);
   return loadFeatures(uiInput, features, loadRemote);
 }
 

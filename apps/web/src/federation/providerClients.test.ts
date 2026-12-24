@@ -9,7 +9,7 @@ import type { BrowserProviderRelease, ProviderPluginRelease } from "@t3tools/plu
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   initializeFederatedProviderClients,
@@ -58,7 +58,7 @@ const selectionFor = (selected = release, enabled = true) => ({
 function setup() {
   const original = providerClients;
   const plugins = getProviderPluginClients();
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = rs.spyOn(console, "error").mockImplementation(() => {});
   return {
     original,
     [Symbol.dispose]() {
@@ -103,7 +103,7 @@ describe("provider preparation options", () => {
     expect(providerClients.get(ProviderDriverKind.make("codex"))?.preparations).toBeUndefined();
     expect(getProviderPluginClients()).toMatchObject([{ available: true, driverKinds: [] }]);
 
-    const load = vi.fn();
+    const load = rs.fn();
     await initializeFederatedProviderClients(selectionFor(selected, false), load);
     expect(load).not.toHaveBeenCalled();
     expect(providerClients.definitions).toEqual(harness.original.definitions);
@@ -136,7 +136,7 @@ describe("provider preparation options", () => {
 
   it("rejects preparations in format 1 before loading the artifact", async () => {
     using _harness = setup();
-    const load = vi.fn();
+    const load = rs.fn();
     await expect(
       initializeFederatedProviderClients(selectionFor({ ...selected, format: 1 }), load),
     ).rejects.toThrow();
@@ -310,10 +310,10 @@ describe("provider client releases", () => {
   it("continues with an unavailable release after its deadline and ignores a late module", async () => {
     using _harness = setup();
     const pending = Promise.withResolvers<unknown>();
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     try {
       const initialized = initializeFederatedProviderClients(selectionFor(), () => pending.promise);
-      await vi.advanceTimersByTimeAsync(10_000);
+      await rs.advanceTimersByTimeAsync(10_000);
       await initialized;
       pending.resolve(moduleFor(release));
       await pending.promise;
@@ -322,7 +322,7 @@ describe("provider client releases", () => {
         { releaseId: "release-1", driverKinds: ["independentFixture"], available: false },
       ]);
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 });
@@ -377,7 +377,7 @@ describe("serving-origin provider selection", () => {
 
   it("loads an operator-selected live web target from the tagged payload", async () => {
     using _harness = setup();
-    const load = vi.fn(async () => moduleFor(release));
+    const load = rs.fn(async () => moduleFor(release));
     await initializeInstalledProviderClients(remoteSelection(live), load);
     expect(load).toHaveBeenCalledWith(browserRelease(release, live), 0);
     expect(providerClients.get(fixtureDriver)?.label).toBe(client.label);
@@ -400,7 +400,7 @@ describe("serving-origin provider selection", () => {
     ["a relative page path", remoteSelection("/plugins/release-1/web/mf-manifest.json")],
   ])("loads no remote script from %s", async (_name, selection) => {
     using harness = setup();
-    const load = vi.fn(async () => moduleFor(release));
+    const load = rs.fn(async () => moduleFor(release));
     await initializeInstalledProviderClients(selection, load);
     expect(load).not.toHaveBeenCalled();
     expect(providerClients.definitions).toEqual(harness.original.definitions);
@@ -409,7 +409,7 @@ describe("serving-origin provider selection", () => {
 
   it("rejects a tagged payload that carries a Node artifact", async () => {
     using _harness = setup();
-    const load = vi.fn();
+    const load = rs.fn();
     await expect(
       initializeInstalledProviderClients(
         {

@@ -14,7 +14,7 @@ import {
   formatComposerContextReference,
   projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import {
   composerContextEditorTokens,
   composerSkillLabels,

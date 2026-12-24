@@ -1,18 +1,18 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
-const navigation = vi.hoisted(() => ({
-  navigate: vi.fn(),
+const navigation = rs.hoisted(() => ({
+  navigate: rs.fn(),
   ready: true,
   queue: [] as Array<() => void>,
 }));
-const optOut = vi.hoisted(() => ({ optedOut: new Set<string>() }));
+const optOut = rs.hoisted(() => ({ optedOut: new Set<string>() }));
 
-vi.mock("../../lib/rootNavigation", () => ({
+rs.mock("../../lib/rootNavigation", () => ({
   rootNavigationRef: navigation,
   whenRootNavigationReady: (navigate: () => void) =>
     navigation.ready ? navigate() : navigation.queue.push(navigate),
 }));
-vi.mock("./connectOnboardingOptOut", () => ({
+rs.mock("./connectOnboardingOptOut", () => ({
   isConnectOnboardingOptedOut: (accountId: string) =>
     Promise.resolve(optOut.optedOut.has(accountId)),
 }));
@@ -25,24 +25,24 @@ afterEach(() => {
   navigation.navigate.mockReset();
   navigation.ready = true;
   navigation.queue.length = 0;
-  vi.useRealTimers();
+  rs.useRealTimers();
 });
 
 describe("requestConnectOnboarding", () => {
   it("presents the sheet after the settle delay", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     requestConnectOnboarding("account-1");
-    await vi.advanceTimersByTimeAsync(599);
+    await rs.advanceTimersByTimeAsync(599);
     expect(navigation.navigate).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
+    await rs.advanceTimersByTimeAsync(1);
     expect(navigation.navigate).toHaveBeenCalledExactlyOnceWith("ConnectOnboarding");
   });
 
   it("skips accounts that opted out", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     optOut.optedOut.add("account-1");
     requestConnectOnboarding("account-1");
-    await vi.runAllTimersAsync();
+    await rs.runAllTimersAsync();
     expect(navigation.navigate).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, it } from "@effect/vitest";
+import { describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 

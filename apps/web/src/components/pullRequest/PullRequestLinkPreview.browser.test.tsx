@@ -1,8 +1,8 @@
 import { EnvironmentId, ProjectId, type PullRequestSummary } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const known = vi.hoisted(
+const known = rs.hoisted(
   () =>
     ({
       provider: "github",
@@ -17,9 +17,9 @@ const known = vi.hoisted(
       updatedAt: "2026-09-01T00:00:00Z",
     }) as PullRequestSummary,
 );
-const state = vi.hoisted(() => ({ restoredPreview: null as unknown, activity: null as unknown }));
-vi.mock(import("~/state/query"), async (original) => ({
-  ...(await original()),
+const state = rs.hoisted(() => ({ restoredPreview: null as unknown, activity: null as unknown }));
+rs.mock(import("~/state/query"), () => ({
+  ...rs.requireActual<typeof import("~/state/query")>("~/state/query"),
   // The host has not answered the preview read yet.
   useEnvironmentQuery: ((atom: unknown) => ({
     data:
@@ -36,8 +36,8 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: () => undefined,
   })) as never,
 }));
-vi.mock(import("~/state/pullRequests"), async (original) => {
-  const actual = await original();
+rs.mock(import("~/state/pullRequests"), () => {
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
   return {
     ...actual,
     useSharedPullRequestSummary: (() => known) as never,
@@ -50,6 +50,8 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 
 import { render } from "../../../test/render";
 import { PullRequestLinkPreview } from "./PullRequestLinkPreview";
+
+import { within } from "@testing-library/dom";
 
 function setup(next: Partial<typeof state> = {}) {
   Object.assign(state, { restoredPreview: null, activity: null }, next);
@@ -84,9 +86,9 @@ it("keeps a refreshing preview's state and title over an older known summary", a
   });
   await using screen = await renderPreview();
 
-  await userEvent.hover(screen.getByRole("link"));
+  await screen.getByRole("link").hover();
 
   await expect.element(page.getByText("Renamed title")).toBeVisible();
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
-  expect(page.getByText("Known title").query()).toBeNull();
+  expect(within(document.body).queryByText("Known title", { exact: false })).toBeNull();
 });

@@ -1,7 +1,7 @@
 import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, rs } from "@rstest/core";
 
 type HeaderOptions = {
   unstable_headerLeftItems?: () => NativeStackHeaderItem[];
@@ -9,7 +9,7 @@ type HeaderOptions = {
   unstable_headerToolbarItems?: () => NativeStackHeaderItem[];
 };
 
-const harness = vi.hoisted(() => ({
+const harness = rs.hoisted(() => ({
   params: { path: ["first", "guide.pdf"] },
   appliedOptions: {} as HeaderOptions,
   renderedItems: [] as NativeStackHeaderItem[],
@@ -18,9 +18,9 @@ const harness = vi.hoisted(() => ({
 
 // Native headers retain the actions materialized when navigation applies options. Like React
 // Navigation, the header renders again only when the options are no longer shallowly equal.
-vi.mock("@react-navigation/native", async () => {
+rs.mock("@react-navigation/native", () => {
   // vi.mock factories run before the file's imports.
-  const { createContext, use } = await vi.importActual<typeof import("react")>("react");
+  const { createContext, use } = actualReact;
   const navigation = {
     setOptions(options: HeaderOptions) {
       harness.setOptionsCalls += 1;
@@ -55,6 +55,7 @@ vi.mock("@react-navigation/native", async () => {
 });
 
 import { NativeHeaderToolbar } from "./NativeHeaderToolbar";
+import * as actualReact from "react" with { rstest: "importActual" };
 
 let root: Root | null = null;
 
@@ -64,15 +65,15 @@ afterEach(() => {
   harness.appliedOptions = {};
   harness.renderedItems = [];
   harness.setOptionsCalls = 0;
-  vi.unstubAllGlobals();
+  rs.unstubAllGlobals();
 });
 
 it.each(["left"] as const)(
   "dispatches retained %s actions to the latest committed handlers without registering again",
   (placement) => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     root = createRoot(document.createElement("div"));
-    const onPress = vi.fn();
+    const onPress = rs.fn();
     const render = (path: string) =>
       act(() =>
         root!.render(
@@ -132,9 +133,9 @@ it.each(["left"] as const)(
 );
 
 it("isolates toolbar handlers and ignores retained actions after their toolbar unmounts", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   root = createRoot(document.createElement("div"));
-  const onPress = vi.fn();
+  const onPress = rs.fn();
   const toolbar = (id: string, value: string) => (
     <NativeHeaderToolbar key={id}>
       <NativeHeaderToolbar.Button label={id} onPress={() => onPress(id, value)} />

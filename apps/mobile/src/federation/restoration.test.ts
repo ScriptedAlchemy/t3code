@@ -1,6 +1,6 @@
 import type { NavigationState } from "@react-navigation/native";
 import { nativePageRouteParams, type NativePageTarget } from "@t3tools/plugin-api/native-release";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { createNativePageRestoration } from "./nativePageRestoration";
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { effectiveHiddenNavigationTabs, visibleNavigationTabs } from "./navigation-tab-order";
 
 describe("navigation tab order", () => {

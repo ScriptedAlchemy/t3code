@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type {
   FeatureDomainCommandDeclaration,

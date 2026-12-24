@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,

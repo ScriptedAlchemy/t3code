@@ -1,5 +1,5 @@
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 
 // A stand-in query that counts its fetches.

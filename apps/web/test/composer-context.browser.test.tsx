@@ -15,8 +15,8 @@ import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
@@ -40,6 +40,7 @@ import {
   bindComposerContext,
   prepareComposerContext,
 } from "~/components/chat/composerContextAction";
+import { pressKeys } from "./browserActions";
 
 it("sends only the explicitly selected reference from a live release and preserves refused drafts", async () => {
   await page.viewport(1400, 900);
@@ -170,8 +171,8 @@ it("sends only the explicitly selected reference from a live release and preserv
   await act(() => publishFeaturePlugins([plugin]));
   await attach();
   const send = async () => {
-    await userEvent.click(page.getByTestId("composer-editor"));
-    await userEvent.keyboard("{Enter}");
+    await page.getByTestId("composer-editor").click();
+    await pressKeys("{Enter}");
   };
   revision = "r2";
   await send();
@@ -180,7 +181,7 @@ it("sends only the explicitly selected reference from a live release and preserv
   expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
   revision = "r1";
   await send();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(true),
   );
   const sent = dispatchedCommands().find((c) => c.type === "message.dispatch");

@@ -4,26 +4,35 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-vi.mock("../platform/native.ts", () => ({
+import { heldMessageDraftContent } from "../features/thread/heldMessageDraft.ts";
+
+const saved = rs.hoisted(() => ({ document: "" }));
+rs.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
       JSON.stringify({
         version: 1,
         drafts: {
           "env:idle~queued-edit~run-1": { text: "Unsaved edit" },
-          "env:typing": { text: "Unsent draft" },
+          "env:typing": {
+            text: "Unsent draft",
+            restoredMessages: [{ approvalId: "saved", text: "Unsent draft", attachmentIds: [] }],
+          },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
-    writeCacheFile: async () => {},
+    writeCacheFile: async (_path: string, text: string) => {
+      saved.document = text;
+    },
   }),
 }));
-vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
+rs.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const {
   addComposerDraftRecord,
+  addHeldMessageToComposerDraft,
   clearComposerDraft,
   composerDraftContext,
   readComposerDraft,
@@ -69,5 +78,50 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:idle").text).toBe("Unsaved edit");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
+  expect(readComposerDraft("env:typing").restoredMessages).toMatchObject([{ approvalId: "saved" }]);
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+});
+
+it("puts a held message ahead of the same words, and remembers it until the draft is cleared", () => {
+  const restored = { approvalId: "approval", text: "continue", attachmentIds: [] };
+  setComposerDraftText("held", "continue");
+  addHeldMessageToComposerDraft("held", "continue", [], restored);
+  expect(readComposerDraft("held")).toEqual({
+    text: "continue\n\ncontinue",
+    records: [],
+    restoredMessages: [restored],
+  });
+
+  setComposerDraftText("held", "continue\n\nTyped after");
+  expect(readComposerDraft("held").restoredMessages).toEqual([restored]);
+  clearComposerDraft("held");
+  expect(readComposerDraft("held").restoredMessages).toBeUndefined();
+});
+
+it("recognises a held message after an edit is undone, and never saves its deleted words", async () => {
+  const message = {
+    approvalId: "key",
+    createdBy: "user" as const,
+    text: "Rotate the key",
+    attachments: [],
+  };
+  const missing = () =>
+    heldMessageDraftContent(
+      message,
+      [],
+      { ...readComposerDraft("undo"), attachments: [] },
+      () => "id",
+    );
+  const added = missing()!;
+  addHeldMessageToComposerDraft("undo", added.text, added.records, added.restored);
+  for (const edited of ["Rotate the key!", "Rotate the", ""]) {
+    setComposerDraftText("undo", edited);
+    setComposerDraftText("undo", "Rotate the key");
+    expect(missing()).toBeNull();
+  }
+
+  await rs.waitFor(() => expect(saved.document).toContain("Rotate the key"));
+  setComposerDraftText("undo", "Never mind");
+  await rs.waitFor(() => expect(saved.document).toContain("Never mind"));
+  expect(saved.document).not.toContain("Rotate the key");
 });

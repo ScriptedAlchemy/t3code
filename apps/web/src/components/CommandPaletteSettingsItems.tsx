@@ -1,15 +1,24 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { mSource, useGT, useMessages } from "gt-react";
+import type { PluginPageScope } from "@t3tools/plugin-api/ui";
+import { mSource, useMessages } from "gt-react";
 import { PuzzleIcon, SettingsIcon } from "lucide-react";
 
+import { getUiComposition, useUiComposition } from "../federation/uiComposition";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
   settingsForThisPlatform,
+  settingsSearchItemLocation,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
 } from "./settings/settingsSearch";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
-import { pluginSettingsPageLink, useSettingsPages } from "./plugins/pluginPageSettings";
+import { useWithPluginSearchItems } from "./settings/usePluginSearchItems";
+import { readPluginSettingsWorld } from "./plugins/openSiblingPage";
+import {
+  pluginSettingsPageLink,
+  pluginSettingsSearch,
+  useSettingsPages,
+} from "./plugins/pluginPageSettings";
 
 const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 
@@ -20,28 +29,49 @@ const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
  */
 export function useCommandPaletteSettingsItems(
   searching: boolean,
+  /** The palette's validated page scope; a plugin's Settings page opens on it. */
+  scope?: PluginPageScope,
 ): ReadonlyArray<CommandPaletteActionItem> {
   const messages = useMessages();
   const navigate = useNavigate();
+  const registry = useUiComposition();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const availableSettingsSearchItems = useAvailableSettingsSearchItems();
+  // The palette is outside Settings, so it reads the machine an open Settings page shows.
+  const settingsMachine = useLocation({
+    select: ({ pathname, search }) =>
+      pathname.startsWith("/settings/") ? search.machine : undefined,
+  });
+  const settingsItems = useWithPluginSearchItems(
+    useAvailableSettingsSearchItems(),
+    searching,
+    settingsMachine ?? scope?.environmentId,
+  );
   const settingsPages = useSettingsPages();
-  const gt = useGT();
   if (!searching) return NO_SETTINGS_ITEMS;
   const pluginItems = settingsPages.map<CommandPaletteActionItem>((page) => ({
     kind: "action",
     value: `plugin-settings:${page.id}`,
     searchTerms: [page.title, ...page.searchTerms],
     title: page.title,
-    description: gt`Extensions`,
+    description: messages(SETTINGS_SECTION_LABELS["/settings/plugins"]),
     icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      await navigate(pluginSettingsPageLink(page));
+      // A row kept open while its release unloads or is replaced must not navigate.
+      if (
+        getUiComposition() !== registry ||
+        !registry
+          .getSnapshot()
+          .settingsPages.some(
+            (entry) => entry.id === page.id && entry.instanceId === page.instanceId,
+          )
+      )
+        return;
+      const search = scope ? pluginSettingsSearch(scope, readPluginSettingsWorld()) : undefined;
+      if (search === null) return;
+      await navigate(pluginSettingsPageLink(page, search));
     },
   }));
-  const builtIn = settingsForThisPlatform(
-    availableSettingsSearchItems,
-  ).map<CommandPaletteActionItem>((item) => ({
+  const builtIn = settingsForThisPlatform(settingsItems).map<CommandPaletteActionItem>((item) => ({
     kind: "action",
     value: `setting:${item.id}`,
     // Matches the English and the displayed language, like the settings search.
@@ -58,7 +88,7 @@ export function useCommandPaletteSettingsItems(
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({
-        to: item.to,
+        ...settingsSearchItemLocation(item),
         hash: item.targetId ?? item.id,
         replace: pathname === item.to,
         hashScrollIntoView: false,

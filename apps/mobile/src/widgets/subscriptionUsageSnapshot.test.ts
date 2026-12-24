@@ -10,7 +10,7 @@ import {
   type ServerProvider,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 
 const checkedAt = "2026-09-05T12:00:00.000Z";

@@ -55,6 +55,10 @@
       "types": "./src/threadPolicyApproval.ts",
       "default": "./src/threadPolicyApproval.ts"
     },
+    "./thread-policy-default": {
+      "types": "./src/threadPolicyDefault.ts",
+      "default": "./src/threadPolicyDefault.ts"
+    },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
       "default": "./src/threadRowLayout.ts"
@@ -202,6 +206,10 @@
     "./connect-device-notices": {
       "types": "./src/connectDeviceNotices.ts",
       "default": "./src/connectDeviceNotices.ts"
+    },
+    "./settings-file-notice": {
+      "types": "./src/settingsFileNotice.ts",
+      "default": "./src/settingsFileNotice.ts"
     },
     "./host-pressure-dismissals": {
       "types": "./src/hostPressureDismissals.ts",
@@ -851,6 +859,10 @@
       "types": "./src/modelEvaluations/index.ts",
       "default": "./src/modelEvaluations/index.ts"
     },
+    "./pluginGeneration": {
+      "types": "./src/pluginGeneration/index.ts",
+      "default": "./src/pluginGeneration/index.ts"
+    },
     "./externalHistory": {
       "types": "./src/externalHistory/index.ts",
       "default": "./src/externalHistory/index.ts"
@@ -882,10 +894,18 @@
     "./preview/plugin-preview-image": {
       "types": "./src/preview/pluginPreviewImage.ts",
       "default": "./src/preview/pluginPreviewImage.ts"
+    },
+    "./client-feature-services": {
+      "types": "./src/clientFeatureServices.ts",
+      "default": "./src/clientFeatureServices.ts"
+    },
+    "./native-feature-services": {
+      "types": "./src/nativeFeatureServices.ts",
+      "default": "./src/nativeFeatureServices.ts"
     }
   },
   "scripts": {
-    "test": "vp test run"
+    "test": "rs test run"
   },
   "dependencies": {
     "@noble/hashes": "catalog:",
@@ -914,12 +934,12 @@
     "unbash": "^5.0.0"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
+    "@rstest/core": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
+    "effect-rstest": "catalog:",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
-    "unified": "catalog:",
-    "vite-plus": "catalog:"
+    "unified": "catalog:"
   }
 }

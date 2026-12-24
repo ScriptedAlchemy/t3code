@@ -1,6 +1,6 @@
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import * as commandPalette from "../commandPaletteBus";
 import * as newThread from "../hooks/useHandleNewThread";
@@ -37,27 +37,27 @@ describe("new thread commands", () => {
     { mode: "boring", count: 1, command: "chat.new", picker: false },
     { mode: "boring", count: 2, command: "chat.newLocal", picker: false },
   ] as const)("$mode sidebar, $count projects, $command: picker=$picker", (scenario) => {
-    using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
+    using _settings = rs.spyOn(settings, "getClientSettings").mockReturnValue({
       ...DEFAULT_CLIENT_SETTINGS,
       boringSidebarEnabled: scenario.mode === "boring",
     });
-    using _projects = vi
+    using _projects = rs
       .spyOn(entities, "readProjects")
       .mockReturnValue([project("active"), project("idle")].slice(0, scenario.count));
-    using _ready = vi
+    using _ready = rs
       .spyOn(projectsState, "defaultProjectFallbackReadyAtom")
       .mockReturnValue(Atom.make(true));
-    using storedProject = vi.spyOn(storage, "getLocalStorageItem").mockReturnValue("local:active");
-    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
-    using startLocal = vi.spyOn(threadActions, "startNewThreadFromContext").mockResolvedValue(true);
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    using storedProject = rs.spyOn(storage, "getLocalStorageItem").mockReturnValue("local:active");
+    using openPicker = rs.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+    using startLocal = rs.spyOn(threadActions, "startNewThreadFromContext").mockResolvedValue(true);
+    using register = rs.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
     const router = { state: { matches: [] } } as unknown as AnyRouter;
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
     const commands = register.mock.calls[0]![0];
     const event = {
-      preventDefault: vi.fn(),
-      stopPropagation: vi.fn(),
+      preventDefault: rs.fn(),
+      stopPropagation: rs.fn(),
     } as unknown as KeyboardEvent;
 
     storedProject.mockReturnValue("local:idle");
@@ -77,18 +77,18 @@ describe("new thread commands", () => {
   });
 
   it("starts in the project the sidebar is filtered to without opening the picker", () => {
-    using _settings = vi
+    using _settings = rs
       .spyOn(settings, "getClientSettings")
       .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
-    using _projects = vi
+    using _projects = rs
       .spyOn(entities, "readProjects")
       .mockReturnValue([project("active"), project("idle")]);
-    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
-    const handleNewThread = vi.fn(async () => {});
-    using _handler = vi
+    using openPicker = rs.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+    const handleNewThread = rs.fn(async () => {});
+    using _handler = rs
       .spyOn(newThread, "createNewThreadHandler")
       .mockReturnValue(handleNewThread as never);
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    using register = rs.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
     const router = { state: { matches: [] } } as unknown as AnyRouter;
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
@@ -103,8 +103,8 @@ describe("new thread commands", () => {
     stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
 
     register.mock.calls[0]![0]["chat.new"]!({
-      preventDefault: vi.fn(),
-      stopPropagation: vi.fn(),
+      preventDefault: rs.fn(),
+      stopPropagation: rs.fn(),
     } as unknown as KeyboardEvent);
 
     expect(openPicker).not.toHaveBeenCalled();

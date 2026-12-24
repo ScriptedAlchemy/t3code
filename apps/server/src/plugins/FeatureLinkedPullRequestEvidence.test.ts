@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   EnvironmentId,
   EventId,
@@ -120,7 +120,7 @@ const detail: PullRequestDetail = {
   mergeCapabilities: { merge: false, squash: false, rebase: false },
 };
 const activity: Effect.Success<ReturnType<Reads["activity"]>> = {
-  remarksReadAt: 122,
+  activityObservedAt: 122,
   comments: [],
   commentCount: 201,
   commentsTruncated: false,

@@ -1,4 +1,5 @@
 import {
+  OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
   ScheduledTask,
@@ -250,11 +251,13 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
 
 const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   ...commandTool,
-  description:
-    "Run one scheduled task now. Needs a full-access or default caller. Returns its thread, or null if not started. Success means started, not finished.",
+  description: "Run a scheduled task now. Returns its thread, null if not started, before it ends.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     taskId: ScheduledTaskId,
+    clientRequestId: Schema.optional(OrchestratorMcpClientRequestId).annotate({
+      description: "Retry key.",
+    }),
   }),
   success: Schema.Struct({
     taskId: ScheduledTaskId,

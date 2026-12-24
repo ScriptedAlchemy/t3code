@@ -5,13 +5,13 @@ import type * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { waitForServerReady } from "./environment.ts";
 
@@ -108,7 +108,7 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
         Effect.sync(() => {
           const fs: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
           const { watch } = fs;
-          const spy = vi
+          const spy = rs
             .spyOn(fs, "watch")
             .mockImplementation((...args) => watch(...args).removeAllListeners("change"));
           NodeModule.syncBuiltinESMExports();

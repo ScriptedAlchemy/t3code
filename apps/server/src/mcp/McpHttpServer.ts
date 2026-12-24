@@ -57,7 +57,9 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
+import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
 import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
+import type { ToolDispatch } from "../plugins/FeatureToolDispatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -70,6 +72,7 @@ import {
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as AgentRequests from "./AgentRequests.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1511,14 +1514,38 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
       return server.addTool({
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
+          const replay: AgentRequests.ReplayInfo = {};
           const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
           const exit = yield* options
             .handle(payload)
             .pipe(
+              Effect.provideService(AgentRequests.Replay, replay),
               Effect.provideService(McpClientInput.McpClientInput, { request, sessions }),
               Effect.exit,
             );
-          return (yield* Ref.get(request)) ?? (yield* exit);
+          const result = (yield* Ref.get(request)) ?? (yield* exit);
+          if (!replay.note || !isCallToolResult(result)) return result;
+          if (replay.onlyIds) {
+            const structuredContent = {
+              replay: replay.note + " Current details are unavailable.",
+              ...replay.ids,
+            };
+            return new McpSchema.CallToolResult({
+              isError: false,
+              structuredContent,
+              content: [{ type: "text", text: encodeJsonText(structuredContent) }],
+            });
+          }
+          if (result.isError) return result;
+          const structuredContent = {
+            replay: replay.note,
+            ...(Predicate.isObject(result.structuredContent) ? result.structuredContent : {}),
+          };
+          return new McpSchema.CallToolResult({
+            ...result,
+            structuredContent,
+            content: [{ type: "text", text: encodeJsonText(structuredContent) }],
+          });
         }),
       });
     }),
@@ -1547,6 +1574,10 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
               tool: new McpSchema.Tool({
                 ...options.tool,
                 inputSchema: advertisedJsonSchema(tool),
+                outputSchema: AgentRequests.advertisedOutput(
+                  options.tool.name,
+                  options.tool.outputSchema,
+                ),
               }),
             },
       );
@@ -1648,12 +1679,20 @@ export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, Threa
 
 // Release-defined names have no static entry in T3_MCP_TOOLS.
 const registerFeatures = (
-  runtime: FeatureRuntime.FeatureRuntime["Service"] | undefined,
+  runtime: ToolDispatch | undefined,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
   previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
+  access: Option.Option<PeekabooAccess.PeekabooAccess["Service"]>,
+  served?: () => ToolDispatch["tools"],
 ) => {
   if (!runtime || !FeatureToolkit.servedBindings(runtime, previews).length) return Layer.empty;
-  const { toolkit, handlers, content } = FeatureToolkit.make(runtime, commits, previews);
+  const { toolkit, handlers, content } = FeatureToolkit.make(
+    runtime,
+    commits,
+    previews,
+    Option.getOrUndefined(access),
+    served,
+  );
   return toolkitRegistration(toolkit, handlers, { content });
 };
 
@@ -1665,16 +1704,41 @@ export const layerFeatureToolkit = Layer.unwrap(
       Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime)),
       Option.getOrUndefined(yield* Effect.serviceOption(DomainCommit.DomainCommit)),
       Option.getOrUndefined(yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews)),
+      yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess),
     );
   }),
 );
 export const layerInstalledFeatures = Layer.unwrap(
   Effect.gen(function* () {
-    return registerFeatures(
-      yield* FeatureRuntime.FeatureRuntime,
-      yield* DomainCommit.DomainCommit,
-      yield* FeaturePreviews.FeaturePreviews,
+    const { catalogChanges, tools, invokeTool, invokeCommandTool } =
+      yield* FeatureRuntime.FeatureRuntime;
+    const commits = yield* DomainCommit.DomainCommit;
+    const previews = yield* FeaturePreviews.FeaturePreviews;
+    const access = yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess);
+    const registered = new Set<string>();
+    const registerNew = () => {
+      const added = tools.filter(({ name }) => !registered.has(name));
+      for (const { name } of added) registered.add(name);
+      return registerFeatures(
+        { tools: added, invokeTool, invokeCommandTool },
+        commits,
+        previews,
+        access,
+        () => tools,
+      );
+    };
+    // A plugin that finishes starting later adds its tools to the same server.
+    const layerLate = Layer.effectDiscard(
+      catalogChanges.pipe(
+        Stream.runForEach(() =>
+          tools.every(({ name }) => registered.has(name))
+            ? Effect.void
+            : Layer.build(registerNew()).pipe(Effect.asVoid),
+        ),
+        Effect.forkScoped,
+      ),
     );
+    return registerNew().pipe(Layer.merge(layerLate));
   }),
 );
 
@@ -2132,5 +2196,5 @@ export const layer = layerMcpTransport(
     layerInstalledFeatures,
     layerToolSearch,
     layerMilestoneEvents,
-  ).pipe(Layer.provide(ToolFailures.layer)),
+  ).pipe(Layer.provide(ToolFailures.layer), Layer.provide(AgentRequests.layer)),
 );

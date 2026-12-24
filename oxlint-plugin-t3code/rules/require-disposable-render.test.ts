@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -34,13 +34,13 @@ describe("t3code/require-disposable-render", () => {
   );
   browserTest.invalid(
     "rejects stubbing the act environment",
-    'vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);',
+    'rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);',
   );
   browserTest.invalid(
     "rejects userEvent wrapped in the render helper's act",
     [
       'import { act } from "../../test/render";',
-      'import { userEvent } from "vite-plus/test/browser";',
+      'import { userEvent } from "@rstest/browser";',
       'it("types", async () => {',
       '  await act(() => userEvent.type(document.body, "a"));',
       "});",
@@ -51,7 +51,7 @@ describe("t3code/require-disposable-render", () => {
     "rejects a locator click wrapped in act",
     [
       'import { act } from "../test/render";',
-      'import { page } from "vite-plus/test/browser";',
+      'import { page } from "@rstest/browser";',
       'it("clicks", async () => {',
       '  await act(async () => page.getByRole("button", { name: "Save" }).nth(0).click());',
       "});",
@@ -72,7 +72,7 @@ describe("t3code/require-disposable-render", () => {
     "allows act around a DOM click and userEvent in a function act only defines",
     [
       'import { act } from "../test/render";',
-      'import { page, userEvent } from "vite-plus/test/browser";',
+      'import { page, userEvent } from "@rstest/browser";',
       'it("clicks", async () => {',
       '  await act(async () => page.getByRole("button").element().click());',
       "  await act(async () => {",
@@ -84,7 +84,7 @@ describe("t3code/require-disposable-render", () => {
   );
   browserTest.invalid(
     "rejects importing lifecycle hooks from the test runner",
-    'import { beforeEach, it } from "vite-plus/test";',
+    'import { beforeEach, it } from "@rstest/core";',
   );
   browserTest.invalid("rejects afterEach", "afterEach(async () => {});");
   unitTest.valid("allows lifecycle hooks outside browser tests", "beforeEach(() => {});");

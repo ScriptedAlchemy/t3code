@@ -6,7 +6,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { act, render } from "../../test/render";
 import { useShownThreadRouteTarget } from "./useShownThreadRouteTarget";
@@ -58,21 +58,21 @@ describe("useShownThreadRouteTarget", () => {
     // The hook reads thread params and modal paths from real routes, which the default router lacks.
     await using screen = await render(<RouterProvider router={router} />, { router: false });
     const shown = screen.getByRole("status");
-    await expect.element(shown).toHaveTextContent("thread-a");
+    await expect.element(shown).toContainText("thread-a");
 
     await act(() => router.navigate({ to: "/settings/general" }));
-    await expect.element(shown).toHaveTextContent("thread-a");
+    await expect.element(shown).toContainText("thread-a");
 
     await act(() => router.navigate({ to: "/usage" }));
-    await expect.element(shown).toHaveTextContent("thread-a");
+    await expect.element(shown).toContainText("thread-a");
 
     await act(() => router.navigate({ href: "/env-1/thread-b" }));
-    await expect.element(shown).toHaveTextContent("thread-b");
+    await expect.element(shown).toContainText("thread-b");
 
     await act(() => router.navigate({ to: "/new" }));
-    await expect.element(shown).toHaveTextContent("none");
+    await expect.element(shown).toContainText("none");
 
     await act(() => router.navigate({ to: "/settings/general" }));
-    await expect.element(shown).toHaveTextContent("none");
+    await expect.element(shown).toContainText("none");
   });
 });

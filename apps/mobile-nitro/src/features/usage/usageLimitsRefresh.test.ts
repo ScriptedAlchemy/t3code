@@ -2,17 +2,17 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import * as Cause from "effect/Cause";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 type RefreshResult = AsyncResult.AsyncResult<void, string>;
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   refresh: (_environmentId: string): Promise<RefreshResult> => {
     throw new Error("refresh not set up");
   },
 }));
-vi.mock("../../state/server.ts", async () => {
-  const Effect = await import("effect/Effect");
+rs.mock("../../state/server.ts", () => {
+  const Effect = effectEffect;
   return {
     serverEnvironment: {
       refreshProviders: {
@@ -33,6 +33,7 @@ import {
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh.ts";
+import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
 
 const success: RefreshResult = AsyncResult.success(undefined);
 const failure: RefreshResult = AsyncResult.failure(Cause.fail("offline"));

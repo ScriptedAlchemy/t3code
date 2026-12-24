@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import {
   type ComposerContextClipboardFragment,
   type ComposerContextId,
@@ -25,7 +25,7 @@ const fragment: ComposerContextClipboardFragment = {
 
 describe("writeCopiedSelectionComposerContext", () => {
   it("attaches context metadata and canonicalizes matched record labels for plain and markdown copies", () => {
-    const attach = vi.fn().mockResolvedValue(undefined);
+    const attach = rs.fn().mockResolvedValue(undefined);
     const copied =
       "Check [short](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
     const canonical =

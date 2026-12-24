@@ -2,8 +2,8 @@
 
 import * as NodeCrypto from "node:crypto";
 
-import { beforeEach, vi } from "vite-plus/test";
-import { describe, expect, it } from "@effect/vitest";
+import { beforeEach, rs } from "@rstest/core";
+import { describe, expect, it } from "effect-rstest";
 import Constants from "expo-constants";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -46,36 +46,37 @@ import {
 } from "./remoteRegistration";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
+import * as cloudDpopTesting from "../cloud/dpop.testing" with { rstest: "importActual" };
 
-vi.mock("./androidNotifications", () => ({
-  supportsAndroidAgentNotifications: vi.fn(() => true),
-  configureAndroidAgentNotifications: vi.fn(),
-  clearAndroidAgentNotifications: vi.fn(),
+rs.mock("./androidNotifications", () => ({
+  supportsAndroidAgentNotifications: rs.fn(() => true),
+  configureAndroidAgentNotifications: rs.fn(),
+  clearAndroidAgentNotifications: rs.fn(),
 }));
 
-const secureStore = vi.hoisted(() => new Map<string, string>());
-const widgetMocks = vi.hoisted(() => ({
-  dismissEnded: vi.fn(),
-  getInstances: vi.fn(() => []),
-  start: vi.fn(() => ({})),
+const secureStore = rs.hoisted(() => new Map<string, string>());
+const widgetMocks = rs.hoisted(() => ({
+  dismissEnded: rs.fn(),
+  getInstances: rs.fn(() => []),
+  start: rs.fn(() => ({})),
 }));
-const publishWidgetMock = vi.hoisted(() => vi.fn((_source: unknown) => Promise.resolve()));
-const environmentConfigsMock = vi.hoisted(() => ({
+const publishWidgetMock = rs.hoisted(() => rs.fn((_source: unknown) => Promise.resolve()));
+const environmentConfigsMock = rs.hoisted(() => ({
   configs: new Map<
     string,
     { environment: { capabilities: { agentActivityPublishing?: boolean } } }
   >(),
 }));
-const backgroundRuntime = vi.hoisted(() => ({
+const backgroundRuntime = rs.hoisted(() => ({
   pending: [] as Array<{
     readonly operation: unknown;
     readonly resolve: (exit: Exit.Exit<unknown, unknown>) => void;
   }>,
 }));
-const appStateMock = vi.hoisted(() => ({
+const appStateMock = rs.hoisted(() => ({
   listeners: [] as Array<(state: string) => void>,
 }));
-const registrationRecordStore = vi.hoisted(() => ({
+const registrationRecordStore = rs.hoisted(() => ({
   current: null as {
     readonly identity: string;
     readonly signature: string;
@@ -83,7 +84,7 @@ const registrationRecordStore = vi.hoisted(() => ({
   } | null,
 }));
 
-vi.mock("expo-constants", () => ({
+rs.mock("expo-constants", () => ({
   default: {
     expoConfig: {
       version: "1.0.0",
@@ -92,40 +93,40 @@ vi.mock("expo-constants", () => ({
   },
 }));
 
-vi.mock("expo-widgets", () => ({
-  addPushToStartTokenListener: vi.fn(() => ({ remove: vi.fn() })),
+rs.mock("expo-widgets", () => ({
+  addPushToStartTokenListener: rs.fn(() => ({ remove: rs.fn() })),
 }));
 
-vi.mock("../../widgets/publishAgentActivityWidget", () => ({
+rs.mock("../../widgets/publishAgentActivityWidget", () => ({
   publishAgentActivityWidget: publishWidgetMock,
 }));
 
-vi.mock("./agentLiveActivity", () => ({
+rs.mock("./agentLiveActivity", () => ({
   dismissEndedAgentLiveActivities: widgetMocks.dismissEnded,
   getAgentLiveActivities: widgetMocks.getInstances,
   startAgentLiveActivity: widgetMocks.start,
 }));
 
 // Avoid importing the native connection stack; this gate only needs configs.
-vi.mock("../../state/atom-registry", () => ({
+rs.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     get: () => environmentConfigsMock.configs,
   },
 }));
 
-vi.mock("../../state/server", () => ({
+rs.mock("../../state/server", () => ({
   environmentServerConfigsAtom: Symbol("environmentServerConfigsAtom"),
 }));
 
-vi.mock("expo-notifications", () => ({
+rs.mock("expo-notifications", () => ({
   AndroidImportance: { NONE: 0, HIGH: 4 },
-  getNotificationChannelAsync: vi.fn(() => Promise.resolve(null)),
-  addPushTokenListener: vi.fn(() => ({ remove: vi.fn() })),
-  getDevicePushTokenAsync: vi.fn(() => Promise.resolve({ type: "ios", data: "apns-token" })),
-  getPermissionsAsync: vi.fn(() => Promise.resolve({ granted: true })),
+  getNotificationChannelAsync: rs.fn(() => Promise.resolve(null)),
+  addPushTokenListener: rs.fn(() => ({ remove: rs.fn() })),
+  getDevicePushTokenAsync: rs.fn(() => Promise.resolve({ type: "ios", data: "apns-token" })),
+  getPermissionsAsync: rs.fn(() => Promise.resolve({ granted: true })),
 }));
 
-vi.mock("expo-crypto", () => ({
+rs.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: {
     SHA1: "SHA-1",
     SHA256: "SHA-256",
@@ -145,13 +146,13 @@ vi.mock("expo-crypto", () => ({
   },
 }));
 
-vi.mock("expo", async () => {
-  const { createNodeDpopKeysModule } = await import("../cloud/dpop.testing");
+rs.mock("expo", () => {
+  const { createNodeDpopKeysModule } = cloudDpopTesting;
   const dpopKeys = createNodeDpopKeysModule();
   return { requireNativeModule: () => dpopKeys };
 });
 
-vi.mock("expo-secure-store", () => ({
+rs.mock("expo-secure-store", () => ({
   getItemAsync: (key: string) => Promise.resolve(secureStore.get(key) ?? null),
   setItemAsync: (key: string, value: string) => {
     secureStore.set(key, value);
@@ -159,7 +160,7 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Platform: {
     get OS() {
       return "ios";
@@ -183,7 +184,7 @@ vi.mock("react-native", () => ({
   },
 }));
 
-vi.mock("../../lib/runtime", () => ({
+rs.mock("../../lib/runtime", () => ({
   runtime: {
     runPromiseExit: (operation: unknown) =>
       new Promise((resolve) => {
@@ -192,18 +193,18 @@ vi.mock("../../lib/runtime", () => ({
   },
 }));
 
-vi.mock("../../persistence/imperative", () => ({
-  loadAgentAwarenessDeviceId: vi.fn(() => Promise.resolve("device-1")),
-  loadOrCreateAgentAwarenessDeviceId: vi.fn(() => Promise.resolve("device-1")),
-  loadPreferences: vi.fn(() => Promise.resolve({ liveActivitiesEnabled: false })),
-  loadAgentAwarenessRegistrationRecord: vi.fn(() =>
+rs.mock("../../persistence/imperative", () => ({
+  loadAgentAwarenessDeviceId: rs.fn(() => Promise.resolve("device-1")),
+  loadOrCreateAgentAwarenessDeviceId: rs.fn(() => Promise.resolve("device-1")),
+  loadPreferences: rs.fn(() => Promise.resolve({ liveActivitiesEnabled: false })),
+  loadAgentAwarenessRegistrationRecord: rs.fn(() =>
     Promise.resolve(registrationRecordStore.current),
   ),
-  saveAgentAwarenessRegistrationRecord: vi.fn((record: { identity: string; signature: string }) => {
+  saveAgentAwarenessRegistrationRecord: rs.fn((record: { identity: string; signature: string }) => {
     registrationRecordStore.current = record;
     return Promise.resolve();
   }),
-  clearAgentAwarenessRegistrationRecord: vi.fn(() => {
+  clearAgentAwarenessRegistrationRecord: rs.fn(() => {
     registrationRecordStore.current = null;
     return Promise.resolve();
   }),
@@ -275,7 +276,7 @@ const layerRelayTest = ManagedRelayLayer.layer("https://relay.example.test").pip
 
 // A relay that issues a DPoP token and accepts every registration.
 const stubRelayFetch = () => {
-  const fetchMock = vi.fn((request: RequestInfo | URL) => {
+  const fetchMock = rs.fn((request: RequestInfo | URL) => {
     const url = request instanceof Request ? request.url : String(request);
     return Promise.resolve(
       Response.json(
@@ -291,7 +292,7 @@ const stubRelayFetch = () => {
       ),
     );
   });
-  vi.stubGlobal("fetch", fetchMock);
+  rs.stubGlobal("fetch", fetchMock);
   return fetchMock;
 };
 
@@ -326,29 +327,29 @@ const runBackgroundOperations = Effect.fn("TestRemoteRegistration.runBackgroundO
 
 describe("makeRelayDeviceRegistrationRequest", () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
-    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
+    rs.restoreAllMocks();
+    rs.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
       type: "ios",
       data: "apns-token",
     });
-    vi.mocked(Notifications.getPermissionsAsync).mockReset();
-    vi.mocked(Notifications.getPermissionsAsync).mockResolvedValue({
+    rs.mocked(Notifications.getPermissionsAsync).mockReset();
+    rs.mocked(Notifications.getPermissionsAsync).mockResolvedValue({
       granted: true,
     } as Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>);
-    vi.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue(null);
-    vi.unstubAllGlobals();
-    vi.stubGlobal("__DEV__", false);
+    rs.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue(null);
+    rs.unstubAllGlobals();
+    rs.stubGlobal("__DEV__", false);
     secureStore.clear();
     backgroundRuntime.pending.length = 0;
     Constants.expoConfig!.extra = {};
     __resetAgentAwarenessRemoteRegistrationForTest();
     appStateMock.listeners.length = 0;
     registrationRecordStore.current = null;
-    vi.mocked(saveAgentAwarenessRegistrationRecord).mockClear();
-    vi.mocked(loadAgentAwarenessRegistrationRecord).mockClear();
-    vi.mocked(clearAgentAwarenessRegistrationRecord).mockClear();
-    vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockResolvedValue("device-1");
-    vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: false });
+    rs.mocked(saveAgentAwarenessRegistrationRecord).mockClear();
+    rs.mocked(loadAgentAwarenessRegistrationRecord).mockClear();
+    rs.mocked(clearAgentAwarenessRegistrationRecord).mockClear();
+    rs.mocked(loadOrCreateAgentAwarenessDeviceId).mockResolvedValue("device-1");
+    rs.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: false });
     widgetMocks.getInstances.mockReset();
     widgetMocks.getInstances.mockReturnValue([]);
     widgetMocks.start.mockClear();
@@ -359,7 +360,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
 
   it.effect("registers a Live Activity push token that rotates after registration", () => {
     const registeredTokens: Array<string> = [];
-    vi.stubGlobal("fetch", async (request: RequestInfo | URL, init?: RequestInit) => {
+    rs.stubGlobal("fetch", async (request: RequestInfo | URL, init?: RequestInit) => {
       const url = request instanceof Request ? request.url : String(request);
       if (url.endsWith("/v1/client/dpop-token")) {
         return Response.json({
@@ -383,10 +384,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     let tokenListener: ((event: { readonly pushToken: string }) => void) | undefined;
     const activity = {
       getId: () => "activity-1",
-      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
-      addPushTokenListener: vi.fn((listener: typeof tokenListener) => {
+      getPushToken: rs.fn(() => Promise.resolve("activity-token")),
+      addPushTokenListener: rs.fn((listener: typeof tokenListener) => {
         tokenListener = listener;
-        return { remove: vi.fn() };
+        return { remove: rs.fn() };
       }),
     };
 
@@ -407,7 +408,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   it.effect("registers the device again when the relay no longer has it", () => {
     const calls: Array<string> = [];
     let rejectLiveActivity = true;
-    vi.stubGlobal("fetch", (request: RequestInfo | URL) => {
+    rs.stubGlobal("fetch", (request: RequestInfo | URL) => {
       const url = request instanceof Request ? request.url : String(request);
       if (url.endsWith("/v1/client/dpop-token")) {
         return Promise.resolve(
@@ -441,8 +442,8 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
     const activity = {
       getId: () => "activity-1",
-      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
-      addPushTokenListener: vi.fn(() => ({ remove: vi.fn() })),
+      getPushToken: rs.fn(() => Promise.resolve("activity-token")),
+      addPushTokenListener: rs.fn(() => ({ remove: rs.fn() })),
     };
 
     return Effect.gen(function* () {
@@ -463,11 +464,11 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   });
 
   it("ends local Live Activities and stops foreground reconciliation on cloud sign-out", () => {
-    const end = vi.fn(() => Promise.resolve());
+    const end = rs.fn(() => Promise.resolve());
     const activity = {
       getId: () => "activity-1",
-      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
-      addPushTokenListener: vi.fn(),
+      getPushToken: rs.fn(() => Promise.resolve("activity-token")),
+      addPushTokenListener: rs.fn(),
       end,
     };
     widgetMocks.getInstances.mockReturnValue([activity] as never);
@@ -538,7 +539,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       yield* runBackgroundOperations();
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
 
-      vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValueOnce(
+      rs.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValueOnce(
         new Error("transient failure"),
       );
       yield* refreshAgentAwarenessRegistration();
@@ -561,7 +562,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(1);
       expect(registrationRecordStore.current).not.toBeNull();
 
-      vi.mocked(saveAgentAwarenessRegistrationRecord).mockClear();
+      rs.mocked(saveAgentAwarenessRegistrationRecord).mockClear();
       yield* refreshAgentAwarenessRegistration();
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
       expect(saveAgentAwarenessRegistrationRecord).not.toHaveBeenCalled();
@@ -577,13 +578,13 @@ describe("makeRelayDeviceRegistrationRequest", () => {
 
     // Sign-in first reads the widget snapshot, then registers the device; fail
     // both lookups so the queued registration is the one that must recover.
-    const tokenProvider = vi
+    const tokenProvider = rs
       .fn<() => Promise<string | null>>()
       .mockRejectedValueOnce(new Error("auth unavailable"))
       .mockRejectedValueOnce(new Error("auth unavailable"))
       .mockResolvedValue("clerk-token-user-a");
     setAgentAwarenessRelayTokenProvider(tokenProvider);
-    const tokenListener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)?.[0];
+    const tokenListener = rs.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)?.[0];
     expect(tokenListener).toBeDefined();
     tokenListener?.({ type: "ios", data: "rotated-apns-token" } as never);
 
@@ -596,12 +597,12 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   });
 
   const stubAndroidDeviceRelay = () => {
-    vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
-    vi.spyOn(Platform, "Version", "get").mockReturnValue(36);
+    rs.spyOn(Platform, "OS", "get").mockReturnValue("android");
+    rs.spyOn(Platform, "Version", "get").mockReturnValue(36);
     const registrations: Array<{
       readonly preferences: { readonly notificationsEnabled: boolean };
     }> = [];
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    rs.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url.endsWith("/v1/client/dpop-token")) {
         return Response.json({
@@ -623,7 +624,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
 
   it.effect("keeps notifications enabled when a refresh cannot read the push token", () => {
     const registrations = stubAndroidDeviceRelay();
-    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
+    rs.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
       type: "android",
       data: "fcm-token",
     });
@@ -634,7 +635,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       expect(registrations).toMatchObject([{ preferences: { notificationsEnabled: true } }]);
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
 
-      vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValueOnce(
+      rs.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValueOnce(
         new Error("SERVICE_NOT_AVAILABLE"),
       );
       yield* refreshAgentAwarenessRegistration();
@@ -648,7 +649,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       const lookupStarted = new Promise<void>((resolve) => {
         markLookupStarted = resolve;
       });
-      vi.mocked(Notifications.getDevicePushTokenAsync).mockImplementationOnce(() => {
+      rs.mocked(Notifications.getDevicePushTokenAsync).mockImplementationOnce(() => {
         markLookupStarted();
         return new Promise((resolve) => {
           resolveStaleLookup = resolve;
@@ -656,12 +657,12 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       });
       const staleRefresh = yield* Effect.forkChild(refreshAgentAwarenessRegistration());
       yield* Effect.promise(() => lookupStarted);
-      const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
+      const listener = rs.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
       listener({ type: "android", data: "rotated-fcm-token" } as never);
       yield* runBackgroundOperations();
       resolveStaleLookup({ type: "android", data: "fcm-token" });
       yield* Fiber.join(staleRefresh);
-      vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValueOnce(
+      rs.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValueOnce(
         new Error("SERVICE_NOT_AVAILABLE"),
       );
       yield* refreshAgentAwarenessRegistration();
@@ -676,25 +677,25 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   it.effect.each(["blocked", "unavailable"] as const)(
     "keeps Android push delivery registered when the alert channel is %s",
     (channelState) => {
-      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
-      vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
-      vi.spyOn(Platform, "Version", "get").mockReturnValue(36);
-      vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
+      rs.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
+      rs.spyOn(Platform, "OS", "get").mockReturnValue("android");
+      rs.spyOn(Platform, "Version", "get").mockReturnValue(36);
+      rs.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
         type: "android",
         data: "fcm-token",
       });
-      vi.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue({
+      rs.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue({
         id: "agent-alerts",
         name: "Agent alerts",
         importance: Notifications.AndroidImportance.NONE,
       } as Awaited<ReturnType<typeof Notifications.getNotificationChannelAsync>>);
       if (channelState === "unavailable") {
-        vi.mocked(Notifications.getNotificationChannelAsync).mockRejectedValue(
+        rs.mocked(Notifications.getNotificationChannelAsync).mockRejectedValue(
           new Error("Android channel lookup failed"),
         );
       }
       const registrations: unknown[] = [];
-      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      rs.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init);
         if (request.url.endsWith("/v1/client/dpop-token")) {
           return Response.json({
@@ -718,7 +719,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         });
         expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
 
-        const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
+        const listener = rs.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
         listener({ type: "android", data: "rotated-fcm-token" });
         yield* runBackgroundOperations();
         expect(registrations.at(-1)).toMatchObject({
@@ -726,7 +727,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           preferences: { notificationsEnabled: false, liveActivitiesEnabled: true },
         });
 
-        vi.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue(null);
+        rs.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue(null);
         yield* refreshAgentAwarenessRegistration();
         expect(registrations.at(-1)).toMatchObject({
           pushToken: "fcm-token",
@@ -742,7 +743,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   describe("home-screen widget", () => {
     // These cover the widget path only, so keep the Live Activity from priming.
     beforeEach(() => {
-      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: false } as Preferences);
+      rs.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: false } as Preferences);
     });
 
     const aggregate: RelayAgentActivityAggregateState = {
@@ -805,11 +806,11 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       const order: Array<string> = [];
       const activity = {
         getId: () => "activity-1",
-        getPushToken: vi.fn(() => {
+        getPushToken: rs.fn(() => {
           order.push("push-token");
           return Promise.resolve(null);
         }),
-        addPushTokenListener: vi.fn(),
+        addPushTokenListener: rs.fn(),
       };
       widgetMocks.getInstances.mockReturnValue([activity] as never);
       const relay = fakeRelay(() =>

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { WIDGET_REFRESH_INTERVAL } from "./subscriptionUsageSnapshot";
 import {
@@ -44,7 +44,7 @@ describe("resolveSubscriptionUsageWidgetInstalled", () => {
 
 describe("installGatedSubscriptionUsageRefresh", () => {
   it("skips provider refreshes and timers until a SubscriptionUsage widget is installed, then stops when removed", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     try {
       let currentTime = 1_000_000;
       let active = true;
@@ -86,7 +86,7 @@ describe("installGatedSubscriptionUsageRefresh", () => {
       for (const listener of environmentListeners) listener();
       for (const listener of catalogListeners) listener();
       currentTime += WIDGET_REFRESH_INTERVAL * 3;
-      await vi.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL * 3);
+      await rs.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL * 3);
       expect(refreshed).toEqual([]);
 
       // User backgrounds app, installs the widget, and returns to foreground.
@@ -103,7 +103,7 @@ describe("installGatedSubscriptionUsageRefresh", () => {
 
       // While installed and active, the 5-minute interval refreshes quotas.
       currentTime += WIDGET_REFRESH_INTERVAL;
-      await vi.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL);
+      await rs.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL);
       expect(refreshed).toEqual(["env-1", "env-2", "env-1", "env-2"]);
 
       // User backgrounds past the refresh interval, removes the widget, and resumes: no stale refresh fires.
@@ -119,12 +119,12 @@ describe("installGatedSubscriptionUsageRefresh", () => {
       expect(tracker.getSnapshot()).toBe(false);
       expect(refreshed).toEqual(["env-1", "env-2", "env-1", "env-2"]);
       currentTime += WIDGET_REFRESH_INTERVAL * 2;
-      await vi.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL * 2);
+      await rs.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL * 2);
       expect(refreshed).toEqual(["env-1", "env-2", "env-1", "env-2"]);
 
       dispose();
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 

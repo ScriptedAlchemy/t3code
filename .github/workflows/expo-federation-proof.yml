@@ -1,0 +1,75 @@
+name: Expo federation proof
+
+on:
+  # Apply the run-ci label to test the current commit. Later pushes need it removed and applied again.
+  pull_request:
+    types: [labeled]
+    paths:
+      - "scripts/fixtures/expo-federation/**"
+      - ".github/workflows/expo-federation-proof.yml"
+  workflow_dispatch:
+    inputs:
+      simulator:
+        description: Render the independent panel in an iOS simulator
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Unrelated labels get their own group so they cannot cancel or replace a run-ci run.
+  group: expo-federation-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && format('-ignored-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    # A skipped job counts as a passing required check, so an ignored label must not reuse the real name.
+    name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || format('Verify Expo federation on {0}', matrix.platform) }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON((github.event_name == 'pull_request' || inputs.simulator) && '["Linux", "macOS"]' || '["Linux"]') }}
+    runs-on: ${{ matrix.platform == 'Linux' && 'ubuntu-latest' || 'macos-15' }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out the exact fixture without credentials
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/scripts/fixtures/expo-federation/'
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.1"
+      - name: Boot a temporary iPhone
+        if: runner.os == 'macOS'
+        id: simulator
+        run: |
+          udid=$(xcrun simctl create "Expo proof $GITHUB_RUN_ID" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro)
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl bootstatus "$udid" -b
+      - name: Verify iOS bundles and requested render
+        working-directory: scripts/fixtures/expo-federation
+        env:
+          EXPO_PROOF_SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          NATIVE_RENDER: ${{ runner.os == 'macOS' }}
+        run: |
+          cp -R . "$RUNNER_TEMP/t3-expo-proof"
+          cd "$RUNNER_TEMP/t3-expo-proof"
+          npm install --prefix host --legacy-peer-deps --no-fund --no-audit
+          npm install --prefix remote --legacy-peer-deps --no-fund --no-audit
+          if [[ "$NATIVE_RENDER" == "true" ]]; then
+            node verify.mjs --ios
+          else
+            node verify.mjs
+          fi
+      - name: Remove the temporary iPhone
+        if: always() && steps.simulator.outputs.udid != ''
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl delete "$UDID"

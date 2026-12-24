@@ -1,28 +1,28 @@
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, rs } from "@rstest/core";
 
 import type { RegionSnapShotChild } from "./RegionSnapShot.ts";
 
-const { createFromBufferMock, resizeMock } = vi.hoisted(() => ({
-  createFromBufferMock: vi.fn(),
-  resizeMock: vi.fn(),
+const { createFromBufferMock, resizeMock } = rs.hoisted(() => ({
+  createFromBufferMock: rs.fn(),
+  resizeMock: rs.fn(),
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   nativeImage: { createFromBuffer: createFromBufferMock },
 }));
 
 import { startRegionSnapShotProcess } from "./RegionSnapShot.ts";
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   createFromBufferMock.mockReturnValue({ resize: resizeMock });
 });
 
 function fakeChild() {
   const messageListeners: Array<(message: unknown) => void> = [];
   const exitListeners: Array<() => void> = [];
-  const send = vi.fn();
-  const kill = vi.fn();
+  const send = rs.fn();
+  const kill = rs.fn();
   const child: RegionSnapShotChild = {
     send,
     onMessage: (listener) => messageListeners.push(listener),

@@ -2,6 +2,7 @@ name: Native federation builds and interactions
 
 on:
   pull_request:
+    types: [labeled]
     paths:
       - ".github/workflows/native-federation-build.yml"
       - ".github/actions/setup-ci-deps/**"
@@ -28,12 +29,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-federation-${{ github.event.pull_request.number || github.ref }}
+  group: native-federation-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   bundles:
-    name: Real mobile host and remote (${{ matrix.platform }})
+    name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || format('Real mobile host and remote ({0})', matrix.platform) }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -52,27 +54,28 @@ jobs:
         uses: ./.github/actions/drop-checkout-credentials
       - uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts...
+          install-args: --frozen-lockfile --filter @t3tools/monorepo --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts...
       - name: Verify public native admission and page lifecycle
         working-directory: apps/mobile
         run: |
-          vp test run src/federation
-          vp test run --project unit src/reactCompilerCoverage.test.ts -t 'compiles src/(federation/|App.tsx|Stack.tsx|features/threads/ThreadComposer.tsx|features/settings/SettingsRouteScreen.tsx)'
+          vp exec rs test run src/federation
+          vp exec rs test run --project mobile src/reactCompilerCoverage.test.ts -t 'compiles src/(federation/|App.tsx|Stack.tsx|features/threads/ThreadComposer.tsx|features/settings/SettingsRouteScreen.tsx)'
           vp exec effect-tsgo tsrs --noEmit
       - name: Verify native release and shared-runtime contracts
         working-directory: packages/plugin-api
-        run: vp test run --config ../../vite.config.ts --dir . src/nativeRelease.test.ts src/nativeRegistry.test.ts
+        run: vp exec rs test run -c ../../rstack.config.ts src/nativeRelease.test.ts src/nativeRegistry.test.ts
       - name: Build the independent remote, selected app, and default app with Hermes
         env:
           T3CODE_NATIVE_BUILD_PLATFORM: ${{ matrix.platform }}
         run: node apps/mobile/scripts/check-federation-bundles.mjs "$RUNNER_TEMP/native-federation"
 
   ios-interactions:
-    name: Actual T3 Code iOS interactions
-    # GitHub's Apple silicon image supplies the native client's Xcode 27 toolchain.
-    runs-on: xcode-27
+    name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || 'Actual T3 Code iOS interactions' }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
+    runs-on: macos-latest
     timeout-minutes: 125
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       APP_VARIANT: development
       CI: "1"
       EXPO_NO_DOTENV: "1"
@@ -91,9 +94,10 @@ jobs:
         uses: ./.github/actions/drop-checkout-credentials
       - uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
+          install-args: --frozen-lockfile --filter @t3tools/monorepo --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
       - name: Verify native harness readiness and simulator selection
-        run: vp test run scripts/mobile-behavior
+        working-directory: scripts
+        run: vp exec rs test run -c ../rstack.config.ts mobile-behavior
       - name: Expose the installed pnpm
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
@@ -169,7 +173,8 @@ jobs:
           xcrun simctl delete "$T3_FEDERATION_SIMULATOR"
 
   android-interactions:
-    name: Actual T3 Code Android interactions
+    name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || 'Actual T3 Code Android interactions' }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     # Reuses the account-free SDK/emulator recipe from mobile-showcase-screenshots.yml.
     runs-on: ubuntu-24.04
     timeout-minutes: 130
@@ -192,9 +197,10 @@ jobs:
         uses: ./.github/actions/drop-checkout-credentials
       - uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
+          install-args: --frozen-lockfile --filter @t3tools/monorepo --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
       - name: Verify native harness readiness
-        run: vp test run scripts/mobile-behavior
+        working-directory: scripts
+        run: vp exec rs test run -c ../rstack.config.ts mobile-behavior
       - name: Expose the installed pnpm
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"

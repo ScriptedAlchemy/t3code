@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 

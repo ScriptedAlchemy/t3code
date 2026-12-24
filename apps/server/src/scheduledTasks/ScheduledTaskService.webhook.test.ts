@@ -7,7 +7,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no createHmac.
 import * as NodeCrypto from "node:crypto";
 
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   EnvironmentId,
   type ManagedPolicyDocument,

@@ -1,19 +1,19 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 
-const writeFile = vi.hoisted(() =>
-  vi.fn<(request: unknown) => Promise<{ _tag: "Success"; value: { relativePath: string } }>>(),
+const writeFile = rs.hoisted(() =>
+  rs.fn<(request: unknown) => Promise<{ _tag: "Success"; value: { relativePath: string } }>>(),
 );
 
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: (() => true) as never,
   useEnvironmentScope: (() => true) as never,
 }));
-vi.mock(import("~/state/use-atom-command"), () => ({
+rs.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => writeFile) as never,
 }));
 
@@ -30,7 +30,7 @@ it("collapses a long plan whose lines end in bare carriage returns", async () =>
   );
 
   await expect.element(screen.getByRole("button", { name: "Expand plan" })).toBeVisible();
-  await expect.element(screen.getByText("Step 21")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Step 21")).not.toBeAttached();
   await screen.getByRole("button", { name: "Expand plan" }).click();
   await expect.element(screen.getByText("Step 21")).toBeVisible();
 });

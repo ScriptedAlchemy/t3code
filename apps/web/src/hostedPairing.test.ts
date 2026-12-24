@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   buildHostedPairingUrl,
@@ -8,7 +8,7 @@ import {
 
 describe("hostedPairing", () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    rs.unstubAllEnvs();
   });
 
   it("reads hosted pairing host and query token parameters", () => {
@@ -23,7 +23,7 @@ describe("hostedPairing", () => {
   });
 
   it("prefers hash tokens so generated hosted links do not put credentials in search params", () => {
-    vi.stubEnv("VITE_HOSTED_APP_URL", "https://preview.t3.codes");
+    rs.stubEnv("VITE_HOSTED_APP_URL", "https://preview.t3.codes");
 
     const url = new URL(
       buildHostedPairingUrl({

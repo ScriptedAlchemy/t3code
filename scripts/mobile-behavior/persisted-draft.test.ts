@@ -2,7 +2,7 @@
 import * as NodeModule from "node:module";
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -12,7 +12,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { waitForPersistedDrafts, waitPersistedDraft } from "./persisted-draft.ts";
 
@@ -52,7 +52,7 @@ const fixture = Effect.fn("persistedDraft.fixture")(function* () {
   const { watch } = nativeFS;
   yield* Effect.acquireRelease(
     Effect.sync(() => {
-      const spy = vi.spyOn(nativeFS, "watch").mockImplementation((...args) => {
+      const spy = rs.spyOn(nativeFS, "watch").mockImplementation((...args) => {
         const watcher = watch(...args);
         const observation = { watcher, closed: false };
         const close = watcher.close.bind(watcher);

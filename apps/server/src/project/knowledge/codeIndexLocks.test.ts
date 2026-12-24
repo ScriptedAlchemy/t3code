@@ -1,9 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- isolated filesystem and SQLite fixtures exercise the cross-process lock protocol.
 import * as NodeFS from "node:fs";
+import * as ActualNodeFS from "node:fs" with { rstest: "importActual" };
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { expect, it } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import {
   hasLegacyIndexFiles,
@@ -18,6 +19,9 @@ import {
   readPublishedGeneration,
   writeIndexedCheckout,
 } from "./codeIndexLayout.ts";
+
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Intercept the pointer read to reproduce the cross-process race.
+rs.mock("node:fs", { spy: true });
 
 it("removes checkout links while preserving a pinned generation and its source files", () => {
   const temporary = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-index-cleanup-"));
@@ -56,6 +60,46 @@ it("removes checkout links while preserving a pinned generation and its source f
   } finally {
     pin?.release();
     NodeFS.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+it("keeps a rebuilt index when a reader releases a generation with the same number", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-index-renumbered-"));
+  const generation = NodePath.join(root, ".codegraph-t3-g1");
+  const payload = NodePath.join(generation, "codegraph.db");
+  const pointer = NodePath.join(root, ".codegraph-t3", "published");
+  const writeGeneration = (contents: string) => {
+    NodeFS.mkdirSync(generation, { recursive: true });
+    NodeFS.writeFileSync(payload, contents);
+  };
+  const read = ActualNodeFS.readFileSync;
+  const spy = rs.spyOn(NodeFS, "readFileSync");
+  try {
+    writeGeneration("old index");
+    publishGeneration(root, 1);
+    const pin = pinPublishedGeneration(root);
+    publishGeneration(root, 2);
+
+    // Another server removes and rebuilds the index right after the reader sees generation 2.
+    let rebuilt = false;
+    spy.mockImplementation((path, options) => {
+      const contents = read(path, options);
+      if (path === pointer && !rebuilt) {
+        rebuilt = true;
+        removeIndexRoot(root);
+        writeGeneration("new index");
+        publishGeneration(root, 1);
+      }
+      return contents;
+    });
+    pin.release();
+
+    expect(rebuilt).toBe(true);
+    expect(readPublishedGeneration(root)).toBe(1);
+    expect(NodeFS.existsSync(payload)).toBe(true);
+  } finally {
+    spy.mockRestore();
+    NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });
 

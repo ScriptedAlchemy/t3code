@@ -180,6 +180,11 @@ export function useComposerSendHeld(targetKey: string): boolean {
   return useHeldSendStore((state) => state.targetKeys[targetKey] === true);
 }
 
+/** The same, read now: a send starts waiting before the composer renders again. */
+export function isComposerSendHeld(targetKey: string): boolean {
+  return useHeldSendStore.getState().targetKeys[targetKey] === true;
+}
+
 export function cancelHeldComposerSend(targetKey: string): void {
   heldSends.get(targetKey)?.({ status: "cancelled" });
 }

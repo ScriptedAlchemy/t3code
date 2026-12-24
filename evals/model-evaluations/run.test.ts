@@ -1,5 +1,5 @@
 import type { ModelEvaluationVerdict } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { modelEvaluationCases } from "./cases.ts";
 import { gradeModelEvaluation } from "./grade.ts";
 

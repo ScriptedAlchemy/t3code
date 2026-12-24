@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 

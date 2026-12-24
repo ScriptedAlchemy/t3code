@@ -1,6 +1,6 @@
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 import type { DesktopBridge, DesktopCliCommandState } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { type BootErrorEnvironment, buildErrorReport, resolveTriageCommand } from "./bootError";
 
@@ -24,7 +24,7 @@ describe("resolveTriageCommand", () => {
   });
 
   it("keeps diagnostics on the installed fork without a usable desktop launcher", async () => {
-    using _warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    using _warn = rs.spyOn(console, "warn").mockImplementation(() => {});
     await expect(resolveTriageCommand(undefined)).resolves.toBe("t3 triage");
     await expect(resolveTriageCommand({} as DesktopBridge)).resolves.toBe("t3 triage");
     await expect(resolveTriageCommand(desktopWith(async () => notOnPath(null)))).resolves.toBe(

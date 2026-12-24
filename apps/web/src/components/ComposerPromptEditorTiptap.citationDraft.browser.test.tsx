@@ -4,9 +4,9 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { createRef, useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "@rstest/browser";
 
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { act, render } from "../../test/render";
@@ -14,6 +14,7 @@ import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
 } from "./ComposerPromptEditorTiptap";
+import { pressKeys } from "../../test/browserActions";
 
 const citation = {
   version: 1 as const,
@@ -120,12 +121,12 @@ it("clears the sent prompt when an empty citation comment sends it", async () =>
       insertedSpaces: { before: false, after: true },
     }),
   );
-  const comment = page.getByLabelText("Comment on selected text");
-  await expect.element(comment).toHaveFocus();
-  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  const comment = page.getByLabel("Comment on selected text");
+  await expect.element(comment).toBeFocused();
+  await pressKeys("{Control>}{Enter}{/Control}");
 
-  await expect.element(comment).not.toBeInTheDocument();
-  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+  await expect.element(comment).not.toBeAttached();
+  await expect.element(page.getByTestId("composer-editor")).toBeFocused();
   await expect.element(screen.getByRole("status")).toHaveAttribute("data-prompt", "");
 });
 
@@ -147,12 +148,12 @@ it("keeps the following word whole when typing after a citation saved mid-text",
       insertedSpaces: { before: false, after: true },
     }),
   );
-  const comment = page.getByLabelText("Comment on selected text");
-  await expect.element(comment).toHaveFocus();
-  await userEvent.keyboard("note{Enter}");
-  await expect.element(comment).not.toBeInTheDocument();
-  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
-  await userEvent.keyboard("x");
+  const comment = page.getByLabel("Comment on selected text");
+  await expect.element(comment).toBeFocused();
+  await pressKeys("note{Enter}");
+  await expect.element(comment).not.toBeAttached();
+  await expect.element(page.getByTestId("composer-editor")).toBeFocused();
+  await pressKeys("x");
 
   await expect
     .element(screen.getByRole("status"))
@@ -169,36 +170,36 @@ it("keeps the citation comment open and draft intact when undoing past the comme
   );
   const expectedCitedPrompt = `my draft message ${serializeAssistantCitation(citation)} `;
 
-  await userEvent.click(page.getByTestId("composer-editor"));
-  await userEvent.keyboard("my draft message");
+  await page.getByTestId("composer-editor").click();
+  await pressKeys("my draft message");
   await expect
     .element(screen.getByRole("status"))
     .toHaveAttribute("data-prompt", "my draft message");
 
-  await userEvent.click(screen.getByRole("button", { name: "Cite" }));
-  const comment = page.getByLabelText("Comment on selected text");
-  await expect.element(comment).toHaveFocus();
+  await screen.getByRole("button", { name: "Cite" }).click();
+  const comment = page.getByLabel("Comment on selected text");
+  await expect.element(comment).toBeFocused();
   await expect
     .element(screen.getByRole("status"))
     .toHaveAttribute("data-prompt", expectedCitedPrompt);
 
-  await userEvent.keyboard("ab");
+  await pressKeys("ab");
   await expect.element(comment).toHaveValue("ab");
 
-  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await pressKeys("{ControlOrMeta>}z{/ControlOrMeta}");
   await expect.element(comment).toHaveValue("");
-  await expect.element(comment).toHaveFocus();
+  await expect.element(comment).toBeFocused();
 
   // Undoing past the comment field's own history must not undo the unfocused composer.
-  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-  await expect.element(comment).toBeInTheDocument();
-  await expect.element(comment).toHaveFocus();
+  await pressKeys("{ControlOrMeta>}z{/ControlOrMeta}");
+  await pressKeys("{ControlOrMeta>}z{/ControlOrMeta}");
+  await expect.element(comment).toBeAttached();
+  await expect.element(comment).toBeFocused();
   await expect
     .element(screen.getByRole("status"))
     .toHaveAttribute("data-prompt", expectedCitedPrompt);
 
   // Redo in the comment field still restores the undone comment text.
-  await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+  await pressKeys("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
   await expect.element(comment).toHaveValue("ab");
 });

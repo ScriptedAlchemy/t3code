@@ -1,5 +1,7 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
@@ -14,6 +16,8 @@ import {
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
+import { serverEnvironment } from "../state/server";
+import { ServerRestartingNotice } from "../components/settings/PluginRestartNotice";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
@@ -21,6 +25,7 @@ import { useRenderedSettingsPathname } from "../components/settings/useRenderedS
 import {
   redirectSettingsEntry,
   retainSettingsScope,
+  shouldShowSettingsReconnect,
   validateSettingsRouteSearch,
 } from "../components/settings/settingsScopeNavigation";
 import {
@@ -99,6 +104,8 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
+    // Tools offers only the machines that support the requested section.
+    pathname !== "/settings/tools" &&
     !isSettingsSearchScopeAvailable(searchTarget.scope, scope.kind)
   ) {
     const target =
@@ -127,18 +134,35 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         <p className="text-sm text-muted-foreground">{scope.message}</p>
       </SettingsPageContainer>
     );
-  if (scope.kind === "environment" && connectedEnvironments.length === 0) {
+  if (
+    scope.kind === "environment" &&
+    shouldShowSettingsReconnect(pathname, scope, connectedEnvironments.length)
+  ) {
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">
-          <T>
-            Reconnect <Var>{scope.label}</Var> to change its settings.
-          </T>
-        </p>
+        <DisconnectedNotice environmentId={scope.environmentId} label={scope.label} />
       </SettingsPageContainer>
     );
   }
   return children;
+}
+
+function DisconnectedNotice({
+  environmentId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const restarting = useAtomValue(serverEnvironment.restartingAtom(environmentId));
+  if (restarting) return <ServerRestartingNotice environmentLabel={label} />;
+  return (
+    <p className="text-sm text-muted-foreground">
+      <T>
+        Reconnect <Var>{label}</Var> to change its settings.
+      </T>
+    </p>
+  );
 }
 
 function SettingsContentLayout() {
@@ -150,7 +174,8 @@ function SettingsContentLayout() {
   const contentScopeKey =
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
-    pathname === "/settings/tools"
+    pathname === "/settings/tools" ||
+    pathname.startsWith("/settings/plugins")
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -193,7 +218,8 @@ function SettingsRouteLayout() {
       singleEnvironment={
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
-        pathname === "/settings/tools"
+        pathname === "/settings/tools" ||
+        pathname.startsWith("/settings/plugins")
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

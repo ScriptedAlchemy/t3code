@@ -1,9 +1,21 @@
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { EnvironmentId } from "@t3tools/contracts";
+import {
+  defineFeatureService,
+  FeatureServiceInvocation,
+  FeatureServices,
+  implementFeatureService,
+  resolveFeatureService,
+} from "@t3tools/plugin-api/feature-services";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import type { ComposerIntent } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { it as effectIt } from "effect-rstest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { describe, expect, it, rs } from "@rstest/core";
 
-import { getUiComposition } from "./uiComposition";
+import { getUiComposition, getWebServiceContainer } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
 
 const release: UiPluginRelease = {
@@ -52,12 +64,15 @@ const intent: ComposerIntent = {
     canSubmit: true,
     disabledReason: null,
     isRunning: false,
+    interactionMode: "default",
+    modelSelection: null,
+    availableModels: [],
   },
 };
 
 describe("UI release startup", () => {
   it("refuses feature-only contribution kinds before evaluating a UI-only remote", async () => {
-    const loader = vi.fn(async () => moduleFor());
+    const loader = rs.fn(async () => moduleFor());
     await expect(
       initializeFederatedUiPlugins(
         selection({
@@ -81,7 +96,7 @@ describe("UI release startup", () => {
     "http://plugins.example.test/draft/mf-manifest.json",
     "http://192.168.1.20:3111/draft/mf-manifest.json",
   ])("refuses a UI plugin served over plain HTTP from a non-loopback host at %s", async (entry) => {
-    vi.stubGlobal("window", { location: { href: "https://app.example.test/settings" } });
+    rs.stubGlobal("window", { location: { href: "https://app.example.test/settings" } });
     try {
       const loaded = await initializeFederatedUiPlugins(
         selection({ ...release, artifacts: { web: { entry, expose: "./ui" } } }),
@@ -97,7 +112,7 @@ describe("UI release startup", () => {
         loaded.dispose();
       }
     } finally {
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   });
 
@@ -112,7 +127,7 @@ describe("UI release startup", () => {
       ],
       artifacts: { web: { entry: "/federation/layout/mf-manifest.json", expose: "./ui" } },
     };
-    const loader = vi.fn(async () => ({
+    const loader = rs.fn(async () => ({
       uiPlugin: {
         pluginId: layout.pluginId,
         releaseId: layout.releaseId,
@@ -155,7 +170,7 @@ describe("UI release startup", () => {
       load: () => Promise.resolve(moduleFor({ ...release, releaseId: "different-release" })),
     },
   ])("preserves required validation when a release is $name", async ({ selected, load }) => {
-    const loader = vi.fn(load);
+    const loader = rs.fn(load);
     const loaded = await initializeFederatedUiPlugins(selection(selected), loader);
     try {
       expect(loaded.registry.getSnapshot().toolbar).toEqual([]);
@@ -175,11 +190,11 @@ describe("UI release startup", () => {
 
   it("starts without a stalled artifact and ignores the result after the deadline", async () => {
     const pending = Promise.withResolvers<unknown>();
-    const activate = vi.fn();
-    vi.useFakeTimers();
+    const activate = rs.fn();
+    rs.useFakeTimers();
     try {
       const startup = initializeFederatedUiPlugins(selection(), () => pending.promise);
-      await vi.advanceTimersByTimeAsync(10_000);
+      await rs.advanceTimersByTimeAsync(10_000);
       const loaded = await startup;
       try {
         expect(getUiComposition().validate(intent)).toMatchObject({
@@ -198,14 +213,14 @@ describe("UI release startup", () => {
         loaded.dispose();
       }
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 
   it("keeps serving the latest policy without activating a superseded artifact", async () => {
     const pending = Promise.withResolvers<unknown>();
-    const currentActivation = vi.fn();
-    const supersededActivation = vi.fn();
+    const currentActivation = rs.fn();
+    const supersededActivation = rs.fn();
     const first = initializeFederatedUiPlugins(selection(), () => pending.promise);
     const latest = await initializeFederatedUiPlugins(selection(), async () =>
       moduleFor(release, currentActivation, "Review the current draft"),
@@ -230,4 +245,170 @@ describe("UI release startup", () => {
       latest.dispose();
     }
   });
+});
+
+describe("web service dependencies", () => {
+  const label = defineFeatureService({
+    id: "example/label",
+    version: "1",
+    scope: "environment",
+    target: "web",
+    input: Schema.String,
+    output: Schema.String,
+    error: Schema.Never,
+  });
+  const token = { id: label.id, version: label.version, scope: label.scope, target: label.target };
+  const provider: UiPluginRelease = {
+    format: 1,
+    pluginId: "example/label-provider",
+    releaseId: "v1",
+    ...uiHostCompatibility,
+    contributions: [],
+    artifacts: { web: { entry: "/federation/provider/mf-manifest.json", expose: "./ui" } },
+    providedServices: [{ localId: "label", token }],
+  };
+  const consumer: UiPluginRelease = {
+    ...release,
+    pluginId: "example/label-consumer",
+    contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
+    requiredServices: [{ localId: "label", token, providers: [provider.pluginId] }],
+  };
+  const modules = (events: string[], failProvider = false) => ({
+    [provider.pluginId]: {
+      uiPlugin: {
+        pluginId: provider.pluginId,
+        releaseId: provider.releaseId,
+        hostApiVersion: provider.hostApiVersion,
+        target: "web",
+        contributions: [],
+        providedServices: [
+          implementFeatureService({
+            localId: "label",
+            definition: label,
+            acquire: Effect.succeed((text: string) => Effect.succeed(`${text}!`)),
+          }),
+        ],
+        activate: () => {
+          events.push("provider:activate");
+          if (failProvider) throw new Error("Provider activation failed.");
+        },
+      },
+    },
+    [consumer.pluginId]: {
+      uiPlugin: {
+        pluginId: consumer.pluginId,
+        releaseId: consumer.releaseId,
+        hostApiVersion: consumer.hostApiVersion,
+        target: "web",
+        contributions: [{ localId: "action", kind: "toolbar", Component: () => null }],
+        activate: (onCleanup: (cleanup: () => void) => void) => {
+          events.push("consumer:activate");
+          onCleanup(() => events.push("consumer:cleanup"));
+        },
+      },
+    },
+  });
+  const compose = (
+    plugins: ReadonlyArray<UiPluginRelease>,
+    events: string[],
+    failProvider = false,
+  ) => {
+    const loaded = modules(events, failProvider);
+    return initializeFederatedUiPlugins(
+      { format: 1, plugins: plugins.map((entry) => ({ enabled: true, release: entry })) },
+      async (entry) => loaded[entry.pluginId as keyof typeof loaded],
+    );
+  };
+  const withheld = () =>
+    getUiComposition()
+      .getSnapshot()
+      .diagnostics.flatMap(({ pluginId, unavailable }) =>
+        unavailable === undefined ? [] : [[pluginId, unavailable]],
+      );
+
+  effectIt.effect.each([
+    ["provider first", [provider, consumer]],
+    ["consumer first", [consumer, provider]],
+  ] as const)("activates providers before consumers (%s)", ([, order]) =>
+    Effect.gen(function* () {
+      const events: string[] = [];
+      const composed = yield* Effect.promise(() => compose(order, events));
+      yield* Effect.addFinalizer(() => Effect.sync(composed.dispose));
+      expect(events).toEqual(["provider:activate", "consumer:activate"]);
+      expect(withheld()).toEqual([]);
+      const owner = {
+        environmentId: EnvironmentId.make("environment"),
+        projectId: null,
+        threadId: null,
+        session: {} as RpcSession,
+      };
+      const container = getWebServiceContainer();
+      const release = container.retain(owner);
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+      yield* Effect.promise(() => container.whenAcquired(owner));
+      const binding = yield* resolveFeatureService("label", label).pipe(
+        Effect.provideService(FeatureServices, container.bind(owner, consumer.pluginId)),
+      );
+      if (binding.status !== "bound") throw new Error("Expected a bound web service");
+      const value = yield* binding.invoke("ready").pipe(
+        Effect.provideService(FeatureServiceInvocation, {
+          scope: { type: "environment", environmentId: owner.environmentId },
+          principal: { sessionId: "web-client" },
+          pluginId: consumer.pluginId,
+          consumerPluginId: consumer.pluginId,
+        }),
+        Effect.scoped,
+      );
+      expect(value).toBe("ready!");
+    }).pipe(Effect.scoped),
+  );
+
+  it("plans a missing required provider before the consumer can activate", async () => {
+    const events: string[] = [];
+    const composed = await compose([consumer], events);
+    try {
+      expect(events).toEqual([]);
+      expect(withheld()).toEqual([[consumer.pluginId, "missing-service"]]);
+      expect(getUiComposition().getSnapshot().toolbar).toEqual([]);
+    } finally {
+      composed.dispose();
+    }
+  });
+
+  it.each([
+    ["provider first", [provider, consumer]],
+    ["consumer first", [consumer, provider]],
+  ] as const)("withholds a consumer whose provider failed to activate (%s)", async (_, order) => {
+    const events: string[] = [];
+    const composed = await compose(order, events, true);
+    try {
+      expect(events).toEqual(["provider:activate"]);
+      expect(withheld()).toEqual([[consumer.pluginId, "unavailable-provider"]]);
+      expect(getUiComposition().getSnapshot().toolbar).toEqual([]);
+    } finally {
+      composed.dispose();
+    }
+  });
+});
+
+it("never acquires a service added to an ordinary remote during activation", async () => {
+  const acquired = rs.fn();
+  const remote = moduleFor(release, () => {
+    Object.assign(remote.uiPlugin, {
+      providedServices: [{ localId: "late", acquire: Effect.sync(acquired) }],
+    });
+  });
+  const installed = await initializeFederatedUiPlugins(selection(), async () => remote);
+  using _installed = { [Symbol.dispose]: installed.dispose };
+  const container = getWebServiceContainer();
+  const owner = {
+    environmentId: EnvironmentId.make("ordinary"),
+    projectId: null,
+    threadId: null,
+    session: {} as RpcSession,
+  };
+  using _lease = { [Symbol.dispose]: container.retain(owner) };
+  await container.whenAcquired(owner);
+  expect(installed.registry.getSnapshot().toolbar).toHaveLength(1);
+  expect(acquired).not.toHaveBeenCalled();
 });

@@ -13,7 +13,7 @@ export default defineConfig({
       output: {
         target: "node",
         assetPrefix: "auto",
-        distPath: { root: "./dist/federation/preview-node" },
+        distPath: { root: "./dist/preview/node" },
         autoExternal: false,
       },
       tools: { rspack: { externalsType: "commonjs" } },

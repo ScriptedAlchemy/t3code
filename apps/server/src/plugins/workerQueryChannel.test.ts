@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";

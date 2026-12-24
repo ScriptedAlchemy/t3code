@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -23,7 +23,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.when(Thread.steer(child, "check the tests too")),
       Story.call(Provider.steerTurn, { threadId: child }),
       Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(child, { status: "pending" })),
+      Story.emit(Provider.steerUpdated(child, { status: "pending", declined: true })),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(child, "check the tests too"),
       Story.projection(parent, (p) => {

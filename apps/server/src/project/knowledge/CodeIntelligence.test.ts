@@ -11,8 +11,8 @@ import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCryptoEffect from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { assert, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import {
   EnvironmentId,
   OrchestrationV2AppThread,
@@ -864,7 +864,11 @@ function checkoutService(
     const provided = Layer.provide(
       CodeIntelligence.layerWith(serviceOptions),
       Layer.mergeAll(
-        Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedSome(project) }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: () => Effect.succeedSome(project),
+          findActiveByWorkspaceRoot: (path) =>
+            path === root ? Effect.succeedSome(project) : Effect.succeedNone,
+        }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: (requestedThreadId) =>
             worktree !== undefined && requestedThreadId === worktree.threadId
@@ -923,6 +927,7 @@ function checkoutService(
       hasCheckoutIndex: (checkoutPath: string) => intelligence.hasCheckoutIndex(checkoutPath),
       removeOrphanedIndexes: (isKnown: (checkoutPath: string) => boolean) =>
         intelligence.removeOrphanedIndexes(isKnown),
+      query: intelligence.query,
       run: (query: Query, selectedThreadId?: ThreadId) =>
         intelligence.query({
           projectId,
@@ -1248,6 +1253,116 @@ it.effect("starts a project's first index when a client watches it, and only its
       // Nor for an agent: a build its request started would leave this one nothing to publish.
       yield* plainFolder.refreshForActiveAgent();
       assert.deepEqual(yield* plainFolder.refresh(), { _tag: "Published", generation: 1 });
+    }),
+  ),
+);
+
+it.effect("keeps plugin queries on the selected thread checkout and drafts on the project", () =>
+  withFixture(({ root, worktree }) =>
+    Effect.gen(function* () {
+      const { query, indexRoot } = yield* checkoutService(root, () => [], {
+        worktree: { threadId: worktreeThreadId, path: worktree },
+      });
+      const draft = yield* query({ projectId, query: { operation: "freshness" } }, () =>
+        Effect.die("A draft has no thread to authorize"),
+      );
+      assert.equal(draft.checkoutPath, root);
+      const input = {
+        projectId,
+        threadId: worktreeThreadId,
+        query: { operation: "symbols", name: "workOnly" },
+      } as const;
+      const answer = { ...draft, operation: input.query.operation, checkoutPath: worktree };
+      assert.deepEqual(yield* query(input, () => Effect.succeed(answer)), answer);
+
+      for (const invalid of [
+        { ...answer, checkoutPath: root },
+        { ...answer, operation: "status" },
+        { ...answer, nodes: null },
+      ]) {
+        const error = yield* Effect.flip(query(input, () => Effect.succeed(invalid)));
+        assert.deepInclude(error, {
+          _tag: "CodeIntelligenceInspectionFailed",
+          reason: "invalid-result",
+        });
+      }
+      assert.isFalse(NodeFS.existsSync(indexRoot(worktree)));
+    }),
+  ),
+);
+
+it.effect("never builds a second index or accepts the wrong checkout with project routing", () =>
+  withFixture(({ root }) =>
+    Effect.gen(function* () {
+      const service = yield* checkoutService(root, () => []).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_PROJECT_CODE_PLUGIN: "example/code",
+        }),
+      );
+      assert.deepEqual(yield* service.refresh(), { _tag: "Unchanged" });
+      yield* service.refreshForActiveAgent();
+      yield* service.ensureProjectIndexed();
+      yield* service.subscribe().pipe(Effect.asVoid);
+      const input = { projectId, query: { operation: "status" } } as const;
+      assert.deepInclude(yield* Effect.flip(service.query(input)), { reason: "worker-failed" });
+      assert.deepInclude(
+        yield* Effect.flip(service.query(input, () => Effect.succeed({ checkoutPath: "/wrong" }))),
+        { reason: "invalid-result" },
+      );
+      assert.isFalse(NodeFS.existsSync(service.indexRoot(root)));
+    }),
+  ),
+);
+
+it.effect("does not start a built-in index for an unbound plugin thread query or watch", () =>
+  withFixture(({ root, worktree }) =>
+    Effect.gen(function* () {
+      const service = yield* checkoutService(root, () => ["src/defs.ts"], {
+        repository: true,
+        worktree: { threadId: worktreeThreadId, path: worktree },
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_THREAD_CODE_PLUGIN: "example/code",
+        }),
+      );
+      yield* service.subscribe(worktreeThreadId).pipe(Effect.asVoid);
+      assert.deepInclude(
+        yield* Effect.flip(service.run({ operation: "status" }, worktreeThreadId)),
+        { reason: "worker-failed" },
+      );
+      assert.equal((yield* service.run({ operation: "freshness" })).index?.state, "unindexed");
+      assert.isFalse(NodeFS.existsSync(service.indexRoot(root)));
+      assert.isFalse(NodeFS.existsSync(service.indexRoot(worktree)));
+    }),
+  ),
+);
+
+it.effect("keeps only project indexes current for agent runs with a thread code plugin", () =>
+  withFixture(({ root, worktree }) =>
+    Effect.gen(function* () {
+      const { refresh, refreshForActiveAgent, refreshIfIndexed } = yield* checkoutService(
+        root,
+        () => ["src/defs.ts"],
+        { repository: true, worktree: { threadId: worktreeThreadId, path: worktree } },
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_THREAD_CODE_PLUGIN: "example/code",
+        }),
+      );
+
+      // An automatic build would publish first, leaving the explicit refresh nothing to do.
+      yield* editDefinition(worktree, "first");
+      yield* refreshForActiveAgent(worktreeThreadId);
+      assert.deepEqual(yield* refresh(worktreeThreadId), { _tag: "Published", generation: 1 });
+      yield* editDefinition(worktree, "changed");
+      yield* refreshIfIndexed(worktree);
+      assert.deepEqual(yield* refresh(worktreeThreadId), { _tag: "Published", generation: 2 });
+
+      yield* refreshForActiveAgent();
+      assert.deepEqual(yield* refresh(), { _tag: "Unchanged" });
+      yield* editDefinition(root, "changed");
+      yield* refreshIfIndexed(root);
+      assert.deepEqual(yield* refresh(), { _tag: "Unchanged" });
     }),
   ),
 );
@@ -1876,7 +1991,7 @@ it.effect("clears an older version's folders from checkouts and leaves their ind
       });
 
       // A permission prompt in the server process would block every HTTP request.
-      const localScan = vi.spyOn(CodeIndexLocks, "hasLegacyIndexFiles");
+      const localScan = rs.spyOn(CodeIndexLocks, "hasLegacyIndexFiles");
       try {
         yield* removeLegacyIndexes([broken, fixture.root]);
         assert.strictEqual(localScan.mock.calls.length, 0);

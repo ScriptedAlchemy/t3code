@@ -40,7 +40,8 @@ export const readProjectWorktrees = Effect.fn("readProjectWorktrees")(function* 
   const sql = yield* SqlClient.SqlClient;
   // A payload that is not JSON, or holds a non-string path or branch, reports that field as null:
   // one corrupt thread must not hide the project's other checkouts from the worker.
-  const rows = yield* sql`
+  const read = (after: string) =>
+    sql`
     SELECT
       thread_id AS "threadId",
       CASE WHEN json_valid(payload_json) THEN
@@ -55,22 +56,23 @@ export const readProjectWorktrees = Effect.fn("readProjectWorktrees")(function* 
     FROM orchestration_v2_projection_threads
     WHERE project_id = ${projectId}
       AND deleted_at IS NULL
-      AND thread_id > ${query.afterThreadId ?? ""}
+      AND thread_id > ${after}
     ORDER BY thread_id
     LIMIT ${limit + 1}
   `.pipe(
-    Effect.flatMap(decodeRows),
-    NodeSqliteClient.readOnly,
-    Effect.tapError((error) =>
-      Effect.logWarning("Project worktree inventory read failed", { error }),
-    ),
-    Effect.mapError(() => new FeatureProjectWorkerError({ reason: "storage" })),
-  );
-  const page: ReadonlyArray<WorktreeRow> = rows
+      Effect.flatMap(decodeRows),
+      NodeSqliteClient.readOnly,
+      Effect.tapError((error) =>
+        Effect.logWarning("Project worktree inventory read failed", { error }),
+      ),
+      Effect.mapError(() => new FeatureProjectWorkerError({ reason: "storage" })),
+    );
+  const batch = yield* read(query.afterThreadId ?? "");
+  const rows: WorktreeRow[] = batch
     .slice(0, limit)
     .map((row) => ({ ...row, archived: row.archived !== 0 }));
-  const nextThreadId = rows.length > limit ? page.at(-1)?.threadId : undefined;
+  const nextThreadId = batch.length > limit ? rows.at(-1)?.threadId : undefined;
   return nextThreadId === undefined
-    ? { rows: page, complete: true }
-    : { rows: page, complete: false, nextThreadId };
+    ? { rows, complete: true }
+    : { rows, complete: false, nextThreadId };
 });

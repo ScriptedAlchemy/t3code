@@ -7,7 +7,7 @@ import {
 } from "@t3tools/plugin-api/native-release";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createNativePageSession } from "./pageController";
 
@@ -65,12 +65,21 @@ function fixture(release: NativePluginRelease = nativeRelease) {
   let current = true;
   const composer = {
     canInsert: true,
-    insert: vi.fn(() => true),
-    dispose: vi.fn(),
+    insert: rs.fn(() => true),
+    dispose: rs.fn(),
   };
-  const open = vi.fn(() => true);
-  const back = vi.fn();
-  const input = { entry, target, registry, isCurrent: () => current, composer, open, back };
+  const open = rs.fn(() => true);
+  const back = rs.fn();
+  const input = {
+    entry,
+    target,
+    registry,
+    services: { container: () => undefined, subscribeClose: () => () => {} },
+    isCurrent: () => current,
+    composer,
+    open,
+    back,
+  };
   return {
     input,
     current: (value: boolean) => {
@@ -148,9 +157,9 @@ describe("native page controllers", () => {
   );
 
   it("never exposes an undeclared bridge and revokes it immediately when the native release disappears", async () => {
-    const bindServerRead = vi.fn(() => ({
+    const bindServerRead = rs.fn(() => ({
       read: async () => ({ ok: false, code: "unavailable", retryable: true }) as const,
-      dispose: vi.fn(),
+      dispose: rs.fn(),
     }));
     const operation = defineFeatureOperation({
       localId: "read",

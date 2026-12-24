@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it, rs } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -166,10 +166,10 @@ const installedOn = (sent: Sent): Reply =>
       : { status: 404, body: {} };
 
 beforeEach(() => {
-  for (const name of ["GH_TOKEN", "GITHUB_TOKEN"]) vi.stubEnv(name, "");
+  for (const name of ["GH_TOKEN", "GITHUB_TOKEN"]) rs.stubEnv(name, "");
 });
 afterEach(() => {
-  vi.unstubAllEnvs();
+  rs.unstubAllEnvs();
 });
 
 describe("GitHubAppSignIn", () => {
@@ -359,7 +359,7 @@ describe("GitHub requests with the app sign-in", () => {
   const answerUser = (sent: Sent): Reply => ({ body: { login: sent.token ?? "anonymous" } });
 
   it.effect("uses the app before GH_TOKEN and gh, and a saved token before the app", () => {
-    vi.stubEnv("GH_TOKEN", "from-env");
+    rs.stubEnv("GH_TOKEN", "from-env");
     const signedIn = harness({ signIns: { "github.com": session() }, handle: answerUser });
     const withToken = harness({
       signIns: { "github.com": session() },

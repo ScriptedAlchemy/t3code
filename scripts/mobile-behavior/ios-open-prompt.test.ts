@@ -2,7 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { APP_ID, SCHEME, DeviceError, makeDevice, type AxNode } from "./device.ts";
 import {
@@ -353,7 +353,7 @@ it.effect("does not let the real device transport replay Open after a pool respo
           const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
             "node:child_process",
           );
-          const spy = vi
+          const spy = rs
             .spyOn(childProcess, "execFile")
             .mockImplementation((_file, args, _options, callback) => {
               executed.push(args as ReadonlyArray<string>);

@@ -14,7 +14,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -25,36 +25,38 @@ type CreateProjectInput = {
   environmentId: EnvironmentId;
   input: { projectId: ProjectId; workspaceRoot: string };
 };
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   sessions: new Map<string, unknown>(),
   projects: null as unknown,
   providers: null as unknown,
   config: null as unknown,
   candidates: null as unknown,
-  createProject: vi.fn(),
-  importThreads: vi.fn(),
-  refreshProviders: vi.fn(),
-  mutateProviderInstance: vi.fn(),
-  completeOnboarding: vi.fn(),
-  onDone: vi.fn(),
-  scan: vi.fn(),
-  refreshScan: vi.fn(),
-  waitForProject: vi.fn(),
+  createProject: rs.fn(),
+  importThreads: rs.fn(),
+  refreshProviders: rs.fn(),
+  mutateProviderInstance: rs.fn(),
+  completeOnboarding: rs.fn(),
+  onDone: rs.fn(),
+  scan: rs.fn(),
+  refreshScan: rs.fn(),
+  waitForProject: rs.fn(),
   cloud: false,
   auth: { isLoaded: true, isSignedIn: false, userId: null as string | null },
   linkState: null as unknown,
   linkError: null as string | null,
-  refreshLinkState: vi.fn(),
+  refreshLinkState: rs.fn(),
   scanError: null as string | null,
   scanPending: false,
   runningTerminalIds: null as unknown,
-  openTerminal: vi.fn(),
-  writeTerminal: vi.fn(),
-  closeTerminal: vi.fn(),
+  openTerminal: rs.fn(),
+  writeTerminal: rs.fn(),
+  closeTerminal: rs.fn(),
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
-  const actual = await original();
+rs.mock(import("@t3tools/client-runtime/state/session"), () => {
+  const actual = rs.requireActual<typeof import("@t3tools/client-runtime/state/session")>(
+    "@t3tools/client-runtime/state/session",
+  );
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((runtime: never) => ({
@@ -63,26 +65,29 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as never,
   };
 });
-vi.mock(import("../../cloud/publicConfig"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../cloud/publicConfig"), () => ({
+  ...rs.requireActual<typeof import("../../cloud/publicConfig")>("../../cloud/publicConfig"),
   hasCloudPublicConfig: () => state.cloud,
 }));
-vi.mock(import("@clerk/react"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@clerk/react"), () => ({
+  ...rs.requireActual<typeof import("@clerk/react")>("@clerk/react"),
   useAuth: (() => state.auth) as never,
 }));
-vi.mock(import("../clerk/clerkLoadFailure"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../clerk/clerkLoadFailure"), () => ({
+  ...rs.requireActual<typeof import("../clerk/clerkLoadFailure")>("../clerk/clerkLoadFailure"),
   useClerkLoadFailed: () => false,
 }));
-vi.mock(import("../clerk/useT3ConnectAuthPrompt"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../clerk/useT3ConnectAuthPrompt"), () => ({
+  ...rs.requireActual<typeof import("../clerk/useT3ConnectAuthPrompt")>(
+    "../clerk/useT3ConnectAuthPrompt",
+  ),
   useT3ConnectAuthPrompt: (() => ({ openAuthPrompt: () => {} })) as never,
 }));
-vi.mock(import("../../cloud/cloudLinkState"), async (original) => {
-  const { useAtomValue } = await import("@effect/atom-react");
+rs.mock(import("../../cloud/cloudLinkState"), () => {
+  const { useAtomValue } =
+    rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../../cloud/cloudLinkState")>("../../cloud/cloudLinkState"),
     useCloudLinkState: (() => ({
       data: useAtomValue(state.linkState as Atom.Atom<EnvironmentCloudLinkStateResult | null>),
       error: state.linkError,
@@ -91,19 +96,19 @@ vi.mock(import("../../cloud/cloudLinkState"), async (original) => {
     })) as never,
   };
 });
-vi.mock(import("../../onboarding/firstRun"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../onboarding/firstRun"), () => ({
+  ...rs.requireActual<typeof import("../../onboarding/firstRun")>("../../onboarding/firstRun"),
   completeOnboarding: state.completeOnboarding,
 }));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironments: (() => ({
     environments: [{ environmentId: "primary", label: "primary" }],
   })) as never,
   usePrimaryEnvironmentId: (() => "primary") as never,
 }));
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -115,27 +120,31 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../../state/entities"), async (original) => {
-  const { useAtomValue } = await import("@effect/atom-react");
+rs.mock(import("../../state/entities"), () => {
+  const { useAtomValue } =
+    rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
     useProjects: (() => useAtomValue(state.projects as Atom.Atom<Project[]>)) as never,
     readProjects: (() => appAtomRegistry.get(state.projects as Atom.Atom<Project[]>)) as never,
     waitForProject: ((ref: unknown) => state.waitForProject(ref)) as never,
   };
 });
-vi.mock(import("../../state/projects"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/projects"), () => ({
+  ...rs.requireActual<typeof import("../../state/projects")>("../../state/projects"),
   projectEnvironment: { create: "createProject" } as never,
 }));
-vi.mock(import("../../state/agentSessions"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/agentSessions"), () => ({
+  ...rs.requireActual<typeof import("../../state/agentSessions")>("../../state/agentSessions"),
   agentSessionImport: "importThreads" as never,
 }));
-vi.mock(import("../../onboarding/useProjectScans"), async (original) => {
-  const { useAtomValue } = await import("@effect/atom-react");
+rs.mock(import("../../onboarding/useProjectScans"), () => {
+  const { useAtomValue } =
+    rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../../onboarding/useProjectScans")>(
+      "../../onboarding/useProjectScans",
+    ),
     useProjectScans: (ids: readonly EnvironmentId[]) => {
       const candidates = useAtomValue(
         state.candidates as Atom.Atom<AgentSessionProjectCandidate[]>,
@@ -153,8 +162,8 @@ vi.mock(import("../../onboarding/useProjectScans"), async (original) => {
     },
   };
 });
-vi.mock(import("../../state/terminal"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/terminal"), () => {
+  const actual = rs.requireActual<typeof import("../../state/terminal")>("../../state/terminal");
   return {
     ...actual,
     terminalEnvironment: {
@@ -165,20 +174,25 @@ vi.mock(import("../../state/terminal"), async (original) => {
     } as never,
   };
 });
-vi.mock(import("../../state/terminalSessions"), async (original) => {
-  const { useAtomValue } = await import("@effect/atom-react");
+rs.mock(import("../../state/terminalSessions"), () => {
+  const { useAtomValue } =
+    rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../../state/terminalSessions")>(
+      "../../state/terminalSessions",
+    ),
     useThreadRunningTerminalIds: (() =>
       useAtomValue(state.runningTerminalIds as Atom.Atom<ReadonlyArray<string>>)) as never,
   };
 });
-vi.mock(import("../ThreadTerminalDrawer"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../ThreadTerminalDrawer"), () => ({
+  ...rs.requireActual<typeof import("../ThreadTerminalDrawer")>("../ThreadTerminalDrawer"),
   TerminalViewport: () => <div />,
 }));
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((
     command:
       | "createProject"
@@ -333,7 +347,7 @@ async function mountWelcome({ findProjects = true } = {}) {
 // The mocked modules read `state`, so every test starts by replacing all of it.
 // Returns the clock spy so each test can `using` it; the spy would otherwise outlive the test.
 function setup() {
-  const now = vi.spyOn(Date, "now").mockReturnValue(NOW);
+  const now = rs.spyOn(Date, "now").mockReturnValue(NOW);
   state.sessions.clear();
   for (const id of [primaryId]) {
     state.sessions.set(
@@ -401,7 +415,7 @@ it("reads no agent history until Find my projects is pressed, which can also all
       },
     },
   });
-  await vi.waitFor(() => button("Import 2 projects and start"));
+  await rs.waitFor(() => button("Import 2 projects and start"));
 });
 
 it("completes accepted imports when permission is revoked after the final server write", async () => {
@@ -426,7 +440,7 @@ it("completes accepted imports when permission is revoked after the final server
 
 it("leaves the Settings import with Back or Escape without importing or finishing setup", async () => {
   using _now = setup();
-  const onCancel = vi.fn();
+  const onCancel = rs.fn();
   await using _screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <WelcomePage
@@ -437,7 +451,7 @@ it("leaves the Settings import with Back or Escape without importing or finishin
       />
     </RegistryContext.Provider>,
   );
-  await vi.waitFor(() => button("Import 2 projects and start"));
+  await rs.waitFor(() => button("Import 2 projects and start"));
 
   await click("Back");
   await act(async () => {
@@ -459,7 +473,7 @@ it("waits for a ready agent to start, and Start without an agent still finishes 
   expect(state.scan).not.toHaveBeenCalled();
 
   await click("Start without an agent");
-  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  await rs.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.createProject).not.toHaveBeenCalled();
 });
 
@@ -480,10 +494,10 @@ it("checks an agent again once its install command finishes in the setup termina
   ]);
   await using _screen = await mountWelcome();
   // An older server cannot install Claude Code itself, so its install step opens the terminal.
-  await vi.waitFor(() => button("Set up"));
+  await rs.waitFor(() => button("Set up"));
   await click("Set up");
   await click("Open terminal");
-  await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
+  await rs.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
   const { terminalId } = state.openTerminal.mock.calls[0]![0].input;
   const runningTerminalIds = state.runningTerminalIds as Atom.Writable<ReadonlyArray<string>>;
   const recheck = { environmentId: primaryId, input: { instanceId: readyClaude.instanceId } };

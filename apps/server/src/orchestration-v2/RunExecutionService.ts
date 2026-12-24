@@ -709,6 +709,12 @@ interface RunInterrupt {
 }
 
 export interface RunExecutionServiceV2StartRootRunInput {
+  readonly deferUnsentStart?: (
+    cause: unknown,
+  ) => Effect.Effect<
+    "superseded" | "unhandled",
+    IdAllocator.IdAllocatorV2AllocationError | EventSink.EventSinkV2Error | RunExecutionStartError
+  >;
   readonly commandId: CommandId;
   readonly appThread: OrchestrationV2AppThread;
   readonly providerSessionId: ProviderSessionId;
@@ -867,6 +873,7 @@ export const layer: Layer.Layer<
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
+        readonly carriedSteerMessageIds?: ProviderAdapter.ProviderAdapterTurnMessage["carriedSteerMessageIds"];
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
@@ -997,8 +1004,9 @@ export const layer: Layer.Layer<
           completedAt,
           checkpointScopeId: input.checkpointScope.id,
         };
+        const { nativeHistory: _nativeHistory, ...providerThread } = input.providerThread;
         const finalizedProviderThread: OrchestrationV2ProviderThread = {
-          ...input.providerThread,
+          ...providerThread,
           status: finalProviderThreadStatus(input.terminal.threadDisposition),
           updatedAt: completedAt,
         };
@@ -1227,12 +1235,17 @@ export const layer: Layer.Layer<
               : {}),
             events: finalization.events,
             effects: finalization.effects,
+            ...(input.terminal.promptDropped &&
+              input.carriedSteerMessageIds && {
+                droppedSteerMessageIds: input.carriedSteerMessageIds,
+              }),
             // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
             ...(persistedStatus === "failed"
               ? {
                   cancelUnsettledEffects: {
                     effectTypes: ["provider-turn.steer"],
                     reason: `Run ${input.run.id} failed during steer delivery.`,
+                    steerRunId: input.run.id,
                   },
                 }
               : {}),
@@ -1544,6 +1557,7 @@ export const layer: Layer.Layer<
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
+                carriedSteerMessageIds: input.message.carriedSteerMessageIds,
                 terminal: settledTerminal,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
@@ -2579,6 +2593,7 @@ export const layer: Layer.Layer<
                     loadRunInterrupt: () => Effect.succeed(interrupt),
                     loadRunOpenItems: input.loadRunOpenItems,
                     lostToolCalls,
+                    carriedSteerMessageIds: input.message.carriedSteerMessageIds,
                     completedAt,
                     terminal: {
                       ...(detached
@@ -2765,52 +2780,53 @@ export const layer: Layer.Layer<
             ),
           ),
           Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
-              runId: input.run.id,
-              cause,
-            }).pipe(
-              Effect.andThen(launches.finish(input.attempt.id, false)),
-              Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(Ref.get(latestProviderThread)),
-              Effect.flatMap((providerThread) =>
-                Ref.get(latestTurnItemOrdinal).pipe(
-                  Effect.flatMap((latestItemOrdinal) =>
-                    Ref.get(openRunOwnedSubagents).pipe(
-                      Effect.flatMap((openSubagents) =>
-                        writeFinalRunEvents({
-                          projectId: input.appThread.projectId,
-                          run: input.run,
-                          rootNode: input.rootNode,
-                          checkpointScope: input.checkpointScope,
-                          providerThread,
-                          attempt: input.attempt,
-                          writeIfRunCurrent: {
-                            activeAttemptId: input.attempt.id,
-                            expectedStatus: "running",
-                          },
-                          openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
-                          failureItemPersisted: false,
-                          refreshAfterTurn,
-                        }),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Effect.mapError(
-                (writeCause) =>
-                  new RunExecutionStartError({
-                    commandId: input.commandId,
-                    runId: input.run.id,
-                    cause: { start: cause, write: writeCause },
+            Effect.gen(function* () {
+              yield* launches.finish(input.attempt.id, false);
+              yield* Fiber.interrupt(providerEventFiber);
+              const failure = Cause.squash(cause);
+              if (
+                input.deferUnsentStart &&
+                (yield* input.deferUnsentStart(failure)) === "superseded"
+              )
+                return;
+              yield* Effect.logError("orchestration V2 provider turn start failed", {
+                runId: input.run.id,
+                cause,
+              });
+              const providerThread = yield* Ref.get(latestProviderThread);
+              const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
+              const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+              yield* writeFinalRunEvents({
+                projectId: input.appThread.projectId,
+                run: input.run,
+                rootNode: input.rootNode,
+                checkpointScope: input.checkpointScope,
+                providerThread,
+                attempt: input.attempt,
+                writeIfRunCurrent: {
+                  activeAttemptId: input.attempt.id,
+                  expectedStatus: "running",
+                },
+                openRunOwnedSubagents: openSubagents,
+                terminal: makeFailedTerminalEvent(
+                  makeProviderFailure({
+                    cause: failure,
+                    class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
                   }),
+                  latestItemOrdinal + 1,
+                ),
+                failureItemPersisted: false,
+                refreshAfterTurn,
+              });
+            }).pipe(
+              Effect.mapError((writeCause) =>
+                writeCause._tag === "RunExecutionStartError"
+                  ? writeCause
+                  : new RunExecutionStartError({
+                      commandId: input.commandId,
+                      runId: input.run.id,
+                      cause: { start: cause, write: writeCause },
+                    }),
               ),
             ),
           ),

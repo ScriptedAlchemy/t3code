@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   CommandId,
   MessageId,
@@ -10,7 +10,10 @@ import {
   ThreadId,
   type ThreadPolicyBinding,
 } from "@t3tools/contracts";
-import type { FeatureThreadRelatedWork } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  FEATURE_THREAD_RELATED_EXECUTION_LIMIT,
+  type FeatureThreadRelatedWork,
+} from "@t3tools/plugin-api/feature-thread-policy";
 
 import { prepareRelatedWorkOperations } from "./ThreadPolicyPlanner.ts";
 
@@ -138,5 +141,60 @@ describe("policy-owned active interruption planning", () => {
         relatedWork: [{ ...work, executions: [withoutActive] }],
       }),
     ).toThrowError(expect.objectContaining({ reason: "busy" }));
+  });
+});
+
+describe("policy execution admission", () => {
+  const enqueue = { type: "related-work.enqueue", target, key: "next", text: "Review" } as const;
+  const create = { type: "related-work.create", key: "new", task: "Review" } as const;
+  const queued = {
+    key: "queued",
+    runId: RunId.make("queued-run"),
+    messageId: MessageId.make("queued-message"),
+    status: "queued" as const,
+  };
+  const cancel = {
+    type: "related-work.cancel",
+    target,
+    key: queued.key,
+    runId: queued.runId,
+  } as const;
+  const other = {
+    ...work,
+    target: {
+      ...target,
+      taskId: NodeId.make("other-task"),
+      childThreadId: ThreadId.make("other-child"),
+      key: "other",
+    },
+    executions: Array.from({ length: FEATURE_THREAD_RELATED_EXECUTION_LIMIT - 2 }, (_, i) => ({
+      key: "settled-" + i,
+      runId: RunId.make("settled-run-" + i),
+      messageId: MessageId.make("settled-message-" + i),
+      status: "cancelled" as const,
+    })),
+  };
+
+  it("shares the last slot across enqueues and initial executions of new children", () => {
+    const input = { ...interruption, relatedWork: [work, other] };
+    expect(prepareRelatedWorkOperations({ ...input, intents: [enqueue, create] })).toHaveLength(1);
+    const initial = { ...create, initialExecutionKey: "initial" };
+    expect(prepareRelatedWorkOperations({ ...input, intents: [initial] })).toHaveLength(0);
+    for (const added of [initial, { ...enqueue, target: other.target }]) {
+      expect(() =>
+        prepareRelatedWorkOperations({ ...input, intents: [enqueue, added] }),
+      ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
+    }
+  });
+
+  it("allows cancellation and interruption at capacity without freeing a settled slot", () => {
+    const input = {
+      ...interruption,
+      relatedWork: [{ ...work, executions: [execution, queued] }, other],
+    };
+    expect(prepareRelatedWorkOperations({ ...input, intents: [cancel, intent] })).toHaveLength(2);
+    expect(() =>
+      prepareRelatedWorkOperations({ ...input, intents: [cancel, enqueue] }),
+    ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
   });
 });

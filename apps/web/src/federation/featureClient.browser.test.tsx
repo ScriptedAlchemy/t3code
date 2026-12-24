@@ -12,11 +12,10 @@ import {
 } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { BrowserUiPluginRelease } from "@t3tools/plugin-api/ui-release";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { StrictMode } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import {
   ENVIRONMENT_ID,
@@ -24,19 +23,23 @@ import {
   answerRpc,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { HostFeatureClientProvider } from "./featureClient";
 
+import { accessibleName } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
+
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the socket is the only fake layer; a retained client needs a connected session to reach the server.
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
+rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
+  const [actual, { fakeDriver }, Layer] = [
+    rs.requireActual<typeof import("../../../../packages/client-runtime/src/connection/driver.ts")>(
+      "../../../../packages/client-runtime/src/connection/driver.ts",
+    ),
+    rs.requireActual<typeof import("../../test/fakeEnvironment")>("../../test/fakeEnvironment"),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
+  ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
@@ -181,33 +184,35 @@ it("revokes a withdrawn browser contribution's retained feature client before Re
   await screen.getByRole("button", { name: "Sibling" }).click();
   const retained = clients.get("Primary")!;
   const siblingClient = clients.get("Sibling")!;
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(retained.availability(identity(primary), read, scope)).toMatchObject({
       available: true,
     }),
   );
 
   const inFlight = call(retained, primary);
-  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  await rs.waitFor(() => expect(pending).toHaveLength(1));
   unregister();
   // Still the same task: React has not re-rendered the surface yet.
-  expect(screen.getByRole("button", { name: "Primary" }).query()).not.toBeNull();
+  expect(
+    within(screen.container).queryByRole("button", { name: accessibleName("Primary", false) }),
+  ).not.toBeNull();
   expect(retained.availability(identity(primary), read, scope)).toEqual({
     available: false,
     code: "unavailable",
   });
   await expect(fromCleanup).resolves.toMatchObject({ code: "cancelled" });
   await expect(inFlight).resolves.toMatchObject({ code: "cancelled" });
-  await vi.waitFor(() => expect(pending[0]!.finished).toBe(true));
+  await rs.waitFor(() => expect(pending[0]!.finished).toBe(true));
   expect(pending).toHaveLength(1);
-  await expect.element(screen.getByRole("button", { name: "Primary" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Primary" })).not.toBeAttached();
 
   // The active sibling keeps its client.
   expect(siblingClient.availability(identity(sibling), read, scope)).toMatchObject({
     available: true,
   });
   void call(siblingClient, sibling);
-  await vi.waitFor(() => expect(pending).toHaveLength(2));
+  await rs.waitFor(() => expect(pending).toHaveLength(2));
   expect(pending[1]!.input).toMatchObject({ pluginId: sibling.pluginId, scope });
   expect(pending[1]!.finished).toBe(false);
 
@@ -219,6 +224,6 @@ it("revokes a withdrawn browser contribution's retained feature client before Re
   expect(fresh.availability(identity(primary), read, scope)).toMatchObject({ available: true });
   await expect(call(retained, primary)).resolves.toMatchObject({ code: "cancelled" });
   void call(fresh, primary);
-  await vi.waitFor(() => expect(pending).toHaveLength(3));
+  await rs.waitFor(() => expect(pending).toHaveLength(3));
   expect(pending[2]!.input).toMatchObject({ pluginId: primary.pluginId, scope });
 });

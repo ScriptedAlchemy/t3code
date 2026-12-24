@@ -1,19 +1,19 @@
 import type { SDKModel, SDKUser } from "@cursor/sdk";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-const sdkLoad = vi.hoisted(() =>
-  vi.fn(() => {
+const sdkLoad = rs.hoisted(() =>
+  rs.fn(() => {
     throw new Error("Catalog must not load the SDK");
   }),
 );
-vi.mock("./sdk.ts", () => ({ loadCursorSdk: sdkLoad, isCursorSdkError: () => false }));
+rs.mock("./sdk.ts", () => ({ loadCursorSdk: sdkLoad, isCursorSdkError: () => false }));
 
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
@@ -11,11 +11,11 @@ import {
   selectIncomingShareAttachmentsForServer,
 } from "./incoming-share-model";
 
-const nativeImage = vi.hoisted(() => ({
-  resize: vi.fn(),
+const nativeImage = rs.hoisted(() => ({
+  resize: rs.fn(),
 }));
 
-vi.mock("expo-image-manipulator", () => ({
+rs.mock("expo-image-manipulator", () => ({
   SaveFormat: { PNG: "png", JPEG: "jpeg" },
   ImageManipulator: {
     manipulate: (source: string | { width: number; height: number }) => {
@@ -58,10 +58,10 @@ describe("incoming native shares", () => {
       contentSize: 3,
       originalName: "Screenshot.png",
     };
-    const removeOwnedFile = vi.fn(() => Promise.resolve());
-    const readBase64 = vi.fn(async () => "YWJj");
+    const removeOwnedFile = rs.fn(() => Promise.resolve());
+    const readBase64 = rs.fn(async () => "YWJj");
     const persistedUri = "file:///documents/t3-composer-attachments/Screenshot.png";
-    const persistFile = vi.fn(async () => persistedUri);
+    const persistFile = rs.fn(async () => persistedUri);
 
     const result = await buildIncomingShareDraft({
       id: "share-1",
@@ -106,8 +106,8 @@ describe("incoming native shares", () => {
     header.writeUInt32BE(3000, 16);
     header.writeUInt32BE(1500, 20);
     const persistedUri = "file:///documents/t3-composer-attachments/screenshot.png";
-    const persistFile = vi.fn(async () => persistedUri);
-    const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
+    const persistFile = rs.fn(async () => persistedUri);
+    const removeOwnedFile = rs.fn(async (_uri: string) => undefined);
 
     const draft = await buildIncomingShareDraft({
       id: "share-resize",
@@ -169,7 +169,7 @@ describe("incoming native shares", () => {
     nativeImage.resize.mockClear();
     const oversizedBase64 = "A".repeat(Math.ceil((PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1) / 3) * 4);
     const persistedUri = "file:///documents/t3-composer-attachments/large.jpg";
-    const persistFile = vi.fn(async () => persistedUri);
+    const persistFile = rs.fn(async () => persistedUri);
 
     const draft = await buildIncomingShareDraft({
       id: "share-oversized-no-resize",
@@ -199,8 +199,8 @@ describe("incoming native shares", () => {
       value: "file:///shared/huge.png",
       mimeType: "image/png",
     };
-    const readBase64 = vi.fn(async () => "unused");
-    const removeOwnedFile = vi.fn(() => Promise.resolve());
+    const readBase64 = rs.fn(async () => "unused");
+    const removeOwnedFile = rs.fn(() => Promise.resolve());
 
     const result = await buildIncomingShareDraft({
       id: "share-2",
@@ -232,9 +232,9 @@ describe("incoming native shares", () => {
       value: "file:///shared/report.pdf",
       mimeType: "application/pdf",
     };
-    const readBase64 = vi.fn(async () => "unused");
-    const persistFile = vi.fn(async () => "file:///documents/report.pdf");
-    const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
+    const readBase64 = rs.fn(async () => "unused");
+    const persistFile = rs.fn(async () => "file:///documents/report.pdf");
+    const removeOwnedFile = rs.fn(async (_uri: string) => undefined);
 
     const result = await buildIncomingShareDraft({
       id: "share-report",
@@ -273,9 +273,9 @@ describe("incoming native shares", () => {
   ])("imports a shared video from $value without reading it as an image", async (video) => {
     const sizeBytes = 20 * 1024 * 1024;
     const fileUri = `file:///documents/${video.originalName}`;
-    const readBase64 = vi.fn(async () => "unused");
-    const persistFile = vi.fn(async () => fileUri);
-    const removeOwnedFile = vi.fn(async () => undefined);
+    const readBase64 = rs.fn(async () => "unused");
+    const persistFile = rs.fn(async () => fileUri);
+    const removeOwnedFile = rs.fn(async () => undefined);
 
     const result = await buildIncomingShareDraft({
       id: "share-video",
@@ -321,8 +321,8 @@ describe("incoming native shares", () => {
       value: "content://shared/report",
       mimeType: "application/pdf",
     };
-    const persistFile = vi.fn(async () => "file:///documents/report.pdf");
-    const readSize = vi.fn(async (uri: string) => (uri.startsWith("content:") ? null : 42));
+    const persistFile = rs.fn(async () => "file:///documents/report.pdf");
+    const readSize = rs.fn(async (uri: string) => (uri.startsWith("content:") ? null : 42));
 
     const result = await buildIncomingShareDraft({
       id: "share-android-report",

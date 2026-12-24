@@ -2,14 +2,14 @@ import * as NodeEvents from "node:events";
 import * as NodeNet from "node:net";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as NodePtyAdapter from "./NodePtyAdapter.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
@@ -19,11 +19,11 @@ function makeNativeProcess(pid = 42) {
   return {
     pid,
     _socket: new NodeNet.Socket(),
-    _agent: { kill: vi.fn() },
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-    onData: vi.fn((callback: (data: string) => void) => {
+    _agent: { kill: rs.fn() },
+    write: rs.fn(),
+    resize: rs.fn(),
+    kill: rs.fn(),
+    onData: rs.fn((callback: (data: string) => void) => {
       events.on("data", callback);
       return {
         dispose: () => {
@@ -31,7 +31,7 @@ function makeNativeProcess(pid = 42) {
         },
       };
     }),
-    onExit: vi.fn((callback: (event: { exitCode: number; signal?: number }) => void) => {
+    onExit: rs.fn((callback: (event: { exitCode: number; signal?: number }) => void) => {
       events.on("exit", callback);
       return {
         dispose: () => {
@@ -43,7 +43,7 @@ function makeNativeProcess(pid = 42) {
   };
 }
 
-const spawn = vi.fn(() => makeNativeProcess());
+const spawn = rs.fn(() => makeNativeProcess());
 
 function preparePendingProcess() {
   const nativeProcess = makeNativeProcess(0);
@@ -133,10 +133,10 @@ it.effect("replays an exit to late subscribers and respects unsubscription", () 
     const adapter = yield* PtyAdapter.PtyAdapter;
     const process = yield* adapter.spawn(spawnInput);
     const nativeProcess = spawn.mock.results.at(-1)!.value;
-    const removed = vi.fn();
+    const removed = rs.fn();
     process.onExit(removed)();
     nativeProcess.events.emit("exit", { exitCode: 7, signal: 2 });
-    const late = vi.fn();
+    const late = rs.fn();
     process.onExit(late);
     nativeProcess.events.emit("exit", { exitCode: 9 });
     assert.equal(removed.mock.calls.length, 0);
@@ -148,7 +148,7 @@ it.effect("replays an exit to late subscribers and respects unsubscription", () 
 it.effect("retries the spawn-helper repair after a stalled check times out", () =>
   Effect.gen(function* () {
     let stalled = true;
-    const chmod = vi.fn();
+    const chmod = rs.fn();
     const fileSystem = Layer.effect(
       FileSystem.FileSystem,
       Effect.map(FileSystem.FileSystem, (fs) => ({

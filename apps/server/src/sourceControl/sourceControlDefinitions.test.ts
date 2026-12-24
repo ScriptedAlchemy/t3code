@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 
 import { changeRequestsClosedBy, sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 

@@ -7,28 +7,31 @@ import {
   type DesktopPreviewBridge,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../test/render";
 
-const mocks = vi.hoisted(() => ({
-  getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
-  setClientSettings: vi.fn<(settings: ClientSettings) => Promise<void>>(),
-  createTab: vi.fn<DesktopPreviewBridge["createTab"]>(),
-  closeTab: vi.fn<DesktopPreviewBridge["closeTab"]>(),
-  registerWebview: vi.fn<DesktopPreviewBridge["registerWebview"]>(),
-  getPreviewConfig: vi.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
+const mocks = rs.hoisted(() => ({
+  getClientSettings: rs.fn<() => Promise<ClientSettings | null>>(),
+  setClientSettings: rs.fn<(settings: ClientSettings) => Promise<void>>(),
+  createTab: rs.fn<DesktopPreviewBridge["createTab"]>(),
+  closeTab: rs.fn<DesktopPreviewBridge["closeTab"]>(),
+  registerWebview: rs.fn<DesktopPreviewBridge["registerWebview"]>(),
+  getPreviewConfig: rs.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
 }));
 
-vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectron: true }));
+rs.mock(import("~/env"), () => ({
+  ...rs.requireActual<typeof import("~/env")>("~/env"),
+  isElectron: true,
+}));
 
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: () => true,
 }));
 
-vi.mock(import("~/localApi"), async (original) => {
-  const actual = await original();
+rs.mock(import("~/localApi"), () => {
+  const actual = rs.requireActual<typeof import("~/localApi")>("~/localApi");
   return {
     ...actual,
     ensureLocalApi: () => ({ ...actual.ensureLocalApi(), persistence: mocks as never }),
@@ -36,8 +39,10 @@ vi.mock(import("~/localApi"), async (original) => {
 });
 
 // The Electron desktop bridge; a browser has none.
-vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/components/preview/previewBridge"), () => ({
+  ...rs.requireActual<typeof import("~/components/preview/previewBridge")>(
+    "~/components/preview/previewBridge",
+  ),
   previewBridge: {
     createTab: mocks.createTab,
     closeTab: mocks.closeTab,
@@ -47,8 +52,10 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   } as never,
 }));
 
-vi.mock(import("~/components/preview/usePreviewBridge"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/components/preview/usePreviewBridge"), () => ({
+  ...rs.requireActual<typeof import("~/components/preview/usePreviewBridge")>(
+    "~/components/preview/usePreviewBridge",
+  ),
   usePreviewBridge: () => undefined,
 }));
 
@@ -107,7 +114,7 @@ async function renderHost() {
   stack.defer(async () => {
     using _timers = fakeTimers();
     await screen.unmount();
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
   });
   await act(() => ensureClientSettingsHydrated());
   const environment = stack.move();

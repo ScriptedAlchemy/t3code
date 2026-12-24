@@ -2,7 +2,7 @@ import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -78,8 +78,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
     );
 
     it.effect.each([
-      ["HTTP 404", "Remote companion file returned HTTP 404."],
-      ["a network failure", "Cannot fetch remote companion file."],
+      ["HTTP 404", "The address of the plugin file returned HTTP 404."],
+      ["a network failure", "Cannot download the plugin file. Check the address and the network."],
     ] as const)("keeps activation unchanged after %s", ([kind, message]) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

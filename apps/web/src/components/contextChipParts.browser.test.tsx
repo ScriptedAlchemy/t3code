@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import "~/index.css";
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { FileChip, ImageChipButton } from "./contextChipParts";
+import { accessibleName } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 describe("FileChip", () => {
   it("names a file where it sits in the text, without a thumbnail or its size", async () => {
@@ -20,7 +22,11 @@ describe("FileChip", () => {
     );
     const chip = screen.getByRole("button", { name: "File attachment, logo.svg, 1 KB" });
     await expect.element(chip).toBeVisible();
-    expect(chip.element().textContent).toBe("logo.svg");
+    expect(
+      within(screen.container).getByRole("button", {
+        name: accessibleName("File attachment, logo.svg, 1 KB", false),
+      }).textContent,
+    ).toBe("logo.svg");
     expect(screen.container.querySelector("img")).toBeNull();
   });
 
@@ -40,7 +46,7 @@ describe("FileChip", () => {
     );
     await expect
       .element(screen.getByRole("button", { name: "Retry upload for logo.svg, upload failed" }))
-      .toBeInTheDocument();
+      .toBeAttached();
   });
 });
 
@@ -55,6 +61,6 @@ describe("ImageChipButton", () => {
       .element(
         screen.getByRole("button", { name: "Image attachment, photo.png, 1 KB, upload failed" }),
       )
-      .toBeInTheDocument();
+      .toBeAttached();
   });
 });

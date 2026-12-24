@@ -9,17 +9,40 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
+import {
+  scoringIdentity,
+  scoringModelSelection,
+} from "@t3tools/plugin-thread-context/scoring-metadata";
 import { chromium, type Browser, type Response as BrowserResponse } from "playwright-core";
 
+import {
+  transactionDomain,
+  transactionIdentity,
+} from "@t3tools/plugin-thread-context/transaction-metadata";
+import { readFeatureTransactionSmokeEvidence } from "./lib/featureTransactionSmokeEvidence.ts";
 import { serveThreadContextArtifacts } from "../examples/plugin-thread-context/scripts/artifacts.ts";
+import {
+  acquireScoringModel,
+  scoringFixtureApiKey,
+  scoringFixtureReply,
+} from "../examples/plugin-thread-context/scripts/scoring-model.ts";
+import {
+  readFeatureScoringSmokeEvidence,
+  type FeatureScoringSmokeSeed,
+} from "./lib/featureScoringSmokeEvidence.ts";
 import { featurePluginSmokeSelection } from "./feature-plugin-smoke-selection.ts";
 
+import { serveFixtureArtifacts } from "../examples/provider-fixture/scripts/artifacts.ts";
 import {
-  serveFixtureArtifacts,
+  packagedProviderSelection,
   stageFixtureDistribution,
-} from "../examples/provider-fixture/scripts/artifacts.ts";
-import { packagedProviderSelection } from "./provider-plugin-smoke-selection.ts";
+} from "./provider-plugin-smoke-selection.ts";
 
 import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
 
@@ -31,20 +54,31 @@ const THREAD_MESSAGE = "The release opens and shows this thread.";
 const STEP_TIMEOUT_MS = 60_000;
 
 const { values } = NodeUtil.parseArgs({
+  allowNegative: true,
   options: {
     executable: { type: "string" },
+    // The packaging workflow knows when the mounted Intel app runs on Apple silicon.
+    rosetta: { type: "boolean", default: false },
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
     "server-entry": { type: "string" },
     "artifacts-dir": { type: "string" },
+    // A Mac runner can share a login keychain with an installed copy of T3.
+    isolated: {
+      type: "boolean",
+      default: HostProcess.Platform.defaultValue() === "darwin" || !process.env.CI,
+    },
     "federated-grok": { type: "boolean", default: false },
     "grok-server-unavailable": { type: "boolean", default: false },
+    "index-companion-sha256": { type: "string" },
     "installed-provider-fixture": { type: "boolean", default: false },
     "remote-provider-fixture": { type: "boolean", default: false },
     "federated-provider-fixture": { type: "boolean", default: false },
     "provider-release-mismatch": { type: "boolean", default: false },
     "composer-plugins": { type: "boolean", default: false },
+    "feature-transaction-smoke": { type: "boolean", default: false },
     "feature-plugins": { type: "boolean", default: false },
+    "feature-scoring-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
   },
@@ -52,15 +86,38 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--composer-plugins] [--feature-plugins [--feature-server-unavailable | --feature-release-mismatch]]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--rosetta] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
+      "--isolated gives the app a mock keychain and a temporary home. This is the default on macOS and outside CI. A test build using the login keychain can block on a macOS password prompt. --no-isolated tests the real keychain. The installed and remote provider fixtures are always isolated.",
   );
 const installedFixture = values["installed-provider-fixture"];
+const indexPin = values["index-companion-sha256"];
+if (indexPin !== undefined && (!installedFixture || !/^[a-f0-9]{64}$/.test(indexPin))) {
+  throw new Error("The index companion requires --installed-provider-fixture and a SHA-256 pin.");
+}
 const remoteFixture = values["remote-provider-fixture"];
 const stockFixture = installedFixture || remoteFixture;
 const checksFixture = stockFixture || values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
 const checksComposer = values["composer-plugins"];
-const checksFeature = values["feature-plugins"];
+const checksScoring = values["feature-scoring-smoke"];
+const checksFeature = values["feature-plugins"] || checksScoring;
+const checksTransaction = values["feature-transaction-smoke"];
+if (
+  checksTransaction &&
+  (!checksFeature ||
+    !checksComposer ||
+    stockFixture ||
+    values["feature-server-unavailable"] ||
+    values["feature-release-mismatch"])
+) {
+  throw new Error(
+    "--feature-transaction-smoke requires --composer-plugins and --feature-plugins with matching pilot releases.",
+  );
+}
+// Both flows settle a domain task, and the transaction trace expects exactly one.
+if (checksTransaction && checksScoring) {
+  throw new Error("Run --feature-transaction-smoke and --feature-scoring-smoke separately.");
+}
 if (checksFeature && !checksFederation) {
   throw new Error("--feature-plugins requires a packaged provider scenario.");
 }
@@ -69,6 +126,12 @@ if (
   !checksFeature
 ) {
   throw new Error("Feature compatibility scenarios require --feature-plugins.");
+}
+if (
+  checksScoring &&
+  (stockFixture || values["feature-server-unavailable"] || values["feature-release-mismatch"])
+) {
+  throw new Error("--feature-scoring-smoke requires matching pilot feature releases.");
 }
 if (checksComposer && !checksFederation) {
   throw new Error("--composer-plugins requires a packaged provider scenario.");
@@ -97,7 +160,8 @@ const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
 const t3Home = NodePath.join(home, "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
-NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
+const databasePath = NodePath.join(t3Home, "userdata/statev2.sqlite");
+NodeFS.copyFileSync(FIXTURE_DB, databasePath);
 const seededAccounts = {
   cursor: {
     driver: "cursor",
@@ -116,41 +180,38 @@ const seededAccounts = {
     },
   },
 };
-if (checksFederation) {
-  NodeFS.writeFileSync(
-    NodePath.join(t3Home, "userdata/settings.json"),
-    JSON.stringify({ providerInstances: seededAccounts }),
-  );
-}
-
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
 // (which attaches through `--inspect`) never connects. Chromium's DevTools port still works.
 const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
   new Promise<string>((resolve, reject) => {
     let output = "";
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.stderr?.off("data", onData);
+      child.off("exit", onExit);
+      child.off("error", onError);
+    };
     const onData = (chunk: Buffer) => {
-      process.stderr.write(chunk);
       output += chunk.toString();
       const match = /DevTools listening on (ws:\/\/\S+)/.exec(output);
       if (match?.[1]) {
-        clearTimeout(timer);
-        child.off("exit", onExit);
+        cleanup();
         resolve(match[1]);
       }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      clearTimeout(timer);
+      cleanup();
       reject(new Error(`The app exited (code ${code}, signal ${signal}) before DevTools opened.`));
     };
-    const onError = (error: Error) => {
-      clearTimeout(timer);
-      child.off("exit", onExit);
-      reject(error);
+    const onError = (cause: Error) => {
+      cleanup();
+      reject(cause);
     };
     const timer = setTimeout(() => {
-      child.off("exit", onExit);
+      cleanup();
       reject(new Error(`DevTools did not open within ${STEP_TIMEOUT_MS}ms.`));
     }, STEP_TIMEOUT_MS);
+    child.stderr?.pipe(process.stderr, { end: false });
     child.stderr?.on("data", onData);
     child.once("exit", onExit);
     child.once("error", onError);
@@ -162,11 +223,70 @@ let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 const rendererErrors: string[] = [];
-const isolatedHome = stockFixture
-  ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
-  : { args: [], env: {} };
+const scoringScope = checksScoring ? await Effect.runPromise(Scope.make()) : undefined;
+const isolatedHome =
+  values.isolated || stockFixture
+    ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
+    : { args: [], env: {} };
 try {
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
+  const scoringModel = scoringScope
+    ? await Effect.runPromise(acquireScoringModel(0).pipe(Scope.provide(scoringScope)))
+    : undefined;
+  if (checksFederation) {
+    NodeFS.writeFileSync(
+      NodePath.join(t3Home, "userdata/settings.json"),
+      JSON.stringify({
+        providerInstances: seededAccounts,
+        ...(scoringModel && {
+          textGenerators: {
+            [scoringModelSelection.instanceId]: {
+              kind: "openaiCompatible",
+              baseUrl: scoringModel.baseUrl,
+              apiKey: scoringFixtureApiKey,
+              enabled: true,
+            },
+          },
+          pluginGeneration: { [scoringIdentity.pluginId]: { enabled: true } },
+        }),
+      }),
+    );
+  }
+  const featureSelection = checksFeature
+    ? featurePluginSmokeSelection(
+        values["feature-server-unavailable"]
+          ? "http://127.0.0.1:3103/missing.json"
+          : featureArtifacts?.entry,
+        {
+          mismatch: values["feature-release-mismatch"],
+          transaction: checksTransaction,
+          scoring: checksScoring,
+        },
+      )
+    : undefined;
+  let scoringSeed: FeatureScoringSmokeSeed | undefined;
+  if (scoringModel) {
+    const scoring = featureSelection?.plugins.find(
+      ({ release }) => release.pluginId === scoringIdentity.pluginId,
+    );
+    NodeAssert.ok(scoring?.enabled);
+    step = "seeding checkpoint work in the disposable database";
+    const seedOutput = NodePath.join(home, "feature-scoring-seed.json");
+    await NodeUtil.promisify(NodeChildProcess.execFile)(
+      process.execPath,
+      [
+        NodePath.join(import.meta.dirname, "../apps/server/scripts/seed-feature-scoring-smoke.ts"),
+        "--database",
+        databasePath,
+        "--node-entry",
+        scoring.release.artifacts.node.entry,
+        "--output",
+        seedOutput,
+      ],
+      { timeout: STEP_TIMEOUT_MS },
+    );
+    scoringSeed = JSON.parse(NodeFS.readFileSync(seedOutput, "utf8")) as FeatureScoringSmokeSeed;
+  }
   let installedEntry: string | undefined;
   if (stockFixture) {
     let args: string[];
@@ -175,38 +295,56 @@ try {
       args = ["add", fixtureArtifacts.providerUrl];
       installedEntry = new URL("web/mf-manifest.json", fixtureArtifacts.providerUrl).href;
     } else {
-      const distribution = await stageFixtureDistribution(
-        NodePath.join(home, "store"),
-        "fixture-v2",
+      const distribution = await Effect.runPromise(
+        stageFixtureDistribution(NodePath.join(home, "store"), "fixture-v2").pipe(
+          Effect.provide([NodeServices.layer, NodeCrypto.layer]),
+        ),
       );
       args = ["install", distribution.store, "--lock-sha256", distribution.lockSha256];
       installedEntry = distribution.release.artifacts.web.entry;
     }
     step = "registering the fixture with the packaged CLI";
     const executableDir = NodePath.dirname(NodePath.resolve(executable));
-    const serverEntry =
-      values["server-entry"] ??
-      NodePath.join(
-        executableDir,
-        NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
-        "app.asar/apps/server/dist/bin.mjs",
-      );
-    await NodeUtil.promisify(NodeChildProcess.execFile)(
-      NodePath.resolve(executable),
-      [NodePath.resolve(serverEntry), "plugins", ...args, "--base-dir", t3Home],
-      {
-        cwd: home,
-        timeout: STEP_TIMEOUT_MS,
-        env: {
-          ...process.env,
-          ...isolatedHome.env,
-          ELECTRON_RUN_AS_NODE: "1",
-          T3CODE_HOME: t3Home,
-          T3CODE_PROVIDER_PLUGINS: undefined,
-          T3CODE_TELEMETRY_ENABLED: "false",
-        },
-      },
+    const resourcesDir = NodePath.join(
+      executableDir,
+      NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
     );
+    // Windows packages keep the server in its own archive.
+    const archive = NodeFS.existsSync(NodePath.join(resourcesDir, "server.asar"))
+      ? "server.asar"
+      : "app.asar";
+    const serverEntry =
+      values["server-entry"] ?? NodePath.join(resourcesDir, archive, "apps/server/dist/bin.mjs");
+    const install = (command: string[]) =>
+      NodeUtil.promisify(NodeChildProcess.execFile)(
+        NodePath.resolve(executable),
+        [NodePath.resolve(serverEntry), "plugins", ...command, "--base-dir", t3Home],
+        {
+          cwd: home,
+          timeout: STEP_TIMEOUT_MS,
+          env: {
+            ...process.env,
+            ...isolatedHome.env,
+            ELECTRON_RUN_AS_NODE: "1",
+            T3CODE_HOME: t3Home,
+            T3CODE_PROVIDER_PLUGINS: undefined,
+            T3CODE_FEATURE_PLUGINS: undefined,
+            T3CODE_TELEMETRY_ENABLED: "false",
+          },
+        },
+      );
+    await install([...args, "--allow-accounts"]);
+    if (indexPin) {
+      step = "installing the packaged index companion";
+      const source = NodePath.join(resourcesDir, "feature-companion");
+      const enable = (pin: string) =>
+        install(["feature", "enable", source, "--manifest-sha256", pin]);
+      await NodeAssert.rejects(
+        enable("0".repeat(64)),
+        /manifest SHA-256 differs from the trusted pin/,
+      );
+      await enable(indexPin);
+    }
   } else if (checksFederation) {
     fixtureArtifacts = await serveFixtureArtifacts(3102);
   }
@@ -244,16 +382,7 @@ try {
         T3CODE_HOME: t3Home,
         T3CODE_TELEMETRY_ENABLED: "false",
         T3CODE_DISABLE_AUTO_UPDATE: "true",
-        T3CODE_FEATURE_PLUGINS: checksFeature
-          ? JSON.stringify(
-              featurePluginSmokeSelection(
-                values["feature-server-unavailable"]
-                  ? "http://127.0.0.1:3103/missing.json"
-                  : featureArtifacts?.entry,
-                { mismatch: values["feature-release-mismatch"] },
-              ),
-            )
-          : undefined,
+        T3CODE_FEATURE_PLUGINS: JSON.stringify(featureSelection),
         ...(stockFixture
           ? { T3CODE_PROVIDER_PLUGINS: undefined }
           : checksFederation
@@ -288,10 +417,27 @@ try {
   try {
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
-    await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
+    // On an M1 Pro, Rosetta took nearly four minutes to show the sidebar and
+    // over a minute more to finish navigating after the click.
+    const threadTimeout = values.rosetta ? 180_000 : STEP_TIMEOUT_MS;
+    await thread.waitFor({ timeout: values.rosetta ? 360_000 : STEP_TIMEOUT_MS });
     step = "opening the thread";
-    await thread.click();
-    await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    await thread.click({ timeout: threadTimeout });
+    await page.getByText(THREAD_MESSAGE).waitFor({ timeout: threadTimeout });
+
+    if (indexPin) {
+      step = "running the packaged index helper";
+      const status = page.getByTestId("federated-index-status");
+      const editor = page.getByTestId("composer-editor");
+      const draft = await editor.textContent();
+      await status.filter({ hasText: "Fixture index ready" }).waitFor();
+      NodeFS.mkdirSync(artifactsDir, { recursive: true });
+      await page.screenshot({ path: NodePath.join(artifactsDir, "index-ready.png") });
+      await page.getByTestId("federated-index").click();
+      await status.filter({ hasText: "Indexed 3/3 files · 7 symbols" }).waitFor();
+      NodeAssert.equal(await editor.textContent(), draft);
+      await page.screenshot({ path: NodePath.join(artifactsDir, "index-complete.png") });
+    }
 
     if (checksFederation) {
       const providerName = checksFixture ? "fixture" : "grok";
@@ -500,9 +646,9 @@ try {
         );
       }
 
-      if (checksFeature) {
-        step = "verifying the paired feature artifact and authenticated thread query";
-        const featureManifestUrl = "t3code://app/federation/thread-context/mf-manifest.json";
+      const readFeatureAssets = async (directory: string, expose: string) => {
+        const root = `t3code://app/federation/${directory}/`;
+        const featureManifestUrl = `${root}mf-manifest.json`;
         const manifest = (await (await requireResponse(featureManifestUrl)).json()) as {
           metaData: { remoteEntry: { path: string; name: string } };
           exposes: Array<{
@@ -510,7 +656,7 @@ try {
             assets: { js: { sync: string[] }; css: { sync: string[] } };
           }>;
         };
-        const featureUi = manifest.exposes.find((entry) => entry.path === "./ui");
+        const featureUi = manifest.exposes.find((entry) => entry.path === expose);
         NodeAssert.ok(
           featureUi?.assets.js.sync.length,
           "The feature must load its emitted UI chunks.",
@@ -522,42 +668,15 @@ try {
           ...featureUi.assets.css.sync,
         ].map((asset) => new URL(asset, featureManifestUrl).href);
         for (const asset of featureAssets) {
-          NodeAssert.ok(asset.startsWith("t3code://app/federation/thread-context/"));
+          NodeAssert.ok(asset.startsWith(root));
           await requireResponse(asset);
         }
-        const action = page.getByTestId("federated-thread-context");
-        const editor = page.getByTestId("composer-editor");
-        await action.waitFor({ state: "visible" });
-        const expectedAvailable =
-          !values["feature-server-unavailable"] && !values["feature-release-mismatch"];
-        const before = await editor.textContent();
-        NodeFS.mkdirSync(artifactsDir, { recursive: true });
-        await page.screenshot({ path: NodePath.join(artifactsDir, "feature-before.png") });
-        if (expectedAvailable) {
-          NodeAssert.equal(await action.isEnabled(), true);
-          await action.click();
-          await page
-            .getByTestId("federated-thread-context-status")
-            .filter({ hasText: "Thread context inserted." })
-            .waitFor();
-          NodeAssert.ok((await editor.textContent())?.includes(`Thread: ${THREAD_TITLE}`));
-          NodeAssert.ok((await editor.textContent())?.includes("Project: "));
-          if (before) NodeAssert.ok((await editor.textContent())?.includes(before));
-        } else {
-          NodeAssert.equal(await action.isDisabled(), true);
-          // Incompatible is advertised only after the server admits a live generation;
-          // a broken v2 artifact must not pass by merely disabling the feature.
-          const expectedStatus = values["feature-server-unavailable"]
-            ? "Thread context is unavailable for this environment."
-            : "Thread context needs a matching plugin release on this environment.";
-          const status = page.getByTestId("federated-thread-context-status");
-          await status.filter({ hasText: expectedStatus }).waitFor();
-          NodeAssert.equal(await status.textContent(), expectedStatus);
-          NodeAssert.equal(await editor.textContent(), before);
-        }
-        const layout = await page.waitForFunction(() => {
+        return [featureManifestUrl, ...featureAssets];
+      };
+      const readComposerLayout = async (itemTestId: string) => {
+        const layout = await page.waitForFunction((itemTestId) => {
           const footer = document.querySelector('[data-chat-composer-footer="true"]');
-          const item = document.querySelector('[data-testid="federated-thread-context-item"]');
+          const item = document.querySelector(`[data-testid="${itemTestId}"]`);
           if (!(footer instanceof HTMLElement) || !(item instanceof HTMLElement)) return false;
           const elements = [
             ...Array.from(footer.querySelectorAll("button")).filter(
@@ -596,15 +715,52 @@ try {
             itemBounds.right <= footerBounds.right + 1
             ? { bounds, controlsDoNotOverlap: true }
             : false;
-        });
+        }, itemTestId);
         const layoutEvidence = await layout.jsonValue();
         await layout.dispose();
+        return layoutEvidence;
+      };
+
+      if (checksFeature) {
+        step = "verifying the paired feature artifact and authenticated thread query";
+        const featureAssets = await readFeatureAssets("thread-context", "./ui");
+        const action = page.getByTestId("federated-thread-context");
+        const editor = page.getByTestId("composer-editor");
+        await action.waitFor({ state: "visible" });
+        const expectedAvailable =
+          !values["feature-server-unavailable"] && !values["feature-release-mismatch"];
+        const before = await editor.textContent();
+        NodeFS.mkdirSync(artifactsDir, { recursive: true });
+        await page.screenshot({ path: NodePath.join(artifactsDir, "feature-before.png") });
+        if (expectedAvailable) {
+          NodeAssert.equal(await action.isEnabled(), true);
+          await action.click();
+          await page
+            .getByTestId("federated-thread-context-status")
+            .filter({ hasText: "Thread context inserted." })
+            .waitFor();
+          NodeAssert.ok((await editor.textContent())?.includes(`Thread: ${THREAD_TITLE}`));
+          NodeAssert.ok((await editor.textContent())?.includes("Project: "));
+          if (before) NodeAssert.ok((await editor.textContent())?.includes(before));
+        } else {
+          NodeAssert.equal(await action.isDisabled(), true);
+          // Incompatible is advertised only after the server admits a live generation;
+          // a broken v2 artifact must not pass by merely disabling the feature.
+          const expectedStatus = values["feature-server-unavailable"]
+            ? "Thread context is unavailable for this environment."
+            : "Thread context needs a matching plugin release on this environment.";
+          const status = page.getByTestId("federated-thread-context-status");
+          await status.filter({ hasText: expectedStatus }).waitFor();
+          NodeAssert.equal(await status.textContent(), expectedStatus);
+          NodeAssert.equal(await editor.textContent(), before);
+        }
+        const layoutEvidence = await readComposerLayout("federated-thread-context-item");
         await page.screenshot({ path: NodePath.join(artifactsDir, "feature-after.png") });
         NodeFS.writeFileSync(
           NodePath.join(artifactsDir, "feature-operation.json"),
           JSON.stringify(
             {
-              assets: [featureManifestUrl, ...featureAssets],
+              assets: featureAssets,
               expectedAvailable,
               server: values["feature-server-unavailable"]
                 ? "unavailable"
@@ -628,6 +784,127 @@ try {
         );
       }
 
+      if (checksTransaction) {
+        step = "verifying the packaged transaction and durable task";
+        const assets = await readFeatureAssets("transaction-fixture", "./transaction");
+        const action = page.getByTestId("federated-transaction");
+        const editor = page.getByTestId("composer-editor");
+        const before = await editor.textContent();
+        NodeAssert.ok(before?.trim());
+        const checkComposer = async () => {
+          NodeAssert.equal(await editor.textContent(), before);
+          await page.getByRole("img", { name: "retained.png", exact: true }).waitFor();
+          for (const control of [
+            action,
+            page.getByTestId("federated-thread-context"),
+            page.getByRole("button", { name: /^Attach files(?: or a folder)?$/ }),
+            page.getByRole("button", { name: "Submit message", exact: true }),
+          ]) {
+            await control.click({ trial: true });
+          }
+          return readComposerLayout("federated-transaction-item");
+        };
+        await checkComposer();
+        await page.screenshot({ path: NodePath.join(artifactsDir, "transaction-before.png") });
+        await action.click();
+        await page
+          .getByTestId("federated-transaction-status")
+          .filter({ hasText: "Notice 1 posted." })
+          .waitFor();
+        await page.getByText("Transaction 1 committed", { exact: true }).waitFor();
+        await page.getByText("Transaction 1 completed", { exact: true }).waitFor();
+        const layout = await checkComposer();
+        const durable = readFeatureTransactionSmokeEvidence(
+          NodePath.join(t3Home, "userdata/statev2.sqlite"),
+          transactionIdentity.pluginId,
+          transactionDomain.localId,
+        );
+        await page.screenshot({ path: NodePath.join(artifactsDir, "transaction-after.png") });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-transaction.json"),
+          JSON.stringify(
+            {
+              identity: transactionIdentity,
+              assets,
+              layout,
+              durable,
+              existingDraftRetained: true,
+              retainedAttachment: "retained.png",
+              primaryControlsRetained: true,
+            },
+            null,
+            2,
+          ),
+        );
+      }
+
+      if (checksScoring) {
+        step = "verifying checkpoint scoring through the packaged worker and composer";
+        NodeAssert.ok(scoringModel);
+        NodeAssert.ok(scoringSeed);
+        const action = page.getByRole("button", { name: "Read result score", exact: true });
+        const editor = page.getByTestId("composer-editor");
+        const submit = page.getByRole("button", { name: "Submit message", exact: true });
+        await action.waitFor({ state: "visible" });
+        NodeAssert.equal(await action.isEnabled(), true);
+        const scoringAssets = await readFeatureAssets("result-scoring-fixture", "./scoring-ui");
+        const draft = await editor.textContent();
+        NodeAssert.ok(draft?.trim());
+        await page.screenshot({ path: NodePath.join(artifactsDir, "scoring-before.png") });
+        const notice = `Result scored: ${scoringFixtureReply.score}/100`;
+        await page.getByText(notice, { exact: true }).waitFor({ state: "visible" });
+        await action.click();
+        const status = page.getByTestId("federated-scoring-status");
+        const reply = `Score ${scoringFixtureReply.score}/100: ${scoringFixtureReply.summary}`;
+        await status.filter({ hasText: reply }).waitFor({ state: "visible" });
+        NodeAssert.equal(await status.textContent(), reply);
+        NodeAssert.equal(await editor.textContent(), draft);
+        NodeAssert.equal(await submit.isVisible(), true);
+        if (checksComposer) {
+          await page
+            .getByRole("img", { name: "retained.png", exact: true })
+            .waitFor({ state: "visible" });
+        }
+        const layout = await readComposerLayout("federated-scoring-item");
+        const requests = scoringModel.requests();
+        NodeAssert.equal(requests.length, 1, "The packaged worker must make one model request.");
+        const [request] = requests;
+        NodeAssert.ok(request);
+        const prompt = request.messages[0].content;
+        NodeAssert.ok(
+          prompt.includes(`<result>
+${scoringSeed.resultText}
+</result>`),
+        );
+        NodeAssert.ok(prompt.includes(scoringSeed.checkpointId));
+        NodeAssert.ok(!prompt.includes(THREAD_MESSAGE), "The request must exclude thread history.");
+        const durable = readFeatureScoringSmokeEvidence(databasePath, scoringSeed);
+        await page.screenshot({ path: NodePath.join(artifactsDir, "scoring-after.png") });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-scoring.json"),
+          JSON.stringify(
+            {
+              identity: scoringIdentity,
+              assets: scoringAssets,
+              seed: scoringSeed,
+              requests,
+              durable,
+              notice,
+              readback: reply,
+              layout,
+              draftRetained: true,
+              attachmentRetained: checksComposer,
+              primaryControlsRetained: true,
+            },
+            null,
+            2,
+          ),
+        );
+        console.log(
+          "Packaged scoring check passed: committed checkpoint evidence scored and read back in the composer.",
+        );
+      }
+
       step = "opening the saved provider account through desktop hash history";
       await page.goto("t3code://app/#/settings/providers", { timeout: STEP_TIMEOUT_MS });
       const settings = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -635,22 +912,36 @@ try {
       if (remoteFixture && fixtureArtifacts) {
         step = "managing the live provider in Settings";
         await settings.getByRole("button", { name: "Plugins", exact: true }).click();
-        const plugins = page.getByRole("dialog", { name: "Provider plugins", exact: true });
-        const fixture = plugins.getByRole("listitem").filter({ hasText: "t3/reference-provider" });
-        await fixture.getByText("Reference Provider", { exact: true }).waitFor();
-        await fixture.getByText("Example federated provider", { exact: false }).waitFor();
-        await plugins.getByRole("button", { name: "Disable all" }).click();
-        await fixture.getByText("Disabled", { exact: true }).waitFor();
-        await plugins.getByRole("button", { name: "Roll back" }).click();
-        await fixture.getByText("Enabled", { exact: true }).waitFor();
-        const url = plugins.getByLabel("Plugin URL");
-        await url.fill(fixtureArtifacts.providerUrl);
-        await plugins.getByRole("button", { name: "Add plugin" }).click();
-        await url.and(plugins.locator(":placeholder-shown")).waitFor();
+        const openFixture = () =>
+          settings.getByRole("link", { name: "Reference Provider", exact: true }).click();
+        const openList = () =>
+          settings
+            .getByRole("navigation", { name: "Settings breadcrumb" })
+            .getByRole("link", { name: "Plugins", exact: true })
+            .click();
+        const confirm = (name: string) =>
+          page.getByRole("alertdialog").getByRole("button", { name, exact: true }).click();
+        await openFixture();
+        await settings.getByText("Example federated provider", { exact: false }).waitFor();
+        await settings.getByRole("button", { name: "Disable", exact: true }).click();
+        // The saved account depends on this plugin, so disabling it names the account first.
+        await confirm("Disable");
+        await settings.getByRole("button", { name: "Enable", exact: true }).waitFor();
+        await openList();
+        await settings.getByRole("button", { name: "More plugin actions" }).click();
+        await page.getByRole("menuitem", { name: "Roll back provider plugins" }).click();
+        await confirm("Roll back");
+        await settings.getByText("Disabled", { exact: true }).waitFor({ state: "hidden" });
+        await settings.getByRole("button", { name: "Add source", exact: true }).click();
+        const source = page.getByRole("dialog", { name: "Add a plugin source", exact: true });
+        await source.getByLabel("Address").fill(fixtureArtifacts.providerUrl);
+        await source.getByRole("button", { name: "Continue", exact: true }).click();
+        const install = page.getByRole("dialog", { name: "Install this plugin?", exact: true });
+        await install.getByRole("button", { name: "Install plugin", exact: true }).click();
+        await install.waitFor({ state: "hidden" });
         NodeFS.mkdirSync(artifactsDir, { recursive: true });
         await page.screenshot({ path: NodePath.join(artifactsDir, "provider-plugins.png") });
-        await plugins.getByRole("button", { name: "Done" }).click();
-        await plugins.waitFor({ state: "hidden" });
+        await settings.getByRole("button", { name: "Providers", exact: true }).click();
       }
       await settings.getByRole("button", { name: `Select ${accountName}`, exact: true }).click();
       const fieldNames = checksFixture ? ["Endpoint", "Model", "Account note"] : [];
@@ -771,6 +1062,22 @@ try {
           JSON.stringify({ expectedAvailable, calls: featureCalls, reads: featureReads }, null, 2),
         );
       }
+      if (checksTransaction) {
+        const spans = [
+          "DomainCommit.execute",
+          "TransactionFixture.settle",
+          "DomainCommit.completeTask",
+        ].map((name) => {
+          const matches = serverSpans.filter((span) => span.name === name);
+          NodeAssert.equal(matches.length, 1, `Expected exactly one ${name} span.`);
+          NodeAssert.equal(matches[0]?.exit._tag, "Success");
+          return matches[0];
+        });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-transaction-trace.json"),
+          JSON.stringify(spans, null, 2),
+        );
+      }
       const releaseLoads = serverSpans.filter(
         (span) => span.name === "ProviderPlugins.loadRelease",
       );
@@ -881,4 +1188,5 @@ try {
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();
+  if (scoringScope) await Effect.runPromise(Scope.close(scoringScope, Exit.void));
 }

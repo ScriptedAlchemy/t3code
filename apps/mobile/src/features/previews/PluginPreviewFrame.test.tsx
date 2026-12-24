@@ -1,11 +1,11 @@
 import { act, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { PluginPreviewFrame } from "./PluginPreviewFrame";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The Expo view needs a native runtime. Exercise the actual frame component and apply only the props that the native image consumes.
-vi.mock("expo-image", () => ({
+rs.mock("expo-image", () => ({
   Image: (props: {
     accessible?: boolean;
     accessibilityRole?: "image";
@@ -25,7 +25,7 @@ vi.mock("expo-image", () => ({
 }));
 
 it("fills the native preview with the labeled observation image", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const image =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNwcHD4DwADRAHA6ce2AgAAAABJRU5ErkJggg==";
   const container = document.createElement("div");
@@ -34,7 +34,7 @@ it("fills the native preview with the labeled observation image", () => {
   try {
     act(() =>
       root.render(
-        <PluginPreviewFrame uri={image} mediaId="frame" title="Fixture window" onError={vi.fn()} />,
+        <PluginPreviewFrame uri={image} mediaId="frame" title="Fixture window" onError={rs.fn()} />,
       ),
     );
     const rendered = container.querySelector("img");
@@ -48,6 +48,6 @@ it("fills the native preview with the labeled observation image", () => {
     expect(rendered?.getAttribute("src")).toBe(image);
   } finally {
     act(() => root.unmount());
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });

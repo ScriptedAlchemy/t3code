@@ -30,6 +30,8 @@ export function providerPluginUnavailableReason(
   const remote = serverPlugins?.filter((plugin) =>
     plugin.driverKinds.some((driver) => driver === driverKind),
   );
+  const held = remote?.find(({ heldReason }) => heldReason !== undefined);
+  if (held) return held.heldReason;
   const local = clients.filter((plugin) =>
     plugin.driverKinds.some((driver) => driver === driverKind),
   );

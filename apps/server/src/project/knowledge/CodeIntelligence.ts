@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsDriver from "../../vcs/VcsDriver.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
@@ -55,6 +56,11 @@ import {
   removeIndexRoot,
   tryLockBuild,
 } from "./codeIndexLocks.ts";
+import type {
+  ThreadCodePermissionDenied,
+  ThreadCodePluginFailed,
+  ThreadCodeReader,
+} from "./threadCodeReader.ts";
 import type { CodeIntelligenceCommand } from "./codeIntelligenceWorkerThread.ts";
 
 // Each build is a process parsing a whole checkout, and indexing starts without anyone asking.
@@ -127,14 +133,17 @@ export type CodeIndexRefreshOutcome =
 export class CodeIntelligence extends Context.Service<
   CodeIntelligence,
   {
-    /** Answers from the published index generation and never waits for a build. */
+    /** The selected reader can cover saved threads alone or the entire project. */
     readonly query: (
       input: ProjectCodeQueryInputType,
+      readThread?: ThreadCodeReader,
     ) => Effect.Effect<
       ProjectCodeQueryResultType,
       | CheckoutLookupError
       | CodeIntelligencePathOutsideCheckout
       | CodeIntelligenceInspectionFailed
+      | ThreadCodePluginFailed
+      | ThreadCodePermissionDenied
       | WorkspaceEntries.WorkspaceEntriesError
     >;
     /** Builds a successor generation, coalesced per checkout, and waits for the outcome. */
@@ -154,8 +163,7 @@ export class CodeIntelligence extends Context.Service<
      */
     readonly ensureProjectIndexed: (projectId: ProjectId) => Effect.Effect<void>;
     /**
-     * Keeps a checkout indexed while an agent works in it. Indexes a worktree that has none and
-     * refreshes one that does, without waiting for either.
+     * Keeps a checkout indexed while an agent works in it. A project code plugin owns its own index.
      */
     readonly refreshForActiveAgent: (target: ProjectCodeIndexTarget) => Effect.Effect<void>;
     /**
@@ -201,6 +209,7 @@ const WorkerReply = Schema.Union([
   }),
   Schema.Struct({ error: Schema.String }),
 ]);
+const decodeThreadResult = Schema.decodeUnknownOption(ProjectCodeQueryResult);
 const decodeWorkerReply = Schema.decodeUnknownSync(WorkerReply);
 type WorkerTerminal = Exclude<typeof WorkerReply.Type, { readonly progress: unknown }>;
 
@@ -461,6 +470,7 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
   const vcs = yield* VcsDriver.VcsDriver;
   const settings = yield* ServerSettings.ServerSettingsService;
   const config = yield* ServerConfig.ServerConfig;
+  const plugin = yield* IntelligencePlugins.codePlugin;
   const builds = yield* Semaphore.make(MAX_CONCURRENT_BUILDS);
   const indexRootOf = (checkoutPath: string) => indexRootFor(config.codeIndexDir, checkoutPath);
   const launch: AnalysisLaunch = {
@@ -511,10 +521,12 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     return created;
   };
   // Off, only a code query indexes a checkout; every proactive path reads this per call.
-  const autoIndexEnabled = settings.getSettings.pipe(
-    Effect.map((current) => current.autoCodeIndexEnabled),
-    Effect.orElseSucceed(() => false),
-  );
+  const autoIndexEnabled = plugin?.includeProject
+    ? Effect.succeed(false)
+    : settings.getSettings.pipe(
+        Effect.map((current) => current.autoCodeIndexEnabled),
+        Effect.orElseSucceed(() => false),
+      );
   const indexChanges = yield* PubSub.unbounded<{
     readonly checkoutPath: string;
     readonly event: ProjectCodeIndexEvent;
@@ -762,14 +774,47 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
   const refresh: CodeIntelligence["Service"]["refresh"] = Effect.fn("CodeIntelligence.refresh")(
     function* (input) {
       const checkoutPath = yield* resolveCheckout(input);
+      if (plugin?.includeProject) return { _tag: "Unchanged" } as const;
       return yield* Deferred.await(yield* requestBuild(checkoutPath));
     },
   );
 
+  const usesPlugin = ({ threadId }: ProjectCodeIndexTarget) =>
+    plugin !== undefined && (plugin.includeProject || threadId !== undefined);
+
   const query: CodeIntelligence["Service"]["query"] = Effect.fn("CodeIntelligence.query")(
-    function* (input) {
+    function* (input, readThread) {
       const checkoutPath = yield* resolveCheckout(input);
+      const threadId = input.threadId;
+      if (usesPlugin(input) && !readThread)
+        return yield* new CodeIntelligenceInspectionFailed({
+          projectId: input.projectId,
+          threadId: threadId ?? null,
+          path: checkoutPath,
+          reason: "worker-failed",
+        });
       const normalizedQuery = yield* normalizeQueryPaths(input.query, checkoutPath, workspacePaths);
+      if ((threadId !== undefined || plugin?.includeProject) && readThread) {
+        const value = yield* readThread({
+          projectId: input.projectId,
+          threadId,
+          checkoutPath,
+          query: normalizedQuery,
+        });
+        const decoded = decodeThreadResult(value);
+        if (
+          Option.isNone(decoded) ||
+          decoded.value.operation !== normalizedQuery.operation ||
+          decoded.value.checkoutPath !== checkoutPath
+        )
+          return yield* new CodeIntelligenceInspectionFailed({
+            projectId: input.projectId,
+            threadId: threadId ?? null,
+            path: checkoutPath,
+            reason: "invalid-result",
+          });
+        return decoded.value;
+      }
       const indexRoot = indexRootOf(checkoutPath);
       const { generation: published } = yield* Effect.acquireRelease(
         Effect.try({
@@ -855,20 +900,40 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     Effect.scoped,
   );
 
+  const refreshForRun = Effect.fn("CodeIntelligence.refreshForRun")(function* (
+    checkoutPath: string,
+    phase: "start" | "finish",
+  ) {
+    const published = yield* Effect.sync(() => {
+      try {
+        return readPublishedGeneration(indexRootOf(checkoutPath));
+      } catch {
+        return null;
+      }
+    });
+    if (published === null && phase === "finish") return;
+    if (plugin !== undefined) {
+      // A thread's worktree can also be a separate project's root, where drafts still search.
+      const project = yield* projects
+        .findActiveByWorkspaceRoot(checkoutPath)
+        .pipe(Effect.orElseSucceed(Option.none));
+      if (Option.isNone(project)) return;
+    }
+    if (published === null) {
+      const isRepository = yield* vcs
+        .isInsideWorkTree(checkoutPath)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!isRepository) return;
+    }
+    yield* requestBuild(checkoutPath);
+  });
+
   const refreshIfIndexed: CodeIntelligence["Service"]["refreshIfIndexed"] = Effect.fn(
     "CodeIntelligence.refreshIfIndexed",
   )(function* (cwd) {
     if (!(yield* autoIndexEnabled)) return;
     const checkoutPath = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(Effect.option);
-    if (Option.isNone(checkoutPath)) return;
-    const published = yield* Effect.sync(() => {
-      try {
-        return readPublishedGeneration(indexRootOf(checkoutPath.value));
-      } catch {
-        return null;
-      }
-    });
-    if (published !== null) yield* requestBuild(checkoutPath.value);
+    if (Option.isSome(checkoutPath)) yield* refreshForRun(checkoutPath.value, "finish");
   });
 
   const ensureProjectIndexed: CodeIntelligence["Service"]["ensureProjectIndexed"] = Effect.fn(
@@ -901,23 +966,7 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
   )(function* (target) {
     if (!(yield* autoIndexEnabled)) return;
     const checkoutPath = yield* resolveCheckout(target).pipe(Effect.option);
-    if (Option.isNone(checkoutPath)) return;
-    const published = yield* Effect.sync(() => {
-      try {
-        return readPublishedGeneration(indexRootOf(checkoutPath.value));
-      } catch {
-        return null;
-      }
-    });
-    if (published !== null) {
-      yield* requestBuild(checkoutPath.value);
-      return;
-    }
-    // A worktree always indexes for its agent; a folder outside any repository does not.
-    const isRepository = yield* vcs
-      .isInsideWorkTree(checkoutPath.value)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (isRepository) yield* requestBuild(checkoutPath.value);
+    if (Option.isSome(checkoutPath)) yield* refreshForRun(checkoutPath.value, "start");
   });
 
   const removeCheckoutIndex: CodeIntelligence["Service"]["removeCheckoutIndex"] = Effect.fn(
@@ -1024,6 +1073,7 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     "CodeIntelligence.subscribeIndex",
   )(function* (input) {
     const checkoutPath = yield* resolveCheckout(input);
+    if (usesPlugin(input)) return Stream.never;
     const subscription = yield* PubSub.subscribe(indexChanges);
     yield* ensureProjectIndexed(input.projectId);
     return Stream.fromSubscription(subscription).pipe(

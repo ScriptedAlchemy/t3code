@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { filterCommandPaletteItems, type CommandPaletteItem } from "./commandPaletteItems.ts";
 import {

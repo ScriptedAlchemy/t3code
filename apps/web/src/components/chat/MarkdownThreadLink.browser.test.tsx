@@ -3,7 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
@@ -14,15 +14,16 @@ import { MarkdownThreadLink } from "./MarkdownThreadLink";
 const HERE = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("here"));
 const panel = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, HERE);
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   reply: null as unknown,
   remote: null as unknown,
   cached: null as unknown,
   linked: new Map<string, string>(),
   connected: [] as Array<string>,
 }));
-vi.mock(import("../../state/threads"), async () => {
-  const { Atom: EffectAtom } = await import("effect/reactivity");
+rs.mock(import("../../state/threads"), () => {
+  const { Atom: EffectAtom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const byEnvironment = new Map<string, Atom.Atom<unknown>>();
   return {
     environmentThreadShells: {
@@ -43,7 +44,7 @@ vi.mock(import("../../state/threads"), async () => {
     } as never,
   };
 });
-vi.mock(import("../../state/entities"), () => ({
+rs.mock(import("../../state/entities"), () => ({
   readThreadShell: ((ref: { environmentId: string } | null) =>
     ref?.environmentId === "remote"
       ? state.remote
@@ -58,7 +59,7 @@ vi.mock(import("../../state/entities"), () => ({
   useProject: (ref: { projectId: string } | null) =>
     ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null,
 }));
-vi.mock(import("../../state/environments"), () => ({
+rs.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
   useEnvironments: (() => []) as never,
   usePrimaryEnvironment: (() => null) as never,
@@ -69,22 +70,22 @@ vi.mock(import("../../state/environments"), () => ({
   ],
   useConnectedEnvironmentIds: () => state.connected as never,
 }));
-vi.mock(import("../../state/peerLinks"), () => ({
+rs.mock(import("../../state/peerLinks"), () => ({
   useLinkedEnvironments: ((environmentId: string | null) =>
     environmentId === null ? new Map() : state.linked) as never,
 }));
-vi.mock(import("../ProjectFavicon"), () => ({
+rs.mock(import("../ProjectFavicon"), () => ({
   ProjectFavicon: () => (
     <span role="img" aria-label="Essays project icon">
       P
     </span>
   ),
 }));
-vi.mock(import("../ThreadChipHoverCard"), () => ({ ThreadChipHoverCard: () => <span /> }));
-vi.mock(import("../contextChipParts"), () => ({
+rs.mock(import("../ThreadChipHoverCard"), () => ({ ThreadChipHoverCard: () => <span /> }));
+rs.mock(import("../contextChipParts"), () => ({
   UnresolvedChip: ({ label }: { label: string }) => <span>{label}</span>,
 }));
-vi.mock(import("../../state/orchestration"), () => ({
+rs.mock(import("../../state/orchestration"), () => ({
   orchestrationEnvironment: { threadLinkMetadata: () => state.reply } as never,
 }));
 
@@ -154,7 +155,7 @@ it.each([{ legacy: false, encoded: false }])(
     await expect.element(link).toBeVisible();
     await expect.element(screen.getByRole("img", { name: "Essays project icon" })).toBeVisible();
     await link.click();
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(screen.router?.state.location.pathname).toBe(
         `/environment/${encodeURIComponent(threadId)}`,
       ),
@@ -171,7 +172,7 @@ it.each([{ legacy: false, encoded: false }])(
       const decoded = screen.getByRole("link", { name: "Thread, Decoded essay" });
       await expect.element(decoded).toBeVisible();
       await decoded.click();
-      await vi.waitFor(() =>
+      await rs.waitFor(() =>
         expect(screen.router?.state.location.pathname).toBe("/environment/older-thread"),
       );
     }
@@ -180,7 +181,7 @@ it.each([{ legacy: false, encoded: false }])(
       const remote = screen.getByRole("link", { name: "Thread, Remote thread" });
       await expect.element(remote).toBeVisible();
       await remote.click();
-      await vi.waitFor(() =>
+      await rs.waitFor(() =>
         expect(screen.router?.state.location.pathname).toBe("/remote/older-thread"),
       );
     } else {
@@ -227,7 +228,7 @@ it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm
     expect(screen.router?.state.location.pathname).toBe("/");
     // The modifier reads it on the main screen instead, through the same environment.
     await chip.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(screen.router?.state.location.pathname).toBe(`/linked/environment/${linkedId}/there`),
     );
     expect(panel().surfaces).toHaveLength(1);

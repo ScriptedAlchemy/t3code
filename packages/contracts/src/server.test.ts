@@ -1,10 +1,12 @@
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import * as Struct from "effect/Struct";
+import { describe, expect, it } from "@rstest/core";
 
 import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import { ServerFeaturePlugin } from "./plugins.ts";
 import type { ProviderOptionDescriptor } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
@@ -37,6 +39,12 @@ import {
 import { type UsageLimitSourceSnapshot, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
+const featurePluginJson = Schema.toCodecJson(ServerFeaturePlugin);
+const encodeFeaturePlugin = Schema.encodeSync(featurePluginJson);
+const decodeFeaturePlugin = Schema.decodeUnknownSync(featurePluginJson);
+const decodeLegacyFeaturePlugin = Schema.decodeSync(
+  Schema.toCodecJson(ServerFeaturePlugin.mapFields(Struct.omit(["navigationPageSearchTerms"]))),
+);
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
 const decodeUsageLimitSourceSnapshots = Schema.decodeSync(UsageLimitSourceSnapshots);
@@ -959,6 +967,50 @@ describe("sparse ServerSettings wire encoding", () => {
       });
       if (event.type !== type) throw new Error("Missing snapshot.");
       expect(event.config.featurePlugins).toEqual([known]);
+    }
+  });
+
+  it("keeps keyword catalogs readable by older clients and rejects malformed terms", () => {
+    const plugin = {
+      pluginId: "example/context",
+      releaseId: "v1",
+      hostApiVersion: "1",
+      available: true,
+      generation: "active",
+      operations: [],
+    };
+    const page = "example/context/guide";
+    const withTerms = { ...plugin, navigationPageSearchTerms: { [page]: ["tutorial"] } };
+    const wire = encodeFeaturePlugin(withTerms);
+    expect(decodeLegacyFeaturePlugin(wire)).toEqual(plugin);
+    expect(decodeFeaturePlugin(plugin)).toEqual(plugin);
+    expect(decodeFeaturePlugin(wire)).toEqual(withTerms);
+    for (const invalid of [
+      { "not-a-page": ["tutorial"] },
+      { [page + "x".repeat(257)]: ["tutorial"] },
+      Object.fromEntries(Array.from({ length: 65 }, (_, i) => [page + i, ["tutorial"]])),
+    ]) {
+      expect(() =>
+        decodeFeaturePlugin({
+          ...plugin,
+          navigationPageSearchTerms: invalid,
+        }),
+      ).toThrow();
+    }
+    for (const terms of [
+      [],
+      [""],
+      [" untrimmed"],
+      [123],
+      ["x".repeat(101)],
+      Array.from({ length: 25 }, () => "x"),
+    ]) {
+      expect(() =>
+        decodeFeaturePlugin({
+          ...plugin,
+          navigationPageSearchTerms: { [page]: terms },
+        }),
+      ).toThrow();
     }
   });
 

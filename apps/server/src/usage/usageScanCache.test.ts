@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import {
   decodeScanCache,
@@ -344,6 +344,34 @@ describe("scan cache round trip", () => {
       ]),
     );
     expect(decodeScanCache(encoded, TEST_FORMAT_MAP)).toEqual(original);
+  });
+
+  it("keeps usage whose parser state the host cannot read, and never resumes from it", () => {
+    const entry = cacheWith([["/gone.jsonl", 100, [record({ reportedCostUsd: 1.5 })]]]).get(
+      "/gone.jsonl",
+    )!;
+    const foreign = position({ state: { v2: true } });
+    const cache: ScanCache = new Map([
+      ["/host.jsonl", entry],
+      ["/plugin.jsonl", { ...entry, readerId: "v2", position: foreign }],
+      // The host has no transcript reader for this provider.
+      [
+        "/plugin-only.jsonl",
+        { ...entry, provider: "opencode", records: [record({ provider: "opencode" })] },
+      ],
+      // Servers that did not record readers also saved plugin entries this way.
+      ["/unnamed.jsonl", { ...entry, position: foreign }],
+    ]);
+    const saved = parse(makeScanCacheWriter()(cache, {}));
+    expect(decodeScanCache(saved, TEST_FORMAT_MAP)).toEqual(
+      new Map(cache).set("/unnamed.jsonl", {
+        ...entry,
+        size: -1,
+        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      }),
+    );
+    // Host entries are saved exactly as before readers were recorded.
+    expect(saved.files["/host.jsonl"]).not.toHaveProperty("ri");
   });
 
   it("rewrites only changed entries and still restores the whole cache", () => {

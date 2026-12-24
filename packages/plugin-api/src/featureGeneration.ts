@@ -41,8 +41,16 @@ export class FeatureGenerationError extends Schema.TaggedError<
     "invalid-output",
     "internal",
     "dispatch-already-claimed",
+    /** The user has model use off for this plugin, or paused for every plugin. */
+    "background-off",
+    /** The plugin used its calls for today. The count resets at midnight on the server. */
+    "daily-limit",
   ]),
   retryable: Schema.Boolean,
+  /** Set only when T3 is certain no model request was sent for this task, in this attempt or an
+   * earlier one, so asking again from a new command cannot charge the user twice. Absent means a
+   * request may have been sent, or that the host predates this field. */
+  notSent: Schema.optionalKey(Schema.Literal(true)),
 }) {}
 
 export interface FeatureGenerationRequest<Output> {

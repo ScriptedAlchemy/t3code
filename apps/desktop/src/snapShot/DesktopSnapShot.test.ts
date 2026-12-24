@@ -1,5 +1,5 @@
 import * as MacPermissions from "../permissions/MacPermissions.ts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DesktopPendingSnapShot,
@@ -19,13 +19,13 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import type * as Electron from "electron";
 import type { PortalShortcutState } from "./PortalCaptureShortcut.ts";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
 beforeEach(() => {
   portalShortcutInstances.length = 0;
   nextPortalState.value = undefined;
-  vi.stubEnv("NIRI_SOCKET", "");
-  vi.stubEnv("XDG_CURRENT_DESKTOP", "test-desktop");
+  rs.stubEnv("NIRI_SOCKET", "");
+  rs.stubEnv("XDG_CURRENT_DESKTOP", "test-desktop");
   transitionCapturePageMock.mockReset().mockResolvedValue(undefined);
   transitionSnapshotMock.mockReset().mockResolvedValue(undefined);
   prepareCaptureRevealMock.mockReset();
@@ -71,16 +71,16 @@ const {
   transitionScriptState,
   transitionShowMock,
   transitionSnapshotMock,
-} = vi.hoisted(() => ({
-  activeWindowMock: vi.fn(),
-  animationSettingsMock: vi.fn(() => ({
+} = rs.hoisted(() => ({
+  activeWindowMock: rs.fn(),
+  animationSettingsMock: rs.fn(() => ({
     prefersReducedMotion: true,
     shouldRenderRichAnimation: false,
   })),
-  accessibilityProcessWarmMock: vi.fn(),
-  accessibilityProcessCloseMock: vi.fn(),
-  accessibilityProcessCoolMock: vi.fn(),
-  accessibilityProcessReadMock: vi.fn<
+  accessibilityProcessWarmMock: rs.fn(),
+  accessibilityProcessCloseMock: rs.fn(),
+  accessibilityProcessCoolMock: rs.fn(),
+  accessibilityProcessReadMock: rs.fn<
     (request: import("./SnapShotAccessibility.ts").SnapShotAccessibilityRequest) => {
       started: Promise<void>;
       result: Promise<
@@ -88,11 +88,11 @@ const {
       >;
     }
   >(),
-  accessibilityByPidMock: vi.fn(),
-  accessibilityListMock: vi.fn(),
-  accessibilityForegroundMock: vi.fn(),
-  accessibilityTrustedMock: vi.fn((_prompt = false) => true),
-  allWindowsMock: vi.fn(
+  accessibilityByPidMock: rs.fn(),
+  accessibilityListMock: rs.fn(),
+  accessibilityForegroundMock: rs.fn(),
+  accessibilityTrustedMock: rs.fn((_prompt = false) => true),
+  allWindowsMock: rs.fn(
     () =>
       [] as Array<{
         getBounds: () => Electron.Rectangle;
@@ -113,61 +113,61 @@ const {
     resizeCount: number;
     alwaysOnTopCalls: Array<[boolean, string | undefined]>;
   }>,
-  focusedWindowMock: vi.fn(),
-  getFileIconMock: vi.fn(),
-  getSourcesMock: vi.fn(),
-  macCaptureMock: vi.fn(),
-  linuxCaptureMock: vi.fn<
+  focusedWindowMock: rs.fn(),
+  getFileIconMock: rs.fn(),
+  getSourcesMock: rs.fn(),
+  macCaptureMock: rs.fn(),
+  linuxCaptureMock: rs.fn<
     () => Promise<import("./LinuxSnapShot.ts").LinuxWindowSnapshot | undefined>
   >(async () => undefined),
-  linuxBackendMock: vi.fn(async () => "picker"),
-  niriShortcutStopMock: vi.fn(),
+  linuxBackendMock: rs.fn(async () => "picker"),
+  niriShortcutStopMock: rs.fn(),
   niriShortcutMock:
-    vi.fn<(appId: string, trigger: () => void, fail: () => void) => Promise<() => void>>(),
-  mediaAccessStatusMock: vi.fn(() => "not-determined"),
-  openExternalMock: vi.fn(() => Promise.resolve()),
-  registerShortcutMock: vi.fn(),
-  unregisterShortcutMock: vi.fn(),
+    rs.fn<(appId: string, trigger: () => void, fail: () => void) => Promise<() => void>>(),
+  mediaAccessStatusMock: rs.fn(() => "not-determined"),
+  openExternalMock: rs.fn(() => Promise.resolve()),
+  registerShortcutMock: rs.fn(),
+  unregisterShortcutMock: rs.fn(),
   nextPortalState: { value: undefined as PortalShortcutState | undefined },
   portalShortcutInstances: [] as Array<{
     state: PortalShortcutState;
     onCapture: () => Promise<void>;
     onStateChanged: () => void;
-    close: ReturnType<typeof vi.fn>;
-    configure: ReturnType<typeof vi.fn>;
+    close: ReturnType<typeof rs.fn>;
+    configure: ReturnType<typeof rs.fn>;
     hasSession: boolean;
   }>,
-  prepareCaptureRevealMock: vi.fn(),
+  prepareCaptureRevealMock: rs.fn(),
   regionCaptureMock:
-    vi.fn<
+    rs.fn<
       (region: Electron.Rectangle) => Promise<{ width: number; height: number; png: Buffer }>
     >(),
-  screenToDipRectMock: vi.fn((_window: unknown, bounds: Electron.Rectangle) => bounds),
+  screenToDipRectMock: rs.fn((_window: unknown, bounds: Electron.Rectangle) => bounds),
   shortcutForkArgs: [] as Array<ReadonlyArray<string>>,
   shortcutForkOptions: [] as Array<{ env?: NodeJS.ProcessEnv }>,
   shortcutProcesses: [] as Array<{
     emit: (event: string, value?: unknown) => void;
-    kill: ReturnType<typeof vi.fn>;
+    kill: ReturnType<typeof rs.fn>;
     on: (event: string, listener: (value: unknown) => void) => unknown;
     once: (event: string, listener: (value: unknown) => void) => unknown;
   }>,
   spawnedPollers: [] as Array<{
     args: ReadonlyArray<string>;
-    kill: ReturnType<typeof vi.fn>;
+    kill: ReturnType<typeof rs.fn>;
     emitStderr: (text: string) => void;
     emitExit: (code: number) => void;
   }>,
-  thumbnailFromPathMock: vi.fn(),
-  transitionCapturePageMock: vi.fn<() => Promise<void>>(),
+  thumbnailFromPathMock: rs.fn(),
+  transitionCapturePageMock: rs.fn<() => Promise<void>>(),
   transitionScriptState: {
     rejectFlight: false,
     heldFlights: null as Array<() => void> | null,
   },
-  transitionShowMock: vi.fn(),
-  transitionSnapshotMock: vi.fn<() => Promise<void>>(),
+  transitionShowMock: rs.fn(),
+  transitionSnapshotMock: rs.fn<() => Promise<void>>(),
 }));
 
-vi.mock("./SnapShotAccessibilityProcess.ts", () => ({
+rs.mock("./SnapShotAccessibilityProcess.ts", () => ({
   makeSnapShotAccessibilityProcessPool: () => ({
     warm: accessibilityProcessWarmMock,
     cool: accessibilityProcessCoolMock,
@@ -175,33 +175,33 @@ vi.mock("./SnapShotAccessibilityProcess.ts", () => ({
     close: accessibilityProcessCloseMock,
   }),
 }));
-vi.mock("./ActiveWindow.ts", () => ({ activeWindow: activeWindowMock }));
-vi.mock("./RegionSnapShot.ts", async (original) => ({
-  ...(await original<typeof import("./RegionSnapShot.ts")>()),
+rs.mock("./ActiveWindow.ts", () => ({ activeWindow: activeWindowMock }));
+rs.mock("./RegionSnapShot.ts", () => ({
+  ...actualRegionSnapShot,
   makeRegionSnapShotPool: () => ({
-    warm: vi.fn(),
-    cool: vi.fn(),
-    close: vi.fn(),
+    warm: rs.fn(),
+    cool: rs.fn(),
+    close: rs.fn(),
     capture: regionCaptureMock,
   }),
 }));
-vi.mock("./WindowsCaptureFeedback.ts", () => ({
+rs.mock("./WindowsCaptureFeedback.ts", () => ({
   showWindowsCaptureOverlay: (window: Electron.BaseWindow) => window.showInactive(),
 }));
-vi.mock("./MacSnapShot.ts", () => ({ captureMacWindowSnapshot: macCaptureMock }));
-vi.mock("./LinuxSnapShot.ts", () => ({
+rs.mock("./MacSnapShot.ts", () => ({ captureMacWindowSnapshot: macCaptureMock }));
+rs.mock("./LinuxSnapShot.ts", () => ({
   captureLinuxWindow: linuxCaptureMock,
   getLinuxCaptureSupport: async () => ({
     linuxBackend: await linuxBackendMock(),
     linuxFeedbackAvailable: false,
   }),
 }));
-vi.mock("./NiriCaptureShortcut.ts", async (original) => ({
-  ...(await original<typeof import("./NiriCaptureShortcut.ts")>()),
+rs.mock("./NiriCaptureShortcut.ts", () => ({
+  ...actualNiriCaptureShortcut,
   startNiriCaptureShortcut: niriShortcutMock,
 }));
-vi.mock("./PortalCaptureShortcut.ts", async (original) => ({
-  ...(await original<typeof import("./PortalCaptureShortcut.ts")>()),
+rs.mock("./PortalCaptureShortcut.ts", () => ({
+  ...actualPortalCaptureShortcut,
   PortalCaptureShortcut: class {
     state: PortalShortcutState = nextPortalState.value ?? {
       shortcutRegistered: true,
@@ -209,8 +209,8 @@ vi.mock("./PortalCaptureShortcut.ts", async (original) => ({
       shortcutLabel: "Ctrl+Shift+2",
       shortcutMessage: "Desktop shortcut: Ctrl+Shift+2",
     };
-    close = vi.fn();
-    configure = vi.fn(async () => {});
+    close = rs.fn();
+    configure = rs.fn(async () => {});
     hasSession = true;
     onCapture: () => Promise<void>;
     onStateChanged: () => void;
@@ -226,13 +226,13 @@ vi.mock("./PortalCaptureShortcut.ts", async (original) => ({
     }
   },
 }));
-vi.mock("node:child_process", () => ({
+rs.mock("node:child_process", () => ({
   spawn: (_command: string, args: ReadonlyArray<string>) => {
     const stderrListeners: Array<(chunk: Buffer) => void> = [];
     const onceListeners = new Map<string, Array<(value?: unknown) => void>>();
     const record = {
       args,
-      kill: vi.fn(() => true),
+      kill: rs.fn(() => true),
       emitStderr: (text: string) => {
         for (const listener of stderrListeners) listener(Buffer.from(text));
       },
@@ -263,7 +263,7 @@ vi.mock("node:child_process", () => ({
       emit: (event: string, value?: unknown) => {
         for (const listener of listeners.get(event) ?? []) listener(value);
       },
-      kill: vi.fn(() => true),
+      kill: rs.fn(() => true),
       on: (event: string, listener: (value: unknown) => void) => {
         listeners.set(event, [...(listeners.get(event) ?? []), listener]);
         return process;
@@ -287,7 +287,7 @@ vi.mock("node:child_process", () => ({
     return process;
   },
 }));
-vi.mock("electron", () => {
+rs.mock("electron", () => {
   class BaseWindow {
     protected readonly state: (typeof flashWindows)[number];
 
@@ -458,8 +458,8 @@ accessibilityProcessReadMock.mockImplementation((request) => ({
     request.imageSize,
   ),
 }));
-vi.mock("./GnomeCaptureSetup.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./GnomeCaptureSetup.ts")>()),
+rs.mock("./GnomeCaptureSetup.ts", () => ({
+  ...actualGnomeCaptureSetup,
   GnomeCaptureSetup: class {
     state = async () => ({ status: "enabled" as const, message: "Extension running" });
     perform = async () => undefined;
@@ -472,6 +472,14 @@ const decodePendingMetadata = Schema.decodeUnknownEffect(
 );
 
 import { SnapShotTransition } from "./SnapShotTransition.ts";
+import * as actualRegionSnapShot from "./RegionSnapShot.ts" with { rstest: "importActual" };
+import * as actualNiriCaptureShortcut from "./NiriCaptureShortcut.ts" with {
+  rstest: "importActual",
+};
+import * as actualPortalCaptureShortcut from "./PortalCaptureShortcut.ts" with {
+  rstest: "importActual",
+};
+import * as actualGnomeCaptureSetup from "./GnomeCaptureSetup.ts" with { rstest: "importActual" };
 const layerTest = (
   platform: NodeJS.Platform,
   fileSystemOverrides: Parameters<typeof FileSystem.layerNoop>[0] = {},
@@ -528,7 +536,7 @@ const enabledSettings = (overrides: Partial<ClientSettings> = {}): ClientSetting
 });
 
 function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean) {
-  vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+  rs.stubEnv("XDG_SESSION_TYPE", "wayland");
   focusedWindowMock.mockReturnValue(undefined);
   allWindowsMock.mockReturnValue([]);
   registerShortcutMock.mockReset().mockReturnValue(true);
@@ -553,8 +561,8 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
       animationStarted: animations,
       activate: async () => undefined,
       animateTo: async () => undefined,
-      complete: vi.fn(async () => undefined),
-      close: vi.fn(),
+      complete: rs.fn(async () => undefined),
+      close: rs.fn(),
     },
   }));
   const [first, second, extra] = captures;
@@ -739,7 +747,7 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
         prefersReducedMotion: true,
         shouldRenderRichAnimation: false,
       });
-      vi.unstubAllEnvs();
+      rs.unstubAllEnvs();
     },
   };
 }
@@ -752,7 +760,7 @@ it.effect.each(["darwin"] as const)(
     const flying = Promise.withResolvers<void>();
     const heldFlights: Array<() => void> = [];
     const push = heldFlights.push.bind(heldFlights);
-    vi.spyOn(heldFlights, "push").mockImplementation((...resolvers) => {
+    rs.spyOn(heldFlights, "push").mockImplementation((...resolvers) => {
       const count = push(...resolvers);
       flying.resolve();
       return count;
@@ -950,7 +958,7 @@ it.effect.each([
 ] as const)(
   "persists $backend accessibility text with a $screenshot screenshot",
   ({ backend, screenshot }) => {
-    vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+    rs.stubEnv("XDG_SESSION_TYPE", "wayland");
     flashWindows.length = 0;
     const window = {
       title: "Editor",
@@ -1048,7 +1056,7 @@ it.effect.each([
             }),
         }),
       ),
-      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+      Effect.ensuring(Effect.sync(() => rs.unstubAllEnvs())),
     );
   },
 );
@@ -1150,7 +1158,7 @@ it.each([["darwin", "", "value", 650]] as const)(
   "preserves long text outside the scroll view on %s %s (%s)",
   async (platform, session, field, lines) => {
     const text = `${"Document line\n".repeat(lines)}End of document`;
-    vi.stubEnv("XDG_SESSION_TYPE", session);
+    rs.stubEnv("XDG_SESSION_TYPE", session);
     const bounds = { x: 0, y: 0, width: 800, height: 600 };
     const window = {
       role: "window",
@@ -1177,7 +1185,7 @@ it.each([["darwin", "", "value", 650]] as const)(
         truncated: false,
       });
     } finally {
-      vi.unstubAllEnvs();
+      rs.unstubAllEnvs();
     }
   },
 );
@@ -1319,10 +1327,10 @@ it.effect("capture fails closed while snapshots are disabled", () => {
 it.effect(
   "keeps saved preferences but rechecks access and shortcut delivery after changing desktops",
   () => {
-    vi.stubEnv("XDG_SESSION_TYPE", "wayland");
-    vi.stubEnv("NIRI_SOCKET", "/test/niri.sock");
-    vi.stubEnv("FLATPAK_ID", "");
-    vi.stubEnv("SNAP", "");
+    rs.stubEnv("XDG_SESSION_TYPE", "wayland");
+    rs.stubEnv("NIRI_SOCKET", "/test/niri.sock");
+    rs.stubEnv("FLATPAK_ID", "");
+    rs.stubEnv("SNAP", "");
     registerShortcutMock.mockReset().mockReturnValue(true);
     niriShortcutMock.mockReset().mockResolvedValue(niriShortcutStopMock);
     const settings: ClientSettings = {
@@ -1347,7 +1355,7 @@ it.effect(
         ["Hyprland", "hyprland"],
         ["GNOME", "gnome-extension"],
       ] as const) {
-        vi.stubEnv("XDG_CURRENT_DESKTOP", desktop);
+        rs.stubEnv("XDG_CURRENT_DESKTOP", desktop);
         linuxBackendMock.mockResolvedValue(backend);
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -1383,7 +1391,7 @@ it.effect(
       Effect.ensuring(
         Effect.sync(() => {
           linuxBackendMock.mockResolvedValue("picker");
-          vi.unstubAllEnvs();
+          rs.unstubAllEnvs();
         }),
       ),
     );
@@ -1393,7 +1401,7 @@ it.effect(
 it.effect(
   "preserves an approved portal session for cosmetic changes and retires it when keys change",
   () => {
-    vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+    rs.stubEnv("XDG_SESSION_TYPE", "wayland");
     const settings = {
       ...DEFAULT_CLIENT_SETTINGS,
       snapShotEnabled: true,
@@ -1440,7 +1448,7 @@ it.effect(
       }),
     ).pipe(
       Effect.provide(layerTest("linux")),
-      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+      Effect.ensuring(Effect.sync(() => rs.unstubAllEnvs())),
     );
   },
 );
@@ -1521,7 +1529,7 @@ it.effect.each([false])(
     if (fails) macCaptureMock.mockRejectedValue(new Error("Capture denied"));
     else macCaptureMock.mockResolvedValue({ source: { name: "Setup" }, png: Buffer.from("png") });
     accessibilityProcessReadMock.mockClear();
-    const cleanup = vi.fn();
+    const cleanup = rs.fn();
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;

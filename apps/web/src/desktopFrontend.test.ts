@@ -12,7 +12,7 @@ import {
   DESKTOP_FRONTEND_WATCH_PATH,
   frontendProof,
 } from "@t3tools/shared/devProxy";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { desktopFrontendMiddleware } from "../rsbuild/desktopFrontend";
 import { resolveHmrSocketUrl } from "../rsbuild/hmrSocketUrl";

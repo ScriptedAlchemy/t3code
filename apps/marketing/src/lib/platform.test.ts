@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { detectPlatform, getMobileStoreUrl } from "./platform";
 import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./site";

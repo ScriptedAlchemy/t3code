@@ -8,11 +8,12 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
+import * as rewindCopies from "../rewindCopies";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
   readThreadDetailsExpanded,
@@ -20,7 +21,7 @@ import {
   setThreadDetailsExpanded,
 } from "../threadDetailsExpandedStore";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   serverConfig: { shellThreadFamilies: false },
   familyLookupFails: false,
   scopes: new Map<string, Set<string>>(),
@@ -54,7 +55,7 @@ const state = vi.hoisted(() => ({
   worktreeThreadIds: [] as ThreadId[],
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
   localEffects: [] as string[],
-  confirm: vi.fn<(message: string) => Promise<boolean>>(),
+  confirm: rs.fn<(message: string) => Promise<boolean>>(),
   toasts: [] as string[],
   afterRequest: undefined as ((action: string) => void) | undefined,
   onArchivedSnapshotRead: undefined as (() => void) | undefined,
@@ -62,31 +63,31 @@ const state = vi.hoisted(() => ({
   sessionLookupFails: false,
 }));
 
-vi.mock("gt-react", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react")>();
+rs.mock("gt-react", () => {
+  const gt = actualGtReact;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("react", async (original) => ({
-  ...(await original<typeof import("react")>()),
+rs.mock("react", () => ({
+  ...actualReact,
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
   useRef: (current: unknown) => ({ current }),
 }));
-vi.mock("@tanstack/react-router", () => ({
+rs.mock("@tanstack/react-router", () => ({
   useRouter: () => ({
     state: { location: { href: "/" }, matches: [] },
     history: { subscribe: () => () => {} },
     navigate: async () => {},
   }),
 }));
-vi.mock("../state/session", () => ({
+rs.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: "session" },
   readEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
   readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) !== true,
 }));
-vi.mock("../state/use-atom-command", () => ({
+rs.mock("../state/use-atom-command", () => ({
   useAtomCommand:
     (action: string) =>
     async (request: { environmentId: string; input: { threadId?: string } }) => {
@@ -100,7 +101,7 @@ vi.mock("../state/use-atom-command", () => ({
       return AsyncResult.success(undefined);
     },
 }));
-vi.mock("../state/use-atom-query-runner", () => ({
+rs.mock("../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: (family: unknown) => async (environmentId: string) =>
     family === "threadFamily"
       ? state.familyLookupFails
@@ -126,22 +127,22 @@ vi.mock("../state/use-atom-query-runner", () => ({
                 auth: { serverUpdateScope: "environment:maintain" },
               }),
 }));
-vi.mock("../state/orchestration", () => ({
+rs.mock("../state/orchestration", () => ({
   orchestrationEnvironment: {
     archivedShellSnapshot: "archivedShellSnapshot",
     threadFamily: "threadFamily",
     worktreeThreadIds: "worktreeThreadIds",
   },
 }));
-vi.mock("../state/server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../state/server")>();
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../state/server", () => {
+  const actual = actualStateServer;
+  const { Atom } = effectReactivity;
   return {
     ...actual,
     environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.serverConfig]])),
   };
 });
-vi.mock("../state/threads", () => ({
+rs.mock("../state/threads", () => ({
   threadEnvironment: Object.fromEntries(
     [
       "archive",
@@ -158,10 +159,10 @@ vi.mock("../state/threads", () => ({
     ].map((action) => [action, action]),
   ),
 }));
-vi.mock("../state/vcs", () => ({
+rs.mock("../state/vcs", () => ({
   vcsEnvironment: { removeWorktree: "removeWorktree", refreshStatus: "refreshStatus" },
 }));
-vi.mock("../state/entities", () => ({
+rs.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: (ref: ScopedThreadRef) =>
     state.threads.find(
@@ -176,11 +177,11 @@ vi.mock("../state/entities", () => ({
   readProjects: () => state.projects,
   readDelegatedUnderParent: () => new Set(),
 }));
-vi.mock("../components/Sidebar.logic", () => ({
+rs.mock("../components/Sidebar.logic", () => ({
   getFallbackThreadIdAfterDelete: () => null,
   pinOrderKeyBetween: () => "a",
 }));
-vi.mock("../composerDraftStore", () => ({
+rs.mock("../composerDraftStore", () => ({
   useComposerDraftStore: (select: (store: unknown) => unknown) =>
     select({
       clearDraftThread: (ref: ScopedThreadRef) =>
@@ -188,19 +189,19 @@ vi.mock("../composerDraftStore", () => ({
       clearProjectDraftThreadById: () => state.localEffects.push("clear-project-draft"),
     }),
 }));
-vi.mock("../terminalUiStateStore", () => ({
+rs.mock("../terminalUiStateStore", () => ({
   useTerminalUiStateStore: (select: (store: unknown) => unknown) =>
     select({
       clearTerminalUiState: () => state.localEffects.push("clear-terminal-ui"),
     }),
 }));
-vi.mock("../uiStateStore", () => ({
+rs.mock("../uiStateStore", () => ({
   useUiStateStore: (select: (store: unknown) => unknown) =>
     select({
       markThreadVisited: () => state.localEffects.push("mark-visited"),
     }),
 }));
-vi.mock("../lib/archivedThreadsState", () => ({
+rs.mock("../lib/archivedThreadsState", () => ({
   refreshArchivedThreadsForEnvironment: () => state.localEffects.push("refresh-archive"),
   readArchivedThreadShell: (ref: ScopedThreadRef) =>
     state.archivedThreads.find(
@@ -212,18 +213,18 @@ vi.mock("../lib/archivedThreadsState", () => ({
   readArchivedProjects: (environmentId: EnvironmentId) =>
     state.archivedProjects.filter((project) => project.environmentId === environmentId),
 }));
-vi.mock("../lib/composerDraftUploads", () => ({
+rs.mock("../lib/composerDraftUploads", () => ({
   releaseComposerDraftUploads: (ref: ScopedThreadRef) =>
     state.localEffects.push(`release-uploads:${ref.threadId}`),
 }));
-vi.mock("../localApi", () => ({
+rs.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
 }));
-vi.mock("../threadRoutes", () => ({
+rs.mock("../threadRoutes", () => ({
   resolveThreadRouteRef: () => null,
   buildThreadRouteParams: (ref: ScopedThreadRef) => ref,
 }));
-vi.mock("../components/ui/toast", () => ({
+rs.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
   toastManager: {
     add: (toast: { title?: string }) => {
@@ -231,8 +232,8 @@ vi.mock("../components/ui/toast", () => ({
     },
   },
 }));
-vi.mock("./useHandleNewThread", () => ({ useNewThreadHandler: () => async () => {} }));
-vi.mock("./useSettings", () => ({
+rs.mock("./useHandleNewThread", () => ({ useNewThreadHandler: () => async () => {} }));
+rs.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
       sidebarThreadSortOrder: "createdAt",
@@ -242,6 +243,10 @@ vi.mock("./useSettings", () => ({
 }));
 
 import { useThreadActions } from "./useThreadActions";
+import * as actualGtReact from "gt-react" with { rstest: "importActual" };
+import * as actualReact from "react" with { rstest: "importActual" };
+import * as actualStateServer from "../state/server" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 function seedThreadPanelState(ref: ScopedThreadRef) {
   useRightPanelStore.getState().show(ref);
@@ -409,6 +414,7 @@ describe("thread action permissions", () => {
   });
 
   it("deletes an archived thread only with its own environment's grant", async () => {
+    using eraseCopies = rs.spyOn(rewindCopies, "eraseThreadRewindCopies").mockResolvedValue();
     state.serverConfig.shellThreadFamilies = true;
     state.familyThreads = [
       {
@@ -447,6 +453,7 @@ describe("thread action permissions", () => {
     ]);
     expect(state.localEffects).not.toContain("clear-draft:fork");
     expect(state.localEffects).not.toContain("clear-draft:other-side-chat");
+    expect(eraseCopies.mock.calls).toEqual([[target], [sideChatRef]]);
 
     // The family read only finds drafts to clear; it never blocks the delete.
     state.familyLookupFails = true;
@@ -515,6 +522,17 @@ describe("thread action permissions", () => {
       ...(expected === "removed" ? ["removeWorktree", "refreshStatus"] : []),
     ]);
   }
+
+  it("removes the messages kept from rewinds with a thread and its side chats only", async () => {
+    using eraseCopies = rs.spyOn(rewindCopies, "eraseThreadRewindCopies").mockResolvedValue();
+    const sideChatId = ThreadId.make("side-chat");
+    seedWorktreeThread([
+      { id: sideChatId, relationship: "fork", sideChat: true },
+      { id: ThreadId.make("fork"), relationship: "fork" },
+    ]);
+    await expectWorktreeDelete("kept");
+    expect(eraseCopies.mock.calls).toEqual([[target], [scopeThreadRef(secondary, sideChatId)]]);
+  });
 
   it("offers to delete the worktree that only its side chats and subagents share", async () => {
     const sideChatId = ThreadId.make("side-chat");

@@ -1,5 +1,5 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import type * as Duration from "effect/Duration";

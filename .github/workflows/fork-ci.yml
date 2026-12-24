@@ -1,7 +1,10 @@
 name: Fork CI
 
 on:
+  # Pull requests run only when someone adds the run-ci label. Remove and add it
+  # again to test a newer commit.
   pull_request:
+    types: [labeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -9,14 +12,15 @@ on:
 permissions:
   contents: read
 
+# An unrelated label gets its own group, so it cannot cancel or replace a real run.
 concurrency:
-  group: fork-ci-${{ github.event.pull_request.number || github.ref }}
+  group: fork-ci-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Changes
-    if: github.repository != 'pingdotgg/t3code'
+    if: github.repository != 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -41,8 +45,6 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
           git checkout --detach FETCH_HEAD
 
-      # Mirrors ci.yml: the repository has no self-hosted runners, so a workflow
-      # that selects one fails here, before any other job starts.
       - name: Check workflow runner labels
         run: |
           python3 -B .github/scripts/check-runner-labels.test.py
@@ -59,6 +61,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       desktop_version: ${{ steps.desktop_bundle.outputs.version }}
+      desktop_arches: ${{ steps.desktop_bundle.outputs.arches }}
     steps:
       - name: Checkout
         env:
@@ -106,6 +109,15 @@ jobs:
         id: desktop_bundle
         if: needs.changes.outputs.desktop_launch != 'false'
         run: |
+          # The nightly tests both installers. Catch Intel packaging changes before merge
+          # without running a second build for every change to the sidebar.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] && ! git diff --quiet HEAD^1 HEAD -- \
+            .github/workflows/{fork-ci,fork-release,release-desktop}.yml .github/scripts/codesign-with-retry.sh \
+            scripts/{build-desktop-artifact,smoke-desktop-app}.ts scripts/lib/code-intelligence-smoke.ts; then
+            echo 'arches=["arm64","x64"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'arches=["arm64"]' >> "$GITHUB_OUTPUT"
+          fi
           mv apps/server/dist/client/.vite/manifest.json apps/server/dist/client/vite-manifest.release.json
           echo "version=$(node -p "require('./apps/desktop/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Upload desktop bundle
@@ -120,12 +132,16 @@ jobs:
           retention-days: 1
 
   desktop_launch:
-    name: Packaged macOS arm64 check
+    name: Packaged macOS ${{ matrix.arch }} check
     needs: [changes, checks]
     if: needs.changes.outputs.desktop_launch != 'false'
     permissions:
       actions: read
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.checks.outputs.desktop_arches || '["arm64"]') }}
     # This executes PR code without passing signing secrets or publishing a release.
     uses: ./.github/workflows/release-desktop.yml
     with:
@@ -137,12 +153,12 @@ jobs:
       clerk_jwt_template: ""
       clerk_cli_oauth_client_id: ""
       relay_url: ""
-      label: macOS arm64 check
+      label: macOS ${{ matrix.arch }} check
       platform: mac
       target: dmg
-      arch: arm64
-      rust_target: aarch64-apple-darwin
-      resource_key: darwin-arm64
+      arch: ${{ matrix.arch }}
+      rust_target: ${{ matrix.arch == 'x64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+      resource_key: darwin-${{ matrix.arch }}
       require_macos_signing: false
       cli_archive: false
       launch_check: true
@@ -220,7 +236,8 @@ jobs:
     name: Server tests ${{ matrix.shard }}
     needs: [changes]
     if: >-
-      !cancelled() && needs.changes.outputs.test_server != 'false'
+      !cancelled() && needs.changes.outputs.test_server != 'false' &&
+      (github.event_name != 'pull_request' || github.event.label.name == 'run-ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -304,8 +321,10 @@ jobs:
         run: node scripts/mobile-native-static-check.ts
 
   check:
-    name: Fork Check
-    if: ${{ !cancelled() && github.repository != 'pingdotgg/t3code' }}
+    # A skipped job satisfies a required check, so an ignored label reports another name.
+    name: ${{ (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') && 'Fork Check' || 'Fork Check (label ignored)' }}
+    # `always()` so a cancelled run fails this check instead of skipping it.
+    if: ${{ always() && github.repository != 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') }}
     needs: [changes, checks, desktop_launch, clients, web, server, rust, mobile_native]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

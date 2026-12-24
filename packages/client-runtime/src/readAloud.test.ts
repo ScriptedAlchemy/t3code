@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
 import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
@@ -22,9 +22,9 @@ it("stops obsolete requests before they can play and owns only the newest messag
   const old = deferred<SpeechPlayback>();
   const started = deferred<void>();
   const finished = deferred<void>();
-  const stop = vi.fn();
-  const obsoletePlay = vi.fn(async () => {});
-  const prepare = vi.fn(async (text: string) =>
+  const stop = rs.fn();
+  const obsoletePlay = rs.fn(async () => {});
+  const prepare = rs.fn(async (text: string) =>
     text === "first"
       ? old.promise
       : {
@@ -91,7 +91,7 @@ it("pauses without recursive audio-focus callbacks and ignores failures after ca
   const started = deferred<void>();
   const finished = deferred<void>();
   let controller: ReturnType<typeof createReadAloudController>;
-  const pause = vi.fn(() => controller.pause());
+  const pause = rs.fn(() => controller.pause());
   controller = createReadAloudController(async () => ({
     play: async () => {
       started.resolve();
@@ -120,8 +120,8 @@ it.each(["prepare", "play"])("keeps a pause requested during %s", async (phase) 
   const release = deferred<void>();
   const finished = deferred<void>();
   const pauseApplied = deferred<void>();
-  const pause = vi.fn(() => pauseApplied.resolve());
-  const play = vi.fn(async () => {
+  const pause = rs.fn(() => pauseApplied.resolve());
+  const play = rs.fn(async () => {
     playing.resolve();
     if (phase === "play") await release.promise;
   });
@@ -150,7 +150,7 @@ it("keeps a pause and a speed change across chunk boundaries", async () => {
   const finished = deferred<void>();
   const nextPrepared = deferred<void>();
   const speeds: number[] = [];
-  const prepare = vi.fn(async (_text: string, settings: { readonly speed: number }) => {
+  const prepare = rs.fn(async (_text: string, settings: { readonly speed: number }) => {
     speeds.push(settings.speed);
     if (prepare.mock.calls.length > 1) nextPrepared.resolve();
     return {
@@ -183,7 +183,7 @@ it("does not treat chunk disposal as a pause", async () => {
   const finished = deferred<void>();
   const nextPrepared = deferred<void>();
   let controller: ReturnType<typeof createReadAloudController>;
-  const prepare = vi.fn(async () => {
+  const prepare = rs.fn(async () => {
     if (prepare.mock.calls.length > 1) nextPrepared.resolve();
     return {
       play: async () => started.resolve(),
@@ -211,7 +211,7 @@ it("keeps a new pause while resume activates playback", async () => {
   const resuming = deferred<void>();
   const activated = deferred<void>();
   const finished = deferred<void>();
-  const play = vi.fn(async () => {
+  const play = rs.fn(async () => {
     if (play.mock.calls.length === 1) return;
     else {
       resuming.resolve();
@@ -310,7 +310,7 @@ it("keeps a reading paused or resumed as it is when a speed change reads it agai
 it("warms each local model once per interval, and again after a failed request", async () => {
   let now = 0;
   const failed = deferred<void>();
-  const warm = vi.fn(async (_environment: EnvironmentId, model: string) => {
+  const warm = rs.fn(async (_environment: EnvironmentId, model: string) => {
     if (model === "broken") {
       failed.resolve();
       throw new Error("offline");
@@ -429,7 +429,7 @@ it("starts at the block a user picks, keeps its markdown offsets, and ignores a 
   // A jump reads the same reply again with the same settings, from the block picked.
   const jumped = controller.jump("1", 0);
   await run;
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(texts).toEqual(["Second bold one.", "First paragraph.\nSecond bold one."]),
   );
   controller.stop();
@@ -465,7 +465,7 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   });
   const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" as const };
   void controller.start("1", markdown, settings);
-  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
   expect(controller.seek("2", 0)).toBeNull();
 
   // "bold" sits at offset 29 of the spoken text "First paragraph here.\nSecond bold one."
@@ -477,14 +477,14 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   // the audio starting at the word itself.
   seekable = false;
   void controller.seek("1", markdown.indexOf("one"));
-  await vi.waitFor(() => expect(texts).toEqual([texts[0], "Second bold one."]));
+  await rs.waitFor(() => expect(texts).toEqual([texts[0], "Second bold one."]));
   expect(froms).toEqual([undefined, "Second bold ".length]);
 
   // The lead-in is not in that audio, so a word in it is read again rather than sought.
   seekable = true;
   seeks.length = 0;
   void controller.seek("1", markdown.indexOf("Second"));
-  await vi.waitFor(() => expect(texts).toHaveLength(3));
+  await rs.waitFor(() => expect(texts).toHaveLength(3));
   expect(seeks).toEqual([]);
   expect(froms[2]).toBeUndefined();
 
@@ -503,10 +503,10 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
     ['"成功！""次に進みます。"', "進み", '"次に進みます。"'],
   ] as const) {
     void controller.start(cjk, cjk, settings);
-    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+    await rs.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
     const from = readAloudTapAtShown(cjk, cjk, cjk.indexOf(tapped))?.from;
     void controller.seek(cjk, from ?? -1);
-    await vi.waitFor(() => expect(texts.at(-1)).toBe(sentence));
+    await rs.waitFor(() => expect(texts.at(-1)).toBe(sentence));
     controller.stop();
   }
 });
@@ -539,7 +539,7 @@ it("reads a speed change made while speech is prepared from where that speech st
   const first = "The first reply reads on for a good while before it stops.";
   runs.push(controller.start("1", first, settings));
   play(0);
-  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
   emit?.({ start: first.indexOf("before"), end: first.indexOf("before") + 6 });
   controller.stop();
 
@@ -548,16 +548,16 @@ it("reads a speed change made while speech is prepared from where that speech st
   runs.push(controller.start("2", second, settings));
   expect(controller.getSnapshot().status).toBe("loading");
   runs.push(controller.setSpeed(1.25));
-  await vi.waitFor(() => expect(calls).toHaveLength(3));
+  await rs.waitFor(() => expect(calls).toHaveLength(3));
   expect(calls[2]).toEqual({ text: "Short one.\nSecond part.", speed: 1.25, from: undefined });
 
   // A jump keeps its place when the speed changes before its speech is ready.
   play(2);
-  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
   runs.push(controller.jump("2", second.indexOf("Second")));
-  await vi.waitFor(() => expect(calls).toHaveLength(4));
+  await rs.waitFor(() => expect(calls).toHaveLength(4));
   runs.push(controller.setSpeed(1.5));
-  await vi.waitFor(() => expect(calls).toHaveLength(5));
+  await rs.waitFor(() => expect(calls).toHaveLength(5));
   expect(calls[4]).toEqual({ text: "Second part.", speed: 1.5, from: undefined });
   controller.stop();
   prepared.forEach((_, index) => play(index));
@@ -565,7 +565,7 @@ it("reads a speed change made while speech is prepared from where that speech st
 });
 
 it("follows the environment's word timings on the audio clock and estimates them when there are none", async () => {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   try {
     const requestedLevels: Array<number | undefined> = [];
     let seconds = 0;
@@ -585,13 +585,13 @@ it("follows the environment's word timings on the audio clock and estimates them
     });
     const heard: Array<SpokenWord | null> = [];
     provider.subscribe((word) => heard.push(word));
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(heard).toEqual([{ start: 0, end: 3 }]);
     seconds = 1;
     // At 2× the next word starts after half a second of wall time, less a little slack.
-    await vi.advanceTimersByTimeAsync(469);
+    await rs.advanceTimersByTimeAsync(469);
     expect(heard).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1);
+    await rs.advanceTimersByTimeAsync(1);
     expect(heard).toEqual([
       { start: 0, end: 3 },
       { start: 4, end: 7 },
@@ -615,7 +615,7 @@ it("follows the environment's word timings on the audio clock and estimates them
       }),
       clock,
     });
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(unspaced.secondsAt(0)).toBe(0);
     const tapped = readAloudTapAtShown(cjk, cjk, cjk.indexOf("合并"))?.from ?? -1;
     expect(unspaced.secondsAt(tapped)).toBeUndefined();
@@ -632,20 +632,20 @@ it("follows the environment's word timings on the audio clock and estimates them
     });
     const guessed: Array<SpokenWord | null> = [];
     estimated.subscribe((word) => guessed.push(word));
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(requestedLevels).toEqual([0, undefined]);
     expect(guessed).toEqual([{ start: 8, end: 14 }]);
     // Estimated times only highlight; a seek reads again from the word instead of guessing.
     expect(estimated.secondsAt(4)).toBeUndefined();
     estimated.stop();
   } finally {
-    vi.useRealTimers();
+    rs.useRealTimers();
   }
 });
 
 it("toggles a reply's reading: read, cancel while speech is made, stop, and resume", async () => {
   let made = deferred<void>();
-  const play = vi.fn(async () => {});
+  const play = rs.fn(async () => {});
   const controller = createReadAloudController(async () => {
     await made.promise;
     const finished = deferred<void>();

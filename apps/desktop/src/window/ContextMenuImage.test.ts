@@ -1,15 +1,15 @@
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, rs } from "@rstest/core";
 import type * as Electron from "electron";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 
-const native = vi.hoisted(() => ({
-  fetch: vi.fn(),
-  createFromBuffer: vi.fn(),
-  write: vi.fn(),
-  image: { isEmpty: vi.fn(() => false), toPNG: vi.fn(() => Buffer.from("png")) },
+const native = rs.hoisted(() => ({
+  fetch: rs.fn(),
+  createFromBuffer: rs.fn(),
+  write: rs.fn(),
+  image: { isEmpty: rs.fn(() => false), toPNG: rs.fn(() => Buffer.from("png")) },
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   net: { fetch: native.fetch },
   nativeImage: { createFromBuffer: native.createFromBuffer },
   clipboard: { write: native.write },
@@ -21,12 +21,12 @@ vi.mock("electron", () => ({
   },
 }));
 
-const mainFrame = { isDestroyed: vi.fn(() => false) };
-const frame = { isDestroyed: vi.fn(() => false) };
+const mainFrame = { isDestroyed: rs.fn(() => false) };
+const frame = { isDestroyed: rs.fn(() => false) };
 const contents = {
-  isDestroyed: vi.fn(() => false),
-  copyImageAt: vi.fn(),
-  executeJavaScriptInIsolatedWorld: vi.fn(),
+  isDestroyed: rs.fn(() => false),
+  copyImageAt: rs.fn(),
+  executeJavaScriptInIsolatedWorld: rs.fn(),
   mainFrame,
 };
 const params = {
@@ -47,7 +47,7 @@ const copyImage = (overrides: Partial<typeof params> = {}) =>
   );
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   contents.isDestroyed.mockReturnValue(false);
   frame.isDestroyed.mockReturnValue(false);
   native.image.isEmpty.mockReturnValue(false);
@@ -103,7 +103,7 @@ it.each(["file:///private/image.png", "https://user:pass@example.com/image.png"]
 );
 
 it("cancels responses whose declared size exceeds the limit", async () => {
-  const cancel = vi.fn();
+  const cancel = rs.fn();
   native.fetch.mockResolvedValue(
     new Response(new ReadableStream({ cancel }), {
       headers: { "content-length": String(32 * 1024 * 1024 + 1) },

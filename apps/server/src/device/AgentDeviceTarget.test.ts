@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- exercises concurrent real CLI subprocesses.
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
 import * as NodeUtil from "node:util";

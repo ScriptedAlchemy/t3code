@@ -7,8 +7,8 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createPortal } from "react-dom";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -18,20 +18,26 @@ import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
 
-const links = vi.hoisted(() => ({
-  openLink: vi.fn(async () => undefined),
-  openChangeRequestLink: vi.fn(() => false),
-  openIssueLink: vi.fn(() => true),
+import { pressKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
+import { commands } from "@rstest/browser";
+
+const links = rs.hoisted(() => ({
+  openLink: rs.fn(async () => undefined),
+  openChangeRequestLink: rs.fn(() => false),
+  openIssueLink: rs.fn(() => true),
 }));
-vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => links.openLink }));
-vi.mock("~/lib/openPullRequestLink", () => ({
+rs.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => links.openLink }));
+rs.mock("~/lib/openPullRequestLink", () => ({
   useOpenChangeRequestLink: () => links.openChangeRequestLink,
 }));
-vi.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueLink }));
-vi.mock(import("~/state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+rs.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueLink }));
+rs.mock(import("~/state/server"), () => {
+  const actual = rs.requireActual<typeof import("~/state/server")>("~/state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = rs.requireActual<
+    typeof import("@t3tools/shared/keybindings")
+  >("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
@@ -48,7 +54,7 @@ const sizeChanged = (height: number) => ({
 
 describe("HtmlRenderDocument", () => {
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
-    const reported = vi.fn();
+    const reported = rs.fn();
     const listener = new AbortController();
     using _listener = { [Symbol.dispose]: () => listener.abort() };
     window.addEventListener("message", (event) => reported(event.data), {
@@ -66,7 +72,7 @@ describe("HtmlRenderDocument", () => {
     </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
-    const onClose = vi.fn();
+    const onClose = rs.fn();
     await using _screen = await render(
       <HtmlRenderDialog
         src={src}
@@ -76,14 +82,14 @@ describe("HtmlRenderDocument", () => {
     );
 
     const frame = page.getByRole("dialog").getByTitle("Report");
-    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview loaded"));
-    await expect.element(frame).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
+    await rs.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview loaded"));
+    await expect.element(frame).toBeFocused();
+    await pressKeys("{Escape}");
+    await rs.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
     expect(onClose).not.toHaveBeenCalled();
 
-    await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    await pressKeys("{Escape}");
+    await rs.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
   it("reports the page's first height and ignores messages from other windows", async () => {
@@ -92,12 +98,12 @@ describe("HtmlRenderDocument", () => {
       const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
       return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
     })();
-    const onContentHeight = vi.fn();
+    const onContentHeight = rs.fn();
     await using _screen = await render(
       <HtmlRenderDocument src={pageUrl.url} title="Report" onContentHeight={onContentHeight} />,
     );
 
-    await vi.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(321));
+    await rs.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(321));
 
     // Listeners run in registration order, so once this one sees the message the frame's has too.
     const delivered = new Promise<void>((resolve) =>
@@ -120,10 +126,10 @@ describe("HtmlRenderDocument", () => {
       <HtmlRenderDocument src={src} title="Links" threadRef={threadRef} />,
     );
 
-    await page.frameLocator(screen.getByTitle("Links")).getByRole("link").click();
+    await screen.getByTitle("Links").contentFrame().getByRole("link").click();
 
     // The frame tries the pull request handler first, then settles the click in the same call.
-    await vi.waitFor(() => expect(links.openChangeRequestLink).toHaveBeenCalled());
+    await rs.waitFor(() => expect(links.openChangeRequestLink).toHaveBeenCalled());
     expect(links.openLink).not.toHaveBeenCalled();
     expect(links.openIssueLink).toHaveBeenCalledWith(
       expect.anything(),
@@ -133,7 +139,7 @@ describe("HtmlRenderDocument", () => {
   });
 
   it("forwards Ctrl+Shift+] typed as } on a Japanese keyboard", async () => {
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Loading</p><script>
       addEventListener("message", (event) => {
         if (event.data?.params?.shortcuts) document.querySelector("p").textContent = "Ready";
@@ -141,17 +147,17 @@ describe("HtmlRenderDocument", () => {
     </script></body></html>`);
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
-    const forwarded = vi.fn();
+    const forwarded = rs.fn();
     await using screen = await render(<HtmlRenderDocument src={src} title="Keys" />);
     const frame = screen.getByTitle("Keys");
-    (frame.element() as HTMLIFrameElement).addEventListener("keydown", (event) =>
-      forwarded(event.key),
-    );
+    (
+      within(screen.container).getByTitle("Keys", { exact: false }) as HTMLIFrameElement
+    ).addEventListener("keydown", (event) => forwarded(event.key));
 
-    await page.frameLocator(frame).getByText("Ready").click();
+    await frame.contentFrame().getByText("Ready").click();
     // JIS types "}" on the Backslash key with Shift; ctrl (2) + shift (8).
     for (const type of ["rawKeyDown", "keyUp"] as const) {
-      await cdp().send("Input.dispatchKeyEvent", {
+      await commands.sendCdp("Input.dispatchKeyEvent", {
         type,
         modifiers: 10,
         key: "}",
@@ -160,11 +166,11 @@ describe("HtmlRenderDocument", () => {
       });
     }
 
-    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
+    await rs.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
   });
 
   it("forwards Ctrl+F from a focused HTML render inside a thread pop-out", async () => {
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Ready</p><script>
       addEventListener("message", (event) => {
         if (event.data?.params?.shortcuts) parent.postMessage("shortcuts-received", "*");
@@ -179,7 +185,7 @@ describe("HtmlRenderDocument", () => {
     using _popout = { [Symbol.dispose]: () => popout.remove() };
     const popoutWindow = popout.contentWindow;
     if (popoutWindow === null) throw new Error("expected pop-out iframe window");
-    const receivedShortcuts = vi.fn();
+    const receivedShortcuts = rs.fn();
     const onPopoutMessage = (event: MessageEvent) => {
       if (event.data === "shortcuts-received") receivedShortcuts();
     };
@@ -187,7 +193,7 @@ describe("HtmlRenderDocument", () => {
     using _listener = {
       [Symbol.dispose]: () => popoutWindow.removeEventListener("message", onPopoutMessage),
     };
-    const forwarded = vi.fn();
+    const forwarded = rs.fn();
     await using _screen = await render(
       createPortal(
         <OwnerWindowContext value={popoutWindow}>
@@ -202,14 +208,14 @@ describe("HtmlRenderDocument", () => {
     if (renderFrame === null) throw new Error("expected HTML render iframe");
     renderFrame.addEventListener("keydown", (event) => forwarded(event.key));
 
-    await vi.waitFor(() => expect(receivedShortcuts).toHaveBeenCalled());
+    await rs.waitFor(() => expect(receivedShortcuts).toHaveBeenCalled());
     const outer = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const popoutBox = popout.getBoundingClientRect();
     const renderBox = renderFrame.getBoundingClientRect();
     const clickX = outer.left + popoutBox.left + renderBox.left + 20;
     const clickY = outer.top + popoutBox.top + renderBox.top + 20;
     for (const type of ["mousePressed", "mouseReleased"] as const) {
-      await cdp().send("Input.dispatchMouseEvent", {
+      await commands.sendCdp("Input.dispatchMouseEvent", {
         type,
         x: clickX,
         y: clickY,
@@ -218,10 +224,10 @@ describe("HtmlRenderDocument", () => {
         clickCount: 1,
       });
     }
-    await vi.waitFor(() => expect(popoutWindow.document.activeElement).toBe(renderFrame));
+    await rs.waitFor(() => expect(popoutWindow.document.activeElement).toBe(renderFrame));
     // Ctrl (2); as by default, mod+f is bound to both chat.find and preview.find.
     for (const type of ["rawKeyDown", "keyUp"] as const) {
-      await cdp().send("Input.dispatchKeyEvent", {
+      await commands.sendCdp("Input.dispatchKeyEvent", {
         type,
         modifiers: 2,
         key: "f",
@@ -230,7 +236,7 @@ describe("HtmlRenderDocument", () => {
       });
     }
 
-    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("f"));
+    await rs.waitFor(() => expect(forwarded).toHaveBeenCalledWith("f"));
   });
 
   it("opens the visible image beneath opacity-zero stacked images", async () => {
@@ -263,13 +269,13 @@ describe("HtmlRenderDocument", () => {
       <HtmlRenderDocument src={src} title="Gallery" className="h-72 w-60" />,
     );
 
-    const frame = page.frameLocator(screen.getByTitle("Gallery"));
+    const frame = screen.getByTitle("Gallery").contentFrame();
     await frame.getByAltText("Hidden").click();
     await expect
       .element(page.getByRole("dialog").getByRole("img", { name: "Riviera" }))
       .toBeVisible();
     await page.getByRole("button", { name: "Close image preview" }).click();
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("dialog")).not.toBeAttached();
 
     await frame.getByAltText("Top").click();
     await expect.element(page.getByRole("dialog").getByRole("img", { name: "Top" })).toBeVisible();
@@ -304,7 +310,7 @@ describe("HtmlRenderDocument", () => {
     </body></html>`);
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
-    const reported = vi.fn();
+    const reported = rs.fn();
     const listener = new AbortController();
     using _listener = { [Symbol.dispose]: () => listener.abort() };
     window.addEventListener("message", (event) => reported(event.data), {
@@ -314,11 +320,11 @@ describe("HtmlRenderDocument", () => {
       <HtmlRenderDocument src={src} title="Zoom" className="h-72 w-60" />,
     );
 
-    const frame = page.frameLocator(screen.getByTitle("Zoom"));
+    const frame = screen.getByTitle("Zoom").contentFrame();
     await frame.getByAltText("Resized").click();
-    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed resized"));
+    await rs.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed resized"));
     await frame.getByAltText("Eased").click();
-    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed eased"));
+    await rs.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed eased"));
     await frame.getByAltText("Faded").click();
     await expect
       .element(page.getByRole("dialog").getByRole("img", { name: "Faded" }))
@@ -361,7 +367,7 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     const scroller = document.createElement("div");
     scroller.style.cssText = "height: 400px; overflow: auto; width: 728px;";
-    const scrolled = vi.fn();
+    const scrolled = rs.fn();
     const messages = new AbortController();
     using _messages = { [Symbol.dispose]: () => messages.abort() };
     window.addEventListener(
@@ -371,7 +377,7 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
       },
       { signal: messages.signal },
     );
-    const contentHeight = vi.fn((height: number) => {
+    const contentHeight = rs.fn((height: number) => {
       if (frameCase.fitted) scroller.style.setProperty("--content-height", `${height}px`);
     });
     await using screen = await render(
@@ -391,16 +397,18 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
       { container: scroller },
     );
 
-    const frame = screen.getByTitle("Index").element() as HTMLIFrameElement;
-    await vi.waitFor(() => expect(contentHeight).toHaveBeenCalled());
+    const frame = within(screen.container).getByTitle("Index", {
+      exact: false,
+    }) as HTMLIFrameElement;
+    await rs.waitFor(() => expect(contentHeight).toHaveBeenCalled());
     if (frameCase.fitted) {
-      await vi.waitFor(() => expect(frame.getBoundingClientRect().height).toBeGreaterThan(1400));
+      await rs.waitFor(() => expect(frame.getBoundingClientRect().height).toBeGreaterThan(1400));
     }
     scroller.scrollTop = scroller.scrollHeight;
     const scrollTop = scroller.scrollTop;
 
     frame.contentWindow?.postMessage({ type: "scroll-into-view", id: "deep" }, "*");
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(scrolled).toHaveBeenCalledWith(expect.objectContaining({ id: "deep" })),
     );
     const deep = scrolled.mock.lastCall?.[0];
@@ -412,7 +420,7 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
     expect(scroller.scrollTop).toBe(scrollTop);
 
     frame.contentWindow?.postMessage({ type: "scroll-into-view", id: "top" }, "*");
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(scrolled).toHaveBeenCalledWith(expect.objectContaining({ id: "top" })),
     );
     if (frameCase.containScroll) expect(scroller.scrollTop).toBe(scrollTop);
@@ -454,10 +462,10 @@ describe("BrowserDocumentFrame", () => {
     );
     await using screen = await render(frame("1", first));
     const iframes = () => Array.from(screen.container.querySelectorAll("iframe"));
-    await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
+    await rs.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
 
     await screen.rerender(frame("2", second));
-    await vi.waitFor(() => expect(iframes().map((element) => element.src)).toEqual([second]));
+    await rs.waitFor(() => expect(iframes().map((element) => element.src)).toEqual([second]));
     const shown = iframes()[0]!.contentWindow;
     expect(
       reports.filter((report) => report.source === shown).map((report) => report.y),
@@ -500,15 +508,15 @@ describe("BrowserDocumentFrame", () => {
       </PreviewPositionKey>
     );
     await using screen = await render(frame("thread-a:report.html", first));
-    await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
+    await rs.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
 
     await screen.rerender(frame("thread-b:report.html", other));
     const iframe = () => screen.container.querySelector("iframe")!;
-    await vi.waitFor(() => expect(iframe().src).toBe(other));
+    await rs.waitFor(() => expect(iframe().src).toBe(other));
     await screen.rerender(frame("thread-a:report.html", second));
-    await vi.waitFor(() => expect(iframe().src).toBe(second));
+    await rs.waitFor(() => expect(iframe().src).toBe(second));
     const shown = iframe().contentWindow;
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(
         reports.filter((report) => report.source === shown).map((report) => report.y),
         "the reopened page started from the top",
@@ -559,10 +567,10 @@ describe("BrowserDocumentFrame", () => {
       );
     await using screen = await render(frame("1", first));
     const iframes = () => Array.from(popoutWindow.document.querySelectorAll("iframe"));
-    await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
+    await rs.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
 
     await screen.rerender(frame("2", second));
-    await vi.waitFor(() => expect(iframes().map((element) => element.src)).toEqual([second]));
+    await rs.waitFor(() => expect(iframes().map((element) => element.src)).toEqual([second]));
     const shown = iframes()[0]!.contentWindow;
     expect(
       reports.filter((report) => report.source === shown).map((report) => report.y),

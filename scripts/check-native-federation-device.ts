@@ -600,13 +600,20 @@ const main = Command.make(
         );
       });
 
-      yield* openLink("settings", { label: "Federated notes", enabled: true });
+      // Extensions follows Code below the fold. Wait for a visible Settings row before
+      // scrolling, since an off-screen extension cannot satisfy the iOS launch hit test.
+      yield* openLink("settings", { label: "General", enabled: true });
       yield* device.waitFor("Settings", (state) => state.route?.name === "Settings");
+      yield* waitForNativePages(device);
       if (flags.platform === "android") {
-        // The Extensions section follows Code, below a phone's fold. Its rows exist only once both
-        // registry pages resolve, and Android exposes only on-screen rows to accessibility.
-        yield* waitForNativePages(device);
         yield* revealAndroidRow(device, "Federated notes");
+      } else {
+        yield* device.runOnce(["scroll", "down", "--until", 'label="Federated notes"']);
+        const rows = yield* device.nodes;
+        if (!rows.some((row) => row.label === "Federated notes" && row.enabled && row.hittable))
+          return yield* new DeviceError({
+            message: "The iOS Federated notes row is not tappable after scrolling Settings.",
+          });
       }
       yield* waitButton(device, "Federated notes", true);
       yield* press(device, "Federated notes");

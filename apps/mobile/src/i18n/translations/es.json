@@ -2611,7 +2611,7 @@
   ],
   "192c9355c404e1c1": "Configura un proveedor con inicio de sesión en la app en los ajustes de la web o el escritorio.",
   "939fb3a63e144fe3": "Directo",
-  "c9a9af377eff09bf": "Preparación del proveedor",
+  "68f1c6fce251985a": "Conexión",
   "2c11d08fee52b9e3": "No se pudo leer el estado de inicio de sesión.",
   "caa7d94f4b91f896": "No se pudo actualizar el inicio de sesión del proveedor.",
   "87db335d17f1a59a": "Buscando métodos de inicio de sesión…",
@@ -2824,6 +2824,7 @@
   "2766377be360c044": "No se pudieron guardar los ajustes",
   "1a4a8e845b1c3a17": "Selecciona un proyecto con un checkout en un entorno conectado.",
   "fcfd9931dae568c4": "Conecta un entorno para cambiar sus ajustes.",
+  "bd08a6cf3676f163": "Tipo de hilo predeterminado",
   "7baeba88b961ec4c": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
   "5f4e3704eb9ccb53": [
     "Esta conexión puede ver los ajustes de ",
@@ -3496,6 +3497,7 @@
   "d541200967925ba0": "Sin iniciar",
   "9ce481a7fc9fd402": "Iniciar otro shell para este hilo",
   "22aa380db6f12f31": "Guardar de forma segura",
+  "985c46316bd863b9": "Aprobar relleno",
   "3dc0cbed875782b8": "Valor",
   "334d39ccc4da3883": "Introducir valores de forma segura",
   "60bdf5a1798475b3": "Introducir de forma segura",
@@ -3687,10 +3689,12 @@
   "509a461bc24d0107": "Adjuntos",
   "7ac271fd763812bc": "Mensaje en cola",
   "202218c66cf95127": "Enviado por T3 Code",
+  "c7bdacf87cd50321": "Esperando a que empiece su solicitud",
   "79dc8f0e03d92a29": "Editando",
   "a4a5a4c55a65e00d": ["Acciones del mensaje en cola ", ["number"]],
   "30acc752519ca54c": "Enviar ahora",
   "d6b87a22ba495d54": "Editar",
+  "468b5a742d557f4e": "Abrir solicitud",
   "7e1dfa006cfc266b": "Quitar",
   "9ebb6f7648b9bd30": "En cola",
   "a796b45c2e893fdf": [
@@ -3809,12 +3813,17 @@
     ["usage"],
     " mientras esta máquina está sobrecargada. Detenerlo ayuda al resto."
   ],
+  "46012aa515c65329": "El mensaje vuelve a estar en el cuadro de mensaje.",
+  "fae87e8256f924cf": "No se pudo recuperar el mensaje.",
   "8926cd2b89fd6a50": "Comprobar estado",
   "33747ce479f9f30c": "Reenviar respuesta",
   "b3b64259d6648e1d": "Rechazar",
+  "c5dfd9f801d36d0f": "No se pudo cargar el mensaje.",
+  "ae0e864ae660cfc2": "Devolver al cuadro de mensaje",
   "9100a11cdb76a1c1": "Se rechazó el cambio de política.",
   "88c02644ff20fa45": "La política de este hilo no está disponible. No puedes enviar mensajes hasta que este hilo use una política que pueda cargarse. Restablece la política de chat integrada para continuar.",
   "955f4d2c69285351": "El restablecimiento de la política está pendiente de confirmación",
+  "65ba74bfdd717d81": "Tras el restablecimiento, los mensajes que esperan aprobación ya no se podrán aprobar, pero puedes devolverlos al cuadro de mensaje.",
   "e833de60096162c8": "Restablecer la política de chat",
   "d26f26807ad6c638": "Volver a intentar restablecer la política",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -4039,6 +4048,7 @@
   "e83195b8efce45d6": "El chat lateral ya no está disponible.",
   "9f2c6d51d49ab51c": "No se pudo definir el modo de permisos del chat lateral.",
   "ca4a81232e0343af": "No se pudo enviar el mensaje del chat lateral.",
+  "b92250a512ed4ca2": "Haz sitio en el cuadro de mensaje para los adjuntos de este mensaje e inténtalo de nuevo.",
   "f79e35cb72c72980": "Poner en cola",
   "106be1e8dc6f2be8": "Redirigir",
   "c09ec4b564598a2f": "Reiniciar",
@@ -4977,16 +4987,23 @@
     ["number"],
     " necesita una ruta dentro de body, headers o query, y un valor."
   ],
+  "87d318b2e20006b7": "Se envía al sitio web",
   "56bee13ecd65205d": "Guardado de forma segura, nunca se muestra al agente",
   "ae5217891f33d8de": "Acceso del agente 24 h",
   "e2e8254c030c566c": "Oculto para el agente",
+  "49b211568dc2cce6": "Rellena este campo una vez y no envía el formulario. Después, el sitio web y el agente pueden leer el valor.",
   "8e204ff0a93b163a": "Fuera del chat, en un archivo privado que los comandos de este agente pueden leer durante 24 horas",
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
+  "72c6b7436463f88a": "Sitio web",
+  "c5b4a12203e1c253": "Campo",
   "a5d0450a81e31cfa": "Pega el secreto",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
+  "a731337cdb37db50": "Aprobado para rellenar una vez en el navegador",
   "00a4005ffdca4a10": "Usado por el agente",
   "529c1788b5185f6f": "Caducado. Vuelve a pedirlo",
+  "5481e7b1e73f1dc7": "Se acabó el tiempo para rellenar este campo en el navegador. El agente puede volver a pedirlo",
   "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo",
+  "d8b429358eefa095": "La página o la solicitud ha cambiado. El agente puede volver a pedirlo",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
   "5fb4815acc6947ae": "Cuenta",
   "8da03f673567b074": [
@@ -4997,6 +5014,32 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Introduce una referencia de secreto válida.",
+  "0bad5203c9c01952": [["machine"], " no pudo leer su configuración"],
+  "4b2d18a03a38f7fd": [["machine"], " usa la configuración predeterminada"],
+  "6f0730c4161a1a4f": [
+    "T3 Code no pudo leer ",
+    ["file"],
+    ". En ",
+    ["machine"],
+    ", comprueba que el archivo se pueda abrir. Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "a18348be4ab2c6de": [
+    "Se rechazó ",
+    ["file"],
+    " porque no es un objeto JSON válido. Corrige el archivo en ",
+    ["machine"],
+    ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "494a6e7240dd6602": [
+    "Se rechazó ",
+    ["file"],
+    " porque ",
+    ["setting"],
+    " no es válido. Corrige ese ajuste en ",
+    ["machine"],
+    ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "a8e62e8f4041ba11": "La página ha cambiado o se acabó el tiempo, así que no se ha rellenado nada. El agente puede volver a pedirlo.",
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],
@@ -7468,6 +7511,26 @@
   "52e0f2acd8eefc92": "Imagen adjunta",
   "a9406cb603a18154": "Imágenes adjuntas",
   "d18a37db2d462005": ["Archivo: ", ["name"]],
+  "7e964d0182e4a227": "Conecta un entorno para ver sus plugins.",
+  "2c67898d16ecc40a": [
+    "Estos ajustes no limitan los plugins en ",
+    ["environments"],
+    ". Actualiza T3 Code allí para usarlos."
+  ],
+  "b1ed4d4af0ef8fc9": "Ningún plugin de tus entornos conectados llama a un modelo en segundo plano.",
+  "178859c4efb64c1b": "En pausa por el interruptor de arriba.",
+  "fcf3cfbe481eecd2": ["En pausa en ", ["environments"], "."],
+  "ea2b33276d923e40": [["calls"], " de ", ["limit"], " llamadas hoy. Detenido hasta medianoche."],
+  "4f2e365adce4d421": [
+    ["calls"],
+    " de ",
+    ["limit"],
+    " llamadas hoy, ",
+    ["tokens"],
+    " tokens. Detenido hasta medianoche."
+  ],
+  "3df8676828a75095": [["calls"], " de ", ["limit"], " llamadas hoy"],
+  "4e0ca1147e8feddc": [["calls"], " de ", ["limit"], " llamadas hoy, ", ["tokens"], " tokens"],
   "9de35f14a75f98a8": "Tienes el control",
   "643c9b87c32198a6": "El agente tiene el control",
   "d7e20b83b8345d80": "Otro espectador tiene el control",
@@ -7475,6 +7538,37 @@
   "92e9afbfdc86045e": "El host de este servidor bloquea el sandbox en el que se ejecuta su navegador. Ejecuta esto una vez en el host y vuelve a intentarlo:",
   "edb75d060a9d1e01": "Al host de este servidor le faltan bibliotecas que necesita su navegador. Ejecuta esto una vez en el host y vuelve a intentarlo:",
   "496fc9e4772e4714": "La búsqueda de código no está disponible en este servidor.",
+  "3e1749a1f67076a5": [
+    "La búsqueda de código con ",
+    ["plugin"],
+    " tardó demasiado. Prueba con una búsqueda más específica."
+  ],
+  "5b0c76b51989d46e": [
+    "La búsqueda de código con ",
+    ["plugin"],
+    " encontró demasiados resultados para una sola respuesta. Prueba con una búsqueda más específica."
+  ],
+  "52877b48fe2ae5ff": [
+    "Este servidor está configurado para buscar código con ",
+    ["plugin"],
+    ", que no está instalado."
+  ],
+  "c07746aecd121e8b": [
+    "Este servidor está configurado para buscar código con ",
+    ["plugin"],
+    ", que no se está ejecutando. Puede que esté desactivado."
+  ],
+  "c1942b196a7371d2": [
+    "Este servidor está configurado para buscar código con ",
+    ["plugin"],
+    ", que no admite la búsqueda de código."
+  ],
+  "394cfc05f613bb47": [
+    "La búsqueda de código con ",
+    ["plugin"],
+    " no puede leer este hilo. Puede que esté archivado."
+  ],
+  "6125e4b7ccabf199": ["La búsqueda de código con ", ["plugin"], " falló."],
   "ced6b5dc74e91b82": "El relay devolvió el estado de otro entorno.",
   "283d4534fc9560c4": "El relay devolvió el estado de otro endpoint de entorno.",
   "5363258747067212": "El relay devolvió un descriptor de otro entorno.",
@@ -7914,9 +8008,19 @@
   "d4c2ae84e841347e": ["Esto quita ", ["count"], " entradas de proyecto agrupadas."],
   "883dcb0264d65bf1": "Esos hilos y los hilos archivados se eliminan de T3 Code. Las sesiones del proveedor se conservan.",
   "f8991a490732b907": "Los hilos archivados se eliminan de T3 Code. Las sesiones del proveedor se conservan.",
-  "bebcd316dae945d9": "Esto solo quita las entradas del proyecto, no los archivos del disco.",
+  "f0f93e6377406b2d": "También se eliminan los datos que los plugins guardaron para este proyecto. Los archivos del disco se conservan.",
+  "4fa595c89e45eb46": "También se eliminan los datos que los plugins guardaron para este checkout. Los archivos del disco se conservan.",
   "35dbd4fa0d95b57e": "Las demás entradas de este proyecto agrupado no se ven afectadas.",
   "0e54bead1984a4c7": "Esta acción no se puede deshacer.",
+  "59cc440ad0fe73ac": [
+    "Los plugins no pueden leer ",
+    ["path"],
+    ". Su .git apunta a un repositorio que no menciona esta carpeta. Si moviste un worktree, ejecuta ",
+    ["repair"],
+    " en la carpeta. Si su directorio de Git está en otro lugar, establece ",
+    ["setting"],
+    " en la ruta de la carpeta."
+  ],
   "fc2ffe5f298d89fa": "Esta sesión del entorno ya no es válida (invalid_credential). Actualiza la página o cierra y vuelve a abrir T3 Code.",
   "f35ed412353e4761": "El entorno no respondió a la solicitud de la PR.",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
@@ -7979,6 +8083,8 @@
     "."
   ],
   "bea831d808c58a30": "Falló la actualización del servidor:",
+  "4984b069e93dc2f7": "El servidor no respondió, así que no se reinició.",
+  "c75197998c328a75": "El servidor no ha vuelto. Revisa T3 Code en esa máquina.",
   "806f44c2bf6a1aa6": "Herramientas de T3 Code",
   "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",
@@ -8058,6 +8164,24 @@
   "35d467ce9a3ccdbe": "Guardando respuesta…",
   "5fa3e146fc9bf087": "Esta conexión no permite aprobar ni rechazar esta solicitud.",
   "be748ff005091ead": "No se aceptó la respuesta. Es posible que la solicitud haya cambiado.",
+  "0a4087a49999bc9d": "Chat integrado",
+  "a7cf1b9a8ae7570b": "Inicia los hilos nuevos como chats normales.",
+  "e924b08b4c9577cc": "Predeterminado de la distribución",
+  "245d86d821ce389b": [
+    "El valor predeterminado de la distribución no puede ejecutarse en ",
+    ["environments"],
+    ". Los hilos nuevos que lo usen se rechazan allí."
+  ],
+  "f4e0ab0625ab5237": [
+    "No hay ningún valor predeterminado de la distribución declarado en ",
+    ["environments"],
+    ". Los hilos nuevos que lo usen se rechazan allí."
+  ],
+  "c16414475330f80b": [
+    "No se sabe si hay un valor predeterminado de la distribución declarado en ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Iniciando",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],
@@ -10625,6 +10749,8 @@
   ],
   "691c08f08800a319": "Proveedor no permitido",
   "7f6dda27bd0ba283": [["message"], " Elige otro modelo."],
+  "57cd4c3d3a5351c0": "Conexión del proveedor",
+  "1e0d054bedd42ec0": "Elige una conexión disponible o vuelve a Directo.",
   "06e3ce911dc8cc02": "Modelo desactivado para este proyecto",
   "daa3a3fe99993cdb": "Vuelve a activarlo desde la web o el escritorio, o elige otro modelo.",
   "95893f3af79e8bf9": ["Modelo de ", ["provider"], " no disponible"],
@@ -11083,6 +11209,7 @@
   "bec1ad1f8e0c8823": "Tu edición sigue en el cuadro de mensaje.",
   "6523120a122f473a": "Demasiado contexto",
   "13e193600720c760": "Chat lateral no iniciado",
+  "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Haz una pregunta aparte",
   "a2d531704cf91055": ["Escribe la pregunta después de ", ["command"], " y envíala."],
   "52149553c01146a9": ["Primero inicia un hilo de ", ["provider"]],
@@ -12042,9 +12169,14 @@
   ],
   "97dc8d17b7903d75": "Actualizar",
   "29ae57a173db626e": "Aún no hay ninguna versión más reciente.",
+  "9deae3f5c9da2159": "Uso de modelos por plugins",
+  "9c2d7fd66238aff3": "Los plugins solo llaman a modelos por su cuenta cuando los activas aquí. Las ejecuciones de agentes que inician en hilos no se pausan, limitan ni cuentan.",
+  "c1f16e44f347c24e": "Pausar el uso de modelos por plugins",
+  "be39c667fb67ae87": "Detiene las llamadas a modelos que hacen los propios plugins. Los títulos de hilos, los mensajes de commit y el resto de la generación de texto de T3 Code continúan.",
+  "53d8068d70f65a9a": "Llamar a un modelo en segundo plano",
+  "cf9c7762c7a980e2": "Límite diario de llamadas",
   "4e75e24839ff0af8": ["Quitar ", ["name"], " del proyecto"],
   "37e80263a4e725ab": "Quitar",
-  "592a06e022fdeaaa": "Elige una preparación disponible o vuelve a Directo.",
   "fb3e47fd490abb12": "Borrar búsqueda de hilos",
   "73c444d8a301d049": "Primero abre un formulario de tarea programada.",
   "82d19e72f239570e": "No hay hilos coincidentes",
@@ -12145,22 +12277,22 @@
   "ae211d5b43d0bd29": "Oculta el proyecto en los selectores de proyectos. Se conservan los hilos y archivos.",
   "fbc4eeaff3065c7c": "Peligro",
   "728196a992e71c49": "Quitar este proyecto en todas partes",
-  "d58cd2a76b084587": "Elimina las entradas de checkout de la máquina seleccionada y sus hilos. No se tocan las demás máquinas ni los archivos en disco.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Elimina las entradas de checkout de la máquina seleccionada, sus hilos y los datos que guardaron los plugins. No se tocan las demás máquinas ni los archivos en disco.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
       {
-        "one": "Elimina la entrada de checkout y sus hilos en todas las máquinas. No se tocan los archivos en disco.",
+        "one": "Elimina la entrada de checkout, sus hilos y los datos que guardaron los plugins en todas las máquinas. No se tocan los archivos en disco.",
         "other": [
           "Elimina las ",
           ["count"],
-          " entradas de checkout y sus hilos en todas las máquinas. No se tocan los archivos en disco."
+          " entradas de checkout, sus hilos y los datos que guardaron los plugins en todas las máquinas. No se tocan los archivos en disco."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Elimina la entrada del proyecto y sus hilos. No se tocan los archivos en disco.",
+  "e02c97ba72a92cc5": "Elimina la entrada del proyecto, sus hilos y los datos que guardaron los plugins. No se tocan los archivos en disco.",
   "f6847180c0cc3391": ["Quitar el checkout ", ["path"]],
   "82c158f932fbb0db": "Elige un proyecto con el filtro de arriba para gestionar su nombre, sus checkouts y su eliminación.",
   "fa38c677c3af4f00": "Este proyecto no tiene checkout en los entornos conectados seleccionados. Cambia el filtro de arriba.",
@@ -12839,6 +12971,8 @@
   "195408eb265c7db4": "Cerrar archivos",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
+  "c7b7ceb884664b8e": "Este mensaje tiene un adjunto que no se puede restaurar.",
+  "0b183e0210f2132e": ["No se pudo restaurar el adjunto: ", ["name"]],
   "86fd51626c947328": "Pausar audio",
   "8f9d7e25b9257659": "Reintentar audio",
   "7304ce075cc49112": "Reproducir audio",
@@ -12857,6 +12991,7 @@
   "b5e9dcc6e500bf20": ["Enviar ahora, mensaje en cola ", ["number"]],
   "2ef0a0cae25e2ffd": "Cola en pausa",
   "62180f6d3648fd2f": "No hay mensajes esperando en esta cola.",
+  "8bd12751df232018": "Esperando a que empiece su solicitud",
   "d506b798402041ab": "Enviar ahora",
   "93588122692ad0be": "Abriendo hilo…",
   "9950fe1527269349": "Entorno no añadido",
@@ -14537,14 +14672,8 @@
   "6d9e35f578d63286": "User",
   "9e7efc7aa9e65225": "Assistant",
   "15166c1be00d83be": "Unavailable",
-  "f6b7991d8ed034de": [
-    "Punto de conexión ",
-    ["number"],
-    " · Catálogo al iniciar (",
-    ["count"],
-    ")"
-  ],
-  "6c458125e4d8f377": "No se pudo guardar la preparación del proveedor.",
+  "d8798672f3fb2cf2": ["Usando la dirección ", ["number"], ". Modelos: ", ["count"]],
+  "b413ee25ac506f75": "No se pudo guardar la conexión.",
   "19b5de43dfdebc14": "Tool",
   "1c8d815da2ff7a15": ["Summary ", ["id"]],
   "062c8ac9b4b2c90f": [
@@ -15206,5 +15335,6 @@
       }
     ]
   ],
-  "d4c04d023c4ba0cf": "Sesiones de vista previa"
+  "d4c04d023c4ba0cf": "Sesiones de vista previa",
+  "00ea67059da272e6": "Enviado al sitio web, pero puede que no se haya aceptado"
 }

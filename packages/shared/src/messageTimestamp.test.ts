@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- Fixed instants keep the day and year boundary assertions deterministic.
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createMessageTimeFormatter, formatMessageTimestamp } from "./messageTimestamp.ts";
 
@@ -23,7 +23,7 @@ describe("formatMessageTimestamp", () => {
 
   it("follows a system time zone change", () => {
     const previous = process.env.TZ;
-    vi.useFakeTimers({ now: 0 });
+    rs.useFakeTimers({ now: 0 });
     const sameDay = "2026-11-07T04:45:43.877Z";
     const earlierInWeek = "2026-11-04T20:00:00.000Z";
     const nowMs = Date.parse(sameDay);
@@ -38,14 +38,14 @@ describe("formatMessageTimestamp", () => {
       expect(formatMessageTimestamp(sameDay, nowMs)).toBe(timeIn(sameDay, "America/New_York"));
       expect(format24(sameDay, nowMs)).toBe("23:45");
       process.env.TZ = "Asia/Bangkok";
-      vi.setSystemTime(Date.now() + 1_000);
+      rs.setSystemTime(Date.now() + 1_000);
       expect(formatMessageTimestamp(sameDay, nowMs)).toBe(timeIn(sameDay, "Asia/Bangkok"));
       expect(format24(sameDay, nowMs)).toBe("11:45");
       expect(formatMessageTimestamp(earlierInWeek, nowMs)).toBe(
         `${dayIn(earlierInWeek, "Asia/Bangkok")} ${timeIn(earlierInWeek, "Asia/Bangkok")}`,
       );
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
       if (previous === undefined) delete process.env.TZ;
       else process.env.TZ = previous;
     }

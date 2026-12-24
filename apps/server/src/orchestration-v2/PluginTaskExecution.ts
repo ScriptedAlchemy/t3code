@@ -12,6 +12,7 @@ import {
   FeatureServiceInvocation,
   FeatureServiceError,
 } from "@t3tools/plugin-api/feature-services";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -24,6 +25,7 @@ import type * as Scope from "effect/Scope";
 import type * as DomainCommit from "../plugins/DomainCommit.ts";
 import {
   ProjectStorageTask,
+  trackCommits,
   unavailableProjectStorage,
 } from "../plugins/FeatureProjectStorageStore.ts";
 import type { FinalizationContributions } from "../plugins/FinalizationContributions.ts";
@@ -106,16 +108,18 @@ function matchesTaskInputs(
     current.snapshot.stateVersion !== original.snapshot.stateVersion
   )
     return false;
-  if (!allowThreadRefresh || original.snapshot.relations.length > 0) {
+  if (!allowThreadRefresh) {
     return (
       Equal.equals(current.commandScopeFence, original.commandScopeFence) &&
       Equal.equals(current.coreRevisions, original.coreRevisions)
     );
   }
+  // Only the task's own thread may move on; a related thread is evidence the task cannot reread.
+  const related = ({ coreRevisions, snapshot }: DomainCommit.TaskPreparation) =>
+    coreRevisions.filter(({ threadId }) => threadId !== snapshot.scope.threadId);
   const { threadRevision } = current.commandScopeFence;
   return (
-    current.coreRevisions.length === 1 &&
-    current.coreRevisions[0]?.revision === threadRevision &&
+    Equal.equals(related(current), related(original)) &&
     Equal.equals(current.commandScopeFence, { ...original.commandScopeFence, threadRevision })
   );
 }
@@ -144,7 +148,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               });
             }
             const request = effect.request;
-            const fence = { effectId: effect.id, workerId, attemptCount: effect.attemptCount };
+            const fence = EffectOutbox.claimFence(effect, workerId);
             const registered = find(effect);
             if (registered === undefined) {
               yield* outbox.deferFenced(fence);
@@ -181,8 +185,17 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                   (status === "current" && registered.domain.releaseId === request.releaseId),
               ),
             );
+            let generationRefused = false;
+            let answerDelivered = false;
+            const endRefused = Effect.gen(function* () {
+              yield* Effect.logWarning("Plugin task ended: its model call was refused", {
+                effectId: effect.id,
+              });
+              yield* outbox.fail({ ...fence, error: "Plugin model use was refused." });
+            });
             const execution = Effect.gen(function* () {
               let closed = false;
+              const storageCommits = trackCommits();
               const active = Effect.suspend(() =>
                 closed || !registered.isCurrent()
                   ? Effect.succeed(false)
@@ -251,6 +264,9 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                       ),
                     })
                   : yield* generationPort.forTask({
+                      ...(registered.domain.workspaceAccess && {
+                        workspaceAccess: registered.domain.workspaceAccess,
+                      }),
                       claim,
                       isCurrent: () => !closed && registered.isCurrent(),
                       admitted: active.pipe(
@@ -266,17 +282,17 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                           ),
                           Effect.orElseSucceed(() => false),
                         ),
+                      onDelivered: () => {
+                        answerDelivered = true;
+                      },
+                      onRefused: () => {
+                        generationRefused = true;
+                      },
                     });
               let settlement = original;
               let used = false;
               const beginThreadRevalidation = Effect.gen(function* () {
-                if (
-                  used ||
-                  closed ||
-                  !registered.isCurrent() ||
-                  original.snapshot.relations.length > 0
-                )
-                  return false;
+                if (used || closed || !registered.isCurrent()) return false;
                 used = true;
                 const current = yield* commits.prepareTask(claim);
                 if (
@@ -293,7 +309,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 return true;
               }).pipe(Effect.orElseSucceed(() => false));
               // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
-              const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
+              const outcome = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
                 Effect.provideService(
                   FeatureServices,
                   registered.services ?? {
@@ -338,6 +354,8 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                         )
                       : Effect.succeed(false),
                   ),
+                  claimCommit: () =>
+                    !closed && registered.isCurrent() ? storageCommits.claim() : undefined,
                 }),
                 Effect.provideService(FeatureResources, {
                   run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
@@ -360,7 +378,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     if (!(yield* current) || closed || !registered.isCurrent()) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }
-                    const result = yield* resources.run(resourceId, input);
+                    const result = yield* resources.run(resourceId, input, active);
                     if (!(yield* current) || closed || !registered.isCurrent()) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }
@@ -391,9 +409,28 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 Effect.ensuring(
                   Effect.sync(() => {
                     closed = true;
-                  }),
+                  }).pipe(
+                    // No new COMMIT can be claimed now. Turning the plugin off waits for this one.
+                    Effect.andThen(
+                      storageCommits.settledOrStuck(
+                        registered.domain.scope,
+                        Effect.logWarning("Plugin task ended before its commit settled", {
+                          pluginId: claim.pluginId,
+                          taskId: claim.taskId,
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+                Effect.asSome,
+                // Plugins map the refusal to their own errors, so the failure itself cannot show it.
+                Effect.catchCauseIf(
+                  (cause) => generationRefused && !Cause.hasInterrupts(cause),
+                  () => Effect.as(endRefused, Option.none()),
                 ),
               );
+              if (Option.isNone(outcome)) return "settled" as const;
+              const plan = outcome.value;
               if (settlement !== original && (plan.intents.length > 0 || plan.jobs.length > 0)) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,
@@ -402,12 +439,20 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     "A task that refreshed its thread evidence cannot request host actions or jobs.",
                 });
               }
-              const completed = yield* commits.completeTask({ claim, plan, ...settlement }).pipe(
-                Effect.catchIf(
-                  (error) => error.operation === "task-sources" && error.reason === "stale",
-                  () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
-                ),
-              );
+              const completed = yield* commits
+                .completeTask({
+                  claim,
+                  plan,
+                  ...settlement,
+                  // An explicit revalidation pins the evidence the plugin chose to reread.
+                  allowThreadAdvance: answerDelivered && !used,
+                })
+                .pipe(
+                  Effect.catchIf(
+                    (error) => error.operation === "task-sources" && error.reason === "stale",
+                    () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
+                  ),
+                );
               if (!completed && (yield* outbox.isClaimCurrent(fence))) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,
@@ -416,7 +461,16 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 });
               }
               return "settled" as const;
-            }).pipe(Effect.scoped, Effect.timeout(request.policy.timeoutMs));
+            }).pipe(
+              Effect.scoped,
+              Effect.timeout(request.policy.timeoutMs),
+              Effect.catchTags({
+                TimeoutError: (error) =>
+                  generationRefused
+                    ? Effect.as(endRefused, "settled" as const)
+                    : Effect.fail(error),
+              }),
+            );
             return yield* Effect.acquireUseRelease(
               Effect.forkIn(execution, registered.domain.scope),
               Fiber.join,

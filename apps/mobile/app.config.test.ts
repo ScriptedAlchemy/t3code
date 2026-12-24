@@ -1,5 +1,5 @@
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, rs } from "@rstest/core";
 import * as NodeURL from "node:url";
 import { AndroidConfig, IOSConfig } from "expo/config-plugins";
 
@@ -7,7 +7,7 @@ import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-as
 import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
-vi.mock("../../scripts/lib/public-config.ts", () => ({
+rs.mock("../../scripts/lib/public-config.ts", () => ({
   loadRepoEnv: () => ({
     APP_VARIANT: process.env.APP_VARIANT,
     T3CODE_IOS_TEAM_ID: process.env.T3CODE_IOS_TEAM_ID,
@@ -20,15 +20,15 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
 }));
 
 afterEach(() => {
-  vi.unstubAllEnvs();
+  rs.unstubAllEnvs();
 });
 
 async function loadConfig(
   variant: string | undefined,
   mobileEnv: Readonly<Record<string, string | undefined>> = {},
 ) {
-  vi.resetModules();
-  vi.stubEnv("APP_VARIANT", variant);
+  rs.resetModules();
+  rs.stubEnv("APP_VARIANT", variant);
   for (const name of [
     "T3CODE_IOS_TEAM_ID",
     "T3CODE_IOS_PERSONAL_TEAM",
@@ -37,7 +37,7 @@ async function loadConfig(
     "T3CODE_MOBILE_EAS_PROJECT_ID",
     "T3CODE_MOBILE_EAS_OWNER",
   ]) {
-    vi.stubEnv(name, mobileEnv[name]);
+    rs.stubEnv(name, mobileEnv[name]);
   }
   return (await import("./app.config.ts")).default;
 }

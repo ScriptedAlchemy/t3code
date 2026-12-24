@@ -25,6 +25,7 @@ export const readFiles = Effect.fn("GenerationWorkspace.readFiles")(function* (
   cwd: string,
   files: ReadonlyArray<string>,
   current: () => Effect.Effect<void, FeatureGenerationError>,
+  checkout?: { readonly gitDirectory: string; readonly root: string },
 ) {
   if (!files.every(isPlainRelativePath)) return yield* invalid();
   const git = (args: ReadonlyArray<string>, maxOutputBytes: number) =>
@@ -34,7 +35,16 @@ export const readFiles = Effect.fn("GenerationWorkspace.readFiles")(function* (
           .run({
             operation: "GenerationWorkspace.readFiles",
             command: "git",
-            args: ["--no-pager", "--no-replace-objects", "--literal-pathspecs", ...args],
+            args: [
+              "--no-pager",
+              "--no-replace-objects",
+              "--literal-pathspecs",
+              // An explicit Git directory alone makes Git treat cwd as the top of the worktree.
+              ...(checkout
+                ? ["--git-dir", checkout.gitDirectory, "--work-tree", checkout.root]
+                : []),
+              ...args,
+            ],
             cwd,
             env: { GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" },
             maxOutputBytes,

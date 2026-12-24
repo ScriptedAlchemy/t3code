@@ -1,5 +1,5 @@
 import { CodeView, DEFAULT_THEMES, parsePatchFiles, preloadHighlighter } from "@pierre/diffs";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 const OLD_LINES = Array.from({ length: 60 }, (_, index) => `line ${index + 1}`);
 const NEW_LINES = OLD_LINES.with(0, "changed 1").with(59, "changed 60");
@@ -50,10 +50,10 @@ it("expands hidden context after the host re-supplies an unchanged partial diff"
     Array.from(shadowRoot()?.querySelectorAll("[data-line]") ?? [], (line) => line.textContent);
 
   view.setItems([{ id: "notes", type: "diff", fileDiff: parsePartialDiff(), version: 1 }]);
-  await vi.waitFor(() => expect(lines()).toContain("line 57"));
+  await rs.waitFor(() => expect(lines()).toContain("line 57"));
   view.setItems([{ id: "notes", type: "diff", fileDiff: parsePartialDiff(), version: 2 }]);
 
   shadowRoot()!.querySelector<HTMLElement>("[data-expand-button]")!.click();
 
-  await vi.waitFor(() => expect(lines()).toContain("line 30"));
+  await rs.waitFor(() => expect(lines()).toContain("line 30"));
 });

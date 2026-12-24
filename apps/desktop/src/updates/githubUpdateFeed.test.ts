@@ -1,7 +1,7 @@
 import * as NodeModule from "node:module";
 
 import { GitHubProvider } from "electron-updater/out/providers/GitHubProvider.js";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 type ProviderArgs = ConstructorParameters<typeof GitHubProvider>;
 

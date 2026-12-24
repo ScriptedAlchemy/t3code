@@ -44,6 +44,9 @@ import { SourceControlRateLimitPausedError } from "../../packages/source-control
 import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
+import { describeFeatureTools } from "../../apps/server/src/mcp/toolkits/features/toolkit.ts";
+import { compileFeatureTools } from "../../apps/server/src/plugins/FeatureToolDispatch.ts";
+import { peekabooRelease, peekabooOperations } from "../../apps/server/testkit/FeatureTools.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import * as Contracts from "@t3tools/contracts";
 import {
@@ -125,6 +128,13 @@ import {
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { ContextHandoffFixture, contextHandoffPrompt } from "./contextHandoff.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
+import {
+  FeatureFixture,
+  featureToolCodecs,
+  featureTools,
+  gradeTlaResult,
+  TlaResultExpect,
+} from "./features.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
@@ -286,7 +296,7 @@ const McpToolUseExpect = Schema.Struct({
   /** No call may match any entry. */
   callsMustNot: Schema.optional(Schema.Array(McpToolUseCallWithAlternatives)),
   notCalls: Schema.optional(Schema.Array(Schema.String)),
-  /** First calls of these tools happen in this order. */
+  /** First calls happen in this order. Repeat a name to require its next call. */
   order: Schema.optional(Schema.Array(Schema.String)),
   /**
    * One `args`-style value per new top-level thread the agent asks for, by `t3_thread_launch` or a
@@ -319,6 +329,7 @@ const McpToolUseExpect = Schema.Struct({
    */
   secret: Schema.optional(SecretExpect),
   nativeComputerUse: Schema.optional(NativeComputerUseExpect),
+  tlaResult: Schema.optional(TlaResultExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
 });
@@ -424,10 +435,11 @@ export const McpToolUseCase = Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
-    nativeComputerUse: Schema.optional(Schema.Literals(["available", "unavailable"])),
+    nativeComputerUse: Schema.optional(Schema.Literals(["available", "unavailable", "peekaboo"])),
     nativeComputerUseContext: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
+    features: Schema.optional(Schema.Array(FeatureFixture)),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
@@ -573,7 +585,8 @@ export const normalizeToolName = (name: string) => {
     : (CODEX_NAMES[bare] ?? bare.slice(bare.lastIndexOf("_") + 1));
 };
 export const normalizeToolInput = (name: string, input: unknown) => {
-  const decode = t3InputDecoders.get(normalizeToolName(name));
+  const bare = normalizeToolName(name);
+  const decode = t3InputDecoders.get(bare) ?? featureToolCodecs.get(bare)?.input;
   if (decode !== undefined) return Option.getOrElse(decode(input), () => input);
   return normalizeToolName(name) === "Bash" && isRecord(input)
     ? { ...input, command: input.command ?? input.cmd }
@@ -606,20 +619,33 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
+const peekabooBindings = compileFeatureTools(
+  peekabooRelease,
+  "eval",
+  new Map(peekabooOperations.map((op) => [op.localId, op])),
+  undefined,
+  () => true,
+);
+const peekabooTools: ReadonlyArray<Tool.Any> = Object.values(
+  describeFeatureTools(peekabooBindings).toolkit.tools,
+);
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
-  t3SourceTools.map((tool) => [
+  [...t3SourceTools, ...peekabooTools].map((tool) => [
     tool.name,
     Schema.decodeUnknownOption(
       Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
     ),
   ]),
 );
-const t3Tools: ReadonlyArray<ApiTool> = t3SourceTools.map((tool) => ({
+const advertisedTool = (tool: Tool.Any): ApiTool => ({
   name: `${T3_PREFIX}${tool.name}`,
   description: Tool.getDescription(tool) ?? "",
   input_schema: advertisedJsonSchema(tool),
-}));
+});
+const t3Tools = t3SourceTools.map(advertisedTool);
+const installedFeatureTools = (features: ReadonlyArray<FeatureFixture> = []) =>
+  features.flatMap((feature) => featureTools[feature]);
 // T3 gates these on the `preview` capability, which agent browser access decides.
 const PREVIEW_TOOLS = new Set(
   [PreviewToolkit, PreviewControlsToolkit].flatMap((toolkit) =>
@@ -681,9 +707,10 @@ const visibleT3Tools = (options: {
   readonly subagent?: boolean;
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
+  readonly features?: McpToolUseCase["setup"]["features"];
   readonly arm?: Arm;
 }) =>
-  t3Tools.filter(
+  [...t3Tools, ...installedFeatureTools(options.features).map(advertisedTool)].filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
@@ -821,6 +848,7 @@ export const buildBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    readonly features?: McpToolUseCase["setup"]["features"];
     readonly arm?: Arm;
   },
 ) => {
@@ -927,6 +955,7 @@ const buildCodexBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    readonly features?: McpToolUseCase["setup"]["features"];
     readonly arm?: Arm;
   },
 ): Base => {
@@ -1159,8 +1188,11 @@ export const makeSample = (testCase: McpToolUseCase, initialBase: Base): Sample 
         ? { status: native, skillPath: NATIVE_COMPUTER_USE_SKILL_PATH }
         : { status: native },
     );
+    const companion = native === "peekaboo" ? peekabooTools.map(advertisedTool) : [];
     base = {
       ...base,
+      t3: [...base.t3, ...companion],
+      deferred: [...base.deferred, ...companion],
       nativeTools: [...base.nativeTools, tool],
       codex: {
         ...base.codex,
@@ -2182,7 +2214,7 @@ const capabilities = ({ base }: Sample, value: unknown) =>
       }
     : value;
 
-/** ToolSearch: `select:a,b` loads those tools. Other queries load tools whose name has a word. */
+/** ToolSearch: `select:a,b` loads those tools. Feature tools are also discoverable by description. */
 const searchTools = (base: Base, query: string, max: number) => {
   if (query.startsWith("select:")) {
     const wanted = query.slice("select:".length).split(",");
@@ -2194,7 +2226,12 @@ const searchTools = (base: Base, query: string, max: number) => {
     .toLowerCase()
     .split(/[\s+]+/)
     .filter(Boolean);
-  const hits = (tool: ApiTool) => words.filter((word) => tool.name.toLowerCase().includes(word));
+  const hits = (tool: ApiTool) => {
+    const searchable = featureToolCodecs.has(normalizeToolName(tool.name))
+      ? `${tool.name} ${valueText(tool.description)}`
+      : tool.name;
+    return words.filter((word) => searchable.toLowerCase().includes(word));
+  };
   const found = base.deferred.filter((tool) => hits(tool).length > 0);
   return found.toSorted((a, b) => hits(b).length - hits(a).length).slice(0, max);
 };
@@ -2679,6 +2716,17 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
   }
   const mock = nextMock(sample, name, caseMock(testCase.setup.mocks, name, input), input);
+  const feature = isT3Name(call.name) ? featureToolCodecs.get(name) : undefined;
+  if (feature) {
+    if (!base.t3.some((tool) => normalizeToolName(tool.name) === name))
+      return failed("The feature tool is not installed in this case.");
+    if (Option.isNone(feature.input(input))) return failed("Invalid feature tool input.");
+    if (isRecord(mock) && typeof mock.$error === "string") return failed(mock.$error);
+    const output = feature.output(mock);
+    return Option.isSome(output)
+      ? toolResult(call.id, output.value)
+      : failed("The case needs a recorded result matching the feature tool output schema.");
+  }
   if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {
     if (testCase.setup.world?.browserAgentAccess === false)
       return failed(
@@ -3036,8 +3084,16 @@ export const gradeSample = (
   for (const tool of expect.notCalls ?? [])
     add(`notCalls ${tool}`, !attempted.some((call) => call.tool === tool));
   if (expect.order !== undefined) {
-    const firsts = expect.order.map((tool) => calls.findIndex((call) => call.tool === tool));
-    const inOrder = firsts.every((at, i) => at > (firsts[i - 1] ?? -1));
+    const positions = new Map<string, number>();
+    let previous = -1;
+    const inOrder = expect.order.every((tool) => {
+      const from = positions.get(tool) ?? -1;
+      const index = calls.findIndex((call, i) => i > from && call.tool === tool);
+      if (index <= previous) return false;
+      positions.set(tool, index);
+      previous = index;
+      return true;
+    });
     add(`order ${expect.order.join(" > ")}`, inOrder);
   }
   for (const [t, n] of Object.entries(expect.minCalls ?? {}))
@@ -3096,6 +3152,7 @@ export const gradeSample = (
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
   checks.push(...gradeNativeComputerUse(expect.nativeComputerUse, run.calls));
+  checks.push(...gradeTlaResult(expect.tlaResult, run));
   return checks;
 };
 
@@ -3197,6 +3254,29 @@ const codexCatalog = (base: Base) => [
     ),
   ].map((match) => ({ name: match[1]!, description: match[1]! })),
 ];
+
+function checkFeatureCatalog({ testCase, base }: Sample) {
+  const installed = new Set(installedFeatureTools(testCase.setup.features).map(({ name }) => name));
+  if (installed.size === 0 && testCase.area !== "federated-features") return;
+  const catalog = base.codex ? codexCatalog(base) : base.deferred;
+  for (const [name, codec] of featureToolCodecs) {
+    const listed = catalog.some((tool) => normalizeToolName(tool.name) === name);
+    if (listed !== installed.has(name))
+      throw new Error(`${testCase.id} has an unexpected feature catalog.`);
+    for (const call of testCase.expect.calls ?? []) {
+      if (call.tool !== name) continue;
+      const mock = testCase.setup.mocks?.[name];
+      const failure = isRecord(mock) && typeof mock.$error === "string";
+      if (
+        !listed ||
+        Option.isNone(codec.input(call.args)) ||
+        (failure ? call.success : Option.isNone(codec.output(mock)))
+      ) {
+        throw new Error(`${testCase.id} has an invalid fixture for ${name}.`);
+      }
+    }
+  }
+}
 
 const CodexResponse = Schema.Struct({
   output: Schema.Array(AnyBlock),
@@ -3767,6 +3847,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = "off",
+    features?: McpToolUseCase["setup"]["features"],
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3780,6 +3861,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              features,
               arm: flags.arm,
             }),
           ),
@@ -3795,6 +3877,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              features,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3806,9 +3889,9 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.features?.join() ?? ""}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
@@ -3827,6 +3910,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
+        testCase.setup.features,
       ),
     );
   }
@@ -3837,6 +3921,7 @@ const main = Effect.gen(function* () {
     // One JSON line per case. Without --case this also checks that every case builds.
     for (const testCase of selected) {
       const sample = makeSample(testCase, baseFor(testCase));
+      checkFeatureCatalog(sample);
       yield* Effect.scoped(Effect.andThen(withDevices(sample), withBackgroundWait(sample)));
       const messages = buildMessages(sample);
       const body = sample.base.codex

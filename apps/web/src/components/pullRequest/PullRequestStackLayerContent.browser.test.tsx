@@ -1,9 +1,10 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
 import { PullRequestStackLayerContent } from "./PullRequestStackLayerContent";
+import { within } from "@testing-library/dom";
 
 it("lays a right-to-left layer title out right to left, so a cut title keeps its opening words", async () => {
   const title = "إصلاح صفحة تسجيل الدخول في التطبيق بعد التحديث الأخير";
@@ -16,7 +17,7 @@ it("lays a right-to-left layer title out right to left, so a cut title keeps its
   );
   const label = screen.getByText(title, { exact: true });
   await expect.element(label).toBeVisible();
-  const element = label.element() as HTMLElement;
+  const element = within(screen.container).getByText(title) as HTMLElement;
   const range = document.createRange();
   range.setStart(element.firstChild!, 0);
   range.setEnd(element.firstChild!, "إصلاح".length);

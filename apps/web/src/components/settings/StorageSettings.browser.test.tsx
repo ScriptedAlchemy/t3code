@@ -2,22 +2,22 @@ import { act, render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
 import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
 import { type ReactNode } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   settings: {} as typeof DEFAULT_SERVER_SETTINGS,
   targets: [] as Array<{ environmentId: string; settings: typeof DEFAULT_SERVER_SETTINGS }>,
-  run: vi.fn(),
-  update: vi.fn(),
+  run: rs.fn(),
+  update: rs.fn(),
   report: null as StorageCleanupReport | null,
 }));
 
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const report = Atom.make(() => ({ _tag: "Success", value: state.report, waiting: false }));
   const allowed = Atom.make(true);
   return {
@@ -32,12 +32,14 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => state.run) as never,
 }));
-vi.mock(import("./SettingsScopeContext"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./SettingsScopeContext"), () => ({
+  ...rs.requireActual<typeof import("./SettingsScopeContext")>("./SettingsScopeContext"),
   useSettingsScope: (() => {
     const environments = state.targets.map(({ environmentId, settings }) => ({
       environmentId,
@@ -63,16 +65,16 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
-vi.mock(import("./useScopedSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./useScopedSettings"), () => ({
+  ...rs.requireActual<typeof import("./useScopedSettings")>("./useScopedSettings"),
   useScopedSettings: (() => state.settings) as never,
   useScopedSettingsMixed: () => false,
   useScopedSettingsWriteAllowed: () => true,
   useUpdateScopedSettings: () => state.update,
-  useClearScopedSettings: () => vi.fn(),
+  useClearScopedSettings: () => rs.fn(),
 }));
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./settingsLayout"), () => ({
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   SettingsPageContainer: (({ children }: { children: ReactNode }) => children) as never,
   SettingsRow: ({ title, description, status, control, children }) => (
     <div>
@@ -91,15 +93,31 @@ vi.mock(import("./settingsLayout"), async (original) => ({
   ),
   SettingResetButton: (() => null) as never,
 }));
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
-  return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
+rs.mock(import("../ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
+  return { ...actual, toastManager: { ...actual.toastManager, add: rs.fn() } };
 });
 
-vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+rs.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 import { AppRouteModal } from "../AppRouteModal";
 import { StorageCleanupSections } from "./StorageSettings";
+
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "../ui/toast" with { rstest: "importActual" };
+import { asLocator, pressKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 function setup() {
   state.settings = {
@@ -133,7 +151,7 @@ const panel = () => (
 
 const rule = "Delete old browser artifacts";
 const ruleSwitch = (screen: Screen) => screen.getByRole("switch", { name: rule });
-const daysInput = (screen: Screen) => screen.getByLabelText(`${rule} in days`);
+const daysInput = (screen: Screen) => screen.getByLabel(`${rule} in days`);
 const saves = () => state.update.mock.calls.map(([patch]) => patch.storageCleanup);
 const withSavedAge = (days: number) => {
   state.settings = {
@@ -145,15 +163,15 @@ const withSavedAge = (days: number) => {
 it("saves a newly enabled retention rule only once its age is committed", async () => {
   setup();
   await using screen = await render(panel());
-  await userEvent.click(ruleSwitch(screen));
+  await asLocator(ruleSwitch(screen)).click();
   expect(state.update).not.toHaveBeenCalled();
   await expect.element(ruleSwitch(screen)).toBeChecked();
-  await expect.element(daysInput(screen)).toHaveFocus();
+  await expect.element(daysInput(screen)).toBeFocused();
 
-  await userEvent.fill(daysInput(screen), "30");
-  await userEvent.keyboard("{Enter}");
+  await asLocator(daysInput(screen)).fill("30");
+  await pressKeys("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
-  await expect.element(daysInput(screen)).toHaveFocus();
+  await expect.element(daysInput(screen)).toBeFocused();
   await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 
@@ -169,32 +187,32 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
     { router: "/settings/storage" },
   );
   const settings = page.getByRole("dialog", { name: "Settings" });
-  const input = page.getByLabelText(`${rule} in days`);
-  await expect.element(settings).toHaveFocus();
+  const input = page.getByLabel(`${rule} in days`);
+  await expect.element(settings).toBeFocused();
 
   for (const edit of ["1", "", "+"]) {
-    await userEvent.fill(input, edit);
-    await userEvent.keyboard("{Escape}");
+    await asLocator(input).fill(edit);
+    await pressKeys("{Escape}");
     await expect.element(settings).toHaveAttribute("data-open");
     await expect.element(input).toHaveValue("30");
-    await expect.element(input).toHaveFocus();
+    await expect.element(input).toBeFocused();
     expect(state.update).not.toHaveBeenCalled();
   }
 
-  await userEvent.keyboard("5");
+  await pressKeys("5");
   await expect.element(input).toHaveValue("5");
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   await expect.element(settings).toHaveAttribute("data-open");
   await expect.element(input).toHaveValue("30");
-  await expect.element(input).toHaveFocus();
+  await expect.element(input).toBeFocused();
   expect(state.update).not.toHaveBeenCalled();
 
   const paste = (text: string) =>
     act(() => {
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", text);
-      input
-        .element()
+      within(document.body)
+        .getByLabelText(`${rule} in days`, { exact: false })
         .dispatchEvent(
           new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
         );
@@ -202,16 +220,16 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
 
   await paste("1");
   await expect.element(input).toHaveValue("1");
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   await expect.element(settings).toHaveAttribute("data-open");
   await expect.element(input).toHaveValue("30");
-  await expect.element(input).toHaveFocus();
+  await expect.element(input).toBeFocused();
   expect(state.update).not.toHaveBeenCalled();
 
   await paste("+");
   await expect.element(input).toHaveValue("30");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(settings).not.toBeInTheDocument();
+  await pressKeys("{Escape}");
+  await expect.element(settings).not.toBeAttached();
   expect(state.update).not.toHaveBeenCalled();
 });
 
@@ -227,22 +245,24 @@ it("keeps Settings and the typed age open on an IME Escape", async () => {
     { router: "/settings/storage" },
   );
   const settings = page.getByRole("dialog", { name: "Settings" });
-  const input = page.getByLabelText(`${rule} in days`);
-  await userEvent.fill(input, "5");
+  const input = page.getByLabel(`${rule} in days`);
+  await asLocator(input).fill("5");
 
   for (const composition of [
     { isComposing: true, keyCode: 27 },
     { isComposing: false, keyCode: 229 },
   ]) {
     await act(() =>
-      input.element().dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          ...composition,
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
+      within(document.body)
+        .getByLabelText(`${rule} in days`, { exact: false })
+        .dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            ...composition,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
     );
     await expect.element(settings).toHaveAttribute("data-open");
     await expect.element(input).toHaveValue("5");
@@ -253,11 +273,11 @@ it("keeps Settings and the typed age open on an IME Escape", async () => {
 it("saves a stepped first age only once it is committed", async () => {
   setup();
   await using screen = await render(panel());
-  await userEvent.click(ruleSwitch(screen));
-  await userEvent.click(screen.getByRole("button", { name: `Increase ${rule}` }));
-  await userEvent.keyboard("{ArrowUp}");
+  await asLocator(ruleSwitch(screen)).click();
+  await screen.getByRole("button", { name: `Increase ${rule}` }).click();
+  await pressKeys("{ArrowUp}");
   await expect.element(daysInput(screen)).toHaveValue("10");
   expect(state.update).not.toHaveBeenCalled();
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
 });

@@ -5,8 +5,13 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  threadPolicyDefaultChoice,
+  threadPolicyDefaultRows,
+} from "@t3tools/client-runtime/thread-policy-default";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   codexMcpToolApprovalKey,
   BranchNamingMode,
@@ -69,6 +74,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
   threads: [
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
+    "defaultThreadPolicySelection",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
@@ -467,6 +473,13 @@ export function ServerSettingsScreen() {
     targets.every((target) =>
       readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
     );
+  const canChangeThreadType = targets.every((target) =>
+    readEnvironmentScope(target.environment.environmentId, AuthOrchestrationOperateScope),
+  );
+  // The server refuses a whole reset that would also change a thread type this session may not.
+  const resettableKeys = PAGE_PROJECT_KEYS[page].filter(
+    (key) => key !== "defaultThreadPolicySelection" || canChangeThreadType,
+  );
   const pending = pendingWrites > 0;
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
@@ -535,7 +548,7 @@ export function ServerSettingsScreen() {
 
   const clearProjectOverrides = () => {
     if (writeInFlight.current || !canWrite) return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[page]);
+    const writes = planMobileScopedSettingsClear(targets, resettableKeys);
     executeWrites(writes, () => {
       queuedPatch.current = null;
     });
@@ -590,9 +603,7 @@ export function ServerSettingsScreen() {
 
   const hasProjectOverrides =
     projectSelected &&
-    targets.some((target) =>
-      PAGE_PROJECT_KEYS[page].some((key) => target.sources[key] === "project"),
-    );
+    targets.some((target) => resettableKeys.some((key) => target.sources[key] === "project"));
 
   const autoSettleTargets = resolveMobileSettingsTargets(
     selectedTargets.filter(supportsSharedSettingsSync),
@@ -643,6 +654,17 @@ export function ServerSettingsScreen() {
       </GroupedSection>
     );
   };
+
+  const threadType = threadPolicyDefaultChoice(
+    displayTargets.map(({ environment, settings, sources }) => ({
+      label: environment.label,
+      overridden: sources.defaultThreadPolicySelection === "project",
+      serverConfig: environment.serverConfig,
+      selection: settings.defaultThreadPolicySelection,
+    })),
+    m,
+  );
+  const threadTypeTitle = m(msg("Default thread type"));
 
   const toggle = (key: BooleanSettingKey, title: string, description: string) => {
     const lockedReason = managed(key);
@@ -716,6 +738,34 @@ export function ServerSettingsScreen() {
           <>
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
+            {threadType === null ? null : (
+              <GroupedSection
+                title={
+                  !pending && threadType.mixed
+                    ? `${threadTypeTitle} · ${m(msg("Mixed"))}`
+                    : threadTypeTitle
+                }
+                {...footerOf(
+                  [managed("defaultThreadPolicySelection"), threadType.notice]
+                    .filter(Boolean)
+                    .join(" ") || undefined,
+                )}
+              >
+                {threadPolicyDefaultRows(threadType, {
+                  canOperate: canChangeThreadType,
+                  disabled: disabledFor("defaultThreadPolicySelection"),
+                }).map(({ id, label, value, ...row }) => (
+                  <ChoiceRow
+                    key={id}
+                    title={label}
+                    {...row}
+                    onPress={() => {
+                      if (value !== undefined) write({ defaultThreadPolicySelection: value });
+                    }}
+                  />
+                ))}
+              </GroupedSection>
+            )}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
             <GroupedSection title={m(msg("Preview browser"))}>
               {toggle(

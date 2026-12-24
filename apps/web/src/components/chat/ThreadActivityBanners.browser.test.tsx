@@ -1,5 +1,5 @@
 import { ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { goalNowItem } from "./ThreadActivityBanners";
@@ -7,7 +7,7 @@ import { goalNowItem } from "./ThreadActivityBanners";
 it.each([false, true])(
   "queues goal resume when the client reports working=%s",
   async (isWorking) => {
-    const send = vi.fn(async () => undefined);
+    const send = rs.fn(async () => undefined);
     const item = goalNowItem({
       threadId: ThreadId.make("goal-thread"),
       goal: { objective: "Finish the tests", status: "blocked" },

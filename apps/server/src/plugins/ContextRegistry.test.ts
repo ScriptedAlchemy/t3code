@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { EnvironmentId, ProjectId, ThreadId, type PluginOperationScope } from "@t3tools/contracts";
 import {
   FEATURE_PLUGIN_API_VERSION,

@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const STORAGE_KEY = "t3code:hidden-navigation-entries:v1";
 
@@ -24,25 +25,25 @@ describe("SidebarNavigationSettings", () => {
 
     const trigger = screen.getByRole("button", { name: "Navigation entries: 3 of 3 on" });
     await expect.element(trigger).toBeVisible();
-    await userEvent.click(trigger);
+    await asLocator(trigger).click();
 
     const issuesItem = page.getByRole("menuitemcheckbox", { name: "Issues" });
     await expect.element(issuesItem).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(issuesItem);
+    await asLocator(issuesItem).click();
     await expect.element(issuesItem).toHaveAttribute("aria-checked", "false");
 
     await expect
       .element(screen.getByRole("button", { name: "Navigation entries: 2 of 3 on" }))
       .toBeVisible();
 
-    await userEvent.keyboard("{Escape}");
+    await pressKeys("{Escape}");
     const resetButton = screen.getByRole("button", { name: "Show all navigation entries" });
     await expect.element(resetButton).toBeVisible();
-    await userEvent.click(resetButton);
+    await asLocator(resetButton).click();
 
     await expect
       .element(screen.getByRole("button", { name: "Navigation entries: 3 of 3 on" }))
       .toBeVisible();
-    await expect.element(resetButton).not.toBeInTheDocument();
+    await expect.element(resetButton).not.toBeAttached();
   });
 });

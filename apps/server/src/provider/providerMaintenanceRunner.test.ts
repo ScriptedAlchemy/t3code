@@ -6,7 +6,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { describe, it, assert } from "@effect/vitest";
+import { describe, it, assert } from "effect-rstest";
 import {
   ProviderDriverKind,
   ProviderInstanceId,

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { registerThreadDismissal, withThreadDismissal } from "./thread-dismissal";
 
@@ -6,7 +6,7 @@ describe("thread dismissal", () => {
   it.each([false, "throw"])(
     "restores dismissed rows when the command returns %s",
     async (outcome) => {
-      const restore = vi.fn();
+      const restore = rs.fn();
       const unregister = registerThreadDismissal("env:thread", () => ({
         finished: Promise.resolve(),
         restore,

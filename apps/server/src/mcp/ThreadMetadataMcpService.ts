@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { threadNotFound } from "./threadAccess.ts";
@@ -150,6 +151,14 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
+    const previous = yield* AgentRequest.previous;
+    if (previous?.commandId && previous.sequence !== undefined)
+      return resultFromThread({
+        action: input.action,
+        commandId: previous.commandId,
+        sequence: previous.sequence,
+        thread: shell,
+      });
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
     const updateCommandId = commandId({

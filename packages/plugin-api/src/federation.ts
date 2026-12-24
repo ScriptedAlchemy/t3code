@@ -8,9 +8,73 @@ export const appRemoteName = "t3_api";
 export const appRemoteEntry = "t3:plugin-api";
 export const WEB_INSTALLED_PREFIX = "/federation/installed/";
 
+interface AppModule {
+  readonly module: string;
+  /**
+   * "host": a running host shares it, so a plugin can import it at run time.
+   * "published": only the published remote has it, for builds, tests and types.
+   */
+  readonly node?: "host" | "published";
+  readonly web?: "host" | "published";
+}
+
+/** Every public `t3_api/<name>`. The host and the published remote both read this table. */
+export const appModules = {
+  contracts: { module: "@t3tools/contracts", node: "host", web: "host" },
+  release: { module: "@t3tools/plugin-api/release", node: "host", web: "host" },
+  feature: { module: "@t3tools/plugin-api/feature", node: "host", web: "host" },
+  "feature-domain": { module: "@t3tools/plugin-api/feature-domain", node: "host", web: "host" },
+  "feature-services": { module: "@t3tools/plugin-api/feature-services", node: "host", web: "host" },
+  "feature-client": { module: "@t3tools/plugin-api/feature-client", web: "host" },
+  "feature-subscription": { module: "@t3tools/plugin-api/feature-subscription", web: "host" },
+  ui: { module: "@t3tools/plugin-api/ui", web: "host" },
+  "feature-server": { module: "@t3tools/plugin-api/feature-server", node: "host" },
+  "feature-project-storage": {
+    module: "@t3tools/plugin-api/feature-project-storage",
+    node: "host",
+  },
+  "feature-generation": { module: "@t3tools/plugin-api/feature-generation", node: "host" },
+  "feature-finalization": { module: "@t3tools/plugin-api/feature-finalization", node: "host" },
+  "feature-state": { module: "@t3tools/plugin-api/feature-state", node: "host" },
+  "feature-context": { module: "@t3tools/plugin-api/feature-context", node: "host" },
+  "feature-thread-policy": { module: "@t3tools/plugin-api/feature-thread-policy", node: "host" },
+  "feature-evidence": { module: "@t3tools/plugin-api/feature-evidence", node: "host" },
+  "feature-preview": { module: "@t3tools/plugin-api/feature-preview", node: "host" },
+  "feature-project-workers": {
+    module: "@t3tools/plugin-api/feature-project-workers",
+    node: "host",
+  },
+  "feature-resources": { module: "@t3tools/plugin-api/feature-resources", node: "host" },
+  "provider-preparation": { module: "@t3tools/plugin-api/provider-preparation", node: "host" },
+  "provider-host": { module: "@t3tools/provider-core/server/ProviderHost", node: "host" },
+  "cli-args": { module: "@t3tools/shared/cliArgs", node: "host" },
+  "secret-provider-release": {
+    module: "@t3tools/plugin-api/secret-provider-release",
+    node: "host",
+  },
+  client: { module: "@t3tools/plugin-api/client", web: "published" },
+  server: { module: "@t3tools/plugin-api/server", node: "published" },
+  "usage-limit-source": { module: "@t3tools/plugin-api/usage-limit-source", node: "published" },
+  sharing: { module: "@t3tools/plugin-api/sharing", node: "published" },
+  "feature-release": { module: "@t3tools/plugin-api/feature-release", node: "published" },
+  "feature-sharing": { module: "@t3tools/plugin-api/feature-sharing", node: "published" },
+  "feature-installation": {
+    module: "@t3tools/plugin-api/feature-installation",
+    node: "published",
+  },
+  "ui-release": { module: "@t3tools/plugin-api/ui-release", node: "published" },
+  "ui-sharing": { module: "@t3tools/plugin-api/ui-sharing", node: "published" },
+  artifacts: { module: "@t3tools/plugin-api/artifacts", node: "published" },
+} as const satisfies Record<string, AppModule>;
+
+const isAppModule = (name: string): name is keyof typeof appModules =>
+  Object.hasOwn(appModules, name);
+
 export function appShareKey(moduleName: string) {
-  if (!/^[a-z][a-z0-9-]*$/.test(moduleName)) throw new Error("Invalid T3 API export.");
-  return moduleName === "contracts" ? "@t3tools/contracts" : `@t3tools/plugin-api/${moduleName}`;
+  if (!isAppModule(moduleName)) {
+    throw new Error(`This host does not provide T3 API export './${moduleName}'.`);
+  }
+  return appModules[moduleName].module;
 }
 
 interface NestedRemote {
@@ -146,6 +210,9 @@ const nestedRemotes: ModuleFederationRuntimePlugin = {
     const { origin, remote } = args;
     const parent = containers.get(origin.name);
     if (!parent) return args;
+    // A plugin may point t3_api at the published remote for use outside T3.
+    // Inside, the host answers it whatever address the plugin supplied.
+    if (remote.name === appRemoteName) Object.assign(remote, { entry: appRemoteEntry });
     const entry = "entry" in remote ? remote.entry : undefined;
     if (parent.remotes && (!entry || entry !== parent.remotes.get(remote.name)?.entry)) {
       throw new Error("Nested remote differs from the verified manifest.");

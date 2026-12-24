@@ -1,21 +1,26 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   EnvironmentId,
   OrchestratorMcpFailure,
+  ThreadId,
   type ProjectKnowledgeContext,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
+import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 import * as ConversationSummaries from "../../project/conversationSummaries/ConversationSummaries.ts";
 import * as CodeIntelligence from "../../project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../../project/knowledge/FileHistory.ts";
 import * as ProjectKnowledge from "../../project/knowledge/ProjectKnowledge.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
+import { liveThreadShell } from "../McpToolAccess.testkit.ts";
 import * as ConversationSummaryHandlers from "./conversationSummaries/handlers.ts";
 import { ConversationSummariesToolkit } from "./conversationSummaries/tools.ts";
 import * as KnowledgeHandlers from "./knowledge/handlers.ts";
@@ -65,15 +70,18 @@ const registration = Layer.mergeAll(
 const server = (
   forwarded: Array<Forwarded>,
   knowledge = Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
+  code = Layer.mock(CodeIntelligence.CodeIntelligence)({}),
 ) =>
   registration.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         knowledge,
         Layer.mock(ConversationSummaries.ConversationSummaries)({}),
-        Layer.mock(CodeIntelligence.CodeIntelligence)({}),
+        code,
         Layer.mock(FileHistory.FileHistory)({}),
-        Layer.mock(ThreadManagement.ThreadManagementService)({}),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (id) => Effect.succeed(liveThreadShell(id)),
+        }),
       ),
     ),
     Layer.provide(
@@ -179,6 +187,124 @@ it.effect.each([undefined, here, there])(
       expect(result).toContain("filesystem:read");
       expect(forwarded).toEqual([]);
     }),
+);
+
+it.effect.each([{ selection: "thread", threadId: "thread" }, { selection: "project" }] as const)(
+  "refuses linked callers of a $selection plugin code query",
+  (row) =>
+    Effect.gen(function* () {
+      const scope = caller();
+      const result = yield* call(
+        "t3_project_code_query",
+        {
+          projectId: "project",
+          ...("threadId" in row && { threadId: row.threadId }),
+          query: { operation: "status" },
+        },
+        { ...scope, client: { ...scope.client!, linked: true } },
+      ).pipe(
+        Effect.provide(server([])),
+        Effect.provideService(
+          HostProcess.Environment,
+          row.selection === "thread"
+            ? { T3CODE_THREAD_CODE_PLUGIN: "example/code" }
+            : { T3CODE_PROJECT_CODE_PLUGIN: "example/code" },
+        ),
+      );
+      expect(result).toContain("capability_denied");
+    }),
+);
+
+it.effect("refuses a project worker read outside the calling provider's project", () =>
+  Effect.gen(function* () {
+    const shell = liveThreadShell(ThreadId.make("thread"));
+    const result = yield* call(
+      "t3_project_code_query",
+      { projectId: "another-project", query: { operation: "status" } },
+      {
+        ...caller(),
+        client: undefined,
+        thread: {
+          threadId: shell.id,
+          providerSessionId: "session",
+          providerInstanceId: shell.providerInstanceId,
+        },
+      },
+    ).pipe(
+      Effect.provide(server([])),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_PROJECT_CODE_PLUGIN: "example/code",
+      }),
+    );
+    expect(result).toContain("capability_denied");
+    expect(result).toContain("own active project");
+  }),
+);
+
+it.effect.each([
+  { change: "none", disclosed: true },
+  { change: "no orchestration access", disclosed: false },
+  { change: "session revoked during the read", disclosed: false },
+  { change: "plugin replaced during the read", disclosed: false },
+] as const)("discloses a plugin code answer only to a current caller: $change", (row) =>
+  Effect.gen(function* () {
+    let sessionCurrent = true;
+    let pluginCurrent = true;
+    const answers: Array<unknown> = [];
+    const code = Layer.mock(CodeIntelligence.CodeIntelligence)({
+      query: (input, readThread) =>
+        readThread!({ ...input, threadId: input.threadId!, checkoutPath: "/checkout" }).pipe(
+          Effect.tap((answer) => Effect.sync(() => answers.push(answer))),
+          Effect.andThen(Effect.die("answered")),
+        ),
+    });
+    const runtime = Layer.mock(FeatureRuntime.FeatureRuntime)({
+      catalog: [],
+      tools: [
+        {
+          pluginId: "example/code",
+          releaseId: "v1",
+          hostApiVersion: "1",
+          generation: "one",
+          name: "code",
+          version: "1",
+          declaration: {
+            localId: "code-query",
+            title: "Code",
+            description: "Query code.",
+            operationId: "code-query",
+            access: "read",
+          },
+          input: Schema.Unknown,
+          output: Schema.Unknown,
+          isCurrent: () => pluginCurrent,
+        },
+      ],
+      invokeTool: ({ requestId }) =>
+        Effect.sync(() => {
+          if (row.change === "session revoked during the read") sessionCurrent = false;
+          if (row.change === "plugin replaced during the read") pluginCurrent = false;
+          return { requestId, value: "private source" };
+        }),
+    });
+    const scope = caller();
+    yield* call(
+      "t3_project_code_query",
+      { projectId: "project", threadId: "thread", query: { operation: "status" } },
+      {
+        ...scope,
+        ...(row.change === "no orchestration access" && {
+          capabilities: new Set(["project-code"] as const),
+        }),
+        isSessionCurrent: Effect.sync(() => sessionCurrent),
+      },
+    ).pipe(
+      Effect.exit,
+      Effect.provide(server([], undefined, code).pipe(Layer.provide(runtime))),
+      Effect.provideService(HostProcess.Environment, { T3CODE_THREAD_CODE_PLUGIN: "example/code" }),
+    );
+    expect(answers).toEqual(row.disclosed ? ["private source"] : []);
+  }),
 );
 
 it.effect("rechecks a linked caller's mutation ceiling at the destination", () =>

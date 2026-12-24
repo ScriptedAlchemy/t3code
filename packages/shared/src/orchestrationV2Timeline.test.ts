@@ -1,6 +1,6 @@
-import { NodeId, RunId } from "@t3tools/contracts";
+import { MessageId, NodeId, RunId } from "@t3tools/contracts";
 import { DateTime } from "effect";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import {
   createOrchestrationV2TurnItemVisibility,
@@ -11,6 +11,7 @@ import {
 const runId = RunId.make("run:timeline-visibility");
 const nodeId = NodeId.make("node:timeline-visibility");
 const otherRunId = RunId.make("run:timeline-visibility:other");
+const userMessageId = MessageId.make("message:timeline-visibility");
 const otherNodeId = NodeId.make("node:timeline-visibility:other");
 type VisibilityInput = Parameters<typeof createOrchestrationV2TurnItemVisibility>[0];
 
@@ -36,7 +37,7 @@ describe.each([
     expect(
       isVisible({
         item: { type: "run_interrupt_result", runId, nodeId },
-        runs: [{ id: runId, status: "running" }],
+        runs: [{ id: runId, userMessageId, status: "running" }],
         attempts: [{ runId, rootNodeId: nodeId, status: "superseded" }],
         items: [{ type: "run_interrupt_result", runId, nodeId }],
       }),
@@ -52,7 +53,7 @@ describe.each([
       expect(
         isVisible({
           item: { type: "run_interrupt_result", runId, nodeId },
-          runs: [{ id: runId, status }],
+          runs: [{ id: runId, userMessageId, status }],
           attempts: [{ runId, rootNodeId: nodeId, status: "superseded" }],
           items: [
             { type: "run_interrupt_request", runId, nodeId },
@@ -67,7 +68,7 @@ describe.each([
     expect(
       isVisible({
         item: { type: "run_interrupt_result", runId, nodeId },
-        runs: [{ id: runId, status: "interrupted" }],
+        runs: [{ id: runId, userMessageId, status: "interrupted" }],
         attempts: [{ runId, rootNodeId: nodeId, status: "interrupted" }],
         items: [{ type: "run_interrupt_result", runId, nodeId }],
       }),
@@ -118,6 +119,7 @@ describe.each([
         runs: [
           {
             id: runId,
+            userMessageId,
             status,
             ...(startedAt === undefined ? {} : { startedAt: DateTime.makeUnsafe(startedAt) }),
           },
@@ -141,6 +143,30 @@ describe.each([
       );
     },
   );
+
+  it.each<{
+    name: string;
+    run: Omit<VisibilityInput["runs"][number], "id" | "userMessageId">;
+    current: boolean;
+    earlier: boolean;
+  }>([
+    { name: "waits", run: { status: "queued" }, current: false, earlier: true },
+    { name: "was deleted", run: { status: "cancelled" }, current: false, earlier: true },
+    {
+      name: "was stopped",
+      run: { status: "cancelled", startedAt: DateTime.makeUnsafe("2026-11-23T06:11:54.535Z") },
+      current: true,
+      earlier: true,
+    },
+    { name: "was rolled back", run: { status: "rolled_back" }, current: false, earlier: false },
+    { name: "runs", run: { status: "running" }, current: true, earlier: true },
+  ])("hides only the current message when a restarted run $name", ({ run, current, earlier }) => {
+    const message = (messageId: MessageId) =>
+      ({ type: "user_message", inputIntent: "queued_turn", runId, nodeId, messageId }) as const;
+    const input = { runs: [{ id: runId, userMessageId, ...run }], attempts: [], items: [] };
+    expect(isVisible({ ...input, item: message(userMessageId) })).toBe(current);
+    expect(isVisible({ ...input, item: message(MessageId.make("message:earlier")) })).toBe(earlier);
+  });
 
   it.each([
     { name: "unpaired", runId, nodeId, requests: [], visible: false },

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
@@ -11,23 +11,23 @@ import {
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 
-const mocks = vi.hoisted(() => ({
-  execute: vi.fn(),
-  download: vi.fn(),
-  persist: vi.fn(),
-  remove: vi.fn(),
-  local: vi.fn(),
-  preview: vi.fn(),
-  dispose: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  execute: rs.fn(),
+  download: rs.fn(),
+  persist: rs.fn(),
+  remove: rs.fn(),
+  local: rs.fn(),
+  preview: rs.fn(),
+  dispose: rs.fn(),
   sequence: 0,
 }));
-vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
-vi.mock("expo-file-system", () => ({
+rs.mock("expo", () => ({ requireNativeModule: rs.fn() }));
+rs.mock("expo-file-system", () => ({
   File: class {
     size = 42;
   },
 }));
-vi.mock("../state/atom-registry", () => ({
+rs.mock("../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: unknown) =>
       atom === "environments"
@@ -35,31 +35,31 @@ vi.mock("../state/atom-registry", () => ({
         : { _tag: "Some", value: { httpBaseUrl: "https://source.example" } },
   },
 }));
-vi.mock("../state/workspace", () => ({
+rs.mock("../state/workspace", () => ({
   workspaceConnections: { environmentsAtom: "environments" },
 }));
-vi.mock("../state/session", () => ({
-  environmentSession: { preparedConnectionValueAtom: vi.fn() },
+rs.mock("../state/session", () => ({
+  environmentSession: { preparedConnectionValueAtom: rs.fn() },
 }));
-vi.mock("../state/assets", () => ({ assetEnvironment: { createUrl: (value: unknown) => value } }));
-vi.mock("../state/threads", () => ({
+rs.mock("../state/assets", () => ({ assetEnvironment: { createUrl: (value: unknown) => value } }));
+rs.mock("../state/threads", () => ({
   environmentThreadShells: { threadShellAtom: (value: unknown) => value },
 }));
-vi.mock("../state/use-composer-drafts", () => ({
+rs.mock("../state/use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   findLocalComposerClipboardAttachment: mocks.local,
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   executeAtomQuery: mocks.execute,
   squashAtomCommandFailure: () => new Error("offline"),
 }));
-vi.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
-vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: mocks.preview }));
-vi.mock("./composerImages", () => ({
+rs.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
+rs.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: mocks.preview }));
+rs.mock("./composerImages", () => ({
   persistComposerAttachmentFile: mocks.persist,
   removePersistedComposerAttachmentFile: mocks.remove,
 }));
-vi.mock("./uuid", () => ({ uuidv4: () => `import-${++mocks.sequence}` }));
+rs.mock("./uuid", () => ({ uuidv4: () => `import-${++mocks.sequence}` }));
 
 import { importComposerContextClipboard } from "./composerContextClipboard";
 import { createComposerContextHistory } from "./composerContext";
@@ -139,7 +139,7 @@ const mixedClipboard = {
 };
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   mocks.sequence = 0;
   mocks.local.mockReturnValue(undefined);
   mocks.execute.mockResolvedValue({ _tag: "Success", value: { relativeUrl: "/assets/source" } });

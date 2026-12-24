@@ -259,6 +259,10 @@ export function observeBrowserTarget(
     unwatch();
     observerCounts.set(controller, (observerCounts.get(controller) ?? 1) - 1);
   };
+  const settle = () => {
+    delivering = false;
+    if (active && controller.getSnapshot() !== previous) schedule();
+  };
   const deliver = () => {
     scheduled = false;
     if (!active) return;
@@ -274,17 +278,14 @@ export function observeBrowserTarget(
     )
       return;
     previous = next;
+    // Set before the call so a change the listener itself causes waits for this delivery.
+    delivering = true;
     try {
       const result = listener(
         Object.freeze({ renderer, control, loading, canNavigate, canReload }),
       );
-      if (result !== undefined) {
-        delivering = true;
-        void result.then(() => {
-          delivering = false;
-          if (active && controller.getSnapshot() !== previous) schedule();
-        }, stop);
-      }
+      if (result === undefined) settle();
+      else void result.then(settle, stop);
     } catch {
       stop();
     }
@@ -299,30 +300,92 @@ export function observeBrowserTarget(
   return stop;
 }
 
+function matchesRequestedAddress(displayUrl: string, navigationUrl: string) {
+  try {
+    const requested = new URL(navigationUrl);
+    return (
+      (requested.protocol === "http:" || requested.protocol === "https:") &&
+      displayUrl === requested.href
+    );
+  } catch {
+    return false;
+  }
+}
+
+function describesCurrentPreview(
+  previous: BrowserSnapshot,
+  next: BrowserSnapshot,
+  navigationUrl: string | undefined,
+) {
+  const startsNativeLoad =
+    navigationUrl !== undefined && next.renderer === "native" && !previous.loading && next.loading;
+  const startsRequestedLoad =
+    startsNativeLoad && matchesRequestedAddress(next.displayUrl, navigationUrl);
+  return (
+    next.disabledReason !== "inactive" &&
+    next.renderer === previous.renderer &&
+    next.disabledReason === previous.disabledReason &&
+    next.canNavigate === previous.canNavigate &&
+    (next.canReload === previous.canReload || (next.canReload && startsRequestedLoad)) &&
+    (!startsNativeLoad || next.displayUrl === previous.displayUrl || startsRequestedLoad) &&
+    (next.control === previous.control || (next.control !== "agent" && next.control !== "other"))
+  );
+}
+
 /**
  * Lets the host show the result of every toolbar action itself, so no plugin has to.
  * The plugin still receives its exact result; a thrown action is reported as a failure
- * and still rejects for the plugin.
+ * and still rejects for the plugin. The host hears a result only if the contribution's
+ * preview kept describing the action from dispatch to settlement.
  */
 export function reportBrowserActions(
-  actions: BrowserActions,
+  controller: BrowserController,
   onResult: (result: BrowserActionResult, contributionId: string) => void,
   contributionId: string,
 ): BrowserActions {
-  const report = async <A extends BrowserActionResult>(run: () => Promise<A>) => {
+  const report = async <A extends BrowserActionResult>(
+    run: () => Promise<A>,
+    navigationUrl?: string,
+  ) => {
+    let previous: BrowserSnapshot | null = controller.getSnapshot();
+    let streamLoadingChanged = false;
+    const check = () => {
+      if (previous === null) return;
+      const next = controller.getSnapshot();
+      if (previous.renderer === "streamed" && previous.loading !== next.loading) {
+        streamLoadingChanged = true;
+      }
+      previous = describesCurrentPreview(previous, next, navigationUrl) ? next : null;
+    };
+    const unwatch = controller.subscribe(check);
+    const publish = (result: BrowserActionResult) => {
+      unwatch();
+      check();
+      // A streamed action that refused control never sent its operation, so the load was independent.
+      if (
+        previous !== null &&
+        !(
+          streamLoadingChanged &&
+          result.status === "refused" &&
+          result.reason === "not-controlling"
+        )
+      ) {
+        onResult(result, contributionId);
+      }
+    };
     let result: A;
     try {
       result = await run();
     } catch (error) {
-      onResult({ status: "failed" }, contributionId);
+      publish(failed);
       throw error;
     }
-    onResult(result, contributionId);
+    publish(result);
     return result;
   };
   return Object.freeze({
-    navigate: (url: string) => report(() => actions.navigate(url)),
-    reload: () => report(() => actions.reload()),
+    navigate: (url: string) => report(() => controller.actions.navigate(url), url),
+    reload: () => report(() => controller.actions.reload()),
   });
 }
 
@@ -380,6 +443,7 @@ export interface BrowserContributionScope {
 }
 
 interface BrowserContributionProviderProps {
+  readonly pluginId: string;
   readonly scope: BrowserContributionScope;
   /** False once this registration is withdrawn, before React unmounts the contribution. */
   readonly isCurrent: () => boolean;
@@ -407,7 +471,7 @@ function BrowserContribution(props: {
         ? controller
         : Object.freeze({
             ...controller,
-            actions: reportBrowserActions(controller.actions, onResult, entry.id),
+            actions: reportBrowserActions(controller, onResult, entry.id),
           }),
     [controller, onResult, entry.id],
   );
@@ -423,7 +487,12 @@ function BrowserContribution(props: {
   return props.Provider && props.clientScope
     ? createElement(
         props.Provider,
-        { scope: props.clientScope, isCurrent, subscribe: registry.subscribe },
+        {
+          scope: props.clientScope,
+          pluginId: entry.pluginId,
+          isCurrent,
+          subscribe: registry.subscribe,
+        },
         contents,
       )
     : contents;

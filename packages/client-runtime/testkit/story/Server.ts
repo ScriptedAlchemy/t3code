@@ -20,7 +20,7 @@ import {
   type ServerSelfUpdateOutcome,
   type UsageSource,
 } from "@t3tools/contracts";
-import { expect } from "@effect/vitest";
+import { expect } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -29,7 +29,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { AsyncResult, AtomRegistry, type Atom } from "effect/reactivity";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { errorDisplayMessage, errorI18nMessage } from "../../src/errors/translatable.ts";
 import { EnvironmentRpcSubscriptionObserver } from "../../src/rpc/client.ts";
@@ -513,7 +513,7 @@ export const Server = {
 
   advancePollingTimers(ms: number): StoryStep {
     return doStep(`advance polling timers by ${ms}ms`, () =>
-      Effect.promise(() => vi.advanceTimersByTimeAsync(ms)),
+      Effect.promise(() => rs.advanceTimersByTimeAsync(ms)),
     );
   },
 

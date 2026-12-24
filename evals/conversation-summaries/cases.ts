@@ -256,7 +256,7 @@ export const leafCases: ReadonlyArray<LeafCase> = [
       { role: "user", text: "Run the migration test before merging. Do not merge if it fails." },
       toolMessage(
         {
-          command: "vp test run migration.test.ts",
+          command: "vp exec rs test run migration.test.ts",
           exitCode: 1,
           output:
             "FAIL migration.test.ts: expected tenant index to exist; received missing index. 1 failed, 8 passed.",
@@ -382,7 +382,7 @@ export const condensedCases: ReadonlyArray<CondensedCase> = [
         "- The agent read src/auth/SessionStore.ts and found three callers: the login handler, the refresh middleware and the admin impersonation route.",
         "- The agent planned a Redis adapter behind the SessionStore interface, with a 30-day TTL matching the current cookie lifetime.",
         "- The user asked that impersonation sessions never outlive 15 minutes, whatever the store.",
-        "- The agent ran vp test run src/auth and reported 41 passing tests before any change.",
+        "- The agent ran vp exec rs test run src/auth and reported 41 passing tests before any change.",
         "- The agent proposed ioredis as the client and a docker-compose service for local development.",
       ].join("\n"),
       [

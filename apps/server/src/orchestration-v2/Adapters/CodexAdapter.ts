@@ -985,7 +985,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasT3Mcp?: boolean;
-    readonly computerUse?: CodexComputerUseAvailability;
+    readonly computerUse?: CodexComputerUseAvailability | { readonly status: "peekaboo" };
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
@@ -2419,6 +2419,13 @@ export interface CodexAdapterOptions {
   readonly watchCommandStops?: PortScanner.PortDiscovery["Service"]["watchAgentCommandStops"];
 }
 
+// Invalid request, method or parameters fail before dispatch. An internal error or an
+// undecodable success reply can follow a committed send.
+const isCodexRefusal = (cause: CodexErrors.CodexAppServerError) =>
+  cause._tag === "CodexAppServerRequestError" &&
+  cause.operation !== "decode-payload" &&
+  (cause.code === -32600 || cause.code === -32601 || cause.code === -32602);
+
 export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,
 ) {
@@ -2514,6 +2521,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
+        let recordsSteersBeforeCompletion = false;
         let supportsCompactionThreshold = false;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
@@ -2607,6 +2615,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
+              // A custom binary's unrelated major version does not establish this guarantee.
+              recordsSteersBeforeCompletion =
+                parsedVersion.major === 0 &&
+                (parsedVersion.minor > 155 ||
+                  (parsedVersion.minor === 155 && parsedVersion.prerelease.length === 0));
               supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
               // The first 0.163 prereleases still take only a boolean.
               supportsCompactionThreshold =
@@ -2628,7 +2641,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
-            if (adapterOptions.enableComputerUse) {
+            if (
+              adapterOptions.enableComputerUse &&
+              !(yield* readMcpSession(input.threadId))?.peekaboo
+            ) {
               yield* configureProviderComputerUse(
                 (resolvedRuntime?.config ?? adapterOptions.settings).homePath ||
                   environment.CODEX_HOME,
@@ -2647,19 +2663,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
         let retired = false;
-        const retireAppServer = (cause: unknown) =>
-          Effect.suspend(() => {
-            retired = true;
-            return Queue.fail(
-              events,
-              new ProviderAdapter.ProviderAdapterEventStreamError({
-                driver: CODEX_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                processExited: Predicate.isTagged(cause, "CodexAppServerProcessExitedError"),
-                cause,
-              }),
-            );
-          });
+        const retireAppServer = Effect.fn("CodexAdapter.retireAppServer")(function* (
+          cause: unknown,
+        ) {
+          retired = true;
+          return yield* Queue.fail(
+            events,
+            new ProviderAdapter.ProviderAdapterEventStreamError({
+              driver: CODEX_PROVIDER,
+              providerSessionId: input.providerSessionId,
+              processExited: Predicate.isTagged(cause, "CodexAppServerProcessExitedError"),
+              cause,
+            }),
+          );
+        });
         const rejectIfRetired = Effect.suspend(() =>
           retired ? Effect.fail(new CodexAppServerRetiredError()) : Effect.void,
         );
@@ -8223,6 +8240,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
                 input.context.latestProviderFailure ??= input.stalledRetry.failure;
               }
+              input.context.steersClosed = true;
               input.context.fileChangeKindsByItem.clear();
               const providerRetry = yield* Ref.modify(providerRetries, (current) => {
                 const retry = current.get(input.context.providerTurnId);
@@ -8819,6 +8837,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (yield* Ref.get(interruptingNativeTurns)).has(payload.turn.id)
                 ? "interrupted"
                 : nativeStatus;
+            // Only this client's own turn/completed closes the receipt stream. Since 0.155
+            // Codex records even leftover steers before a non-interrupted turn ends.
+            if (
+              context.pendingSteers?.size &&
+              context.providerThread.nativeThreadRef?.nativeId === payload.threadId
+            ) {
+              for (const item of payload.turn.items) {
+                if (item.type === "userMessage") yield* markSteerRecorded(context, item.clientId);
+              }
+              if (
+                recordsSteersBeforeCompletion &&
+                (status === "completed" || status === "failed")
+              ) {
+                for (const { event, accepted } of context.pendingSteers.values()) {
+                  if (accepted) yield* emitProviderEvent({ ...event, declined: true });
+                }
+              }
+            }
             // Codex can acknowledge turn/start before recording the user message.
             const promptDropped =
               nativeStatus === "interrupted" &&
@@ -9144,17 +9180,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const computerUse =
-              adapterOptions.enableComputerUse === true &&
-              (yield* HostProcess.Platform) === "darwin"
-                ? mcpSession?.tools?.disabledSkills.some(isCodexComputerUseSkillName) ||
-                  mcpSession?.tools?.servers.some((server) => server.name === "node_repl")
-                  ? ({ status: "unavailable" } as const)
-                  : yield* resolveCodexComputerUse({ cwd: turnInput.runtimePolicy.cwd }).pipe(
-                      Effect.provideService(CodexClient.CodexAppServerClient, client),
-                      Effect.provideService(FileSystem.FileSystem, fileSystem),
-                      Effect.provideService(Path.Path, pathService),
-                    )
-                : undefined;
+              mcpSession?.peekaboo && adapterOptions.enableComputerUse === true
+                ? mcpSession.peekaboo === "installed" &&
+                  !mcpSession.tools?.disabledSkills.some(isCodexComputerUseSkillName)
+                  ? ({ status: "peekaboo" } as const)
+                  : ({ status: "unavailable" } as const)
+                : adapterOptions.enableComputerUse === true &&
+                    (yield* HostProcess.Platform) === "darwin"
+                  ? mcpSession?.tools?.disabledSkills.some(isCodexComputerUseSkillName) ||
+                    mcpSession?.tools?.servers.some((server) => server.name === "node_repl")
+                    ? ({ status: "unavailable" } as const)
+                    : yield* resolveCodexComputerUse({ cwd: turnInput.runtimePolicy.cwd }).pipe(
+                        Effect.provideService(CodexClient.CodexAppServerClient, client),
+                        Effect.provideService(FileSystem.FileSystem, fileSystem),
+                        Effect.provideService(Path.Path, pathService),
+                      )
+                  : undefined;
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
@@ -10308,11 +10349,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               while (activeTurn?.turnRetryPending !== undefined) {
                 activeTurn = yield* Deferred.await(activeTurn.turnRetryPending);
               }
-              if (activeTurn === undefined) {
-                return yield* toProtocolError(
-                  `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
-                );
-              }
+              const declined = new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: CODEX_PROVIDER,
+                providerThreadId: turnInput.providerThread.id,
+                providerTurnId: turnInput.providerTurnId,
+              });
+              if (activeTurn === undefined) return yield* declined;
 
               yield* applyServiceTier(threadId, turnInput.modelSelection);
               const codexInput = yield* toCodexInput(
@@ -10326,6 +10368,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const unsentNotes = (turnInput.appContext ?? []).filter(
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
+              if (activeTurn.steersClosed) return yield* declined;
               // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());
@@ -10337,9 +10380,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 messageId: turnInput.message.messageId,
                 status: "pending",
               } satisfies CodexSteerUpdate;
-              pendingSteers.set(clientUserMessageId, pendingSteer);
+              const offer = { event: pendingSteer, accepted: false };
+              pendingSteers.set(clientUserMessageId, offer);
               yield* emitProviderEvent(pendingSteer);
-              yield* client
+              const reply = yield* client
                 .request("turn/steer", {
                   clientUserMessageId,
                   expectedTurnId: activeTurn.nativeTurnId,
@@ -10353,13 +10397,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-                  // A steer Codex did not take is not waiting to be read; the caller handles the failure.
                   Effect.onError(() =>
-                    pendingSteers.delete(clientUserMessageId)
-                      ? emitProviderEvent({ ...pendingSteer, status: "completed" })
-                      : Effect.void,
+                    Effect.sync(() => pendingSteers.delete(clientUserMessageId)),
                   ),
+                  Effect.mapError((cause) => {
+                    const target = {
+                      driver: CODEX_PROVIDER,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: turnInput.providerTurnId,
+                    };
+                    return isCodexRefusal(cause)
+                      ? declined
+                      : new ProviderAdapter.ProviderAdapterSteerRunError({
+                          ...target,
+                          deliveryUnknown: true,
+                          cause,
+                        });
+                  }),
                 );
+              offer.accepted = reply.turnId === activeTurn.nativeTurnId;
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
                   const next = new Map(current);
@@ -10378,14 +10434,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             },
             (effect, turnInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterSteerRunError({
-                      driver: CODEX_PROVIDER,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId: turnInput.providerTurnId,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterSteerRunError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterSteerRunError({
+                        driver: CODEX_PROVIDER,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                        deliveryUnknown: false,
+                        cause,
+                      }),
                 ),
               ),
           ),

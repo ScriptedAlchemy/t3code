@@ -1,5 +1,5 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { capturePreviewAnnotationScreenshot } from "./previewAnnotation";
 
@@ -24,12 +24,12 @@ const annotation: PreviewAnnotationPayload = {
 
 describe("preview annotation capture", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it("preserves the PNG bytes, MIME type, and filename without fetching", async () => {
-    const fetch = vi.fn().mockRejectedValue(new TypeError("Blocked by connect-src"));
-    vi.stubGlobal("fetch", fetch);
+    const fetch = rs.fn().mockRejectedValue(new TypeError("Blocked by connect-src"));
+    rs.stubGlobal("fetch", fetch);
     const capture = capturePreviewAnnotationScreenshot(annotation);
     expect(capture.status).toBe("captured");
     if (capture.status !== "captured") throw new Error("Expected a screenshot file");

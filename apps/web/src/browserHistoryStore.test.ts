@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
   type BrowserProfileId,
   EnvironmentId,
@@ -8,8 +8,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 
-const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() => ({
-  readPreparedConnection: vi.fn<() => { httpBaseUrl: string } | null>(() => null),
+const { readPreparedConnection, entities, settingsHydration } = rs.hoisted(() => ({
+  readPreparedConnection: rs.fn<() => { httpBaseUrl: string } | null>(() => null),
   entities: {
     projects: [] as Array<Record<string, unknown>>,
     shellProjectId: null as string | null,
@@ -21,8 +21,8 @@ const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() =>
   },
 }));
 
-vi.mock("~/state/session", () => ({ readPreparedConnection }));
-vi.mock("~/state/entities", () => ({
+rs.mock("~/state/session", () => ({ readPreparedConnection }));
+rs.mock("~/state/entities", () => ({
   readThreadShell: () => (entities.shellProjectId ? { projectId: entities.shellProjectId } : null),
   readProject: (ref: { environmentId: string; projectId: string }) =>
     entities.projects.find(
@@ -32,8 +32,8 @@ vi.mock("~/state/entities", () => ({
   useProjects: () => entities.projects,
   useThreadWorkspace: () => null,
 }));
-vi.mock("./hooks/useSettings", async () => {
-  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+rs.mock("./hooks/useSettings", () => {
+  const { DEFAULT_CLIENT_SETTINGS } = t3toolsContractsSettings;
   return {
     getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
     useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
@@ -41,7 +41,7 @@ vi.mock("./hooks/useSettings", async () => {
     ensureClientSettingsHydrated: () => settingsHydration.promise,
   };
 });
-vi.mock("~/state/environments", () => ({
+rs.mock("~/state/environments", () => ({
   readPrimaryEnvironmentId: () => null,
   usePrimaryEnvironmentId: () => null,
 }));
@@ -57,6 +57,9 @@ import {
   useBrowserHistoryStore,
 } from "./browserHistoryStore";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
+import * as t3toolsContractsSettings from "@t3tools/contracts/settings" with {
+  rstest: "importActual",
+};
 
 function entry(overrides: Partial<BrowserHistoryEntry> = {}): BrowserHistoryEntry {
   return { url: "http://localhost:3000/", lastVisitedAt: 1000, ...overrides };
@@ -70,7 +73,9 @@ beforeEach(() => {
   settingsHydration.promise = Promise.resolve();
   useComposerDraftStore.setState({ draftThreadsByThreadKey: {} });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  rs.restoreAllMocks();
+});
 
 describe("normalizeHistoryUrl", () => {
   it("normalizes bare loopback hosts to http and keeps path/query", () => {
@@ -122,7 +127,7 @@ it.each([false, true])(
       JSON.stringify({ state: { byProjectKey, projectKeyByThreadKey: {} }, version: 1 });
     let localSnapshot: string | null = hasLegacySnapshot ? serialize(initialProjects) : null;
     const newerSnapshot = serialize({ ...initialProjects, fallback: [fallback] });
-    vi.stubGlobal("window", {
+    rs.stubGlobal("window", {
       localStorage: {
         getItem: (key: string) => (key === storageKey ? localSnapshot : null),
         removeItem: (key: string) => {
@@ -160,7 +165,7 @@ it.each([false, true])(
         return transaction;
       },
     };
-    vi.stubGlobal("indexedDB", {
+    rs.stubGlobal("indexedDB", {
       open: () => {
         const request = { result: database, onsuccess: undefined as (() => void) | undefined };
         queueMicrotask(() => request.onsuccess?.());
@@ -193,7 +198,7 @@ it.each([false, true])(
       expect(localSnapshot).toBeNull();
     } finally {
       database.onversionchange?.();
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
       resetBrowserHistoryForTests();
     }
   },

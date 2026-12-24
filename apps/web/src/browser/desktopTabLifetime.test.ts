@@ -1,17 +1,17 @@
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const { closeTab, createTab, stopBrowserRecording } = vi.hoisted(() => ({
-  closeTab: vi.fn<(tabId: string) => Promise<void>>(async () => undefined),
-  createTab: vi.fn<() => Promise<void>>(),
-  stopBrowserRecording: vi.fn(async () => null),
+const { closeTab, createTab, stopBrowserRecording } = rs.hoisted(() => ({
+  closeTab: rs.fn<(tabId: string) => Promise<void>>(async () => undefined),
+  createTab: rs.fn<() => Promise<void>>(),
+  stopBrowserRecording: rs.fn(async () => null),
 }));
 
-vi.mock("~/components/preview/previewBridge", () => ({
+rs.mock("~/components/preview/previewBridge", () => ({
   previewBridge: { closeTab, createTab },
 }));
 
-vi.mock("./browserRecording", () => ({
+rs.mock("./browserRecording", () => ({
   stopBrowserRecording,
 }));
 
@@ -24,17 +24,17 @@ describe("desktopTabLifetime", () => {
     closeTab.mockClear();
     createTab.mockClear();
     stopBrowserRecording.mockClear();
-    vi.stubGlobal("window", globalThis);
+    rs.stubGlobal("window", globalThis);
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    rs.useRealTimers();
+    rs.unstubAllGlobals();
+    rs.restoreAllMocks();
   });
 
   it("waits for an in-flight close before recreating a reacquired tab", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     let resolveClose: (() => void) | undefined;
     createTab.mockResolvedValue(undefined);
     closeTab.mockReturnValueOnce(
@@ -46,7 +46,7 @@ describe("desktopTabLifetime", () => {
     const initial = acquireDesktopTab("tab_close_reacquire");
     await initial.ready;
     initial.release();
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
 
     expect(closeTab).toHaveBeenCalledWith("tab_close_reacquire");
 

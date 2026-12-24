@@ -7,6 +7,7 @@ import {
   type ComposerThreadTarget,
   composerDraftHasUserContent,
   composerTargetKey,
+  draftSync,
   resolveComposerDraftKey,
   useComposerDraftStore,
 } from "../composerDraftStore";
@@ -52,6 +53,8 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   } else {
     store.clearComposerContent(target);
   }
+  // Other versions go too, and stay gone if this is undone.
+  draftSync.erase([key]);
 
   const releaseDiscardedDraft = () => {
     if (!draft) return;

@@ -1,15 +1,21 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Navigate, useLocation, useRouter } from "@tanstack/react-router";
 import {
   requiredScopesForServerSettingsPatch,
+  type EnvironmentId,
   type ExtensionSettingValue,
+  type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
-import type { PluginPageSettings } from "@t3tools/plugin-api/ui";
+import { PluginHostProvider, type PluginPageSettings } from "@t3tools/plugin-api/ui";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";
 import { Suspense, useLayoutEffect, useRef } from "react";
 
 import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { getUiComposition, useUiComposition } from "../../federation/uiComposition";
+import { useClientSettings } from "../../hooks/useSettings";
+import { readThreadShell, useProjects, useQuietThreadShell } from "../../state/entities";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -17,51 +23,112 @@ import { useSettingsScope } from "../settings/SettingsScopeContext";
 import type { ScopedSettingsTarget } from "../settings/scopedSettings";
 import { SettingsPageContainer } from "../settings/settingsLayout";
 import { PageUnavailable, PluginPageBoundary } from "./PluginPageSurface";
+import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
 import { pluginPageLink } from "./pluginPageNavigation";
 import {
   acceptsPluginSetting,
   extensionSettingKey,
   pluginSettingsPageLink,
+  pluginSettingsSearch,
   resolvePluginSetting,
-  useSettingsPages,
+  retainedPluginThread,
 } from "./pluginPageSettings";
 
-/** Renders a registered settings page against the one environment or project the scope selects. */
-export function PluginSettingsPage({ id }: { readonly id: string | undefined }) {
-  const page = useSettingsPages().find((entry) => entry.id === id);
+interface PluginSettingsPageProps {
+  /** The thread the user came from; it is carried back only while it is still live in the target. */
+  readonly threadId?: ThreadId | undefined;
+  /** The search hit that opened the page. Only a project target may receive it. */
+  readonly resultKey?: string | undefined;
+}
+
+/** Turns a direct link's environment and project into the Settings scope that names them. */
+export function DirectProjectPage({
+  id,
+  threadId,
+  resultKey,
+  environmentId,
+  projectId,
+}: PluginSettingsPageProps & {
+  readonly id: string | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}) {
+  const projects = useProjects();
+  const mode = useClientSettings((settings) => settings.sidebarProjectGroupingMode);
+  const overrides = useClientSettings((settings) => settings.sidebarProjectGroupingOverrides);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const search = pluginSettingsSearch(
+    { environmentId, projectId, ...(threadId && { threadId }) },
+    {
+      projects,
+      thread: readThreadShell,
+      grouping: {
+        sidebarProjectGroupingMode: mode,
+        sidebarProjectGroupingOverrides: overrides,
+      },
+      primaryEnvironmentId,
+    },
+  );
+  return search && id ? (
+    <Navigate {...pluginSettingsPageLink({ id }, search, resultKey)} replace />
+  ) : (
+    <SettingsPageContainer>
+      <PageUnavailable />
+    </SettingsPageContainer>
+  );
+}
+
+/** One settings page a plugin declares, for the environment or project Settings has selected. */
+export function PluginSettingsPage({
+  page,
+  projectId,
+  threadId,
+  resultKey,
+}: PluginSettingsPageProps & {
+  readonly page: RegisteredSettingsPage;
+  readonly projectId?: ProjectId | undefined;
+}) {
   const { targets } = useSettingsScope();
   const target = targets.length === 1 ? targets[0]! : null;
-  if (!page)
-    return (
-      <SettingsPageContainer>
-        <PageUnavailable />
-      </SettingsPageContainer>
-    );
+  if (projectId && target?.projectId !== projectId) return <PageUnavailable />;
   return (
-    <SettingsPageContainer>
+    <>
       {target === null && page.fields.length > 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
           <T>Choose one environment or project to change these settings.</T>
         </p>
       ) : null}
       <SettingsPageBody
-        key={JSON.stringify([page.instanceId, page.id, target?.environmentId, target?.projectId])}
+        key={JSON.stringify([
+          page.instanceId,
+          page.id,
+          target?.environmentId,
+          target?.projectId,
+          resultKey,
+        ])}
         page={page}
         target={target}
+        threadId={threadId}
+        resultKey={target?.projectId ? resultKey : undefined}
       />
-    </SettingsPageContainer>
+    </>
   );
 }
 
 function SettingsPageBody({
   page,
   target,
+  threadId,
+  resultKey,
 }: {
   readonly page: RegisteredSettingsPage;
   readonly target: ScopedSettingsTarget | null;
+  readonly threadId: ThreadId | undefined;
+  readonly resultKey: string | undefined;
 }) {
   const registry = useUiComposition();
-  const navigate = useNavigate();
+  const router = useRouter();
+  const href = useLocation({ select: (location) => location.href });
   const persist = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retained plugin callbacks must stop writing once the page or its target is replaced.
@@ -123,37 +190,53 @@ function SettingsPageBody({
     set: write,
     reset: (fieldId: string) => write(fieldId, null),
   };
-  const scope = Object.freeze({
+  const threadRef = target && threadId ? { environmentId: target.environmentId, threadId } : null;
+  const shell = useQuietThreadShell(threadRef);
+  const thread = target && retainedPluginThread(target, shell);
+  const scope = {
     ...(target && { environmentId: target.environmentId }),
-    ...(target?.projectId && { projectId: target.projectId }),
-  });
-  const openPluginView = async (qualifiedPageId: string) => {
-    if (!isCurrent()) return false;
-    const snapshot = registry.getSnapshot();
-    const sameRelease = (entry: { pluginId: string; instanceId: number }) =>
-      entry.pluginId === page.pluginId && entry.instanceId === page.instanceId;
-    const settingsPage = snapshot.settingsPages.find(
-      (entry) => entry.id === qualifiedPageId && sameRelease(entry),
-    );
-    if (settingsPage) {
-      await navigate(pluginSettingsPageLink(settingsPage));
-      return true;
-    }
-    const navigationPage = snapshot.pages.find(
-      (entry) => entry.id === qualifiedPageId && sameRelease(entry),
-    );
-    if (!navigationPage) return false;
-    await navigate(pluginPageLink(navigationPage, scope));
-    return true;
+    ...(projectId && { projectId }),
   };
+  const openPluginView = (qualifiedPageId: string) =>
+    openSiblingPage({
+      registry,
+      source: { kind: "settingsPages", entry: page },
+      qualifiedPageId,
+      isOpen: () => mounted.current && router.latestLocation.href === href,
+      currentHref: () => router.latestLocation.href,
+      route: (sibling) => {
+        const world = readPluginSettingsWorld();
+        const current =
+          target && threadRef && retainedPluginThread(target, world.thread(threadRef));
+        const withThread = { ...scope, ...(current && { threadId: current }) };
+        if (sibling.kind === "pages") {
+          const link = pluginPageLink(sibling.entry, withThread);
+          return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
+        }
+        // Without one target the page shows no scope, so a sibling keeps the selection as is.
+        const search = target ? pluginSettingsSearch(withThread, world) : undefined;
+        if (search === null) return null;
+        const link = pluginSettingsPageLink(sibling.entry, search);
+        return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
+      },
+    });
+  const pageScope = Object.freeze({ ...scope, ...(thread && { threadId: thread }) });
   const content = (
-    <page.Component scope={scope} settings={settings} openPluginView={openPluginView} />
+    <PluginHostProvider surface={{ scope: pageScope }}>
+      <page.Component
+        scope={pageScope}
+        settings={settings}
+        openPluginView={openPluginView}
+        {...(resultKey !== undefined && { resultKey })}
+      />
+    </PluginHostProvider>
   );
   return (
     <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
       <Suspense>
         {target ? (
           <HostFeatureClientProvider
+            pluginId={page.pluginId}
             scope={{
               environmentId: target.environmentId,
               projectId: target.projectId,

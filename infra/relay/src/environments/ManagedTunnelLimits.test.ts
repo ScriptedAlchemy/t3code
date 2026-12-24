@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { PGlite } from "@electric-sql/pglite";
 import { ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";

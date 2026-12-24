@@ -1,29 +1,32 @@
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
+  type ServerConfig,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const { Children, mocks } = vi.hoisted(() => ({
+const { Children, mocks } = rs.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
     branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
-    updateSettings: vi.fn(),
-    alert: vi.fn(),
+    updateSettings: rs.fn(),
+    alert: rs.fn(),
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
+    cannotOperate: false,
     projectSelected: false,
     projectEnvironmentIds: null as string[] | null,
   },
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: Children,
   Alert: { alert: mocks.alert },
   Pressable: ({
@@ -42,45 +45,47 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
-vi.mock("@effect/atom-react", () => ({
+rs.mock("@effect/atom-react", () => ({
   useAtomValue: () => AsyncResult.success({}),
   useAtomSet: () => () => {},
 }));
-vi.mock("../../state/preferences", () => ({
+rs.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
   saveMobilePreferences: {},
 }));
-vi.mock("./ModelEvaluationSettings", () => ({ ModelEvaluationSettings: () => null }));
-vi.mock("./SkillsLibrarySettings", () => ({ SkillsLibrarySettings: () => null }));
-vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
-vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
-vi.mock("./components/SourceControlProvidersSection", () => ({
+rs.mock("./ModelEvaluationSettings", () => ({ ModelEvaluationSettings: () => null }));
+rs.mock("./PluginGenerationSettings", () => ({ PluginGenerationSettings: () => null }));
+rs.mock("./SkillsLibrarySettings", () => ({ SkillsLibrarySettings: () => null }));
+rs.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
+rs.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
+rs.mock("./components/SourceControlProvidersSection", () => ({
   SourceControlProvidersSection: () => null,
 }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
-vi.mock("../../state/session", () => ({
+rs.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+rs.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
+rs.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
-  useEnvironmentsWithScope: () =>
+  useEnvironmentsWithScope: (_targets: unknown, scope: string) =>
     new Set(
       mocks.targets
         .map((target) => target.environmentId)
-        .filter((environmentId) => !mocks.readOnly.has(environmentId)),
+        .filter((environmentId) => !mocks.readOnly.has(environmentId))
+        .filter(() => !(mocks.cannotOperate && scope === AuthOrchestrationOperateScope)),
     ),
 }));
-vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
-vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
-vi.mock("../../state/use-atom-command", () => ({
+rs.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+rs.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+rs.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.updateSettings,
 }));
-vi.mock("../threads/thread-settings-options", () => ({
+rs.mock("../threads/thread-settings-options", () => ({
   RUNTIME_MODE_CHOICES: [],
   withManagedRuntimeModeLimits: (choices: readonly unknown[]) => choices,
 }));
-vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
+rs.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+rs.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+rs.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
     disabled,
@@ -95,18 +100,39 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
-vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
+rs.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
+rs.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => ({
     title: "Filter",
     icon: "line.3.horizontal.decrease.circle",
     items: [],
   }),
 }));
-vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
-vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
-vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
-vi.mock("./components/SettingsSwitchRow", () => ({
+rs.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
+rs.mock("./components/SettingsSection", () => ({
+  SettingsSection: ({ children, footer }: { children?: ReactNode; footer?: ReactNode }) => (
+    <>
+      {children}
+      <p>{footer}</p>
+    </>
+  ),
+}));
+rs.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: ({
+    label,
+    disabled,
+    onPress,
+  }: {
+    label: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button role="radio" disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+rs.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
     value,
@@ -133,14 +159,14 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </>
   ),
 }));
-vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
-vi.mock("./components/BranchNamingSettings", () => ({
+rs.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
+rs.mock("./components/BranchNamingSettings", () => ({
   BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
     mocks.branchNaming.onChange = props.onChange;
     return null;
   },
 }));
-vi.mock("./settings-environment-filter", () => ({
+rs.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: mocks.targets,
     projectGroups: [
@@ -181,6 +207,10 @@ function environment(
     label,
     connection: { phase: "connected" },
     serverConfig: {
+      distributionThreadPolicyDefault: undefined as
+        | ServerConfig["distributionThreadPolicyDefault"]
+        | undefined,
+      distributionThreadPolicyDefaultAvailable: undefined as boolean | undefined,
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
         defaultAutoPull: false,
@@ -210,6 +240,7 @@ beforeEach(() => {
   mocks.projectSelected = false;
   mocks.projectEnvironmentIds = null;
   mocks.readOnly = new Set();
+  mocks.cannotOperate = false;
   mocks.alert.mockReset();
   mocks.updateSettings.mockReset();
   mocks.updateSettings.mockResolvedValue(AsyncResult.success(undefined));
@@ -286,6 +317,10 @@ describe("SettingsServerControlsRouteScreen", () => {
               project: { [setting]: false },
               "second-checkout": { [setting]: false },
             },
+            projectSettingsOverrideKeys: {
+              project: [setting],
+              "second-checkout": [setting],
+            },
           },
         },
       });
@@ -311,6 +346,64 @@ describe("SettingsServerControlsRouteScreen", () => {
       },
     });
   });
+
+  it.each([false, true])(
+    "resets the page's other overrides when the thread type is locked: %s",
+    async (cannotOperate) => {
+      const target = environment("local", "Local");
+      const threadType = { defaultThreadPolicySelection: "distribution" as const };
+      target.serverConfig.settings = {
+        ...target.serverConfig.settings,
+        projectSettingsOverrides: {
+          [ProjectId.make("project")]: { ...threadType, defaultRuntimeMode: "auto" },
+        },
+      };
+      mocks.targets = [target];
+      mocks.projectSelected = true;
+      mocks.cannotOperate = cannotOperate;
+      act(() => root.render(<SettingsThreadsRouteScreen />));
+      const reset = Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Use defaults",
+      )!;
+
+      await act(async () => reset.click());
+
+      const overrides =
+        mocks.updateSettings.mock.lastCall?.[0].input.patch.projectSettingsOverrides;
+      expect(overrides.project ?? {}).toEqual(cannotOperate ? threadType : {});
+    },
+  );
+
+  it.each([false, true])(
+    "locks only the thread type rows for a session that cannot run agents: %s",
+    async (cannotOperate) => {
+      const target = environment("local", "Local");
+      target.serverConfig.distributionThreadPolicyDefault = {
+        pluginId: "example/review",
+        localId: "review",
+        contractVersion: "1",
+      };
+      target.serverConfig.distributionThreadPolicyDefaultAvailable = false;
+      mocks.targets = [target];
+      mocks.cannotOperate = cannotOperate;
+      act(() => root.render(<SettingsThreadsRouteScreen />));
+      const row = (label: string) =>
+        [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+          (button) => button.textContent === label,
+        )!;
+
+      expect(row("Built-in chat").disabled).toBe(cannotOperate);
+      expect(row("Distribution default").disabled).toBe(cannotOperate);
+      expect(container.textContent).toContain("The distribution default cannot run on Local.");
+      const others = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+      expect(others.some((button) => !button.disabled)).toBe(true);
+
+      await act(async () => row("Distribution default").click());
+      expect(mocks.updateSettings.mock.calls.map(([write]) => write.input.patch)).toEqual(
+        cannotOperate ? [] : [{ defaultThreadPolicySelection: "distribution" }],
+      );
+    },
+  );
 
   it("disables auto-settle when a selected environment cannot save settings", () => {
     const remote = environment("remote", "Remote");

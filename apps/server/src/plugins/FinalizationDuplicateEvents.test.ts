@@ -1,11 +1,23 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { CheckpointId } from "@t3tools/contracts";
+import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
+import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
+import * as DomainCommit from "./DomainCommit.ts";
+import * as DomainRegistry from "./DomainRegistry.ts";
+import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+import * as FeatureRuntime from "./FeatureRuntime.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
+import * as TaskRegistry from "./TaskRegistry.ts";
 import {
   commit,
   finalizationLayer,
@@ -183,4 +195,107 @@ it.effect("rechecks a queued finalization after disable, restart and release rep
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "keeps an enabled companion's validated finalizations scheduling while its Node code is missing",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const source = yield* fs.makeTempDirectoryScoped();
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const filename = yield* scratchDatabase;
+      const { pin, inventorySha256 } = yield* writeCompanion(source, {
+        finalizations: { domains: release.domains!, finalizations: release.finalizations! },
+      });
+      const companions = yield* installer(stateDir);
+      yield* companions.enable(source, pin);
+      const read = onCompanionHost(readFeatureInstallation(stateDir));
+      const layerConfig = Layer.effect(
+        ServerConfig.ServerConfig,
+        Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, stateDir })),
+      ).pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "finalization-config-" })),
+      );
+      const host = FeatureRuntime.layer.pipe(
+        Layer.provide(layerConfig),
+        Layer.provideMerge(DomainCommit.layer),
+        Layer.provideMerge(
+          Layer.mergeAll(DomainRegistry.layer, TaskRegistry.layer, SecureRandom.layerWebCrypto),
+        ),
+      );
+      // Restart the server on the same database and report the phases a finished run queues.
+      const restart = (label: string, ordinal: number) =>
+        reopen(
+          filename,
+          Effect.gen(function* () {
+            const installation = yield* read;
+            yield* Layer.build(host).pipe(
+              Effect.provideService(FeatureRuntime.InstalledFeatures, installation),
+              Effect.provideService(HostProcess.Environment, {}),
+            );
+            const id = `run:${label}`;
+            const checkpoint = CheckpointId.make(`checkpoint:${label}`);
+            yield* commit([
+              runEvent(`${label}:started`, run(id, "running", null, ordinal), "run.created"),
+            ]);
+            const triggers = yield* commit([
+              runEvent(`${label}:completed`, run(id, "completed", checkpoint, ordinal)),
+            ]);
+            return {
+              enabled: installation?.selection.plugins.map(({ enabled }) => enabled),
+              nodeFiles: installation?.nodeFiles.size,
+              phases: triggers.map(({ phase }) => phase),
+              receipts: (yield* receipts).length,
+            };
+          }),
+        );
+
+      // A healthy run validated and persisted the declarations.
+      yield* reopen(
+        filename,
+        Effect.gen(function* () {
+          const installation = yield* read;
+          yield* seed;
+          const contributions = yield* FinalizationContributions.FinalizationContributions;
+          yield* contributions.install(
+            projectServerFeatures(installation!.selection).plugins[0]!.release,
+            () => true,
+          );
+        }),
+      );
+      const node = path.join(stateDir, "feature-artifacts", "installed", inventorySha256);
+      yield* fs.remove(path.join(node, "files", "node", "mf-manifest.json"));
+
+      assert.deepEqual(yield* restart("missing", 1), {
+        enabled: [false],
+        nodeFiles: 0,
+        phases: ["terminal", "checkpoint-ready"],
+        receipts: 2,
+      });
+
+      yield* companions.disable();
+      assert.deepEqual(yield* restart("disabled", 2), {
+        enabled: [false],
+        nodeFiles: 0,
+        phases: [],
+        receipts: 2,
+      });
+      yield* reopen(
+        filename,
+        Effect.gen(function* () {
+          yield* (yield* FinalizationContributions.FinalizationContributions).reconcile({
+            format: 1,
+            plugins: [],
+          });
+          const id = "run:omitted";
+          yield* commit([runEvent("omitted:started", run(id, "running", null, 3), "run.created")]);
+          assert.isEmpty(
+            yield* commit([runEvent("omitted:completed", run(id, "completed", null, 3))]),
+          );
+          assert.lengthOf(yield* receipts, 2);
+        }),
+      );
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)), Effect.scoped),
 );

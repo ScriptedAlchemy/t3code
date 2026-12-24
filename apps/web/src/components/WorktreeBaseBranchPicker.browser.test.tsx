@@ -1,25 +1,25 @@
 import { EnvironmentId, type VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   resolvedQueries: new Set<string>(),
-  refreshLocalStatus: vi.fn(),
+  refreshLocalStatus: rs.fn(),
 }));
 const statusAtom = Atom.make<AsyncResult.AsyncResult<unknown, never>>(
   AsyncResult.initial(true),
 ).pipe(Atom.keepAlive);
 
-vi.mock("../state/vcs", async (original) => {
-  const actual = await original<typeof import("../state/vcs")>();
+rs.mock("../state/vcs", () => {
+  const actual = rs.requireActual<typeof import("../state/vcs")>("../state/vcs");
   return {
     ...actual,
     vcsEnvironment: { ...actual.vcsEnvironment, status: () => statusAtom },
   };
 });
 
-vi.mock(import("../state/use-atom-command"), () => ({
+rs.mock(import("../state/use-atom-command"), () => ({
   useAtomCommand: () => mocks.refreshLocalStatus,
 }));
 
@@ -28,8 +28,8 @@ const REFS: VcsRef[] = ["develop", "main", "origin/main", "origin/feature/main-n
 );
 
 // Like the real hook, a pending query keeps showing the last answered query's refs.
-vi.mock(import("../state/queries"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/queries"), () => ({
+  ...rs.requireActual<typeof import("../state/queries")>("../state/queries"),
   usePaginatedBranches: (target) => {
     const query = target.query ?? "";
     const resolved = mocks.resolvedQueries.has(query);
@@ -63,6 +63,8 @@ import { render } from "../../test/render";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { WorktreeBaseBranchPicker } from "./WorktreeBaseBranchPicker";
 
+import { typeKeys, pressKeys } from "../../test/browserActions";
+
 function setup() {
   mocks.resolvedQueries = new Set([""]);
   mocks.refreshLocalStatus.mockReset();
@@ -72,7 +74,7 @@ function setup() {
 describe("WorktreeBaseBranchPicker", () => {
   it("does not offer a non-matching retained ref while a search is pending", async () => {
     setup();
-    const onValueChange = vi.fn();
+    const onValueChange = rs.fn();
     const picker = () => (
       <WorktreeBaseBranchPicker
         environmentId={EnvironmentId.make("primary")}
@@ -84,17 +86,17 @@ describe("WorktreeBaseBranchPicker", () => {
       />
     );
     await using screen = await render(picker());
-    await userEvent.click(screen.getByRole("combobox"));
-    await expect.element(page.getByRole("option", { name: "develop" })).toBeInTheDocument();
+    await screen.getByRole("combobox").click();
+    await expect.element(page.getByRole("option", { name: "develop" })).toBeAttached();
 
-    await userEvent.type(page.getByPlaceholder("Search refs..."), "main");
+    await typeKeys(page.getByPlaceholder("Search refs..."), "main");
     await screen.rerender(picker());
 
-    await expect.element(page.getByRole("option", { name: "develop" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("option", { name: "develop" })).not.toBeAttached();
     await expect
       .element(page.getByRole("option", { name: "main", exact: true }))
       .toHaveAttribute("data-highlighted");
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("main");
   });
 });

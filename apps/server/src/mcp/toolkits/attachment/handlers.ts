@@ -20,9 +20,11 @@ import {
   assertSendableThread,
   dispatchFailure,
   newCommandId,
+  readCaller,
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
+import * as AgentRequest from "../../../persistence/AgentRequest.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
 const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
@@ -131,6 +133,20 @@ export const layer = McpToolAccess.toLayer(
                 code: "invalid_request",
                 message: "Unarchive the target thread before sending attachments.",
               });
+            const earlier = yield* AgentRequest.previous;
+            if (earlier?.runId && earlier.messageId) {
+              const { threads } = yield* readCaller();
+              const { runs } = yield* threads
+                .getThreadRecords(projection.thread.id, ["runs"], { runIds: [earlier.runId] })
+                .pipe(Effect.mapError(unavailable));
+              if (!runs[0]) return yield* unavailable();
+              return {
+                threadId: projection.thread.id,
+                messageId: earlier.messageId,
+                runId: earlier.runId,
+                status: runs[0].status,
+              };
+            }
             const attachments = yield* resolveAttachmentReferences(
               input.attachments,
               projection.messages.flatMap((message) => message.attachments),

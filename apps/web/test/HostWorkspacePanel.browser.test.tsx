@@ -1,0 +1,361 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  WS_METHODS,
+  type OrchestrationV2Subagent,
+  type ProjectReadFileInput,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import type {
+  WorkspacePanelProps,
+  WorkspaceResource,
+  WorkspaceSourceLocation,
+  WorkspaceSourceResult,
+} from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import * as Effect from "effect/Effect";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
+
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import { toastManager } from "~/components/ui/toast";
+import { installUiComposition } from "~/federation/uiComposition";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import "~/index.css";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import { closeThreadPopout, openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import {
+  answerRpc,
+  dispatchedCommands,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  PROJECT_ID,
+  threadWithHistory,
+  withRequest,
+  type FakeThread,
+} from "./fakeEnvironment";
+import { act, render } from "./render";
+import { pressKeys } from "./browserActions";
+
+const pluginId = "example/request-workspace";
+const contributionId = `${pluginId}/requests`;
+const panel = {
+  localId: "requests",
+  kind: "workspace.panel",
+  title: "Requests",
+  order: 0,
+} as const;
+const release = {
+  format: 1,
+  pluginId,
+  releaseId: "v1",
+  ...uiHostCompatibility,
+  contributions: [panel],
+  artifacts: { web: { entry: "/federation/requests/mf-manifest.json", expose: "./ui" } },
+} as const;
+const advertisedPlugin = {
+  pluginId,
+  releaseId: release.releaseId,
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+  operations: [],
+  available: true,
+  generation: "server-generation",
+  projectExecutionEvidence: { includeArchived: false },
+};
+
+function requestResource(thread: FakeThread): WorkspaceResource {
+  return {
+    environmentId: ENVIRONMENT_ID,
+    threadId: thread.id,
+    kind: "runtime-request",
+    requestId: thread.runtimeRequests!.at(-1)!.id,
+  };
+}
+
+function linkedAgent(parent: FakeThread, child: FakeThread): OrchestrationV2Subagent {
+  const run = parent.runs[0]!;
+  return {
+    id: NodeId.make(child.id),
+    threadId: parent.id,
+    runId: run.id,
+    parentNodeId: NodeId.make(parent.id),
+    origin: "provider_native",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerThreadId: null,
+    childThreadId: child.id,
+    nativeTaskRef: null,
+    prompt: "Review the draft",
+    title: child.title,
+    model: null,
+    status: "completed",
+    result: null,
+    startedAt: run.requestedAt,
+    completedAt: run.requestedAt,
+    updatedAt: run.requestedAt,
+  };
+}
+
+function installWorkspace(
+  resources: ReadonlyArray<WorkspaceResource>,
+  onResult: (result: WorkspaceSourceResult) => void,
+  source?: WorkspaceSourceLocation,
+) {
+  function Panel({ actions }: WorkspacePanelProps) {
+    const sourceButton = source && (
+      <button
+        key="source"
+        type="button"
+        onClick={() => actions.openSource?.(source).then(onResult)}
+      >
+        Open source
+      </button>
+    );
+    const resourceButtons = resources.map((resource) => (
+      <button
+        key={`${resource.environmentId}:${resource.threadId}`}
+        type="button"
+        disabled={actions.canOpenResource?.(resource) === false}
+        onClick={() => {
+          const opened = actions.openResource(resource);
+          if (opened.status === "pending") void opened.result.then(onResult);
+          else onResult(opened);
+        }}
+      >
+        {`Open ${resource.threadId}`}
+      </button>
+    ));
+    return [sourceButton, ...resourceButtons];
+  }
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release }],
+  });
+  registry.register(release, {
+    uiPlugin: { ...release, target: "web", contributions: [{ ...panel, Component: Panel }] },
+  });
+  return { registry, [Symbol.dispose]: installUiComposition(registry) };
+}
+
+function openWorkspace(root: FakeThread) {
+  useRightPanelStore
+    .getState()
+    .openPluginPanel(scopeThreadRef(ENVIRONMENT_ID, root.id), contributionId, "Requests");
+}
+
+async function workspaceRouter(root: FakeThread) {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${root.id}`] }),
+  );
+  await router.load();
+  return router;
+}
+
+function renderAppRoot(router: Awaited<ReturnType<typeof workspaceRouter>>) {
+  // AppRoot mounts the fixture's router.
+  return render(<AppRoot router={router} />, {
+    container: Object.assign(document.createElement("div"), { id: "root" }),
+    router: false,
+  });
+}
+
+async function desktopViewport(): Promise<AsyncDisposable> {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1440, 900);
+  return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+}
+
+it("loads unlisted sibling and deep project requests into the host chat", async () => {
+  await using _viewport = await desktopViewport();
+  const parent = threadWithHistory("request-family", 1);
+  const root = { ...threadWithHistory("project-request-root", 1), sideChatOf: parent.id };
+  const sibling = withRequest({
+    ...threadWithHistory("unlisted-sibling", 1),
+    sideChatOf: parent.id,
+    olderSettled: true,
+  });
+  const branch = { ...threadWithHistory("unlisted-branch", 1), sideChatOf: sibling.id };
+  const deep = withRequest(
+    withRequest(
+      { ...threadWithHistory("unlisted-deep", 1), sideChatOf: branch.id, olderSettled: true },
+      "user_input",
+      "Earlier question",
+    ),
+    "user_input",
+  );
+  const otherProject = ProjectId.make("other-request-project");
+  const foreign = withRequest(threadWithHistory("foreign-request", 1));
+  const result = rs.fn();
+  using _toast = rs.spyOn(toastManager, "add").mockReturnValue("request-unavailable");
+  using _workspace = installWorkspace(
+    [requestResource(sibling), requestResource(deep), requestResource(foreign)],
+    result,
+  );
+  using _environment = installFakeEnvironment([root, parent, sibling, branch, deep, foreign], {
+    featurePlugins: [advertisedPlugin],
+  });
+  using _membership = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+    ({ threadIds }: { threadIds: ReadonlyArray<ThreadId> }) =>
+      Effect.succeed(
+        Object.fromEntries(
+          threadIds.map((id) => [
+            id,
+            { title: id, projectId: id === foreign.id ? otherProject : PROJECT_ID },
+          ]),
+        ),
+      ),
+  );
+  const router = await workspaceRouter(root);
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+
+  await expect.element(screen.getByRole("button", { name: `Open ${sibling.id}` })).toBeEnabled();
+  await screen.getByRole("button", { name: `Open ${foreign.id}` }).click();
+  await rs.waitFor(() =>
+    expect(result).toHaveBeenCalledExactlyOnceWith({ status: "refused", reason: "unavailable" }),
+  );
+  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${root.id}`);
+  expect(document.querySelector(`[data-side-chat-pane="${foreign.id}"]`)).toBeNull();
+  await screen.getByRole("button", { name: `Open ${sibling.id}` }).click();
+  const siblingNotice = screen.getByText(
+    "Provider process is gone. Interrupt or restart the run to respond.",
+  );
+  await expect.element(siblingNotice).toBeVisible();
+  const siblingSelector = `[data-side-chat-pane="${sibling.id}"] [data-runtime-request-id="${sibling.runtimeRequests![0]!.id}"]`;
+  await rs.waitFor(() =>
+    expect(document.activeElement).toBe(document.querySelector(siblingSelector)),
+  );
+
+  await screen.getByRole("button", { name: "Requests", exact: true }).click();
+  const openDeep = screen.getByRole("button", { name: `Open ${deep.id}` });
+  await expect.element(screen.getByRole("button", { name: `Open ${sibling.id}` })).toBeFocused();
+  await pressKeys("{Tab}");
+  await expect.element(openDeep).toBeFocused();
+  await pressKeys("{Enter}");
+  await expect.element(screen.getByText("What happens next?")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Fixture option/ })).toBeDisabled();
+  const deepSelector = `[data-side-chat-pane="${deep.id}"] [data-runtime-request-id="${deep.runtimeRequests![1]!.id}"]`;
+  await rs.waitFor(() => expect(document.activeElement).toBe(document.querySelector(deepSelector)));
+  await expect.element(screen.getByText("Earlier question")).not.toBeAttached();
+  await screen.getByRole("button", { name: "Requests", exact: true }).click();
+  await expect.element(openDeep).toBeFocused();
+
+  const ref = scopeThreadRef(ENVIRONMENT_ID, sibling.id);
+  const frame = document.createElement("iframe");
+  document.body.appendChild(frame);
+  using _frame = {
+    [Symbol.dispose]: () => {
+      closeThreadPopout(ref);
+      frame.remove();
+    },
+  };
+  using _window = rs.spyOn(window, "open").mockReturnValue(frame.contentWindow);
+  await act(() => openThreadPopout(ref, () => import("~/components/threadPopoutChat")));
+  const popout = threadPopoutWindow(ref)?.document;
+  if (!popout) throw new Error("The request owner's pop-out did not open.");
+  const approval = `[data-runtime-request-id="${sibling.runtimeRequests![0]!.id}"]`;
+  await rs.waitFor(() => expect(popout.querySelector(approval)).not.toBeNull());
+  await screen.getByRole("button", { name: `Open ${sibling.id}` }).click();
+  await rs.waitFor(() => expect(popout.activeElement).toBe(popout.querySelector(approval)));
+  await expect.element(openDeep).toBeVisible();
+  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
+
+it("shows source a panel opens from its own worktree or a child agent's checkout", async () => {
+  await using _viewport = await desktopViewport();
+  const digest = "1".repeat(64);
+  const sha256 = "2".repeat(64);
+  const parent = {
+    ...threadWithHistory("source-root", 1),
+    worktreePath: "/worktrees/source-root",
+  };
+  const child = { ...threadWithHistory("source-child", 1), sideChatOf: parent.id };
+  const root = { ...parent, subagents: [linkedAgent(parent, child)] };
+  const result = rs.fn();
+  using _workspace = installWorkspace(
+    [
+      {
+        kind: "file",
+        environmentId: ENVIRONMENT_ID,
+        threadId: child.id,
+        path: "/workspace/render/src/child.ts",
+        line: 2,
+      },
+    ],
+    result,
+    {
+      kind: "workspace",
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      threadId: root.id,
+      path: "src/root.ts",
+      checkoutDigest: digest,
+      sha256,
+      line: 2,
+    },
+  );
+  using _environment = installFakeEnvironment([root, child], {
+    featurePlugins: [advertisedPlugin],
+  });
+  using _owner = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+    ({ threadId }: { threadId: ThreadId }) =>
+      Effect.succeed({
+        thread: {
+          id: threadId,
+          projectId: PROJECT_ID,
+          worktreePath: threadId === root.id ? root.worktreePath : null,
+          deletedAt: null,
+        },
+      }),
+  );
+  using _file = answerRpc(WS_METHODS.projectsReadFile, (input: ProjectReadFileInput) => {
+    const contents = `first\n${input.cwd}\nthird`;
+    return Effect.succeed({
+      relativePath: input.relativePath,
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+      sourceIdentity: { checkoutDigest: digest, sha256 },
+    });
+  });
+  const router = await workspaceRouter(root);
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+
+  for (const [button, path, cwd] of [
+    ["Open source", "src/root.ts", root.worktreePath],
+    [`Open ${child.id}`, "src/child.ts", "/workspace/render"],
+  ] as const) {
+    result.mockClear();
+    const opener = screen.getByRole("button", { name: button, exact: true });
+    await opener.click();
+    const dialog = page.getByRole("dialog", { name: `Read-only · ${path}:2` });
+    await expect.element(dialog.getByText(cwd)).toBeVisible();
+    await rs.waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith({ status: "completed" }));
+    await pressKeys("{Escape}");
+    await expect.element(dialog).not.toBeAttached();
+    await expect.element(opener).toBeFocused();
+  }
+});

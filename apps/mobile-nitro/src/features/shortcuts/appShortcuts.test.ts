@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import {
   buildAppShortcutItems,
   createRecentThreadShortcuts,
@@ -60,7 +60,7 @@ describe("appShortcuts", () => {
 
   it("waits for persisted recents before publishing and prunes removed environments", async () => {
     let resolveLoad!: (items: ReadonlyArray<RecentThreadShortcut>) => void;
-    const saved = vi.fn(async () => undefined);
+    const saved = rs.fn(async () => undefined);
     const published: Array<ReadonlyArray<RecentThreadShortcut>> = [];
     const manager = createRecentThreadShortcuts({
       load: () =>

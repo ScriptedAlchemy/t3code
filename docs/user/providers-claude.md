@@ -26,9 +26,9 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
-## Provider preparations
+## Connections from plugins
 
-If your server operator has installed a provider preparation plugin and configured a profile, open **Settings → Providers**, select the account, and choose **Provider preparation** under **Setup**. Keep the Claude Code CLI installed on the environment that runs the provider.
+A [plugin](./plugins.md) can route an account through another service. Install and set it up in **Settings → Plugins**, then select **Connect an account** there, or open the account in **Settings → Providers** and choose it at **Connection** under **Setup**. Keep the Claude Code CLI installed on the environment that runs the provider.
 
 The account uses the exact model IDs in the selected endpoint's catalog. In **Models**, you can hide, favorite, or reorder them for that account. These changes leave the endpoint catalog untouched. If the profile or plugin is missing, that account stays unavailable. Choose an available profile or **Direct** to use the account's saved configuration. Accounts that used the former CLI proxy switch need an explicit choice. Provider terminals require **Direct**.
 

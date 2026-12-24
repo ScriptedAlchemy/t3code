@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { EnvironmentId, IssueListInput, ProjectId } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";

@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { MessageId, type OrchestrationV2ThreadProjection, RunId } from "@t3tools/contracts";
 
 import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";

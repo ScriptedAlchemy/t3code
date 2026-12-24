@@ -7,7 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 const ENV_ID = EnvironmentId.make("env-mobile-preview");
 
@@ -24,7 +24,7 @@ function makeSnapshot(threadId: string, tabId: string): PreviewSessionSnapshot {
   };
 }
 
-const mockPreview = vi.hoisted(() => {
+const mockPreview = rs.hoisted(() => {
   const listCalls = new Map<string, number>();
   const listResponses = new Map<string, PreviewListResult>();
   const pendingLists = new Map<
@@ -48,15 +48,15 @@ const mockPreview = vi.hoisted(() => {
   };
 });
 
-vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("./atom-registry", () => ({ appAtomRegistry: AtomRegistry.make() }));
-vi.mock("./query", () => ({ useEnvironmentQuery: () => null }));
-vi.mock("./session", () => ({
+rs.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+rs.mock("./atom-registry", () => ({ appAtomRegistry: AtomRegistry.make() }));
+rs.mock("./query", () => ({ useEnvironmentQuery: () => null }));
+rs.mock("./session", () => ({
   environmentSession: { preparedConnectionValueAtom: () => Atom.make(null) },
   usePreparedConnection: () => null,
 }));
-vi.mock("@t3tools/client-runtime/state/preview", async () => {
-  const { AsyncResult: AR, Atom: A } = await import("effect/reactivity");
+rs.mock("@t3tools/client-runtime/state/preview", () => {
+  const { AsyncResult: AR, Atom: A } = effectReactivity;
   const eventsAtom = A.make<AsyncResult.AsyncResult<PreviewEvent, never>>(AR.initial()).pipe(
     A.keepAlive,
   );
@@ -91,15 +91,16 @@ vi.mock("@t3tools/client-runtime/state/preview", async () => {
 });
 
 import { previewEnvironment, serverBrowserTabsAtom } from "./preview";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 afterEach(() => {
   mockPreview.reset();
-  vi.useRealTimers();
+  rs.useRealTimers();
 });
 
 describe("mobile thread preview tabs", () => {
   it("fetches once on cold open and stays warm across quick unmount/remount within the 5m idle TTL", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     const threadA = ThreadId.make("thread-mobile-preview-a");
     const keyA = scopedThreadKey({ environmentId: ENV_ID, threadId: threadA });
     mockPreview.listResponses.set(threadA, {
@@ -126,7 +127,7 @@ describe("mobile thread preview tabs", () => {
 
     // Quick unmount and remount within 5 minutes keeps live events and skips refetching.
     unmountA();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await rs.advanceTimersByTimeAsync(30_000);
     const liveTab = makeSnapshot(threadA, "tab-live");
     registry.set(
       mockPreview.eventsAtom!,
@@ -148,7 +149,7 @@ describe("mobile thread preview tabs", () => {
 
     // After the 5-minute idle TTL expires, revisiting the thread fetches once.
     remountA();
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await rs.advanceTimersByTimeAsync(6 * 60_000);
     mockPreview.listResponses.set(threadA, {
       sessions: [makeSnapshot(threadA, "tab-after-expiry")],
       serverEpoch: "epoch-1",

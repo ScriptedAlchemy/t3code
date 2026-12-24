@@ -2,7 +2,6 @@ import {
   Component,
   Suspense,
   useLayoutEffect,
-  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -13,12 +12,12 @@ import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import type { PluginPageScope } from "@t3tools/plugin-api/ui";
+import { PluginHostProvider, type PluginPageScope } from "@t3tools/plugin-api/ui";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";
 
 import { HostFeatureClientProvider } from "../../federation/featureClient";
-import { getUiComposition, useUiComposition } from "../../federation/uiComposition";
+import { useUiComposition } from "../../federation/uiComposition";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
@@ -28,6 +27,10 @@ import {
   pluginPageLink,
   validatePluginPageSearch,
 } from "./pluginPageNavigation";
+import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
+import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
+import { PluginRequestDialog } from "./PluginRequestDialog";
+import { usePluginPresentation } from "./pluginPresentation";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 import { usePluginPageRequestActions } from "./usePluginPageRequestActions";
 import { useProjectNavigation } from "./useProjectNavigation";
@@ -113,11 +116,16 @@ export function PluginPageSurface({
     generation,
     canRead,
   ]);
+  const retained =
+    page?.retainAcrossProjects === true && projectId !== undefined && threadId === undefined;
+  const incarnation = JSON.stringify([checkout, project?.createdAt]);
   // Only presentation crosses project travel. A replacement registry may reuse instance IDs.
   const [presentation, setPresentation] = useState(() => ({
     registry,
     owner,
     session,
+    projectId,
+    incarnation,
     identity: Object.freeze({}),
     revision: 0,
   }));
@@ -130,8 +138,22 @@ export function PluginPageSurface({
       registry,
       owner,
       session,
+      projectId,
+      incarnation,
       identity: Object.freeze({}),
       revision: presentation.revision + 1,
+    });
+  } else if (
+    retained &&
+    (presentation.projectId !== projectId || presentation.incarnation !== incarnation)
+  ) {
+    // Travel keeps the page, but a project replaced under the same ID remounts it.
+    const replaced = presentation.projectId === projectId;
+    setPresentation({
+      ...presentation,
+      projectId,
+      incarnation,
+      revision: presentation.revision + (replaced ? 1 : 0),
     });
   }
   if (
@@ -153,11 +175,17 @@ export function PluginPageSurface({
 
   return (
     <RegisteredPage
-      key={pageKey(page, scope, resultKey, checkout, project?.createdAt, presentation.revision)}
+      key={pageKey(
+        page,
+        scope,
+        resultKey,
+        retained ? "retained" : [projectId, checkout, project?.createdAt],
+        presentation.revision,
+      )}
       page={page}
       scope={Object.freeze(scope)}
       resultKey={resultKey}
-      checkout={checkout}
+      retained={retained}
       pageInstance={presentation.identity}
     />
   );
@@ -167,77 +195,76 @@ function RegisteredPage({
   page,
   scope,
   resultKey,
-  checkout,
+  retained,
   pageInstance,
 }: {
   readonly page: RegisteredPluginPage;
   readonly scope: PluginPageScope;
   readonly resultKey: string | undefined;
-  readonly checkout: string | undefined;
+  readonly retained: boolean;
   readonly pageInstance: object;
 }) {
   const registry = useUiComposition();
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
-  const mounted = useRef(false);
+  const presentation = usePluginPresentation(page, scope.environmentId);
+  const [visits] = useState(() => createProjectVisits(router));
+  const [visit, setVisit] = useState(() => visits.open(scope.projectId));
+  const away =
+    useLocation({ select: (location) => validatePluginPageSearch(location.search).projectId }) !==
+    scope.projectId;
+  const [left, setLeft] = useState(away);
+  if (left !== away) setLeft(away);
+  // A visit the route left is over, even when the navigation was abandoned before React moved.
+  if (visit.projectId !== scope.projectId || (retained && left && !away))
+    setVisit(visits.open(scope.projectId));
+  const { mounted } = visit;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A retained callback must stay revoked after returning to the same URL.
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const projectNavigation = useProjectNavigation({
+  useLayoutEffect(() => visit.mount(), [visit]);
+  const { projectNavigation, admitProject } = useProjectNavigation({
     entry: page,
     scope,
     originIsCurrent: () => router.latestLocation.href === href,
   });
-  const { actions, sourceHost } = usePluginPageRequestActions(page, scope, href);
-  const openPluginView = async (qualifiedPageId: string) => {
-    const activePages = registry.getSnapshot().pages;
-    if (
-      !mounted.current ||
-      router.latestLocation.href !== href ||
-      getUiComposition() !== registry ||
-      !activePages.some((entry) => entry.id === page.id && entry.instanceId === page.instanceId)
-    )
-      return false;
-    const target = activePages.find(
-      (entry) =>
-        entry.id === qualifiedPageId &&
-        entry.pluginId === page.pluginId &&
-        entry.releaseId === page.releaseId &&
-        entry.instanceId === page.instanceId,
-    );
-    if (!target) return false;
-    const link = pluginPageLink(target, scope);
-    const destination = router.buildLocation(link).href;
-    return router.navigate(link).then(
-      () =>
-        router.latestLocation.href === destination &&
-        getUiComposition() === registry &&
-        registry
-          .getSnapshot()
-          .pages.some((entry) => entry.id === target.id && entry.instanceId === target.instanceId),
-      () => false,
-    );
-  };
+  const { actions, request } = usePluginPageRequestActions(page, scope, href, visit, admitProject);
+  const openPluginView = (qualifiedPageId: string) =>
+    openSiblingPage({
+      registry,
+      source: { kind: "pages", entry: page },
+      qualifiedPageId,
+      isOpen: () => mounted.current && router.latestLocation.href === href,
+      currentHref: () => router.latestLocation.href,
+      route: (target) => {
+        if (target.kind === "pages") {
+          const link = pluginPageLink(target.entry, scope);
+          return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
+        }
+        const search = pluginSettingsSearch(scope, readPluginSettingsWorld());
+        if (!search) return null;
+        const link = pluginSettingsPageLink(target.entry, search);
+        return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
+      },
+    });
   const content = (
-    <page.Component
-      scope={scope}
-      openPluginView={openPluginView}
-      pageInstance={pageInstance}
-      {...(resultKey !== undefined && { resultKey })}
-      {...(projectNavigation && { projectNavigation })}
-      {...(actions && { actions })}
-    />
+    <PluginHostProvider surface={{ scope, projectNavigation, actions, presentation }}>
+      <page.Component
+        scope={scope}
+        openPluginView={openPluginView}
+        pageInstance={pageInstance}
+        {...(presentation && { presentation })}
+        {...(resultKey !== undefined && { resultKey })}
+        {...(projectNavigation && { projectNavigation })}
+        {...(actions && { actions })}
+      />
+    </PluginHostProvider>
   );
   return (
     <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
       <Suspense>
         {scope.environmentId ? (
           <HostFeatureClientProvider
-            key={checkout}
+            pluginId={page.pluginId}
+            isCurrent={retained ? visit.isCurrent : undefined}
             scope={{
               environmentId: scope.environmentId,
               projectId: scope.projectId ?? null,
@@ -250,28 +277,53 @@ function RegisteredPage({
           content
         )}
       </Suspense>
-      <WorkspaceSourceDialog host={sourceHost} />
+      <WorkspaceSourceDialog host={visit} />
+      {request && <PluginRequestDialog request={request} />}
     </PluginPageBoundary>
   );
+}
+
+/** A visit is one stay in a project. Returning to the same project is a new visit. */
+function createProjectVisits(router: ReturnType<typeof useRouter>) {
+  let latest: object | undefined;
+  return {
+    open: (projectId: string | undefined) => {
+      const mounted = { current: false };
+      const before = latest;
+      return {
+        projectId,
+        mounted,
+        // The router moves before React renders, so the old client is refused before a new scope
+        // shows. A client from a render that never mounted ends once another visit mounts.
+        isCurrent: () =>
+          (latest === mounted || latest === before) &&
+          validatePluginPageSearch(router.latestLocation.search).projectId === projectId,
+        mount: () => {
+          latest = mounted;
+          mounted.current = true;
+          return () => {
+            mounted.current = false;
+          };
+        },
+      };
+    },
+  };
 }
 
 function pageKey(
   page: RegisteredPluginPage,
   scope: PluginPageScope,
   resultKey: string | undefined,
-  checkout: string | undefined,
-  createdAt: string | undefined,
+  project: unknown,
   revision: number,
 ) {
   return JSON.stringify([
     page.instanceId,
     page.id,
     scope.environmentId,
-    scope.projectId,
     scope.threadId,
     resultKey,
-    checkout,
-    createdAt,
+    project,
     revision,
   ]);
 }

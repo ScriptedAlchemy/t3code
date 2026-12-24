@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   createFileSaveSessions,
@@ -16,17 +16,17 @@ const target: FileSaveTarget = {
 };
 
 function setup() {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   const state = {
     writable: true,
     unsaved: null as string | null,
     onWritable: [] as Array<() => void>,
   };
-  const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
-  const confirm = vi.fn((_target: FileSaveTarget, _contents: string) => true);
-  const onPendingChange = vi.fn();
-  const dismissFailure = vi.fn();
-  const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>(() => dismissFailure);
+  const persist = rs.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
+  const confirm = rs.fn((_target: FileSaveTarget, _contents: string) => true);
+  const onPendingChange = rs.fn();
+  const dismissFailure = rs.fn();
+  const reportFailure = rs.fn<FileSaveSessionDeps["reportFailure"]>(() => dismissFailure);
   const sessions = createFileSaveSessions({
     debounceMs: 500,
     canPersist: () => state.writable,
@@ -51,7 +51,7 @@ function setup() {
     dismissFailure,
     onPendingChange,
     writes,
-    [Symbol.dispose]: () => vi.useRealTimers(),
+    [Symbol.dispose]: () => rs.useRealTimers(),
   };
 }
 
@@ -62,7 +62,7 @@ describe("file save sessions", () => {
     h.sessions.change(target, "a");
     h.sessions.change(target, "ab");
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "ab"]]);
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
@@ -76,7 +76,7 @@ describe("file save sessions", () => {
     expect(h.persist).not.toHaveBeenCalled();
     releaseSecond();
     h.sessions.change(target, "stale editor contents");
-    await vi.runAllTimersAsync();
+    await rs.runAllTimersAsync();
     expect(h.writes()).toEqual([[target, "pending edit"]]);
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
@@ -86,7 +86,7 @@ describe("file save sessions", () => {
     h.state.unsaved = "pending draft";
     h.sessions.acquire(target, h.onPendingChange);
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "pending draft"]]);
   });
 
@@ -101,14 +101,14 @@ describe("file save sessions", () => {
     );
     const release = h.sessions.acquire(target, h.onPendingChange);
     h.sessions.change(target, "X");
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     h.sessions.change(target, "Y");
     release();
     h.sessions.acquire(target, h.onPendingChange);
     h.sessions.change(target, "Z");
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     finishWrite();
-    await vi.runAllTimersAsync();
+    await rs.runAllTimersAsync();
     expect(h.writes().at(-1)).toEqual([target, "Z"]);
   });
 
@@ -121,16 +121,16 @@ describe("file save sessions", () => {
       .mockResolvedValueOnce(failure);
     h.sessions.acquire(target, h.onPendingChange);
     h.sessions.change(target, "a");
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     expect(h.reportFailure).toHaveBeenCalledOnce();
     h.sessions.change(target, "ab");
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     expect(h.reportFailure).toHaveBeenCalledOnce();
 
     const [, , dismiss] = h.reportFailure.mock.calls[0]!;
     dismiss();
     h.sessions.change(target, "abc");
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     expect(h.reportFailure).toHaveBeenCalledTimes(2);
     expect(h.reportFailure).toHaveBeenLastCalledWith(target, failure, expect.any(Function));
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
@@ -142,13 +142,13 @@ describe("file save sessions", () => {
     h.state.writable = false;
     h.sessions.change(target, "pending edit");
     h.state.unsaved = "pending edit";
-    await vi.runAllTimersAsync();
+    await rs.runAllTimersAsync();
     expect(h.persist).not.toHaveBeenCalled();
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
 
     h.state.writable = true;
     for (const onWritable of h.state.onWritable) onWritable();
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "pending edit"]]);
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });

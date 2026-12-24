@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
@@ -21,7 +21,7 @@ import * as Exit from "effect/Exit";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 
 import * as Calls from "../../testkit/story/Calls.ts";
 import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
@@ -69,7 +69,7 @@ const make = (
   enabled = true,
   runner: TextGenerators.TextGenerators["Service"]["runner"] = () => Effect.undefined,
 ) => {
-  const getInstance = vi.fn((instanceId: typeof selected) =>
+  const getInstance = rs.fn((instanceId: typeof selected) =>
     Effect.succeed(
       instanceId === selected
         ? ({
@@ -102,7 +102,7 @@ const make = (
 
 it.effect("rejects an unsupported selected operation before invoking a provider", () =>
   Effect.gen(function* () {
-    const generateConversationSummary = vi.fn(() => Effect.succeed({ statements: [] }));
+    const generateConversationSummary = rs.fn(() => Effect.succeed({ statements: [] }));
     const test = make({
       ...fromRunner("Fixture", () => Effect.die("Unexpected generation operation")),
       supportedOperations: ["generateThreadTitle"],
@@ -122,7 +122,7 @@ it.effect("rejects an unsupported selected operation before invoking a provider"
 it.effect("uses the exact selected instance and model for a supported operation", () =>
   Effect.gen(function* () {
     const result = { statements: [{ text: "Keep the existing API.", citations: ["M1"] }] };
-    const generateConversationSummary = vi.fn(() => Effect.succeed(result));
+    const generateConversationSummary = rs.fn(() => Effect.succeed(result));
     const test = make({
       ...fromRunner("Fixture", () => Effect.die("Unexpected generation operation")),
       supportedOperations: ["generateConversationSummary"],
@@ -170,7 +170,7 @@ it.effect.each(["valid verdict", "extra verdict field", "turned off"] as const)(
         instanceId: ProviderInstanceId.make("textgen-local"),
         model: "chosen-api-model",
       };
-      const generateModelEvaluation = vi.fn(() => Effect.succeed(evaluationVerdict));
+      const generateModelEvaluation = rs.fn(() => Effect.succeed(evaluationVerdict));
       const test = make(
         {
           ...fromRunner("Fixture", () => Effect.die("Unexpected agent generation")),
@@ -229,8 +229,8 @@ it.effect.each([
   "operation-not-advertised",
 ] as const)("does not invoke a selected evaluator that is %s", (state) =>
   Effect.gen(function* () {
-    const generateModelEvaluation = vi.fn(() => Effect.succeed(evaluationVerdict));
-    const curateProjectMemory = vi.fn(() => Effect.succeed({ decisions: [] }));
+    const generateModelEvaluation = rs.fn(() => Effect.succeed(evaluationVerdict));
+    const curateProjectMemory = rs.fn(() => Effect.succeed({ decisions: [] }));
     const snapshot: ServerProvider = {
       ...providerSnapshot,
       ...(state === "disabled-snapshot" ? { enabled: false } : {}),
@@ -346,7 +346,7 @@ it.effect(
   "invokes the available evaluator with the exact selected instance, model, and packet",
   () =>
     Effect.gen(function* () {
-      const generateModelEvaluation = vi.fn(() => Effect.succeed(evaluationVerdict));
+      const generateModelEvaluation = rs.fn(() => Effect.succeed(evaluationVerdict));
       const test = make({
         ...fromRunner("Fixture", () => Effect.die("Unexpected generation operation")),
         supportedOperations: ["generateModelEvaluation"],
@@ -363,8 +363,8 @@ it.effect.each([undefined, "2999-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z
   "avoids automatic memory calls until an exhausted allowance resets (%s)",
   (reset) =>
     Effect.gen(function* () {
-      const generateKnowledgeCandidates = vi.fn(() => Effect.succeed({ candidates: [] }));
-      const curateProjectMemory = vi.fn(() => Effect.succeed({ decisions: [] }));
+      const generateKnowledgeCandidates = rs.fn(() => Effect.succeed({ candidates: [] }));
+      const curateProjectMemory = rs.fn(() => Effect.succeed({ decisions: [] }));
       const test = make(
         {
           ...fromRunner("Fixture", () => Effect.die("Unexpected generation operation")),

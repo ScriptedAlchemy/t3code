@@ -9,7 +9,7 @@ import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@t3tools/client-r
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { environmentCatalog } from "../connection/catalog";
 import {
@@ -178,11 +178,11 @@ describe("all environment shells bootstrapped", () => {
   });
 
   it("settles with no environments when no primary is expected", () => {
-    vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => false } });
+    rs.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => false } });
     try {
       expect(bootstrapped(catalogState([]))).toBe(true);
     } finally {
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   });
 });

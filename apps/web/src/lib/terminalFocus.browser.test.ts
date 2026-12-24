@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -171,6 +171,26 @@ describe("thread focus restoration", () => {
 
     expect(document.activeElement).toBe(panel.input);
   });
+
+  it.each(["before", "after"] as const)(
+    "leaves focus on a request that took it %s the thread was entered",
+    (order) => {
+      using thread = mountThread(`request-${order}`);
+      const request = document.createElement("button");
+      request.dataset.runtimeRequestId = "request-1";
+      thread.root.append(request);
+      {
+        using _drawer = thread.mountTerminal("drawer");
+        if (order === "before") request.focus();
+      }
+      using _leave = { [Symbol.dispose]: thread.enter() };
+      if (order === "after") request.focus();
+      // The terminal mounts late, when it could still answer the thread's own focus request.
+      using _drawer = thread.mountTerminal("drawer");
+
+      expect(document.activeElement).toBe(request);
+    },
+  );
 
   it("falls back to the composer when the remembered drawer terminal was closed", () => {
     using thread = mountThread("closed-remembered");

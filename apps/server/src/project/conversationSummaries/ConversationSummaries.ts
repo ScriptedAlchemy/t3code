@@ -34,6 +34,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import {
+  canReplayPrompt,
   conversationEvidenceText,
   finalizedToolStatuses,
   summaryToolText,
@@ -63,6 +64,11 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import * as ProjectKnowledge from "../knowledge/ProjectKnowledge.ts";
 import { deliveredKnowledgeForHistory } from "../knowledge/composer.ts";
+import {
+  type ConversationSummaryPlanError,
+  type GenerationPlan,
+  selectedConversationSummaryPlanner,
+} from "./conversationSummaryPlanner.ts";
 import {
   ConversationSummaryPassError,
   ConversationSummaryRuntime,
@@ -97,6 +103,7 @@ const FRESH_TAIL_MESSAGES = 6;
 // Bounds the cost of opting in on a long thread; later passes continue where this one stopped.
 // Leaves and roll-ups share it.
 const MAX_SUMMARIES_PER_PASS = 3;
+const SUMMARIES_OFF_REASON = "Conversation summaries are off for this project.";
 // One empty or invalid reply can be a cold start. The second is the chunk, and retrying it
 // again only rehashes the thread.
 const CHUNK_FAILURES_BEFORE_SKIP = 2;
@@ -290,6 +297,7 @@ const make = Effect.gen(function* () {
   const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const planner = yield* selectedConversationSummaryPlanner;
   const digest = (text: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(text)).pipe(Effect.map(Hex.encode));
   const messageDigest = (text: string, provenance?: OrchestrationV2MessageProvenance) =>
@@ -401,8 +409,10 @@ const make = Effect.gen(function* () {
       readonly run_id: RunId | null;
       readonly status: OrchestrationV2RunStatus | null;
       readonly input_intent: OrchestrationV2UserMessageInputIntent | null;
+      readonly user_message_id: MessageId | null;
     }>`
         SELECT json_extract(item.payload_json, '$.messageId') AS message_id, item.run_id, run.status,
+          json_extract(run.payload_json, '$.userMessageId') AS user_message_id,
           json_extract(item.payload_json, '$.inputIntent') AS input_intent
         FROM orchestration_v2_projection_turn_items AS item
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
@@ -411,7 +421,9 @@ const make = Effect.gen(function* () {
       `;
     const visible = createOrchestrationV2TurnItemVisibility({
       runs: rows.flatMap((row) =>
-        row.run_id === null || row.status === null ? [] : [{ id: row.run_id, status: row.status }],
+        row.run_id === null || row.status === null || row.user_message_id === null
+          ? []
+          : [{ id: row.run_id, status: row.status, userMessageId: row.user_message_id }],
       ),
       // These are message identities; the superseded-interrupt rule does not apply.
       attempts: [],
@@ -426,6 +438,7 @@ const make = Effect.gen(function* () {
               runId: row.run_id,
               nodeId: null,
               ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
+              messageId: row.message_id,
             }),
         )
         .map((row) => row.message_id),
@@ -902,11 +915,23 @@ const make = Effect.gen(function* () {
                 Math.max(1, matches.size),
             ),
           );
-      const ranked = [...matches]
-        .map(([summaryId, entry]) => ({
+      const entries = [...matches];
+      const scores =
+        planner === undefined
+          ? entries.map(([, entry]) => bm25(entry.frequencies, entry.chars, weights, averageChars))
+          : yield* planner.score(input.projectId, {
+              weights,
+              averageChars,
+              documents: entries.map(([, entry]) => ({
+                chars: entry.chars,
+                frequencies: entry.frequencies,
+              })),
+            });
+      const ranked = entries
+        .map(([summaryId, entry], index) => ({
           summaryId,
           createdAt: entry.createdAt,
-          score: bm25(entry.frequencies, entry.chars, weights, averageChars),
+          score: scores[index]!,
         }))
         .filter((rank) => Option.isNone(after) || compareSearchRank(after.value, rank) < 0)
         .sort(compareSearchRank);
@@ -1030,6 +1055,18 @@ const make = Effect.gen(function* () {
       let remaining = input.maxChars ?? 12_000;
       // Contracts enforce this for RPC/MCP; service callers get the same hard upper bound.
       remaining = Math.max(2, Math.min(remaining, CONVERSATION_SUMMARY_MAX_EXPANSION_CHARS));
+      const allowances =
+        planner === undefined
+          ? undefined
+          : yield* planner.expand(
+              input.projectId,
+              results.map((result, index) =>
+                result.state === "available"
+                  ? Math.max(0, result.text.length - (index === 0 ? textOffset : 0))
+                  : null,
+              ),
+              remaining,
+            );
       const sources: Array<ConversationSummaryExpansion["sources"][number]> = [];
       let nextOffset: number | null = null;
       let nextTextOffset: number | null = null;
@@ -1043,7 +1080,7 @@ const make = Effect.gen(function* () {
               reason: "invalid_cursor",
               projectId: input.projectId,
             });
-          const end = boundedTextEnd(result.text, start, remaining);
+          const end = boundedTextEnd(result.text, start, allowances?.[index] ?? remaining);
           if (end === start && start < result.text.length) {
             nextOffset = offset + index;
             nextTextOffset = start;
@@ -1308,7 +1345,7 @@ const make = Effect.gen(function* () {
         projectId,
       ).settings;
       if (!settings.enableConversationSummaries)
-        return yield* finish("skipped", "Conversation summaries are off for this project.", 0, 0);
+        return yield* finish("skipped", SUMMARIES_OFF_REASON, 0, 0);
       passModelKey = encodeModelSelection(settings.textGenerationModelSelection);
       const project = yield* projects.get(projectId);
       if (Option.isNone(project) || project.value.deletedAt !== null)
@@ -1324,6 +1361,7 @@ const make = Effect.gen(function* () {
       const finalized = records.messages
         .filter(
           (message): message is FinalizedMessage =>
+            canReplayPrompt(message) &&
             (message.role === "user" || message.role === "assistant") &&
             (message.runId === null || !excluded.has(message.runId)) &&
             !invisible.has(message.id) &&
@@ -1407,6 +1445,36 @@ const make = Effect.gen(function* () {
       };
       rebuild();
       let generated = 0;
+      // Planned once per tree, since a plugin answers asynchronously.
+      let plan: GenerationPlan = { chunks: [] };
+      const replan = Effect.fnUntraced(function* () {
+        plan =
+          planner === undefined
+            ? { chunks: planLeafChunks({ settled, covered }) }
+            : yield* planner.planGeneration({
+                projectId,
+                threadId,
+                settled,
+                covered,
+                roots: tree.roots,
+              });
+      });
+      const tryReplan = () =>
+        replan().pipe(
+          Effect.as(undefined),
+          Effect.catchTags({
+            ConversationSummaryPlanError: (error) => Effect.succeed(error),
+          }),
+        );
+
+      // Read again around each model call, so opting out mid-pass stops spending and saving.
+      const turnedOff = serverSettings.getSettings.pipe(
+        Effect.map(
+          (current) =>
+            !resolveProjectSettings(current, projectId).settings.enableConversationSummaries,
+        ),
+      );
+      const off = { ok: false as const, off: true as const };
 
       const publish = Effect.fnUntraced(function* (input: {
         readonly messages: ReadonlyArray<{
@@ -1425,6 +1493,7 @@ const make = Effect.gen(function* () {
           refs.set(ref, conversationSummarySourceKey(input.sources[index]!));
           return { ref, ...message };
         });
+        if (yield* turnedOff) return off;
         const reply = yield* textGeneration
           .generateConversationSummary({
             cwd,
@@ -1491,6 +1560,7 @@ const make = Effect.gen(function* () {
           modelSelection: settings.textGenerationModelSelection,
           createdAt: DateTime.formatIso(yield* DateTime.now),
         };
+        if (yield* turnedOff) return off;
         // This private publication token is excluded by the public summary codec and id digest.
         const published = yield* sql<{ readonly revision: string }>`
           INSERT INTO conversation_summaries (
@@ -1597,12 +1667,6 @@ const make = Effect.gen(function* () {
           .join("\n");
       const rollupKey = (group: ReadonlyArray<SummaryNode>) =>
         group.map((node) => node.row.id).join("\n");
-      for (const chunk of planLeafChunks({ settled, covered })) yield* keyOf(leafChunkKey(chunk));
-      for (let start = 0; start + CONDENSE_FAN_IN <= tree.roots.length; start++)
-        yield* keyOf(rollupKey(tree.roots.slice(start, start + CONDENSE_FAN_IN)));
-      const live = new Set(keys.values());
-      for (const key of chunkFailures.keys()) if (!live.has(key)) chunkFailures.delete(key);
-
       const failureOf = (raw: string) => {
         const key = keys.get(raw);
         return key === undefined ? undefined : chunkFailures.get(key);
@@ -1615,7 +1679,7 @@ const make = Effect.gen(function* () {
             .flatMap((chunk) => chunk.map((source) => conversationSummarySourceKey(source.ref))),
         );
       const waiting = () => {
-        const skipped = skippedSources(planLeafChunks({ settled, covered }));
+        const skipped = skippedSources(plan.chunks);
         return new Set(
           settled
             .filter((source) => {
@@ -1625,21 +1689,42 @@ const make = Effect.gen(function* () {
             .map((source) => conversationSummarySourceIdentity(source.ref)),
         ).size;
       };
+      // A configured plugin has no built-in fallback. The pass fails and retries like an outage.
+      const planFailed = (error: ConversationSummaryPlanError) =>
+        finish("failed", error.message, generated, waiting()).pipe(
+          Effect.andThen(Effect.fail(new ConversationSummaryPassError({ runId, cause: error }))),
+        );
+      const initialPlan = yield* tryReplan();
+      if (initialPlan !== undefined) return yield* planFailed(initialPlan);
+      for (const chunk of plan.chunks) yield* keyOf(leafChunkKey(chunk));
+      for (let start = 0; start + CONDENSE_FAN_IN <= tree.roots.length; start++)
+        yield* keyOf(rollupKey(tree.roots.slice(start, start + CONDENSE_FAN_IN)));
+      const live = new Set(keys.values());
+      for (const key of chunkFailures.keys()) if (!live.has(key)) chunkFailures.delete(key);
       // Roll up only roots that end before the first uncovered gap. Roots on the far side of a
       // replaced leaf stay put until that leaf exists, or the roll-up would skip the broken path.
       // A skipped stretch gets no replacement, so it is no gap.
       const selectFrom = (avoid: (raw: string) => boolean) => {
         const held = (raw: string) => avoid(raw) || isSkipped(raw);
-        const chunks = planLeafChunks({ settled, covered });
-        const group = planCondensation(
-          rootsBeforeFirstGap({
-            roots: tree.roots,
-            order: settled.map((source) => conversationSummarySourceKey(source.ref)),
-            covered,
-            skipped: skippedSources(chunks),
-          }),
-          (run) => !held(rollupKey(run)),
+        const { chunks, rollups } = plan;
+        const prefix = rootsBeforeFirstGap({
+          roots: tree.roots,
+          order: settled.map((source) => conversationSummarySourceKey(source.ref)),
+          covered,
+          skipped: skippedSources(chunks),
+        });
+        // Plugin starts index tree.roots, and the gap-free roots are a prefix of them.
+        const windowAt = (start: number) => prefix.slice(start, start + CONDENSE_FAN_IN);
+        const start = rollups?.find(
+          (candidate) =>
+            candidate + CONDENSE_FAN_IN <= prefix.length && !held(rollupKey(windowAt(candidate))),
         );
+        const group =
+          rollups === undefined
+            ? planCondensation(prefix, (run) => !held(rollupKey(run)))
+            : start === undefined
+              ? null
+              : windowAt(start);
         if (group !== null) return { kind: "condense" as const, group, key: rollupKey(group) };
         const chunk = chunks.find((candidate) => !held(leafChunkKey(candidate)));
         return chunk === undefined
@@ -1672,6 +1757,8 @@ const make = Effect.gen(function* () {
         readonly generatedBefore: number;
       }> = [];
       let stoppedBy: string | undefined;
+      let stoppedByOptOut = false;
+      let planError: ConversationSummaryPlanError | undefined;
       let attempts = 0;
       while (generated < MAX_SUMMARIES_PER_PASS && attempts < MAX_SUMMARIES_PER_PASS) {
         const work = selectWork(blocked);
@@ -1681,6 +1768,10 @@ const make = Effect.gen(function* () {
         const published =
           work.kind === "leaf" ? yield* summarizeLeaf(work.chunk) : yield* condense(work.group);
         if (!published.ok) {
+          if ("off" in published) {
+            stoppedByOptOut = true;
+            break;
+          }
           failed.push({
             raw: work.key,
             reason: published.reason,
@@ -1701,6 +1792,8 @@ const make = Effect.gen(function* () {
         rows.set(published.row.id, published.row);
         rebuild();
         generated += 1;
+        planError = yield* tryReplan();
+        if (planError !== undefined) break;
       }
       // With nothing succeeding, the model may be down or unable to answer at all. Blaming the
       // chunk would skip the thread's whole history, so that failure is not counted. A timeout or
@@ -1712,6 +1805,14 @@ const make = Effect.gen(function* () {
         charges.push(failure);
         charge(failure);
       }
+      if (planError !== undefined) return yield* planFailed(planError);
+      if (stoppedByOptOut)
+        return yield* finish(
+          generated > 0 ? "ran" : "skipped",
+          SUMMARIES_OFF_REASON,
+          generated,
+          waiting(),
+        );
       if (stoppedBy !== undefined)
         return yield* finish("failed", stoppedBy.slice(0, 300), generated, waiting()).pipe(
           Effect.andThen(
@@ -1871,9 +1972,19 @@ const make = Effect.gen(function* () {
           threadId,
           groups.flatMap((group) => group.nodes.map((node) => node.row.id)),
         );
+        const sourceItemsOf = (group: (typeof groups)[number]) =>
+          [...group.identities].flatMap((id) => itemBySource.get(id) ?? []);
         // The stretch next to the verbatim tail matters most, so it wins the candidate limit.
-        for (const group of groups.toReversed()) {
-          const sourceItems = [...group.identities].flatMap((id) => itemBySource.get(id) ?? []);
+        const order =
+          planner === undefined || groups.length === 0
+            ? groups.map((_, index) => index).toReversed()
+            : yield* planner.handoff(
+                projectId,
+                groups.map((group) => sourceItemsOf(group).length),
+                HANDOFF_CANDIDATE_LIMIT - offered.length,
+              );
+        for (const group of order.map((index) => groups[index]!)) {
+          const sourceItems = sourceItemsOf(group);
           // A roll-up's evidence would be that of hundreds of items and never fit beside it.
           const evidence = group.nodes.every((node) => node.depth === 0)
             ? yield* deliveredKnowledgeForHistory({

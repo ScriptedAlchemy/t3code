@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import * as Deferred from "effect/Deferred";

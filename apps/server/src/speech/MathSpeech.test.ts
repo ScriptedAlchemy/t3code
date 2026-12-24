@@ -1,5 +1,5 @@
-import { it } from "@effect/vitest";
-import { expect } from "vite-plus/test";
+import { it } from "effect-rstest";
+import { expect } from "@rstest/core";
 import * as Effect from "effect/Effect";
 
 import * as MathSpeech from "./MathSpeech.ts";

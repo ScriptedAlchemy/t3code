@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { patchNativeCli } from "./nativeHook.js";
 
 it("wraps the Vite+ 1.8 runner that also returns a dev command", () => {

@@ -1,0 +1,565 @@
+#!/usr/bin/env node
+
+import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CommandId,
+  EnvironmentId,
+  EventId,
+  PluginCommandResult,
+  PluginOperationResult,
+  ProjectId,
+  ThreadId,
+  type PluginCommandInput,
+} from "@t3tools/contracts";
+import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import {
+  transactionDomain,
+  transactionIdentity,
+  transactionNoteRead,
+  transactionSettledRead,
+} from "@t3tools/plugin-thread-context/transaction-metadata";
+import * as Console from "effect/Console";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+// oxlint-disable-next-line t3code/no-raw-mcp-registration -- This check only calls the toolkit McpHttpServer registers.
+import { McpSchema, McpServer } from "effect/ai";
+import * as Command from "effect/cli/Command";
+
+import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
+import { featurePluginSmokeSelection } from "../../../scripts/feature-plugin-smoke-selection.ts";
+import { readFeatureTransactionSmokeEvidence } from "../../../scripts/lib/featureTransactionSmokeEvidence.ts";
+import { makeThread } from "../testkit/PersistenceFixtures.ts";
+import * as ServerConfig from "../src/config.ts";
+import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../src/mcp/McpInvocationContext.ts";
+import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
+import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
+import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as ContextCoordinator from "../src/plugins/ContextCoordinator.ts";
+import * as DomainCommit from "../src/plugins/DomainCommit.ts";
+import * as FeatureHostLayers from "../src/plugins/FeatureHostLayers.ts";
+import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
+import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
+import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
+import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
+import * as ServerSettings from "../src/serverSettings.ts";
+import * as FeatureProviders from "../src/textGeneration/FeatureProviders.ts";
+import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
+import * as VcsProcess from "../src/vcs/VcsProcess.ts";
+
+class DomainProofError extends Schema.TaggedError<
+  DomainProofError,
+  { readonly brand: unique symbol }
+>()("DomainProofError", { stage: Schema.String, cause: Schema.Defect() }) {}
+
+const assert = <A>(stage: string, check: () => A) =>
+  Effect.try({
+    try: check,
+    catch: (cause) => new DomainProofError({ stage, cause }),
+  });
+
+const environmentId = EnvironmentId.make("domain-proof-environment");
+const projectId = ProjectId.make("domain-proof-project");
+const threadId = ThreadId.make("domain-proof-thread");
+const companionId = ThreadId.make("domain-proof-companion");
+const scope = { environmentId, projectId, threadId };
+const identity = {
+  pluginId: transactionIdentity.pluginId,
+  domainId: transactionDomain.localId,
+  scope,
+};
+const principal = {
+  sessionId: "domain-proof-session",
+  scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+};
+const now = DateTime.makeUnsafe("2026-11-30T00:00:00.000Z");
+
+const seed = Effect.gen(function* () {
+  const sink = yield* EventSink.EventSinkV2;
+  const commandId = CommandId.make("domain-proof-create-project");
+  yield* sink.commitProjectCommand({
+    commandId,
+    projectId,
+    commandType: "project.create",
+    acceptedAt: now,
+    event: {
+      eventId: EventId.make("domain-proof-project-created"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      commandId,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      occurredAt: DateTime.formatIso(now),
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Transaction proof",
+        workspaceRoot: "/fixture",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: DateTime.formatIso(now),
+        updatedAt: DateTime.formatIso(now),
+      },
+    },
+  });
+  yield* sink.write({
+    events: [threadId, companionId].map((id) => ({
+      id: EventId.make(`created-${id}`),
+      type: "thread.created" as const,
+      threadId: id,
+      occurredAt: now,
+      payload: makeThread(id, now, {
+        projectId,
+        title: "Transaction proof",
+        runtimeMode: "approval-required",
+      }),
+    })),
+  });
+});
+
+const request = (id: string, generation: string | null): PluginCommandInput => ({
+  ...identity,
+  ...transactionIdentity,
+  generation,
+  commandName: "record",
+  commandVersion: "1",
+  commandId: CommandId.make(id),
+  requestId: `request-${id}`,
+  input: {},
+});
+
+function runtimeLayer(filename: string, selection: FeaturePluginSelection) {
+  const host = EffectWorker.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        EffectOutbox.layer,
+        ContextCoordinator.layer,
+        Layer.mock(EffectWorker.OrchestrationEffectExecutorV2)({}),
+        FeatureHostLayers.layerTasks.pipe(
+          Layer.provideMerge(RuntimeLayer.layerEventSink),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(FeatureProviders.FeatureProviders)({}),
+              Layer.mock(TextGenerators.TextGenerators)({}),
+              ServerSettings.layerTest(),
+            ),
+          ),
+        ),
+      ),
+    ),
+    Layer.provideMerge(FeatureHostLayers.layerProjects),
+    Layer.provideMerge(FeatureHostLayers.layerEvents),
+    Layer.provide(PeekabooAccess.layerTest(undefined)),
+  );
+  return FeatureRuntime.layerFromSelection(selection).pipe(
+    Layer.provideMerge(host),
+    Layer.provideMerge(
+      Layer.mergeAll(FeatureStateStore.layer, ProjectStore.layer, ProjectionStore.layer),
+    ),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    ),
+    Layer.provide(SecureRandom.layerWebCrypto),
+    Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "transaction-proof-" })),
+    Layer.provide(VcsProcess.layer),
+    Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
+    Layer.provide(NodeCrypto.layer),
+  );
+}
+
+const decodeSettled = Schema.decodeUnknownEffect(transactionSettledRead.output);
+const readSettled = Effect.fn("readSettled")(function* (from: ThreadId) {
+  const runtime = yield* FeatureRuntime.FeatureRuntime;
+  const plugin = runtime.catalog.find((entry) => entry.pluginId === identity.pluginId);
+  const result = yield* runtime.invoke(
+    {
+      ...transactionIdentity,
+      generation: plugin?.generation ?? "missing",
+      operationId: transactionSettledRead.localId,
+      operationVersion: transactionSettledRead.version,
+      requestId: "read-settled",
+      scope: { ...scope, threadId: from },
+      input: {},
+    },
+    { ...principal, scopes: [AuthOrchestrationReadScope] },
+  );
+  return yield* decodeSettled(result.value);
+});
+
+const checkTransaction = Effect.fn("checkTransaction")(function* (
+  selection: FeaturePluginSelection,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "transaction-" });
+  const filename = path.join(directory, "statev2.sqlite");
+  const enabled = () => Layer.fresh(runtimeLayer(filename, selection));
+
+  const interrupted = yield* Effect.gen(function* () {
+    const runtime = yield* FeatureRuntime.FeatureRuntime;
+    const domain = yield* DomainCommit.DomainCommit;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const tasks = yield* TaskRegistry.TaskRegistry;
+    const generation = yield* assert("activate both releases", () => {
+      NodeAssert.deepEqual(
+        runtime.catalog.map((entry) => entry.available),
+        [true, true],
+      );
+      const transaction = runtime.catalog.find((entry) => entry.pluginId === identity.pluginId);
+      NodeAssert.ok(transaction?.generation);
+      return transaction.generation;
+    });
+    yield* seed;
+    const read = yield* runtime.invoke(
+      {
+        ...transactionIdentity,
+        generation,
+        operationId: "context",
+        operationVersion: "1",
+        requestId: "transaction-read",
+        scope,
+        input: {},
+      },
+      principal,
+    );
+    const first = request("first", generation);
+    const accepted = yield* domain.execute(first, principal);
+    const retry = yield* domain.execute({ ...first, requestId: "confirm-first" }, principal);
+    const conflict = yield* Effect.result(
+      domain.execute({ ...first, input: { targetThreadId: companionId } }, principal),
+    );
+    const stolen = yield* Effect.result(
+      domain.execute(first, { ...principal, sessionId: "other" }),
+    );
+    const forbidden = yield* Effect.result(
+      domain.execute(first, { ...principal, scopes: [AuthOrchestrationReadScope] }),
+    );
+    const queued = yield* outbox.listByCommandId(first.commandId);
+    yield* assert("command and receipt", () => {
+      NodeAssert.deepEqual(read.value, { threadTitle: "Transaction proof" });
+      NodeAssert.deepEqual(accepted.value, { count: 1 });
+      NodeAssert.equal(accepted.replayed, false);
+      NodeAssert.deepEqual(retry, { ...accepted, requestId: "confirm-first", replayed: true });
+      NodeAssert.equal(Result.isFailure(conflict) && conflict.failure.code, "command-conflict");
+      NodeAssert.equal(Result.isFailure(stolen) && stolen.failure.code, "command-conflict");
+      NodeAssert.equal(Result.isFailure(forbidden) && forbidden.failure.code, "forbidden");
+      NodeAssert.deepEqual(
+        queued.map((row) => row.status),
+        ["pending"],
+      );
+    });
+    const worked = yield* worker.runOnce();
+    yield* assert("first-attempt settlement", () => {
+      NodeAssert.equal(worked, true);
+      const proof = readFeatureTransactionSmokeEvidence(
+        filename,
+        identity.pluginId,
+        identity.domainId,
+      );
+      NodeAssert.equal(proof.aggregate.thread_id, threadId);
+    });
+    const settledTask = queued[0]!.id;
+    yield* Console.log(
+      "Both releases loaded. One command and task produced two notices, receipts and events at revision 2 on attempt 1.",
+    );
+
+    const second = yield* domain.execute(request("second", generation), principal);
+    const third = { ...request("third", generation), input: { targetThreadId: companionId } };
+    yield* domain.execute(third, principal);
+    const cancelled = yield* outbox.listByCommandId(second.commandId);
+    const snapshot = yield* domain.snapshot(identity);
+    const claim = yield* outbox.claimNext({
+      workerId: "lost-worker",
+      pluginTasks: tasks.available(),
+    });
+    return yield* assert("superseded and interrupted work", () => {
+      NodeAssert.deepEqual(
+        cancelled.map((row) => row.status),
+        ["cancelled"],
+      );
+      NodeAssert.deepEqual(snapshot.relations, [
+        { localId: "companion", targetThreadId: companionId },
+      ]);
+      NodeAssert.ok(Option.isSome(claim));
+      NodeAssert.equal(claim.value.commandId, third.commandId);
+      NodeAssert.equal(claim.value.attemptCount, 1);
+      return { id: claim.value.id, command: third, settledTask };
+    });
+  }).pipe(Effect.provide(enabled()), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const domain = yield* DomainCommit.DomainCommit;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    yield* outbox.reconcileAfterProcessLoss;
+    const replay = yield* domain.execute(
+      { ...interrupted.command, generation: null, requestId: "confirm-third" },
+      principal,
+    );
+    const missing = yield* Effect.result(domain.execute(request("missing", null), principal));
+    const worked = yield* worker.runOnce();
+    const row = yield* outbox.get(interrupted.id);
+    yield* assert("reopen without plugin", () => {
+      NodeAssert.equal(replay.replayed, true);
+      NodeAssert.deepEqual(replay.value, { count: 3 });
+      NodeAssert.equal(Result.isFailure(missing) && missing.failure.code, "unavailable");
+      NodeAssert.equal(worked, false);
+      NodeAssert.ok(Option.isSome(row));
+      NodeAssert.equal(row.value.status, "pending");
+      NodeAssert.equal(row.value.attemptCount, 1);
+    });
+  }).pipe(Effect.provide(runtimeLayer(filename, { format: 1, plugins: [] })), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const domain = yield* DomainCommit.DomainCommit;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const first = {
+      key: interrupted.settledTask,
+      schemaVersion: 1,
+      value: { count: 1, threadId },
+    };
+    const reopened = yield* readSettled(companionId);
+    yield* assert("sibling reads the task's record after reopening", () => {
+      NodeAssert.deepEqual(reopened, { revision: 1, records: [first] });
+    });
+    const worked = yield* worker.runOnce();
+    const settled = yield* readSettled(companionId);
+    const row = yield* outbox.get(interrupted.id);
+    const snapshot = yield* domain.snapshot(identity);
+    const journal = yield* domain.readCommitted(identity);
+    yield* assert("restored task", () => {
+      NodeAssert.equal(settled.revision, 2);
+      NodeAssert.deepEqual(
+        settled.records.toSorted((a, b) =>
+          a.key === first.key ? -1 : b.key === first.key ? 1 : 0,
+        ),
+        [first, { key: interrupted.id, schemaVersion: 1, value: { count: 3, threadId } }],
+      );
+      NodeAssert.equal(worked, true);
+      NodeAssert.ok(Option.isSome(row));
+      NodeAssert.equal(row.value.status, "succeeded");
+      NodeAssert.equal(row.value.attemptCount, 2);
+      NodeAssert.deepEqual(snapshot.state, { count: 3, completed: 2 });
+      NodeAssert.equal(snapshot.revision, 5);
+      NodeAssert.equal(journal.length, 5);
+      NodeAssert.deepEqual(journal.at(-1)?.event.payload, {
+        count: 3,
+        phase: "completed",
+        taskId: interrupted.id,
+      });
+    });
+  }).pipe(Effect.provide(enabled()), Effect.scoped);
+  yield* Console.log(
+    "The receipt replayed without plugin code. Restoring the release resumed the interrupted task once.",
+  );
+  yield* Console.log(
+    "A sibling thread read the project record a leased task had saved before the host reopened.",
+  );
+});
+
+const mcpClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "transaction-proof", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "transaction-proof", version: "1" },
+  },
+  getClient: Effect.die("Unexpected client request"),
+});
+const decodeNote = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      requestId: PluginOperationResult.fields.requestId,
+      value: transactionNoteRead.output,
+    }),
+  ),
+);
+const decodeSaved = Schema.decodeUnknownEffect(Schema.fromJsonString(PluginCommandResult));
+const decodeRefusal = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ code: Schema.String })),
+);
+
+/** Calls the emitted plugin's tools through T3's registered MCP toolkit and access checks. */
+const serveNoteTools = Effect.fn("serveNoteTools")(function* () {
+  const runtime = yield* FeatureRuntime.FeatureRuntime;
+  const domain = yield* DomainCommit.DomainCommit;
+  const projection = yield* ProjectionStore.ProjectionStoreV2;
+  const mcp = yield* Layer.build(
+    McpHttpServer.layerFeatureToolkit.pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(SecureRandom.layerWebCrypto),
+      Layer.provide(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (id) => projection.getThreadShell(id).pipe(Effect.orDie),
+        }),
+      ),
+    ),
+  );
+  const server = Context.get(mcp, McpServer.McpServer);
+  const call = Effect.fn("callNoteTool")(function* (
+    access: "read-only" | "approval-required",
+    localId: "read-note" | "remember",
+    args: Readonly<Record<string, unknown>>,
+  ) {
+    const name = yield* assert(`find ${localId}`, () => {
+      const tool = runtime.tools.find(
+        (entry) => entry.pluginId === identity.pluginId && entry.declaration.localId === localId,
+      );
+      NodeAssert.ok(tool);
+      return tool.name;
+    });
+    const result = yield* server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpSchema.McpServerClient, mcpClient),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        environmentId,
+        capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+        issuedAt: 0,
+        requestNamespace: "transaction-proof",
+        thread: undefined,
+        client: { sessionId: "transaction-proof-client", label: "Transaction proof", access },
+      }),
+    );
+    const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+    return { failed: result.isError === true, text };
+  });
+  return {
+    readFrom: Effect.fn("readNoteFrom")(function* (from: ThreadId) {
+      const { text } = yield* call("read-only", "read-note", { threadId: from, input: {} });
+      return (yield* decodeNote(text)).value;
+    }),
+    save: Effect.fn("saveNote")(function* (args: Readonly<Record<string, unknown>>) {
+      const { text } = yield* call("approval-required", "remember", { threadId, ...args });
+      return yield* decodeSaved(text);
+    }),
+    refuse: Effect.fn("refuseNote")(function* (
+      access: "read-only" | "approval-required",
+      args: Readonly<Record<string, unknown>>,
+    ) {
+      const { failed, text } = yield* call(access, "remember", { threadId, ...args });
+      yield* assert("the note tool refused the call", () => NodeAssert.equal(failed, true, text));
+      return (yield* decodeRefusal(text)).code;
+    }),
+    revision: domain.snapshot(identity).pipe(Effect.map((snapshot) => snapshot.revision)),
+  };
+});
+
+const checkCommandTool = Effect.fn("checkCommandTool")(function* (
+  selection: FeaturePluginSelection,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "transaction-tool-" });
+  const filename = path.join(directory, "statev2.sqlite");
+  const host = () => Layer.fresh(runtimeLayer(filename, selection));
+  const first = {
+    commandId: "save-first-note",
+    expectedRevision: 0,
+    input: { note: "Use project conventions.", projectRevision: 0 },
+  };
+
+  yield* Effect.gen(function* () {
+    yield* seed;
+    const tools = yield* serveNoteTools();
+    const denied = yield* tools.refuse("read-only", first);
+    const before = yield* tools.readFrom(companionId);
+    const untouched = yield* tools.revision;
+    const saved = yield* tools.save(first);
+    // Each stale call is current in the other revision, so only the named check can refuse it.
+    const staleThread = yield* tools.refuse("approval-required", {
+      commandId: "stale-thread",
+      expectedRevision: 0,
+      input: { note: "Stale thread revision.", projectRevision: 1 },
+    });
+    const staleProject = yield* tools.refuse("approval-required", {
+      commandId: "stale-project",
+      expectedRevision: 1,
+      input: { note: "Stale project revision.", projectRevision: 0 },
+    });
+    const shared = yield* tools.readFrom(companionId);
+    const revision = yield* tools.revision;
+    yield* assert("command tool access and revisions", () => {
+      NodeAssert.equal(denied, "capability_denied");
+      NodeAssert.deepEqual(before, { revision: 0, note: null });
+      NodeAssert.equal(untouched, 0);
+      NodeAssert.equal(saved.commandId, first.commandId);
+      NodeAssert.equal(saved.replayed, false);
+      NodeAssert.equal(saved.revision, 1);
+      NodeAssert.deepEqual(saved.value, { note: first.input.note });
+      NodeAssert.equal(staleThread, "conflict");
+      NodeAssert.equal(staleProject, "conflict");
+      NodeAssert.deepEqual(shared, { revision: 1, note: first.input.note });
+      NodeAssert.equal(revision, 1);
+    });
+  }).pipe(Effect.provide(host()), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const tools = yield* serveNoteTools();
+    const reopened = yield* tools.readFrom(companionId);
+    const second = yield* tools.save({
+      commandId: "save-second-note",
+      expectedRevision: 1,
+      input: { note: "Prefer small changes.", projectRevision: 1 },
+    });
+    // Rerunning the first command now would conflict or restore its note. Its receipt does neither.
+    const replay = yield* tools.save(first);
+    const latest = yield* tools.readFrom(companionId);
+    const revision = yield* tools.revision;
+    yield* assert("command tool replay after reopening", () => {
+      NodeAssert.deepEqual(reopened, { revision: 1, note: first.input.note });
+      NodeAssert.equal(second.replayed, false);
+      NodeAssert.equal(second.revision, 2);
+      NodeAssert.equal(replay.replayed, true);
+      NodeAssert.equal(replay.commandId, first.commandId);
+      NodeAssert.equal(replay.revision, 1);
+      NodeAssert.deepEqual(replay.value, { note: first.input.note });
+      NodeAssert.deepEqual(latest, { revision: 2, note: "Prefer small changes." });
+      NodeAssert.equal(revision, 2);
+    });
+  }).pipe(Effect.provide(host()), Effect.scoped);
+  yield* Console.log(
+    "The MCP command tool refused read-only and stale calls, shared one note across threads, and replayed its receipt after the host reopened.",
+  );
+});
+
+const checkRuntime = Effect.gen(function* () {
+  const artifact = yield* acquireThreadContextArtifacts(0);
+  const selection = featurePluginSmokeSelection(artifact.entry, { transaction: true });
+  yield* checkTransaction(selection);
+  yield* checkCommandTool(selection);
+});
+
+if (import.meta.main) {
+  const command = Command.make("check-feature-transaction-runtime", {}, () => checkRuntime);
+  Command.run(command, { version: "0.0.0" }).pipe(
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+    NodeRuntime.runMain,
+  );
+}

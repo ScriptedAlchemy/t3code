@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { cases, hasPassingMajority } from "./cases.ts";
 
 const watching = cases.find((fixture) => fixture.id === "watching")!;

@@ -9,7 +9,6 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { ParseOptions } from "effect/SchemaAST";
-import * as Struct from "effect/Struct";
 import * as SchemaParser from "effect/SchemaParser";
 
 import { ProviderPluginRelease } from "./release.ts";
@@ -41,11 +40,14 @@ import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./feat
 import {
   UiContributionDeclaration,
   BROWSER_UI_CONTRIBUTION_KINDS,
+  BrowserNavigationDenyDeclaration,
   UiPluginRelease,
   UiPluginSelection,
   decodeBrowserUiPluginSelection,
   type BrowserUiPluginRelease,
 } from "./uiMetadata.ts";
+
+export { uiContributionId } from "./uiMetadata.ts";
 
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
@@ -212,10 +214,15 @@ export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
   if (isBundledFeatureRelease(release)) return true;
   return (
     release.format === 29 &&
-    !release.resources &&
+    (!release.resources || release.domains?.some((domain) => domain.tasks.length > 0) === true) &&
     release.contributions.every(({ kind }) => BROWSER_UI_CONTRIBUTION_KINDS.has(kind)) &&
     [release.providedServices, release.requiredServices, release.optionalServices].every(
-      (services) => !services?.some(({ token }) => token.target !== "node"),
+      (services) =>
+        !services?.some(
+          ({ token }) =>
+            token.target === "native" ||
+            (token.target === "web" && release.artifacts.web === undefined),
+        ),
     )
   );
 }
@@ -228,15 +235,25 @@ export const FeaturePluginSelection = Schema.Struct({
 });
 export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 
+const PackableBrowserFeatureRelease = Schema.Struct({
+  ...UiPluginRelease.fields,
+  contributions: Schema.NonEmptyArray(
+    Schema.Union([...UiContributionDeclaration.members, BrowserNavigationDenyDeclaration]),
+  ),
+});
+
 export const PackableFeatureSelection = Schema.Union([
   FeaturePluginSelection,
-  UiPluginSelection.mapFields(
-    Struct.omit(["selectedReplacement", "selectedEditor", "selectedViews"]),
-  ),
+  Schema.Struct({
+    format: Schema.Literal(1),
+    plugins: Schema.Array(
+      Schema.Struct({ enabled: Schema.Boolean, release: PackableBrowserFeatureRelease }),
+    ),
+  }),
 ]);
 
 export const BrowserFeatureRelease = Schema.Struct({
-  ...UiPluginRelease.fields,
+  ...PackableBrowserFeatureRelease.fields,
   effectVersion: releaseFields.effectVersion,
 });
 export type BrowserFeatureRelease = typeof BrowserFeatureRelease.Type;
@@ -281,7 +298,7 @@ export function decodeFeaturePluginSelection(
 }
 
 /** A distribution default must name built-in chat or a kind its enabled, hosted release declares. */
-export function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
+function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
   const policy = selection.defaultThreadPolicySelection;
   if (policy === undefined) return;
   if (selection.format < 2)
@@ -484,6 +501,20 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   }
   if (release.evidence?.openIssues && release.evidence.version !== "3")
     throw new Error("Open issue evidence requires version 3.");
+  if (release.evidence?.openPullRequests && release.evidence.version !== "3")
+    throw new Error("Open pull request evidence requires version 3.");
+  if (release.evidence?.projectWorktrees) {
+    if (release.evidence.version !== "3")
+      throw new Error("Project worktree evidence requires version 3.");
+    if (!release.projectWorkers?.length)
+      throw new Error("Project worktree evidence requires a project worker to query.");
+  }
+  if (release.evidence?.projectFolder) {
+    if (release.evidence.version !== "3")
+      throw new Error("Project folder evidence requires version 3.");
+    if (!release.projectWorkers?.length)
+      throw new Error("Project folder evidence requires a project worker for its repositories.");
+  }
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.evidence?.version === "2" && release.format < 28)
@@ -692,10 +723,12 @@ export function validateFeatureHostCompatibility(
 ): void {
   if (release.hostApiVersion !== host.hostApiVersion) {
     throw new Error(
-      `Feature plugin '${release.pluginId}' requires a different feature API version.`,
+      `Feature plugin '${release.pluginId}' was built for a different version of T3 Code (feature API).`,
     );
   }
   if (release.effectVersion !== host.effectVersion) {
-    throw new Error(`Feature plugin '${release.pluginId}' requires a different Effect version.`);
+    throw new Error(
+      `Feature plugin '${release.pluginId}' was built for a different version of T3 Code (Effect).`,
+    );
   }
 }

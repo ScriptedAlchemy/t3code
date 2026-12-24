@@ -1,10 +1,11 @@
 import { EnvironmentId, ProjectId, type PullRequestReviewThread } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const thread: PullRequestReviewThread = {
   id: "thread",
@@ -25,7 +26,7 @@ const thread: PullRequestReviewThread = {
 };
 
 it("leaves IME keys in a review reply to the composition", async () => {
-  const onReply = vi.fn(async () => true);
+  const onReply = rs.fn(async () => true);
   await using screen = await render(
     <ReviewThreadCard
       thread={thread}
@@ -69,7 +70,11 @@ it("leaves IME keys in a review reply to the composition", async () => {
         bubbles: true,
         cancelable: true,
       });
-      await act(() => reply().element().dispatchEvent(event));
+      await act(() =>
+        within(screen.container)
+          .getByRole("textbox", { name: accessibleName("Reply to this conversation", false) })
+          .dispatchEvent(event),
+      );
       expect(event.defaultPrevented, label).toBe(false);
       // The pull requests page leaves on an Escape nothing consumed.
       expect(heard, label).toEqual([]);
@@ -78,13 +83,13 @@ it("leaves IME keys in a review reply to the composition", async () => {
   }
   expect(onReply).not.toHaveBeenCalled();
 
-  await userEvent.keyboard("{Escape}");
-  await expect.element(reply()).not.toBeInTheDocument();
+  await pressKeys("{Escape}");
+  await expect.element(reply()).not.toBeAttached();
   expect(heard).toEqual([]);
 
   await screen.getByRole("button", { name: "Reply", exact: true }).click();
   await reply().fill("Draft");
-  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await pressKeys("{Control>}{Enter}{/Control}");
   expect(onReply).toHaveBeenCalledExactlyOnceWith("Draft");
 });
 
@@ -105,7 +110,7 @@ it("lays a pending right-to-left comment out right to left, as its editor did", 
 });
 
 it("keeps the indentation of a reply that opens with indented code", async () => {
-  const onReply = vi.fn(async () => true);
+  const onReply = rs.fn(async () => true);
   await using screen = await render(
     <ReviewThreadCard
       thread={thread}
@@ -129,7 +134,7 @@ it("keeps the indentation of a reply that opens with indented code", async () =>
   await screen
     .getByRole("textbox", { name: "Reply to this conversation" })
     .fill("\n    const name = user.name;\n    return name;\n\n");
-  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await pressKeys("{Control>}{Enter}{/Control}");
   // Four leading spaces open an indented code block on the host.
   expect(onReply).toHaveBeenCalledExactlyOnceWith("    const name = user.name;\n    return name;");
 });

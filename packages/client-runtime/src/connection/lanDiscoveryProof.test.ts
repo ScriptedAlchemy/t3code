@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Compare against Node HMAC independently.
 import * as NodeCrypto from "node:crypto";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { verifyLanDiscoveryProof, verifyLoopbackDiscoveryProof } from "./lanDiscoveryProof.ts";
 
 const signature = Buffer.alloc(32, 0x41).toString("base64url");

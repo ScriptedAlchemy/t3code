@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { describe, expect, it } from "@effect/vitest";
+import * as TestClock from "effect/testing/TestClock";
+import { describe, expect, it } from "effect-rstest";
 import {
+  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
@@ -37,6 +39,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
@@ -57,7 +60,7 @@ import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import { FeatureProjectWorkers } from "./FeatureProjectWorkers.ts";
-import { FeatureRuntime, layerFromSelection } from "./FeatureRuntime.ts";
+import { FeatureRuntime, FeatureSelectionCheck, layerFromSelection } from "./FeatureRuntime.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import {
@@ -469,6 +472,147 @@ describe("declared feature services through the real runtime, worker and SQLite"
         yield* Scope.close(scope, Exit.void);
         expect(events.slice(-2)).toEqual(["consumer:closed", "provider:closed"]);
       }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
+  );
+
+  it.effect("starts a consumer once, after its slow provider finally starts", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const { events, load } = fixture();
+      const held = Promise.withResolvers<void>();
+      const loading = yield* Deferred.make<void>();
+      const slowProvider = (pluginId: string) => {
+        if (pluginId !== providerId) return load(pluginId);
+        Deferred.doneUnsafe(loading, Effect.void);
+        return held.promise.then(() => load(pluginId));
+      };
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const fiber = yield* Effect.forkChild(activate(scope, slowProvider, "provider-first"));
+      yield* Deferred.await(loading);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const runtime = yield* Fiber.join(fiber);
+      expect(runtime.catalog.map(({ startup }) => startup?.status)).toEqual([
+        "starting",
+        "waiting",
+      ]);
+      held.resolve();
+      yield* runtime.catalogChanges.pipe(
+        Stream.filter((catalog) => catalog.every(({ available }) => available)),
+        Stream.runHead,
+      );
+      const { taskId } = yield* enqueue("late");
+      expect(yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce()).toBe(true);
+      expect(yield* statusOf(taskId)).toBe("succeeded");
+      expect(events.filter((event) => !event.startsWith("load:"))).toEqual([
+        "provider:acquired",
+        "consumer:activated",
+      ]);
+    }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
+  );
+
+  it.effect("holds back a consumer whose provider was disabled before the server is up", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const { events, load } = fixture();
+      const runtime = Context.get(
+        yield* Layer.build(
+          layerFromSelection(selection("provider-first"), ({ pluginId }) => load(pluginId)),
+        ).pipe(
+          Effect.provideService(FeatureSelectionCheck, (pluginId) =>
+            Effect.sync(() => pluginId !== providerId || !events.includes("consumer:activated")),
+          ),
+        ),
+        FeatureRuntime,
+      );
+      expect(runtime.catalog.map(({ startup }) => startup?.status)).toEqual(["changed", "waiting"]);
+      expect(events.filter((event) => event.endsWith(":closed")).toSorted()).toEqual([
+        "consumer:closed",
+        "provider:closed",
+      ]);
+    }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
+  );
+
+  it.effect("holds back a slow consumer whose provider was disabled while it activated", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const { events, load } = fixture();
+      const activating = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let saved = true;
+      const loadHeld = async (pluginId: string) => {
+        const { featurePlugin } = await load(pluginId);
+        if (pluginId === providerId) return { featurePlugin };
+        const activate = Deferred.succeed(activating, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+          Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => events.push("late:closed")))),
+          Effect.as([]),
+        );
+        return { featurePlugin: { ...featurePlugin, activate } };
+      };
+      const fiber = yield* Effect.forkChild(
+        Layer.build(
+          layerFromSelection(selection("provider-first"), ({ pluginId }) => loadHeld(pluginId)),
+        ).pipe(
+          Effect.provideService(FeatureSelectionCheck, (pluginId) =>
+            Effect.sync(() => pluginId !== providerId || saved),
+          ),
+        ),
+      );
+      yield* Deferred.await(activating);
+      saved = false;
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const runtime = Context.get(yield* Fiber.join(fiber), FeatureRuntime);
+      const statuses = () => runtime.catalog.map(({ startup }) => startup?.status);
+      expect(statuses()).toEqual(["changed", "starting"]);
+      yield* Deferred.succeed(resume, undefined);
+      yield* runtime.catalogChanges.pipe(
+        Stream.filter((catalog) => catalog[1]?.startup?.status !== "starting"),
+        Stream.runHead,
+      );
+      yield* TestClock.adjust("1 second");
+      expect(statuses()).toEqual(["changed", "waiting"]);
+      expect(events).toContain("late:closed");
+    }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
+  );
+
+  it.effect("binds an optional service once its slow provider starts", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const { load } = fixture();
+      const held = Promise.withResolvers<void>();
+      const loading = yield* Deferred.make<void>();
+      const { requiredServices, ...optionalConsumer } = consumerRelease;
+      const selected = {
+        format: 1,
+        plugins: [
+          providerRelease,
+          {
+            ...optionalConsumer,
+            optionalServices: [...requiredServices, ...consumerRelease.optionalServices],
+          },
+        ].map((entry) => ({ enabled: true, release: entry })),
+      };
+      const fiber = yield* Effect.forkChild(
+        Layer.build(
+          layerFromSelection(selected, ({ pluginId }) => {
+            if (pluginId !== providerId) return load(pluginId);
+            Deferred.doneUnsafe(loading, Effect.void);
+            return held.promise.then(() => load(pluginId));
+          }),
+        ),
+      );
+      yield* Deferred.await(loading);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const runtime = Context.get(yield* Fiber.join(fiber), FeatureRuntime);
+      expect(runtime.catalog.map(({ available }) => available)).toEqual([false, true]);
+      held.resolve();
+      yield* runtime.catalogChanges.pipe(
+        Stream.filter((catalog) => catalog.every(({ available }) => available)),
+        Stream.runHead,
+      );
+      const { taskId } = yield* enqueue("late");
+      expect(yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce()).toBe(true);
+      expect(yield* statusOf(taskId)).toBe("succeeded");
+    }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
   );
 
   it.effect.each(["contexts", "threadPolicies"] as const)(

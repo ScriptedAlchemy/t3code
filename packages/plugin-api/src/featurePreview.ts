@@ -53,6 +53,8 @@ export interface FeaturePreviewImplementation {
   readonly click?: (input: {
     readonly target: PluginPreviewTarget;
     readonly receipt: string;
+    /** Recheck host authority after asynchronous native preflight, immediately before dispatch. */
+    readonly authorize: Effect.Effect<void, PluginPreviewError>;
     readonly x: number;
     readonly y: number;
   }) => Effect.Effect<void, unknown, Scope.Scope>;
@@ -60,12 +62,18 @@ export interface FeaturePreviewImplementation {
     readonly scope: PluginOperationScope;
     readonly target: PluginPreviewTarget;
     readonly purpose: "agent" | "viewer";
+    /** Native adapters recheck after target resolution, immediately before taking the image. */
+    readonly authorize: Effect.Effect<void, PluginPreviewError>;
   }) => Effect.Effect<FeaturePreviewCapture, unknown, Scope.Scope>;
+  /** Report the execution host's privacy grants without requesting or changing any. */
+  readonly readiness?: Effect.Effect<unknown, unknown>;
 }
 
 export class FeaturePreviews extends Context.Service<
   FeaturePreviews,
   {
+    /** Opaque host lifetime for transient choices. Never serialize it or accept it as tool input. */
+    readonly selectionScope?: object;
     readonly open: (
       previewId: string,
       target: PluginPreviewTarget,
@@ -86,6 +94,11 @@ const Implementation = Schema.Struct({
   ),
   capture: Schema.declare((value): value is FeaturePreviewImplementation["capture"] =>
     Predicate.isFunction(value),
+  ),
+  readiness: Schema.optionalKey(
+    Schema.declare((value): value is NonNullable<FeaturePreviewImplementation["readiness"]> =>
+      Effect.isEffect(value),
+    ),
   ),
 });
 const decodeImplementation = Schema.decodeUnknownSync(Implementation);

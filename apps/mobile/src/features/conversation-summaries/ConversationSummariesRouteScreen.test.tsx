@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { RegistryContext } from "@effect/atom-react";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -19,7 +19,7 @@ import {
   type ConversationSummarySourceRef,
 } from "@t3tools/contracts";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   supported: null as unknown,
   searchSupported: null as unknown,
   focused: true,
@@ -28,18 +28,18 @@ const state = vi.hoisted(() => ({
   expansions: [] as { environmentId: EnvironmentId; input: ConversationSummaryExpandInput }[],
   longSource: "",
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useIsFocused: () => state.focused,
   useNavigation: () => ({ goBack: () => {} }),
 }));
-vi.mock("../../components/ui/AppBar", () => ({
+rs.mock("../../components/ui/AppBar", () => ({
   AppBar: () => <header>Conversation summaries</header>,
 }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   AppTextInput: ({
     accessibilityLabel,
@@ -57,10 +57,10 @@ vi.mock("../../components/ui/AppText", () => ({
     />
   ),
 }));
-vi.mock("../../components/ui/ScreenContent", () => ({
+rs.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
     disabled,
@@ -75,7 +75,7 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../state/conversationSummaries", () => ({
+rs.mock("../../state/conversationSummaries", () => ({
   conversationSummariesSupportedAtom: () => state.supported,
   conversationSummarySearchSupportedAtom: () => state.searchSupported,
   conversationSummaries: {
@@ -120,10 +120,10 @@ vi.mock("../../state/conversationSummaries", () => ({
     },
   },
 }));
-vi.mock("../../state/query", () => ({
+rs.mock("../../state/query", () => ({
   useEnvironmentQuery: (data: unknown) => ({ data, error: null, isPending: false }),
 }));
-vi.mock("../external-history/ExternalHistoryRouteScreen", () => ({
+rs.mock("../external-history/ExternalHistoryRouteScreen", () => ({
   ExternalHistoryThreadButton: () => null,
 }));
 
@@ -140,7 +140,7 @@ function setup() {
   state.list = null;
   state.longSource =
     "Exact source 1: 日本語 🧪\n  unchanged.\n" + "x".repeat(12_000) + "\nFinal evidence.";
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
   const rerender = () =>
@@ -170,7 +170,7 @@ function setup() {
     [Symbol.dispose]: () => {
       act(() => root.unmount());
       registry.dispose();
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     },
   };
 }

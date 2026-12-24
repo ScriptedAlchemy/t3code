@@ -10,12 +10,13 @@ import type { WorkspaceActionResult } from "@t3tools/plugin-api/ui";
 import * as DateTime from "effect/DateTime";
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 import { act, render } from "../../../test/render";
 import { focusRuntimeRequest, requestDestination } from "./workspaceRuntimeRequests";
+import { within } from "@testing-library/dom";
+import { pressKeys } from "../../../test/browserActions";
 
 type FocusPort = Parameters<typeof focusRuntimeRequest>[0]["focus"];
 
@@ -160,9 +161,9 @@ it.each([
   "focuses the request in $to when $from opens it and keeps the origin control",
   async ({ originIn }) => {
     using cleanup = new DisposableStack();
-    const focus = vi.fn(workspaceFocusPort(cleanup));
-    const onUnavailable = vi.fn();
-    const result = vi.fn<(value: WorkspaceActionResult) => void>();
+    const focus = rs.fn(workspaceFocusPort(cleanup));
+    const onUnavailable = rs.fn();
+    const result = rs.fn<(value: WorkspaceActionResult) => void>();
     await using screen = await render(
       <Workspace
         originIn={originIn}
@@ -184,7 +185,9 @@ it.each([
         }}
       />,
     );
-    const frame = screen.getByTitle("Pop-out").element() as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Pop-out", {
+      exact: false,
+    }) as HTMLIFrameElement;
     const popoutDocument = frame.contentDocument!;
     const [originDocument, destinationDocument] =
       originIn === "main" ? [document, popoutDocument] : [popoutDocument, document];
@@ -198,9 +201,9 @@ it.each([
     cleanup.defer(() => destinationDocument.removeEventListener("focusin", rememberRequestFocus));
 
     await act(() => openRequest.focus());
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(result).toHaveBeenCalledExactlyOnceWith({ status: "completed", returnFocus: false }),
     );
     expect(focus.mock.calls.map(([, doc]) => doc)).toEqual([destinationDocument]);

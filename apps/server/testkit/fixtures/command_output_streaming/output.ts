@@ -1,4 +1,4 @@
-import { assert } from "@effect/vitest";
+import { assert } from "effect-rstest";
 import type { ProviderReplayTranscript } from "@t3tools/contracts";
 import { normalizeTerminalOutput, terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 

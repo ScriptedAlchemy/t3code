@@ -1,11 +1,11 @@
 import { generateKeyPair, SignJWT } from "jose";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { authorizeCacheWrite, authorizeTelemetry } from "./telemetryAuth.ts";
 import { authorize, ISSUER } from "../vendor/vite-plus-remote-cache-cloudflare/src/auth.ts";
 
 it("accepts signed stacked PR telemetry without granting cache writes or trusting another repository", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(1_000_000);
+  rs.useFakeTimers({ toFake: ["Date"] });
+  rs.setSystemTime(1_000_000);
   try {
     const { publicKey, privateKey } = await generateKeyPair("RS256");
     const scope = {
@@ -79,6 +79,6 @@ it("accepts signed stacked PR telemetry without granting cache writes or trustin
       authorizeTelemetry(request(await token("another-repo")), scope, keys),
     ).rejects.toMatchObject({ status: 403 });
   } finally {
-    vi.useRealTimers();
+    rs.useRealTimers();
   }
 });

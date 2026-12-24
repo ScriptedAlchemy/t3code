@@ -1,3 +1,4 @@
+import { page } from "@rstest/browser";
 import { RegistryContext } from "@effect/atom-react";
 import {
   AuthStandardClientScopes,
@@ -6,29 +7,33 @@ import {
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { render } from "../../../test/render";
 import { AuthorizedClientsHeaderAction, PairingClientsList } from "./AuthorizedClientsSettings";
 
+import { pressKeys } from "../../../test/browserActions";
+
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   primaryEnvironmentId: null as string | null,
   policiesAtom: null as unknown,
-  createPairingCredential: vi.fn(),
+  createPairingCredential: rs.fn(),
 }));
 
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   usePrimaryEnvironmentId: (() => state.primaryEnvironmentId) as never,
 }));
-vi.mock(import("../../state/server"), async (original) => {
-  const [actual, { Atom }] = await Promise.all([original(), import("effect/reactivity")]);
+rs.mock(import("../../state/server"), () => {
+  const [actual, { Atom }] = [
+    rs.requireActual<typeof import("../../state/server")>("../../state/server"),
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity"),
+  ];
   const policiesAtom = Atom.make<ReadonlyMap<string, ManagedPolicySummary>>(new Map());
   state.policiesAtom = policiesAtom;
   return {
@@ -44,12 +49,14 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => state.createPairingCredential) as never,
 }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: (() => true) as never,
 }));
 
@@ -109,11 +116,11 @@ describe("AuthorizedClientsHeaderAction", () => {
       </RegistryContext.Provider>,
     );
     await screen.getByRole("button", { name: "Create link" }).click();
-    const label = screen.getByPlaceholder("e.g. Living room iPad");
-    await expect.element(label).toHaveFocus();
-    await userEvent.keyboard("iPad{Enter}");
+    const label = page.getByPlaceholder("e.g. Living room iPad");
+    await expect.element(label).toBeFocused();
+    await pressKeys("iPad{Enter}");
 
-    await vi.waitFor(() => expect(state.createPairingCredential).toHaveBeenCalledTimes(1));
+    await rs.waitFor(() => expect(state.createPairingCredential).toHaveBeenCalledTimes(1));
     expect(state.createPairingCredential).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
@@ -151,7 +158,7 @@ describe("PairingClientsList", () => {
     );
 
   it("confirms a copied pairing code on the button", async () => {
-    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    using write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     await using screen = await renderList({ endpointUrl: null, shareOpen: false });
 
     await screen.getByRole("button", { name: "Copy code" }).click();
@@ -161,7 +168,7 @@ describe("PairingClientsList", () => {
   });
 
   it("confirms only the button whose value was copied", async () => {
-    using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    using _write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     await using screen = await renderList({
       endpointUrl: "http://192.168.1.5:3773",
       shareOpen: true,

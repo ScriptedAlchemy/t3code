@@ -1,5 +1,5 @@
 import * as NodeURL from "node:url";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   ChatAttachmentId,
   ChatFileAttachment,
@@ -2672,7 +2672,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         const turn = yield* thread.startTurn("hi");
         const send = turn.steer("$greet again", { messageId: STEER_MSG_ID });
-        assert.isTrue(Exit.isFailure(yield* Effect.exit(send)));
+        assert.deepInclude(yield* Effect.flip(send), {
+          _tag: "ProviderAdapterSteerRunError",
+          deliveryUnknown: true,
+        });
         const retry = timing === "during" ? yield* Effect.forkScoped(send) : undefined;
         gate.releaseAll();
         yield* harness.awaitEventOf(
@@ -2684,12 +2687,95 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         else yield* send;
         yield* turn.interrupt();
         yield* turn.awaitTerminal();
+        // Receipt evidence outlives the turn, even when the reply was lost.
+        yield* send;
         assert.lengthOf(prompts, 2);
         assert.deepEqual(
           harness.eventsOf("steer.updated").map((e) => e.status),
           ["pending", "completed"],
         );
       }),
+  );
+
+  it.effect("confirms one delivered OpenCode 2 steer before a clean turn end", () =>
+    Effect.gen(function* () {
+      const prompts: unknown[] = [];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...steerSeq(STEER_ID, "follow up"),
+          delivered(STEER_ID),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const id = yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(prompts, 2);
+      assert.deepEqual(
+        harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.status !== "pending")
+          .map((e) => [e.messageId, e.status, e.deliveryUnknown]),
+        [[id, "completed", undefined]],
+      );
+    }),
+  );
+
+  it.effect("keeps a lost reply uncertain after turn end without sending again", () =>
+    Effect.gen(function* () {
+      const prompts: unknown[] = [];
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...req("session.prompt", "<any>", {
+            status: 500,
+            body: { _tag: "UnknownError", message: "Lost reply" },
+          }),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const send = turn.steer("follow up", { messageId: STEER_MSG_ID });
+      const unknown = { _tag: "ProviderAdapterSteerRunError", deliveryUnknown: true } as const;
+      assert.deepInclude(yield* Effect.flip(send), unknown);
+      yield* turn.awaitTerminal();
+      assert.deepInclude(yield* Effect.flip(send), unknown);
+      assert.lengthOf(prompts, 2);
+    }),
+  );
+
+  it.effect("does not decline a retried steer that OpenCode read before its turn ended", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...req("session.prompt", "<any>", {
+          status: 500,
+          body: { _tag: "UnknownError", message: "Lost reply" },
+        }),
+        delivered(STEER_ID),
+        textEnded(ASSISTANT, "Got it"),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      const send = turn.steer("follow up", { messageId: STEER_MSG_ID }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(yield* send));
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+      // Declined means it was provably never sent, and the host then runs it again.
+      const retry = yield* send;
+      assert.notDeepInclude(Exit.isFailure(retry) ? Cause.squash(retry.cause) : {}, {
+        _tag: "ProviderAdapterSteerDeclinedError",
+      });
+    }),
   );
 
   it.effect.each(["delivered", "pending"] as const)(
@@ -4052,7 +4138,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           const res = yield* Fiber.join(steer);
           assert.isTrue(Exit.isFailure(res));
           if (Exit.isFailure(res))
-            assert.deepInclude(Cause.squash(res.cause), { _tag: "ProviderAdapterProtocolError" });
+            assert.deepInclude(Cause.squash(res.cause), {
+              _tag: "ProviderAdapterSteerDeclinedError",
+            });
         }
         yield* turn.awaitTerminal();
         gate.release("interrupt-reply");

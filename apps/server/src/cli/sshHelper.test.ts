@@ -2,7 +2,7 @@
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 
 import { keepsRunningServer, probe } from "./sshHelper.ts";
 

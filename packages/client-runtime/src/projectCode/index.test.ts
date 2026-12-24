@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
@@ -9,6 +9,7 @@ import {
   type ProjectCodeIndexEvent,
   WS_METHODS,
   type AuthSessionState,
+  type ProjectCodeError,
   type ProjectCodeQueryInput,
   type ProjectFileHistoryInput,
   type AuthEnvironmentScope,
@@ -23,7 +24,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -32,11 +33,12 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createProjectCodeAtoms, projectCodeIndexBadge } from "./index.ts";
 
-vi.mock("../state/session.ts", () => ({
+rs.mock("../state/session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
 }));
 const sessions = Atom.family((_id: EnvironmentId) =>
@@ -68,6 +70,7 @@ const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState 
 const setup = Effect.fn("TestProjectCode.setup")(function* (
   indexEvents = true,
   projectCode = true,
+  queryFailure?: ProjectCodeError,
 ) {
   const subscriptions: ProjectCodeIndexTarget[] = [];
   const events = yield* PubSub.unbounded<{
@@ -107,7 +110,11 @@ const setup = Effect.fn("TestProjectCode.setup")(function* (
         Effect.sync(() => {
           requests.push(request);
           return { operation: "symbols" };
-        }),
+        }).pipe(
+          Effect.andThen((reply) =>
+            queryFailure ? Effect.fail(queryFailure) : Effect.succeed(reply),
+          ),
+        ),
     },
   } as unknown as RpcSession;
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -156,6 +163,33 @@ const setup = Effect.fn("TestProjectCode.setup")(function* (
 });
 
 describe("project code atoms", () => {
+  it.effect("explains a plugin failure and leaves a built-in failure as it was", () =>
+    Effect.gen(function* () {
+      const builtIn = { _tag: "analysis-failed", path: "/a", reason: "worker-failed" } as const;
+      const fail = Effect.fnUntraced(function* (failure: ProjectCodeError) {
+        const { atoms, registry } = yield* setup(true, true, failure);
+        registry.set(
+          sessions(target.environmentId),
+          AsyncResult.success(session([AuthFilesystemReadScope])),
+        );
+        const query = atoms.query({ environmentId: target.environmentId, input });
+        return yield* Effect.flip(AtomRegistry.getResult(registry, query));
+      });
+      expect(yield* fail(builtIn)).toEqual(builtIn);
+      const settingsProblem = "Cannot read intelligence.json.";
+      expect(errorDisplayMessage(yield* fail({ ...builtIn, settingsProblem }))).toBe(
+        settingsProblem,
+      );
+      const error = yield* fail({
+        ...builtIn,
+        plugin: { id: "example/code", failure: "too-large" },
+      });
+      expect(errorDisplayMessage(error)).toBe(
+        "Code search with example/code found too much to return at once. Try a narrower search.",
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["published", "failed"] as const)(
     "%s refreshes only the mounted checkout freshness and queries",
     (outcome) =>

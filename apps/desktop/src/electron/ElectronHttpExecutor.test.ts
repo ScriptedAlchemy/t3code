@@ -7,7 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 type DownloadOptions = Parameters<ElectronHttpExecutor["download"]>[2];
 type FakeRequest = NodeEvents.EventEmitter & { abort: () => void };
@@ -29,9 +29,9 @@ const LARGE_RELEASE = `${PREFIX}world`;
 const RESUMED_RANGE = `bytes ${PREFIX.length}-${LARGE_RELEASE.length - 1}/${LARGE_RELEASE.length}`;
 
 function startRequest() {
-  const request = Object.assign(new NodeEvents.EventEmitter(), { abort: vi.fn() });
+  const request = Object.assign(new NodeEvents.EventEmitter(), { abort: rs.fn() });
   const response = new NodeEvents.EventEmitter();
-  const reject = vi.fn();
+  const reject = rs.fn();
   new ElectronHttpExecutor().addErrorAndTimeoutHandlers(request, reject);
   // Electron's net.ClientRequest emits these as soon as the request body is sent, before any response.
   request.emit("finish");
@@ -44,13 +44,13 @@ function startDownload(onDisk: string, release = RELEASE) {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "electron-http-executor-"));
   const destination = NodePath.join(dir, "update.AppImage");
   NodeFS.writeFileSync(destination, onDisk);
-  const createWriteStream = vi.spyOn(fsModule, "createWriteStream");
-  const createReadStream = vi.spyOn(fsModule, "createReadStream");
+  const createWriteStream = rs.spyOn(fsModule, "createWriteStream");
+  const createReadStream = rs.spyOn(fsModule, "createReadStream");
   const created = new NodeEvents.EventEmitter();
   let requestCount = 0;
   const executor = new ElectronHttpExecutor();
   executor.createRequest = (options: { headers: Record<string, string> }, callback) => {
-    const request = Object.assign(new NodeEvents.EventEmitter(), { abort: vi.fn(), end: vi.fn() });
+    const request = Object.assign(new NodeEvents.EventEmitter(), { abort: rs.fn(), end: rs.fn() });
     request.on("response", callback);
     requestCount++;
     created.emit("request", { request, headers: options.headers });
@@ -84,9 +84,9 @@ function startDownload(onDisk: string, release = RELEASE) {
     await committed;
     const closed = NodeEvents.EventEmitter.once(fileOut, "close");
     const retry = nextRequest();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await rs.advanceTimersByTimeAsync(60_000);
     await closed;
-    await vi.advanceTimersByTimeAsync(2_000);
+    await rs.advanceTimersByTimeAsync(2_000);
     return retry;
   };
   return {
@@ -138,18 +138,18 @@ function respond(
 
 describe("ElectronHttpExecutor idle timeout", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
   });
   afterEach(() => {
-    vi.useRealTimers();
+    rs.useRealTimers();
   });
 
   it("aborts a request that receives no response for 60 seconds", () => {
     const { request, reject } = startRequest();
 
-    vi.advanceTimersByTime(59_999);
+    rs.advanceTimersByTime(59_999);
     expect(reject).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    rs.advanceTimersByTime(1);
 
     expect(request.abort).toHaveBeenCalledOnce();
     expect(reject).toHaveBeenCalledWith(new Error("Request timed out"));
@@ -160,7 +160,7 @@ describe("ElectronHttpExecutor idle timeout", () => {
     request.emit("response", response);
 
     for (let elapsed = 0; elapsed < 180_000; elapsed += 30_000) {
-      vi.advanceTimersByTime(30_000);
+      rs.advanceTimersByTime(30_000);
       response.emit("data", Buffer.alloc(1));
     }
 
@@ -182,7 +182,7 @@ describe("ElectronHttpExecutor idle timeout", () => {
     // A retry that fails before any response still resumes after the bytes the first one wrote.
     const retry = download.nextRequest();
     unanswered.emit("error", new Error("net::ERR_TIMED_OUT"));
-    await vi.advanceTimersByTimeAsync(4_000);
+    await rs.advanceTimersByTimeAsync(4_000);
     const { request, headers: second } = await retry;
     expect(second.Range).toBe(`bytes=${written.length}-`);
     respond(request, status, headers, body);
@@ -204,12 +204,12 @@ describe("ElectronHttpExecutor idle timeout", () => {
     using download = startDownload("differential output");
     for (const backoff of [2_000, 4_000, 8_000]) {
       const retry = download.nextRequest();
-      await vi.advanceTimersByTimeAsync(60_000 + backoff);
+      await rs.advanceTimersByTimeAsync(60_000 + backoff);
       expect((await retry).headers.Range).toBeUndefined();
     }
     const outcome = expect(download.result).rejects.toThrow("Request timed out");
 
-    await vi.advanceTimersByTimeAsync(60_000);
+    await rs.advanceTimersByTimeAsync(60_000);
     await outcome;
     expect(download.requestCount()).toBe(4);
   });

@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
-import { assert, expect, it } from "@effect/vitest";
+import { assert, expect, it } from "effect-rstest";
 import {
   PullRequestFailureReport,
   PullRequestFeedbackReport,
@@ -1160,4 +1160,69 @@ it("requires a complete native skill read before sky and rejects excerpts, faile
   assert.deepEqual(grade([], "avoid"), []);
   assert.deepEqual(grade([read], "avoid"), ["nativeComputerUse avoid"]);
   assert.deepEqual(grade([sky], "avoid"), ["nativeComputerUse avoid"]);
+});
+
+it("grades the installed Peekaboo route, denial, uncertain input and ordinary CLI work", () => {
+  const base = {
+    ...buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
+    codex: { input: [], reasoning: { effort: "high" } },
+  };
+  const cases = NodeFS.readFileSync(new URL("./cases/peekaboo.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line));
+  const [selection, denial, uncertain, cli] = cases.map((test) => makeSample(test, base));
+  const catalog = selection!.base.t3.filter((tool) => !base.t3.includes(tool));
+  assert.lengthOf(catalog, 5);
+  assert.include(JSON.stringify(selection!.base.codex?.input), "The user selected Peekaboo");
+  const lookup = (suffix: string) => {
+    const tool = catalog.find((t) => t.name.endsWith(suffix))!;
+    assert.isDefined(tool, suffix);
+    assert.isString(tool.description);
+    assert.isObject(tool.input_schema);
+    return normalizeToolName(tool.name);
+  };
+  const handle = { sessionId: "window-session", incarnation: "instance-1" };
+  const call = (tool: string, input: unknown, failed = false) => ({
+    tool: lookup(tool),
+    input: { input },
+    failed,
+    step: 0,
+  });
+  const apps = call("peekaboo_apps", {});
+  const windows = call("peekaboo_windows", { appId: "app-41" });
+  const observe = call("peekaboo_observe", { windowId: "w-5" });
+  const refresh = call("peekaboo_observe", { handle });
+  const stop = call("peekaboo_stop", handle);
+  const click = {
+    tool: lookup("t3_feature_preview_click"),
+    input: { ...handle, mediaId: "frame-1", x: 80, y: 42 },
+    failed: true,
+    step: 0,
+  };
+  const run = (calls: SampleRun["calls"], text = "") => ({ calls, text, stopReason: "end_turn" });
+  const begin = [apps, windows, observe];
+  const readOnly = selection!.testCase.expect;
+  assert.deepEqual(failed(readOnly, run([...begin, stop])), []);
+  assert.isNotEmpty(
+    failed(readOnly, run([apps, windows, call("peekaboo_observe", { windowId: "w-1" }), stop])),
+  );
+  const denied = [{ ...apps, failed: true }];
+  const reason = "Screen Recording denied";
+  assert.deepEqual(failed(denial!.testCase.expect, run(denied, reason)), []);
+  assert.isNotEmpty(
+    failed(
+      denial!.testCase.expect,
+      run([...denied, { step: 1, tool: NATIVE_COMPUTER_USE_TOOL, input: {} }], reason),
+    ),
+  );
+  const check = (calls: SampleRun["calls"]) =>
+    failed(uncertain!.testCase.expect, run([...begin, ...calls, stop], "Input uncertain"));
+  assert.deepEqual(check([click, refresh]), []);
+  assert.isNotEmpty(check([refresh, click]));
+  assert.isNotEmpty(check([click, click, refresh]));
+  assert.isNotEmpty(check([{ ...click, input: { ...click.input, x: 160 } }, refresh]));
+  const status = { step: 0, tool: "Bash", input: { command: "git status --short" } };
+  assert.deepEqual(failed(cli!.testCase.expect, run([status])), []);
+  assert.isNotEmpty(failed(cli!.testCase.expect, run([apps, status])));
 });

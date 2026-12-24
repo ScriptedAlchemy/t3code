@@ -8,11 +8,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import {
   EnvironmentId,
   PreviewTabId,
   ProviderInstanceId,
+  SecretRef,
   ThreadId,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
@@ -39,11 +40,12 @@ import {
   type Page,
   type Route,
 } from "playwright-core";
-import { beforeEach, expect, vi } from "vite-plus/test";
+import { beforeEach, expect, rs } from "@rstest/core";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
+import * as BrowserCredentialTargets from "./BrowserCredentialTargets.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -75,7 +77,7 @@ const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvi
     async connectDesktopPage(endpoint: string) {
       const context = makeContext(undefined, desktopPageUrl);
       context.page.viewportSize.mockReturnValue(null);
-      const browser = { close: vi.fn(async () => {}) };
+      const browser = { close: rs.fn(async () => {}) };
       desktopConnections.push({ endpoint, context, browser });
       return { browser: browser as unknown as Browser, page: context.page as unknown as Page };
     },
@@ -110,13 +112,13 @@ const makeJpeg = (width: number, height: number) => {
 function makeSession(viewport: { width: number; height: number }) {
   const events = new NodeEvents.EventEmitter();
   return {
-    on: vi.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
+    on: rs.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
     off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
-    detach: vi.fn(async () => {}),
-    send: vi.fn(async (method: string, input?: unknown): Promise<Record<string, unknown>> => {
+    detach: rs.fn(async () => {}),
+    send: rs.fn(async (method: string, input?: unknown): Promise<Record<string, unknown>> => {
       if (method === "Page.getNavigationHistory") return { currentIndex: 0, entries: [{}] };
       if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { pageX: 0, pageY: 0 } };
       if (method === "Page.captureScreenshot") {
@@ -190,8 +192,8 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
-    setDefaultTimeout: vi.fn(),
-    setDefaultNavigationTimeout: vi.fn(),
+    setDefaultTimeout: rs.fn(),
+    setDefaultNavigationTimeout: rs.fn(),
     context: () => context,
     mainFrame: () => page,
     frames: () => [page],
@@ -199,31 +201,31 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     commit: (next: string) => {
       url = next;
     },
-    title: vi.fn(async () => "test page"),
-    viewportSize: vi.fn(() => viewport),
-    setViewportSize: vi.fn(async (size: typeof viewport) => {
+    title: rs.fn(async () => "test page"),
+    viewportSize: rs.fn(() => viewport),
+    setViewportSize: rs.fn(async (size: typeof viewport) => {
       viewport = size;
     }),
-    goto: vi.fn(async (next: string, _options?: { timeout?: number; waitUntil?: string }) => {
+    goto: rs.fn(async (next: string, _options?: { timeout?: number; waitUntil?: string }) => {
       const pending = initialNavigation;
       initialNavigation = null;
       await pending?.();
       url = next;
       events.emit("load");
     }),
-    goBack: vi.fn(async () => {}),
-    goForward: vi.fn(async () => {}),
-    reload: vi.fn(async () => {}),
-    emulateMedia: vi.fn(async () => {}),
-    waitForLoadState: vi.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
-    evaluate: vi.fn(async () => ({
+    goBack: rs.fn(async () => {}),
+    goForward: rs.fn(async () => {}),
+    reload: rs.fn(async () => {}),
+    emulateMedia: rs.fn(async () => {}),
+    waitForLoadState: rs.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
+    evaluate: rs.fn(async () => ({
       url,
       title: "test page",
       loading: false,
       visibleText: "delete",
     })),
-    ariaSnapshot: vi.fn(async () => '- button "delete" [ref=e1]'),
-    locator: vi.fn((): unknown => {
+    ariaSnapshot: rs.fn(async () => '- button "delete" [ref=e1]'),
+    locator: rs.fn((): unknown => {
       throw new Error("Unexpected locator action");
     }),
     isClosed: () => closed,
@@ -232,15 +234,15 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     beforeUnload: "none" as "none" | "listen" | "guard",
     unloadEvents: [] as string[],
     beforeUnloadDialog: null as null | {
-      accept: ReturnType<typeof vi.fn>;
-      dismiss: ReturnType<typeof vi.fn>;
+      accept: ReturnType<typeof rs.fn>;
+      dismiss: ReturnType<typeof rs.fn>;
     },
     // Set to hold the page open after `beforeunload` until resolved, as Playwright's
     // `runBeforeUnload` close resolves before the page actually closes.
     unloadGate: null as PromiseWithResolvers<void> | null,
     pagehideBinding: null as (() => void) | null,
     pagehideWatched: Promise.withResolvers<void>(),
-    close: vi.fn(async (options?: { runBeforeUnload?: boolean }) => {
+    close: rs.fn(async (options?: { runBeforeUnload?: boolean }) => {
       if (closed) return;
       const finish = () => {
         if (closed) return;
@@ -261,8 +263,8 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
         type: () => "beforeunload",
         message: () => "",
         defaultValue: () => "",
-        accept: vi.fn(async () => finish()),
-        dismiss: vi.fn(async () => {}),
+        accept: rs.fn(async () => finish()),
+        dismiss: rs.fn(async () => {}),
       };
       page.beforeUnloadDialog = dialog;
       events.emit("dialog", dialog);
@@ -273,8 +275,8 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     sessions,
     cssViewport,
     newPage: async () => page as unknown as Page,
-    grantPermissions: vi.fn(async () => {}),
-    route: vi.fn(async (_pattern: string, _handler: (route: Route) => Promise<void>) => {}),
+    grantPermissions: rs.fn(async () => {}),
+    route: rs.fn(async (_pattern: string, _handler: (route: Route) => Promise<void>) => {}),
     newCDPSession: async (_target: unknown) => {
       const session = makeSession(cssViewport);
       const send = session.send.getMockImplementation()!;
@@ -292,7 +294,7 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
       return session;
     },
     closing: Promise.withResolvers<void>(),
-    close: vi.fn(async () => {
+    close: rs.fn(async () => {
       if (contextClosed) return;
       contextClosed = true;
       context.closing.resolve();
@@ -368,7 +370,7 @@ function makeEncoderPage() {
   const context = NodeVM.createContext(sandbox);
   return {
     ...makeContext().page,
-    evaluate: vi.fn(async (script: string | ((arg: unknown) => unknown), arg?: unknown) =>
+    evaluate: rs.fn(async (script: string | ((arg: unknown) => unknown), arg?: unknown) =>
       typeof script === "string"
         ? NodeVM.runInContext(script, context)
         : NodeVM.runInContext(`(${script.toString()})`, context)(arg),
@@ -412,7 +414,7 @@ const releasedDesktopTabs: Array<string> = [];
 const desktopConnections: Array<{
   endpoint: string;
   context: ReturnType<typeof makeContext>;
-  browser: { close: ReturnType<typeof vi.fn> };
+  browser: { close: ReturnType<typeof rs.fn> };
 }> = [];
 const testThread = {
   threadId: ThreadId.make("browser-test-thread"),
@@ -607,8 +609,8 @@ it.effect(
         yield* ready;
         const ctx = contexts[0]!;
         const handler = ctx.route.mock.calls[0]![1];
-        const abort = vi.fn(async () => {});
-        const fallback = vi.fn(async () => {});
+        const abort = rs.fn(async () => {});
+        const fallback = rs.fn(async () => {});
         const request = (navigation: boolean, url: string) =>
           ({
             request: () => ({ isNavigationRequest: () => navigation, url: () => url }),
@@ -652,10 +654,10 @@ it.effect(
           origin: "https://blocked.example",
           browserContextId: "ctx-1",
         });
-        const close = vi.fn(async () => {});
+        const close = rs.fn(async () => {});
         ctx.page.emit("popup", { url: () => "https://blocked.example/", close });
         expect(close).toHaveBeenCalledOnce();
-        const cancel = vi.fn(async () => {});
+        const cancel = rs.fn(async () => {});
         const removed = Promise.withResolvers<void>();
         ctx.page.emit("download", {
           url: () => "https://blocked.example/file",
@@ -752,6 +754,102 @@ it.live("enforces the server's origin rules on Chromium documents and redirects"
   ),
 );
 
+it.live("fills only the field its own agent captured, until a human takes the tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireDisposable(
+        Effect.sync(() =>
+          NodeHttp.createServer((_request, response) => {
+            response
+              .writeHead(200, { "Content-Type": "text/html" })
+              .end('<form action="/login"><input type="password" name="password"></form>');
+          }),
+        ),
+      );
+      yield* Effect.promise(
+        () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+      );
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("Expected a port");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const chrome = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => chrome.newContext());
+      realContextOverride = context;
+
+      yield* Effect.gen(function* () {
+        const targets = yield* BrowserCredentialTargets.BrowserCredentialTargets;
+        const { browser, broker, tabId } = yield* ready;
+        const page = context.pages()[0]!;
+        yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: `${origin}/login`, readiness: "load" },
+        });
+        const field = { tabId, selector: "input" };
+        const secretRef = SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef");
+        const fill = (useId: string) =>
+          // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
+          targets.fill(scope, { useId, secretRef }, (_binding, sink) =>
+            sink("synthetic-password", Effect.void),
+          );
+        const value = Effect.promise(() => page.locator("input").inputValue());
+
+        expect((yield* targets.prepare(asSession("agent-b"), field).pipe(Effect.flip)).reason).toBe(
+          "stale",
+        );
+        const first = yield* targets.prepare(scope, field);
+        expect(first).toMatchObject({ origin, fieldName: "password", tabId });
+        yield* targets.bindRequest(scope, first.useId, "card");
+        expect(yield* fill(first.useId)).toMatchObject({ outcome: "filled", replayed: false });
+        expect(yield* value).toBe("synthetic-password");
+        expect(page.url()).toBe(`${origin}/login`);
+
+        yield* Effect.promise(() => page.locator("input").fill(""));
+        const second = yield* targets.prepare(scope, field);
+        yield* targets.bindRequest(scope, second.useId, "card-2");
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        // Taking control signals the end by itself, which closes the card.
+        expect(yield* targets.awaitEnd(second).pipe(Effect.timeoutOption("5 seconds"))).toEqual(
+          Option.some("revoked"),
+        );
+        expect((yield* fill(second.useId).pipe(Effect.flip)).reason).toBe("stale");
+        expect(yield* value).toBe("");
+      }).pipe(
+        Effect.provide(
+          ServerBrowser.layer.pipe(
+            Layer.provideMerge(BrowserCredentialTargets.layer),
+            Layer.provideMerge(dependencies),
+          ),
+        ),
+      );
+    }),
+  ),
+);
+
+it.effect("refuses to capture a field in a tab the desktop app draws", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const targets = yield* BrowserCredentialTargets.BrowserCredentialTargets;
+      yield* ready;
+      const { tabId } = yield* openDesktopViewer;
+      const refused = yield* targets.prepare(scope, { tabId, selector: "input" }).pipe(Effect.flip);
+      expect(refused.reason).toBe("unsupported");
+    }),
+  ).pipe(
+    Effect.provide(
+      ServerBrowser.layer.pipe(
+        Layer.provideMerge(BrowserCredentialTargets.layer),
+        Layer.provideMerge(dependencies),
+      ),
+    ),
+  ),
+);
+
 const blockedNavigationFailure = (page: ReturnType<typeof makeContext>["page"], url: string) => {
   const request = {
     url: () => url,
@@ -772,7 +870,7 @@ it.effect("blocks every server preview navigation when the configured selection 
       const { broker, tabId } = yield* ready;
       const ctx = contexts[0]!;
       const handler = ctx.route.mock.calls[0]![1];
-      const abort = vi.fn(async () => {});
+      const abort = rs.fn(async () => {});
       yield* Effect.promise(() =>
         handler({
           request: () => ({
@@ -780,7 +878,7 @@ it.effect("blocks every server preview navigation when the configured selection 
             url: () => "https://allowed.example/",
           }),
           abort,
-          fallback: vi.fn(async () => {}),
+          fallback: rs.fn(async () => {}),
         } as unknown as Route),
       );
       expect(abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
@@ -805,7 +903,7 @@ it.effect("blocks server preview navigation when the installed selection cannot 
     Effect.gen(function* () {
       yield* ready;
       const handler = contexts[0]!.route.mock.calls[0]![1];
-      const abort = vi.fn(async () => {});
+      const abort = rs.fn(async () => {});
       yield* Effect.promise(() =>
         handler({
           request: () => ({
@@ -813,7 +911,7 @@ it.effect("blocks server preview navigation when the installed selection cannot 
             url: () => "https://allowed.example/",
           }),
           abort,
-          fallback: vi.fn(async () => {}),
+          fallback: rs.fn(async () => {}),
         } as unknown as Route),
       );
       expect(abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
@@ -966,7 +1064,7 @@ it.effect.each([
         });
       }
 
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const result = yield* (
         viewer
           ? viewer.input(message)
@@ -981,12 +1079,12 @@ it.effect.each([
         Effect.promise(() => probed.promise).pipe(Effect.as(true)),
         Fiber.await(result).pipe(Effect.as(false)),
       );
-      if (probing) yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
+      if (probing) yield* Effect.promise(() => rs.advanceTimersByTimeAsync(1_000));
       yield* Fiber.join(result);
 
       expect(navigatedAfterStop).toEqual([true]);
     }),
-  ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
+  ).pipe(Effect.ensuring(Effect.sync(() => rs.useRealTimers())), Effect.provide(layer)),
 );
 
 it.effect("navigate fails when the page never commits within its timeout", () =>
@@ -1164,7 +1262,7 @@ it.effect("viewer navigate Stop settles", () =>
       expect(cancelled).toBe(false);
       yield* viewer.input({ type: "stopLoading" });
       expect(cancelled).toBe(true);
-      using timeout = vi.spyOn(globalThis, "setTimeout");
+      using timeout = rs.spyOn(globalThis, "setTimeout");
       expect(timeout).not.toHaveBeenCalledWith(expect.any(Function), 5_000);
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -1371,8 +1469,8 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
       );
       yield* Queue.clear(viewer.output);
       session.send.mockClear();
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
       const frameA = Buffer.from("frame-A").toString("base64");
       const frameB = Buffer.from("frame-B").toString("base64");
@@ -1385,7 +1483,7 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
       );
       expect(delivered.map((item) => item.data.toString())).toEqual(["frame-A", "frame-B"]);
       for (const item of delivered) yield* Effect.forkScoped(item.ack);
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(100));
+      yield* Effect.promise(() => rs.advanceTimersByTimeAsync(100));
       const ackedIds = session.send.mock.calls
         .filter(([method]) => method === "Page.screencastFrameAck")
         .map(([, payload]) => (payload as { sessionId: number }).sessionId);
@@ -1406,14 +1504,14 @@ it.effect("sends a settle still when a duplicate frame overlaps an in-flight fra
       );
       yield* Queue.clear(viewer.output);
       session.send.mockClear();
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
       // Frame 1 stays unacked, so Chromium may drop the changed frame after the duplicate.
       const green = Buffer.from("green").toString("base64");
       session.emit("Page.screencastFrame", { data: green, sessionId: 1, metadata: {} });
       session.emit("Page.screencastFrame", { data: green, sessionId: 2, metadata: {} });
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
 
       expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
         true,
@@ -1498,8 +1596,8 @@ it.effect(
           Stream.runHead,
         );
         session.send.mockClear();
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
         for (const sessionId of [1, 2, 3, 4]) {
           session.emit("Page.screencastFrame", {
@@ -1507,7 +1605,7 @@ it.effect(
             sessionId,
             metadata: {},
           });
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(33));
         }
 
         const screencastCalls = () =>
@@ -1521,8 +1619,8 @@ it.effect(
           maxHeight: 400,
         });
 
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(1));
         expect(screencastCalls().at(-1)).toEqual({
           format: "jpeg",
           quality: 70,
@@ -1548,8 +1646,8 @@ it.effect("pushes a crisp still when motion exits on slowdown and the page goes 
       );
       yield* Queue.clear(viewer.output);
       session.send.mockClear();
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
       const emitAndAck = Effect.fnUntraced(function* (sessionId: number, advanceMs: number) {
         session.emit("Page.screencastFrame", {
@@ -1562,7 +1660,7 @@ it.effect("pushes a crisp still when motion exits on slowdown and the page goes 
           Stream.runHead,
         );
         if (Option.isSome(item)) yield* Effect.forkScoped(item.value.ack);
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(advanceMs));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(advanceMs));
       });
 
       // Enter downscaled motion with zero frames in flight so mayHaveDropped stays false.
@@ -1594,7 +1692,7 @@ it.effect("pushes a crisp still when motion exits on slowdown and the page goes 
       );
 
       // Page goes idle after frame 5: settle must still capture a crisp still.
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
       expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
         true,
       );
@@ -1627,8 +1725,8 @@ it.effect("falls back to the unshrunk still when isolated-world shrinking stalls
         return cdp;
       };
 
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
       const viewer = yield* browser.attachViewer({
         ...viewerInput(tabId, false),
@@ -1641,8 +1739,8 @@ it.effect("falls back to the unshrunk still when isolated-world shrinking stalls
         Stream.runHead,
         Effect.forkScoped,
       );
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(505));
+      yield* Effect.promise(() => rs.advanceTimersByTimeAsync(1));
+      yield* Effect.promise(() => rs.advanceTimersByTimeAsync(505));
       const frame = yield* Fiber.join(frameFiber);
       expect(Option.isSome(frame)).toBe(true);
       if (Option.isSome(frame)) {
@@ -1662,8 +1760,8 @@ it.effect("skips isolated-world still shrinking while a JavaScript dialog is ope
         type: () => "alert",
         message: () => "blocked",
         defaultValue: () => "",
-        accept: vi.fn(async () => {}),
-        dismiss: vi.fn(async () => {}),
+        accept: rs.fn(async () => {}),
+        dismiss: rs.fn(async () => {}),
       });
       const originalNewCdp = context.newCDPSession.bind(context);
       let viewerCdp: ReturnType<typeof makeSession> | undefined;
@@ -1738,9 +1836,9 @@ it.effect(
           return cdp;
         };
 
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
-        vi.setSystemTime(100_000);
-        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+        rs.setSystemTime(100_000);
+        yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
         const viewer = yield* browser.attachViewer({
           ...viewerInput(tabId, false),
@@ -1755,14 +1853,14 @@ it.effect(
         );
         yield* Effect.promise(() => captureEntered.promise);
         // Capture completes at 1700ms; only 300ms remain before the 2000ms viewer deadline.
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_700));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(1_700));
         // A backward wall-clock step must not inflate the remaining monotonic shrink budget.
-        vi.setSystemTime(95_000);
+        rs.setSystemTime(95_000);
         finishCapture.resolve();
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(299));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(299));
         expect(frameFiber.pollUnsafe()).toBeUndefined();
         // At 2000ms the shrink fallback resolves with the original JPEG instead of dropping the frame.
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(1));
         const frame = yield* Fiber.join(frameFiber);
         expect(Option.isSome(frame)).toBe(true);
         if (Option.isSome(frame)) {
@@ -1786,7 +1884,7 @@ it.effect("discards a stale initial still that finishes after a newer live scree
         Effect.sync(() => finishShrink.resolve({ result: { value: staleStill } })),
       );
       const originalCaptureViewport = ServerBrowserPage.captureViewport;
-      const captureSpy = vi
+      const captureSpy = rs
         .spyOn(ServerBrowserPage, "captureViewport")
         .mockImplementation((...args) => {
           const promise = originalCaptureViewport(...args);
@@ -1892,8 +1990,8 @@ it.effect.each(["offer-failure", "compaction"] as const)(
           return cdp;
         };
 
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
-        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
         const viewer = yield* browser.attachViewer({
           ...viewerInput(tabId, true),
@@ -1927,7 +2025,7 @@ it.effect.each(["offer-failure", "compaction"] as const)(
 
         // The stale initial still finishes and is discarded; settle must deliver a recovery still.
         finishShrink.resolve({ result: { value: staleStill } });
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
         const recovered = yield* Stream.fromQueue(viewer.output).pipe(
           Stream.filter((item) => item._tag === "frame"),
           Stream.runHead,
@@ -1948,7 +2046,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+        const now = rs.spyOn(Date, "now").mockReturnValue(1_000);
         yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
         const { browser, broker, tabId } = yield* ready;
         const viewerScope = yield* Scope.fork(yield* Effect.scope);
@@ -2194,7 +2292,7 @@ it.effect.each(["before-settle", "after-settle"] as const)(
         let settleCaptures = 0;
         let interceptSettle = false;
         const originalCaptureViewport = ServerBrowserPage.captureViewport;
-        const captureSpy = vi
+        const captureSpy = rs
           .spyOn(ServerBrowserPage, "captureViewport")
           .mockImplementation((...args) => {
             const promise = originalCaptureViewport(...args);
@@ -2247,8 +2345,8 @@ it.effect.each(["before-settle", "after-settle"] as const)(
         yield* Queue.clear(viewer.output);
         interceptSettle = true;
 
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
-        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
         const emitAndAck = Effect.fnUntraced(function* (id: number, label: string) {
           viewerCdp!.emit("Page.screencastFrame", {
@@ -2261,7 +2359,7 @@ it.effect.each(["before-settle", "after-settle"] as const)(
             Stream.runHead,
           );
           if (Option.isSome(item)) yield* Effect.forkScoped(item.value.ack);
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(40));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(40));
           return item;
         });
 
@@ -2270,7 +2368,7 @@ it.effect.each(["before-settle", "after-settle"] as const)(
           yield* emitAndAck(id, `motion-${id}`);
         }
         // Settle timer fires and begins the first crisp-recovery capture (blocked in shrink).
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
         yield* Effect.promise(() => firstShrinkEntered.promise);
         expect(settleCaptures).toBe(1);
 
@@ -2280,7 +2378,7 @@ it.effect.each(["before-settle", "after-settle"] as const)(
 
         if (completionTiming === "after-settle") {
           // Settle timer after newerLive fires early while the stale capture is still running.
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
           expect(settleCaptures).toBe(1);
         }
 
@@ -2291,7 +2389,7 @@ it.effect.each(["before-settle", "after-settle"] as const)(
         if (completionTiming === "before-settle") {
           expect(settleCaptures).toBe(1);
           // Once the settle window after newerLive elapses, a fresh crisp still is captured and pushed.
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
         }
 
         const recovered = yield* Stream.fromQueue(viewer.output).pipe(
@@ -2328,7 +2426,7 @@ it.effect(
         let interceptSettle = false;
         let viewerCdp: ReturnType<typeof makeSession> | undefined;
         const originalCaptureViewport = ServerBrowserPage.captureViewport;
-        const captureSpy = vi
+        const captureSpy = rs
           .spyOn(ServerBrowserPage, "captureViewport")
           .mockImplementation((...args) => {
             const previousCaptures = settleCaptures;
@@ -2383,8 +2481,8 @@ it.effect(
         yield* Queue.clear(viewer.output);
         interceptSettle = true;
 
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
-        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
 
         // Overlapping frames set mayHaveDropped so settle runs a recovery still after queuedLive.
         viewerCdp!.emit("Page.screencastFrame", { data: firstLive, sessionId: 1, metadata: {} });
@@ -2395,13 +2493,13 @@ it.effect(
         expect(delivered).toHaveLength(2);
         for (const item of delivered) yield* Effect.forkScoped(item.ack);
 
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
         yield* Effect.promise(() => firstCaptureEntered.promise);
         expect(settleCaptures).toBe(1);
 
         // The page returns to queuedLive while the older settle capture is still in flight.
         viewerCdp!.emit("Page.screencastFrame", { data: queuedLive, sessionId: 3, metadata: {} });
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(40));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(40));
         expect(viewerCdp!.send).toHaveBeenCalledWith("Page.screencastFrameAck", { sessionId: 3 });
 
         finishFirstCapture.resolve({ data: staleStill });
@@ -2420,11 +2518,11 @@ it.effect(
             sessionId,
             metadata: {},
           });
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(50));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(50));
         }
         expect(settleCaptures).toBe(1);
 
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(205));
         yield* Deferred.await(secondCaptureCompleted);
         yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
         expect(settleCaptures).toBe(2);
@@ -2490,8 +2588,8 @@ it.effect.each([
     Effect.scoped(
       Effect.gen(function* () {
         const { browser, broker, tabId } = yield* ready;
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
         const viewerScope = yield* Scope.fork(yield* Effect.scope);
         const encoder = makeEncoderPage();
         if (kind === "viewer") {
@@ -2545,10 +2643,10 @@ it.effect.each([
         yield* Queue.take(stops);
         expect(captures()).toBe(0);
         // The pause gives up on the stalled session and the snapshot captures without it.
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(2_000));
         expect(captures()).toBe(1);
         // Its resume waits behind the stalled stop and gives up too, releasing the tab.
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(2_000));
         expect((yield* Fiber.join(first)).accessibilityTree).toEqual(expect.any(String));
         expect(startsBeforeStop).toBe(0);
         expect(yield* Queue.size(resumes)).toBe(0);
@@ -2575,7 +2673,7 @@ it.effect.each([
           encoder.close.mockImplementation(() => stalled.promise.then(() => {}));
           const started = yield* Queue.unbounded<void>();
           const agent = SessionControl.prototype.agent;
-          using _started = vi.spyOn(SessionControl.prototype, "agent").mockImplementation(function <
+          using _started = rs.spyOn(SessionControl.prototype, "agent").mockImplementation(function <
             A,
           >(this: SessionControl, agentId: string, run: () => Promise<A>, deadlineMs?: number) {
             const invoke = agent.bind(this);
@@ -2598,11 +2696,11 @@ it.effect.each([
             })
             .pipe(Effect.flip, Effect.forkScoped);
           yield* Queue.take(started);
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(2_000));
           expect(session.detach).toHaveBeenCalledTimes(1);
           expect(encoder.close).toHaveBeenCalledTimes(1);
           const queued = yield* snapshot.pipe(Effect.forkScoped);
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(2_000));
           expect(yield* Fiber.join(stopping)).toMatchObject({
             _tag: "PreviewAutomationExecutionError",
             cause: {
@@ -2758,10 +2856,10 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         type: () => "confirm",
         message: () => message,
         defaultValue: () => defaultValue,
-        accept: vi.fn(async () => {
+        accept: rs.fn(async () => {
           resolvedEvaluation.resolve({ result: { value: true } });
         }),
-        dismiss: vi.fn(async () => {}),
+        dismiss: rs.fn(async () => {}),
       };
       page.emit("dialog", dialog);
       page.title.mockClear();
@@ -2816,8 +2914,8 @@ it.effect(
           type: () => "prompt",
           message: () => "Enter token",
           defaultValue: () => "initial",
-          accept: vi.fn(async () => {}),
-          dismiss: vi.fn(async () => {}),
+          accept: rs.fn(async () => {}),
+          dismiss: rs.fn(async () => {}),
         });
         const firstDialog = openPrompt();
         page.emit("dialog", firstDialog);
@@ -3271,7 +3369,7 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
       const page = contexts[0]!.page;
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
       yield* viewer.input({ type: "takeControl" });
-      const setFiles = vi.fn(async (_files: unknown) => {});
+      const setFiles = rs.fn(async (_files: unknown) => {});
       page.emit("filechooser", {
         isMultiple: () => false,
         element: () => fileChooserElement(".csv"),
@@ -3520,7 +3618,7 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
         );
       // Status reads the URL just before it picks the size.
       const url = context.page.url();
-      using urlRead = vi.spyOn(context.page, "url");
+      using urlRead = rs.spyOn(context.page, "url");
       const startStatus = Effect.gen(function* () {
         const started = Promise.withResolvers<void>();
         urlRead.mockImplementationOnce(() => {
@@ -3604,7 +3702,7 @@ it.effect("a stalled desktop viewer still gets its size, control and reconnect",
       context.page.emit("filechooser", {
         isMultiple: () => false,
         element: () => fileChooserElement(".csv"),
-        setFiles: vi.fn(async () => {}),
+        setFiles: rs.fn(async () => {}),
       });
       let chooser = yield* Queue.take(viewer.output);
       while (chooser._tag !== "fileChooser") chooser = yield* Queue.take(viewer.output);
@@ -4036,7 +4134,7 @@ it.effect("failed session and browser launches release capacity, as does closing
         input: { reuseExistingTab: false, show: false },
       });
       for (let count = 1; count < 7; count++) yield* open;
-      const failSession = vi
+      const failSession = rs
         .spyOn(manager, "open")
         .mockImplementationOnce(() => Effect.die(new Error("session creation failed")));
       yield* Effect.addFinalizer(() => Effect.sync(() => failSession.mockRestore()));
@@ -4092,7 +4190,7 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       const manager = yield* Manager.PreviewManager;
       yield* ServerBrowser.ServerBrowser;
       yield* Effect.yieldNow;
-      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      const now = rs.spyOn(Date, "now").mockReturnValue(0);
       yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
       const open = (providerSessionId: string) => {
         desktopRendersNext = true;
@@ -4163,7 +4261,7 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       closingPage.unloadGate = Promise.withResolvers<void>();
       const closeRequests = yield* Queue.unbounded<void>();
       const close = manager.close;
-      const closeSpy = vi
+      const closeSpy = rs
         .spyOn(manager, "close")
         .mockImplementation((input) =>
           Queue.offer(closeRequests, undefined).pipe(Effect.andThen(close(input))),
@@ -4303,7 +4401,7 @@ it.effect("preview_open rejects a desktop navigation that failed before automati
         ...certificateError,
         url: "https://user:secret@device.local/?token=private#fragment",
       };
-      using _failure = vi.spyOn(channel, "loadFailure").mockReturnValue(failure);
+      using _failure = rs.spyOn(channel, "loadFailure").mockReturnValue(failure);
       const error = yield* broker
         .invoke<PreviewAutomationStatus>({
           scope,

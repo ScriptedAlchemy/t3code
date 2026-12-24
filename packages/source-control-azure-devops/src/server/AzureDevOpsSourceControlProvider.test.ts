@@ -3,7 +3,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
-import { assert, it, vi } from "@effect/vitest";
+import { assert, it, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -34,7 +34,7 @@ it("reads the signed-in Azure account and says when az is signed out", () => {
 });
 
 it.effect("names the remote's repository when reading the default branch", () => {
-  const run = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>(() =>
+  const run = rs.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>(() =>
     Effect.succeed(
       processOutput(
         JSON.stringify({

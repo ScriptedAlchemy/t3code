@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 
 import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
+import * as AgentRequests from "../src/mcp/AgentRequests.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
@@ -280,6 +281,11 @@ export const makeMcpTestBaseLayer = (options?: {
   );
   return Layer.mergeAll(
     layerBase,
+    AgentRequests.layer.pipe(
+      Layer.provide(layerSecrets),
+      Layer.provide(layerDatabase),
+      Layer.provide(NodeCrypto.layer),
+    ),
     layerAdapters,
     ...(options?.providerRegistry === undefined ? [] : [options.providerRegistry]),
   );

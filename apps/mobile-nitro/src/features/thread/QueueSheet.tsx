@@ -33,6 +33,7 @@ import { useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
@@ -55,7 +56,7 @@ import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
+type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove" | "openRequest";
 
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
 
@@ -133,6 +134,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     const entry = queuedRuns[index];
     if (entry === undefined) return;
+    if (action === "openRequest") {
+      if (entry.waitingForRequestThreadId === undefined) return;
+      uikit().dismissSheet();
+      openAppLink({
+        kind: "thread",
+        environmentId: target.environmentId,
+        threadId: entry.waitingForRequestThreadId,
+      });
+      return;
+    }
     if (action === "edit") {
       if (editBlockedReason !== null) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
@@ -235,145 +246,172 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
-        const isEditing = editing?.runId === run.id;
-        const busy = resuming || busyRunId !== null;
-        const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
-        const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
-        const canEdit =
-          !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
-        const presentation = message ? resolveUserMessagePresentation(message) : null;
-        const attribution = presentation?.attribution ?? null;
-        const displayText = queuedDisplayText(
-          withoutVoiceReferences(presentation?.text ?? text, context, attachments),
-        );
-        const title =
-          displayText ||
-          (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
-        return (
-          <View key={run.id}>
-            <View layout={{ flexDirection: "row", alignItems: "center" }}>
-              <Pressable
-                onPress={() => void act(run.id, "edit")}
-                layout={{
-                  flex: 1,
-                  minHeight: 56,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                  paddingTop: 10,
-                  paddingBottom: 10,
-                }}
-              >
-                <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "automation" ? (
-                    <QueuedAutomationSender
-                      environmentId={target.environmentId}
-                      scheduledTaskId={presentation?.scheduledTaskId}
-                    />
-                  ) : attribution === "t3code" ? (
-                    <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by T3 Code"))}
+      {queuedRuns.map(
+        (
+          { run, text, attachments, context, message, startsOwnTurn, waitingForRequestThreadId },
+          index,
+        ) => {
+          const isEditing = editing?.runId === run.id;
+          const busy = resuming || busyRunId !== null;
+          const canSteer =
+            !workspaceMissing &&
+            (workflow?.canPromoteToSteer ?? false) &&
+            (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
+          const canSend =
+            !busy &&
+            !workspaceMissing &&
+            (canSteer || (workflow?.canSendNow ?? false)) &&
+            !isEditing;
+          const canEdit =
+            !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
+          const presentation = message ? resolveUserMessagePresentation(message) : null;
+          const attribution = presentation?.attribution ?? null;
+          const displayText = queuedDisplayText(
+            withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+          );
+          const title =
+            displayText ||
+            (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
+          return (
+            <View key={run.id}>
+              <View layout={{ flexDirection: "row", alignItems: "center" }}>
+                <Pressable
+                  onPress={() => void act(run.id, "edit")}
+                  layout={{
+                    flex: 1,
+                    minHeight: 56,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                  }}
+                >
+                  <View layout={{ flex: 1, gap: 2 }}>
+                    {attribution === "automation" ? (
+                      <QueuedAutomationSender
+                        environmentId={target.environmentId}
+                        scheduledTaskId={presentation?.scheduledTaskId}
+                      />
+                    ) : attribution === "t3code" ? (
+                      <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+                        {m(msg("Sent by T3 Code"))}
+                      </Text>
+                    ) : null}
+                    <Text
+                      fontSize={14}
+                      color={isEditing ? theme.muted : theme.foreground}
+                      numberOfLines={1}
+                      iosRenderer="label"
+                    >
+                      {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
+                    </Text>
+                    {waitingForRequestThreadId === undefined ? null : (
+                      <Text fontSize={11} color={theme.muted} numberOfLines={1}>
+                        {m(msg("Waiting for its request to start"))}
+                      </Text>
+                    )}
+                  </View>
+                  {isEditing ? (
+                    <Text fontSize={11} color={theme.primary}>
+                      {m(
+                        msg({
+                          context: "status badge on the queued message being edited",
+                        })`Editing`,
+                      ).toLocaleUpperCase()}
                     </Text>
                   ) : null}
-                  <Text
-                    fontSize={14}
-                    color={isEditing ? theme.muted : theme.foreground}
-                    numberOfLines={1}
-                    iosRenderer="label"
-                  >
-                    {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
-                  </Text>
-                </View>
-                {isEditing ? (
-                  <Text fontSize={11} color={theme.primary}>
-                    {m(
-                      msg({ context: "status badge on the queued message being edited" })`Editing`,
-                    ).toLocaleUpperCase()}
-                  </Text>
-                ) : null}
-                <MenuOverlay
-                  accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
-                  items={[
-                    ...(offersSend
-                      ? [
-                          {
-                            id: "steer",
-                            title: m(msg("Send now")),
-                            systemImage: "arrow.up",
-                            disabled: !canSend,
-                            group: "",
-                            on: false,
-                          },
-                        ]
-                      : []),
-                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
-                      id,
-                      title,
-                      systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
-                      disabled: busy || beforeRunId === undefined,
-                      group: "",
-                      on: false,
-                    })),
-                    {
-                      id: "edit",
-                      title: m(msg({ context: "verb, menu action" })`Edit`),
-                      systemImage: "pencil",
-                      disabled: !canEdit,
-                      group: "",
-                      on: false,
-                    },
-                    {
-                      id: "remove",
-                      title: m(msg({ context: "verb, menu action" })`Remove`),
-                      destructive: true,
-                      disabled: busy,
-                      group: "",
-                      on: false,
-                    },
-                  ]}
-                  onSelect={(id) => void act(run.id, id as QueueAction)}
-                  onPress={() => void act(run.id, "edit")}
-                />
-              </Pressable>
-              {offersSend ? (
-                <Pressable
-                  onPress={() => {
-                    if (canSend) void act(run.id, "steer");
-                  }}
-                  layout={{ paddingLeft: 16, alignSelf: "stretch", justifyContent: "center" }}
-                >
-                  <View
-                    layout={{
-                      minHeight: 36,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      paddingLeft: 16,
-                      paddingRight: 16,
-                    }}
-                    style={{
-                      background: theme.primary,
-                      cornerRadius: 18,
-                      opacity: canSend ? 1 : 0.4,
-                    }}
-                  >
-                    <Icon name="arrow.up" size={13} color={theme.primaryForeground} />
-                    <Text fontSize={14} fontWeight="medium" color={theme.primaryForeground}>
-                      {m(msg("Send now"))}
-                    </Text>
-                  </View>
+                  <MenuOverlay
+                    accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
+                    items={[
+                      ...(offersSend
+                        ? [
+                            {
+                              id: "steer",
+                              title: m(msg("Send now")),
+                              systemImage: "arrow.up",
+                              disabled: !canSend,
+                              group: "",
+                              on: false,
+                            },
+                          ]
+                        : []),
+                      ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                        id,
+                        title,
+                        systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
+                        disabled: busy || beforeRunId === undefined,
+                        group: "",
+                        on: false,
+                      })),
+                      {
+                        id: "edit",
+                        title: m(msg({ context: "verb, menu action" })`Edit`),
+                        systemImage: "pencil",
+                        disabled: !canEdit,
+                        group: "",
+                        on: false,
+                      },
+                      ...(waitingForRequestThreadId === undefined
+                        ? []
+                        : [
+                            {
+                              id: "openRequest",
+                              title: m(msg("Open request")),
+                              systemImage: "arrow.up.right",
+                              disabled: false,
+                              group: "",
+                              on: false,
+                            },
+                          ]),
+                      {
+                        id: "remove",
+                        title: m(msg({ context: "verb, menu action" })`Remove`),
+                        destructive: true,
+                        disabled: busy,
+                        group: "",
+                        on: false,
+                      },
+                    ]}
+                    onSelect={(id) => void act(run.id, id as QueueAction)}
+                    onPress={() => void act(run.id, "edit")}
+                  />
                 </Pressable>
-              ) : null}
+                {offersSend ? (
+                  <Pressable
+                    onPress={() => {
+                      if (canSend) void act(run.id, "steer");
+                    }}
+                    layout={{ paddingLeft: 16, alignSelf: "stretch", justifyContent: "center" }}
+                  >
+                    <View
+                      layout={{
+                        minHeight: 36,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        paddingLeft: 16,
+                        paddingRight: 16,
+                      }}
+                      style={{
+                        background: theme.primary,
+                        cornerRadius: 18,
+                        opacity: canSend ? 1 : 0.4,
+                      }}
+                    >
+                      <Icon name="arrow.up" size={13} color={theme.primaryForeground} />
+                      <Text fontSize={14} fontWeight="medium" color={theme.primaryForeground}>
+                        {m(msg("Send now"))}
+                      </Text>
+                    </View>
+                  </Pressable>
+                ) : null}
+              </View>
+              <View layout={{ height: 1 }} style={{ background: theme.border }} />
             </View>
-            <View layout={{ height: 1 }} style={{ background: theme.border }} />
-          </View>
-        );
-      })}
+          );
+        },
+      )}
     </ScrollPage>
   );
 }

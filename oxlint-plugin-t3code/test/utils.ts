@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -219,7 +219,7 @@ const executeFixtureBatch = Effect.fnUntraced(function* (cases: ReadonlyArray<Ba
   // Run through the current Node binary: oxlint's bin is an extensionless
   // shebang script, which Windows cannot spawn directly and which would
   // otherwise pick up whatever node is first on PATH. `--threads 1` avoids
-  // contention between the many vitest workers each running oxlint.
+  // contention between the many test workers each running oxlint.
   const output = yield* spawnAndCollectOutput(
     ChildProcess.make(
       process.execPath,

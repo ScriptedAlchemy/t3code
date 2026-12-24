@@ -1,25 +1,25 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
 const imageFiles = new Map<string, string>();
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   documentUri: "file:///documents",
   cacheUri: "file:///caches",
-  pickFile: vi.fn(),
-  pickMedia: vi.fn(),
-  copy: vi.fn(),
-  delete: vi.fn(),
-  open: vi.fn(),
-  size: vi.fn(),
-  readBase64: vi.fn(),
-  manipulate: vi.fn(),
-  release: vi.fn(),
+  pickFile: rs.fn(),
+  pickMedia: rs.fn(),
+  copy: rs.fn(),
+  delete: rs.fn(),
+  open: rs.fn(),
+  size: rs.fn(),
+  readBase64: rs.fn(),
+  manipulate: rs.fn(),
+  release: rs.fn(),
 }));
 
-vi.mock("expo-file-system", () => {
+rs.mock("expo-file-system", () => {
   class Directory {
     readonly uri: string;
 
@@ -89,13 +89,13 @@ vi.mock("expo-file-system", () => {
   };
 });
 
-vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: mocks.pickMedia }));
-vi.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
-vi.mock("expo-image-manipulator", () => ({
+rs.mock("expo-image-picker", () => ({ launchImageLibraryAsync: mocks.pickMedia }));
+rs.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
+rs.mock("expo-image-manipulator", () => ({
   SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
   ImageManipulator: { manipulate: mocks.manipulate },
 }));
-vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
+rs.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
 import {
   isComposerImageAttachment,
@@ -141,7 +141,7 @@ describe("composer file attachments", () => {
           offset += slice.byteLength;
           return slice;
         },
-        close: vi.fn(),
+        close: rs.fn(),
       };
     });
     imageFiles.clear();
@@ -510,12 +510,12 @@ describe("composer file attachments", () => {
       const original = header.toString("base64");
       mocks.readBase64.mockResolvedValue(original);
       imageFiles.set("file:///picker/photo.png", original);
-      const resize = vi.fn();
-      const renderAsync = vi.fn(async () => ({
+      const resize = rs.fn();
+      const renderAsync = rs.fn(async () => ({
         width: 4000,
         height: 3000,
-        release: vi.fn(),
-        saveAsync: vi.fn(async () => {
+        release: rs.fn(),
+        saveAsync: rs.fn(async () => {
           const base64 = oversized
             ? Buffer.alloc(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1).toString("base64")
             : "YWJj";
@@ -663,13 +663,13 @@ describe("composer file attachments", () => {
 
   it.each([0])("copies an Android SAF file when the picker size is %s", async (size) => {
     const reader = {
-      readBytes: vi
+      readBytes: rs
         .fn()
         .mockReturnValueOnce(new Uint8Array(42))
         .mockReturnValueOnce(new Uint8Array()),
-      close: vi.fn(),
+      close: rs.fn(),
     };
-    const writer = { writeBytes: vi.fn(), close: vi.fn() };
+    const writer = { writeBytes: rs.fn(), close: rs.fn() };
     mocks.size.mockImplementation((uri: string) => (uri.startsWith("content:") ? 0 : 42));
     mocks.open.mockImplementation((uri: string) => (uri.startsWith("content:") ? reader : writer));
     mocks.pickFile.mockResolvedValue({
