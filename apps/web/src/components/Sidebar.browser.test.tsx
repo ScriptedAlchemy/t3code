@@ -899,6 +899,7 @@ describe("sidebar settled pagination", () => {
         [
           environmentId,
           {
+            environment: { capabilities: { threadShellPolicyKind: true } },
             scratchWorkspaceRoot: null,
             shellThreadFamilies: true,
           } as unknown as EnvironmentServerConfig,
@@ -985,7 +986,12 @@ describe("sidebar settled pagination", () => {
     expect(settledRows()).toBe(10);
 
     // A policy that hides nothing still leaves 200 older threads to page in.
-    const noop = await act(() => installPolicy(() => ({})));
+    const observe = rs.fn((_input: SidebarCollectionInput) => ({}));
+    const noop = await act(() => installPolicy(observe));
+    expect(observe.mock.lastCall?.[0].threads[0]?.policy).toEqual({
+      pluginId: "t3.chat",
+      localId: "chat",
+    });
     expect(more()?.textContent).toBe("Show more");
     expect(headerCount()).toBeNull();
     expect(settledRows()).toBe(10);
@@ -1084,7 +1090,7 @@ describe("sidebar settled pagination", () => {
     } as const;
     const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
     const select = rs.fn(({ threads: listed }: SidebarCollectionInput): SidebarCollectionPatch => ({
-      hiddenKeys: listed.filter(({ policy }) => policy.localId === "worker").map(({ key }) => key),
+      hiddenKeys: listed.filter(({ policy }) => policy?.localId === "worker").map(({ key }) => key),
       orderedKeys: listed
         .toSorted((left, right) => right.threadId.localeCompare(left.threadId))
         .map(({ key }) => key),
@@ -1111,6 +1117,13 @@ describe("sidebar settled pagination", () => {
       );
     expect(select).toHaveBeenCalledWith(
       expect.objectContaining({
+        threads: expect.arrayContaining([
+          expect.objectContaining({ threadId: threads[0]!.id, policy: null }),
+          expect.objectContaining({
+            threadId: routed.id,
+            policy: { pluginId: "example/tools", localId: "worker" },
+          }),
+        ]),
         protectedKeys: [child, routed].map((thread) =>
           scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
         ),

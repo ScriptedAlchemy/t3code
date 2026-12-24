@@ -10,7 +10,8 @@ export interface SidebarCollectionThread {
   readonly threadId: string;
   readonly title: string;
   readonly parentThreadId: string | null;
-  readonly policy: { readonly pluginId: string; readonly localId: string };
+  /** Null when the server did not report enough information to identify the thread kind. */
+  readonly policy: { readonly pluginId: string; readonly localId: string } | null;
 }
 
 export interface SidebarCollectionInput {
@@ -76,7 +77,7 @@ export function selectSidebarCollection(
   const captured: SidebarCollectionInput = Object.freeze({
     threads: Object.freeze(
       input.threads.map((thread) =>
-        Object.freeze({ ...thread, policy: Object.freeze({ ...thread.policy }) }),
+        Object.freeze({ ...thread, policy: thread.policy && Object.freeze({ ...thread.policy }) }),
       ),
     ),
     protectedKeys: Object.freeze([...input.protectedKeys]),

@@ -622,6 +622,7 @@ function useSidebarThreads(input: {
   const collectionPolicies = useUiCompositionValue((snapshot) => snapshot.sidebarCollections);
   const collection = selectSidebarThreadCollection({
     threads,
+    serverConfigs,
     policies: collectionPolicies,
     protectedKeys:
       routeThreadKey === null
