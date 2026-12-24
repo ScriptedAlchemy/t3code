@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 import { createElement, useEffect, useState } from "react";
 import { Pressable, Text, View, useColorScheme } from "react-native";
 
+import { notesService } from "./notesService";
+
 const readThreadContext = {
   localId: "thread-context",
   version: "1",
@@ -31,10 +33,30 @@ function NoteButton({ title, onPress, disabled = false }) {
   );
 }
 
+function ComposerButtons({ page }) {
+  return (
+    <>
+      <NoteButton
+        title="Insert note"
+        disabled={!page.canInsertComposerToken}
+        onPress={() =>
+          page.insertComposerToken({ kind: "text", text: "Review the native extension result." })
+        }
+      />
+      <NoteButton
+        title="Insert workspace file"
+        disabled={!page.canInsertComposerToken}
+        onPress={() => page.insertComposerToken({ kind: "file", path: "README.md" })}
+      />
+    </>
+  );
+}
+
 function Notes({ parameters, serverRead }) {
   const page = useNativePage();
   const foreground = useColorScheme() === "dark" ? "#f5f5f5" : "#1a1a1a";
   const [label, setLabel] = useState("");
+  const [scopedNote, setScopedNote] = useState("");
   const [serverContext, setServerContext] = useState("");
   useEffect(() => {
     let mounted = true;
@@ -52,6 +74,19 @@ function Notes({ parameters, serverRead }) {
       <Text style={{ color: foreground }}>
         {page.scope.threadId ?? "Open this page from a thread to insert context."}
       </Text>
+      {process.env.EXPO_PUBLIC_T3_NATIVE_FIXTURE_SCOPED === "1" && !serverRead ? (
+        <>
+          <NoteButton
+            title="Read scoped note"
+            disabled={!page.scope.threadId}
+            onPress={async () => {
+              const result = await page.service("note", notesService, "Scoped native note");
+              if (result.ok) setScopedNote(result.value);
+            }}
+          />
+          {scopedNote ? <Text style={{ color: foreground }}>{scopedNote}</Text> : null}
+        </>
+      ) : null}
       {serverRead ? (
         <>
           <NoteButton
@@ -71,18 +106,7 @@ function Notes({ parameters, serverRead }) {
         title="Open note sheet"
         onPress={() => page.openPage("note", { note: "Keep this native route" })}
       />
-      <NoteButton
-        title="Insert note"
-        disabled={!page.canInsertComposerToken}
-        onPress={() =>
-          page.insertComposerToken({ kind: "text", text: "Review the native extension result." })
-        }
-      />
-      <NoteButton
-        title="Insert workspace file"
-        disabled={!page.canInsertComposerToken}
-        onPress={() => page.insertComposerToken({ kind: "file", path: "README.md" })}
-      />
+      <ComposerButtons page={page} />
     </View>
   );
 }
@@ -93,6 +117,7 @@ function Note({ parameters }) {
   return (
     <View style={{ padding: 20, gap: 12 }}>
       <Text style={{ color: foreground }}>{parameters.note}</Text>
+      <ComposerButtons page={page} />
       <NoteButton title="Back to notes" onPress={page.back} />
     </View>
   );

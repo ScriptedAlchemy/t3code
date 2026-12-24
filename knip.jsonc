@@ -48,6 +48,7 @@
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
+        "check-native-federation-device.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
         "prove-scenario.ts",
@@ -176,6 +177,7 @@
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
         "scripts/federation-cli.cjs",
+        "scripts/check-federation-bundles.mjs",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
       ],
@@ -191,10 +193,12 @@
       "entry": [
         "index.js!",
         "native.js!",
+        "services.js!",
         "label.js",
         "metro.config.js",
         "babel.config.js",
         "selection.mjs",
+        "serve.mjs",
       ],
       // The generated remote entry imports the runtime; Babel and Expo resolve these producer peers by path.
       "ignoreDependencies": ["@module-federation/metro", "@module-federation/runtime", "expo"],
