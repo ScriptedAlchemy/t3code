@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Probes the server's native SQLite ownership lock and an SSH-launched server's command line.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeProcess from "node:process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
@@ -46,7 +45,7 @@ const decodeHomeOwner = Schema.decodeUnknownOption(Schema.fromJsonString(HomeOwn
 const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    NodeProcess.kill(pid, 0);
+    process.kill(pid, 0);
     return true;
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "EPERM";

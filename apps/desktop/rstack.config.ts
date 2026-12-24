@@ -32,6 +32,7 @@ define.test({
         "../../packages/shared/src/testing/longTempDir.ts",
         "../../packages/shared/src/testing/providerEnv.ts",
         "../../packages/shared/src/testing/gitEnv.ts",
+        "../../packages/shared/src/testing/processProbe.ts",
       ],
     }),
     defineInlineProject({

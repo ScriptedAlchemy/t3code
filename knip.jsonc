@@ -308,7 +308,7 @@
       "entry": [
         "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!",
         // rstack.shared.ts names these setup files by path.
-        "src/testing/{i18n,providerEnv}.ts",
+        "src/testing/{i18n,processProbe,providerEnv}.ts",
       ],
     },
     "packages/effect-acp": {
