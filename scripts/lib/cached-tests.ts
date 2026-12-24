@@ -164,7 +164,12 @@ export function cachedTestTasks(
         ...(cwd ? { cwd } : {}),
         cache: cached
           ? {
-              input: [{ auto: true }, "!**/node_modules/.vite/**"],
+              // Rstest rewrites its results file on every run, so concurrent tasks would invalidate each other.
+              input: [
+                { auto: true },
+                "!**/node_modules/.vite/**",
+                "!**/node_modules/.cache/.rstest-results/**",
+              ],
               output: [],
               untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
             }
