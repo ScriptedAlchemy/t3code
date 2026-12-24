@@ -18163,28 +18163,32 @@
     " n'a plus les options que vous aviez enregistrées. Choisissez-le à nouveau."
   ],
   "b82358de73e03a0b": ["Aucun de vos fournisseurs ne propose ", ["model"], "."],
-  "7cfeb75101a8e01f": [
-    "Plusieurs de vos modèles correspondent à ",
-    ["model"],
-    ". Choisissez-en un."
-  ],
+  "adb6f76f60e2222b": ["« Ne jamais utiliser » exclut ", ["model"], "."],
+  "d9824909f419d016": "Vous n'avez aucun modèle d'un autre éditeur pour cette place.",
   "b09e02b65f53402e": ["Aucun fournisseur utilisable actuellement n'exécute ", ["model"], "."],
-  "437696fb2f4478e5": ["T3 Code utilise ", ["model"], " à la place."],
+  "654f826b234b9d93": ["T3 Code utilise ", ["model"], " sur ", ["provider"], " à la place."],
   "ee89f4411c8b0708": "T3 Code utilise le modèle du fil à la place.",
+  "6f7e8841212617c7": "Par défaut",
+  "8b15127c4caffcca": "Ne jamais utiliser",
+  "bed4f71bc164f1e0": "T3 Code applique cette liste : il ne choisit jamais un modèle correspondant pour un rôle, même choisi ci-dessus. Les rôles qui utilisent le modèle du fil continuent de suivre le fil. Écrivez une entrée par ligne. Une entrée correspond à une partie du nom du modèle, de son ID ou de l'ID de son fournisseur.",
+  "0a04baac091c9a19": "Ne correspond actuellement à aucun de vos modèles.",
+  "5d34cf5518b91ca7": ["Exclut actuellement : ", ["models"], " et ", ["count"], " de plus"],
+  "9599388b09f55398": ["Exclut actuellement : ", ["models"]],
   "45dd30973a82902f": "Vos règles",
-  "bc214d5b228af7d4": "Les agents les suivent lorsqu'ils suggèrent des modèles pour ce plugin. Elles ne changent pas les modèles choisis ci-dessus.",
-  "e38ede2826aec7de": "Par exemple : ne jamais utiliser de modèles en préversion. Répartir les revues entre deux fournisseurs différents.",
-  "d07a8dbd210cb922": [
+  "671bb5f58b69a386": "Conseils aux agents lorsqu'ils suggèrent des modèles pour ce plugin. T3 Code ne les impose pas. Pour exclure un modèle, utilisez « Ne jamais utiliser ».",
+  "ca9c23f243363b3d": "Par exemple : répartir les revues entre deux éditeurs différents et utiliser des modèles moins chers pour les petites tâches.",
+  "a13500458d570eeb": [
     "Choisissez les modèles des agents de ce plugin. Les changements s'appliquent aux nouvelles tâches sur ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Les rôles avec un modèle par tâche utilisent le premier qui fonctionne, sauf si l'agent en choisit un autre. Si plusieurs de vos comptes proposent un modèle par défaut, celui du fil est utilisé en premier."
+    ". Les rôles avec un modèle par tâche utilisent le premier qui fonctionne, sauf si l'agent en choisit un autre. « Automatique » suit les modèles dont vous disposez : d'abord celui du fil, puis vos modèles favoris et le modèle par défaut de chaque fournisseur, avec un éditeur différent pour chaque place."
   ],
   "e9294e4896f408fd": "Raisonnement pour tous",
   "915466e02155535d": "Chaque modèle reçoit ce niveau ou le plus proche dont il dispose.",
   "b689f967ef6699ef": "Utiliser le modèle du fil",
+  "8bfb7356123e45c4": "Choisir automatiquement",
   "200ff55eaf23c2f1": [["provider"], " n’est pas disponible."],
   "97c143e17621f8a1": "Modèle par défaut non enregistré",
   "c64ab020a8d1c210": "Modèle",
@@ -18531,8 +18535,26 @@
   "5978868bb41460ca": "Tous les modèles ensemble",
   "2b39c315359853b2": "Un modèle par tâche",
   "b4cefaebe3d1385e": "Valeur par défaut du plugin",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Utilise ",
+          ["count"],
+          " modèle de plus dès que vous en avez un d'un autre éditeur."
+        ],
+        "other": ["Utilise ", ["count"], " modèles de plus dès que vous en avez d'autres éditeurs."]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automatique : ", ["model"]],
+  "9655bf6697e4788a": "Automatique",
   "4d38176457b35b92": "Même modèle que le fil",
   "08d884ee90f00b6b": [["role"], ", modèle ", ["number"]],
+  "e8aebe080c718a7f": ["Exclu par « ", ["entry"], " » dans « Ne jamais utiliser »"],
+  "dfe7f76e062ec1e1": ["Raisonnement pour ", ["seat"]],
   "a79d9276ca8f41fb": ["Modifier ", ["seat"]],
   "291685096cf33912": ["Ajouter un modèle à ", ["role"]],
   "120268943c9c97ad": ["Un rôle peut avoir jusqu'à ", ["count"], " modèles"],

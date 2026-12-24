@@ -17851,24 +17851,32 @@
   "2c2b70298334477c": [["provider"], " no longer offers this model."],
   "5ce70a944917e3f7": [["model"], " no longer has the options you saved. Choose it again."],
   "b82358de73e03a0b": ["None of your providers offer ", ["model"], "."],
-  "7cfeb75101a8e01f": ["Several of your models match ", ["model"], ". Choose one."],
+  "adb6f76f60e2222b": ["Never use rules out ", ["model"], "."],
+  "d9824909f419d016": "You have no model from another maker for this seat.",
   "b09e02b65f53402e": ["No provider you can use now runs ", ["model"], "."],
-  "437696fb2f4478e5": ["T3 Code uses ", ["model"], " instead."],
+  "654f826b234b9d93": ["T3 Code uses ", ["model"], " on ", ["provider"], " instead."],
   "ee89f4411c8b0708": "T3 Code uses the thread's model instead.",
+  "6f7e8841212617c7": "Default",
+  "8b15127c4caffcca": "Never use",
+  "bed4f71bc164f1e0": "T3 Code enforces this list: it never picks a matching model for a role, even one you chose above. Roles that use the thread's model still follow the thread. Write one entry per line. An entry matches part of a model's name, its ID or its provider's ID.",
+  "0a04baac091c9a19": "Matches none of your models now.",
+  "5d34cf5518b91ca7": ["Rules out now: ", ["models"], " and ", ["count"], " more"],
+  "9599388b09f55398": ["Rules out now: ", ["models"]],
   "45dd30973a82902f": "Your rules",
-  "bc214d5b228af7d4": "Agents follow these when they suggest models for this plugin. They don't change the models you chose above.",
-  "e38ede2826aec7de": "For example: never use preview models. Keep reviews on two different providers.",
-  "d07a8dbd210cb922": [
+  "671bb5f58b69a386": "Advice for agents when they suggest models for this plugin. T3 Code does not enforce it. To rule out a model, use Never use.",
+  "ca9c23f243363b3d": "For example: keep reviews on two different makers, and use cheaper models for small jobs.",
+  "a13500458d570eeb": [
     "Choose what this plugin's agents run on. Changes apply to new tasks on ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Roles with one model per task use the first that works, unless the agent picks another. If several of your accounts offer a default model, the thread's own account is used first."
+    ". Roles with one model per task use the first that works, unless the agent picks another. Automatic follows the models you have: the thread's model first, then your starred models and each provider's default, with a different maker for each seat."
   ],
   "e9294e4896f408fd": "Reasoning for all",
   "915466e02155535d": "Each model gets this level or the nearest one it has.",
   "b689f967ef6699ef": "Use the thread's model",
+  "8bfb7356123e45c4": "Choose automatically",
   "200ff55eaf23c2f1": [["provider"], " is unavailable."],
   "97c143e17621f8a1": "Default model not saved",
   "c64ab020a8d1c210": "Model",
@@ -18214,8 +18222,22 @@
   "5978868bb41460ca": "All models together",
   "2b39c315359853b2": "One model per task",
   "b4cefaebe3d1385e": "Plugin default",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uses ", ["count"], " more model when you have one from another maker."],
+        "other": ["Uses ", ["count"], " more models when you have some from other makers."]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automatic: ", ["model"]],
+  "9655bf6697e4788a": "Automatic",
   "4d38176457b35b92": "Same model as the thread",
   "08d884ee90f00b6b": [["role"], ", model ", ["number"]],
+  "e8aebe080c718a7f": ["Ruled out by \"", ["entry"], "\" under Never use"],
+  "dfe7f76e062ec1e1": ["Reasoning for ", ["seat"]],
   "a79d9276ca8f41fb": ["Change ", ["seat"]],
   "291685096cf33912": ["Add a model to ", ["role"]],
   "120268943c9c97ad": ["A role can have up to ", ["count"], " models"],

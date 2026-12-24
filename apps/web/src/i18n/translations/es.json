@@ -18059,24 +18059,32 @@
   "2c2b70298334477c": [["provider"], " ya no ofrece este modelo."],
   "5ce70a944917e3f7": [["model"], " ya no tiene las opciones que guardaste. Elígelo de nuevo."],
   "b82358de73e03a0b": ["Ninguno de tus proveedores ofrece ", ["model"], "."],
-  "7cfeb75101a8e01f": ["Varios de tus modelos coinciden con ", ["model"], ". Elige uno."],
+  "adb6f76f60e2222b": ["«No usar nunca» descarta ", ["model"], "."],
+  "d9824909f419d016": "No tienes ningún modelo de otro fabricante para este puesto.",
   "b09e02b65f53402e": ["Ningún proveedor que puedas usar ahora ejecuta ", ["model"], "."],
-  "437696fb2f4478e5": ["T3 Code usa ", ["model"], " en su lugar."],
+  "654f826b234b9d93": ["T3 Code usa ", ["model"], " en ", ["provider"], " en su lugar."],
   "ee89f4411c8b0708": "T3 Code usa el modelo del hilo en su lugar.",
+  "6f7e8841212617c7": "Predeterminado",
+  "8b15127c4caffcca": "No usar nunca",
+  "bed4f71bc164f1e0": "T3 Code aplica esta lista: nunca elige para un rol un modelo que coincida, aunque lo hayas elegido arriba. Los roles que usan el modelo del hilo siguen al hilo. Escribe una entrada por línea. Una entrada coincide con parte del nombre del modelo, de su ID o del ID de su proveedor.",
+  "0a04baac091c9a19": "No coincide con ninguno de tus modelos ahora.",
+  "5d34cf5518b91ca7": ["Descarta ahora: ", ["models"], " y ", ["count"], " más"],
+  "9599388b09f55398": ["Descarta ahora: ", ["models"]],
   "45dd30973a82902f": "Tus reglas",
-  "bc214d5b228af7d4": "Los agentes las siguen cuando sugieren modelos para este plugin. No cambian los modelos que elegiste arriba.",
-  "e38ede2826aec7de": "Por ejemplo: no usar nunca modelos en vista previa. Hacer las revisiones con dos proveedores distintos.",
-  "d07a8dbd210cb922": [
+  "671bb5f58b69a386": "Consejos para los agentes cuando sugieren modelos para este plugin. T3 Code no los impone. Para descartar un modelo, usa «No usar nunca».",
+  "ca9c23f243363b3d": "Por ejemplo: hacer las revisiones con dos fabricantes distintos y usar modelos más baratos para tareas pequeñas.",
+  "a13500458d570eeb": [
     "Elige con qué se ejecutan los agentes de este plugin. Los cambios se aplican a las tareas nuevas en ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Los roles con un modelo por tarea usan el primero que funcione, salvo que el agente elija otro. Si varias de tus cuentas ofrecen un modelo predeterminado, se usa primero la cuenta del hilo."
+    ". Los roles con un modelo por tarea usan el primero que funcione, salvo que el agente elija otro. «Automático» sigue los modelos que tienes: primero el del hilo, luego tus modelos destacados y el predeterminado de cada proveedor, con un fabricante distinto en cada puesto."
   ],
   "e9294e4896f408fd": "Razonamiento para todos",
   "915466e02155535d": "Cada modelo recibe este nivel o el más cercano que tenga.",
   "b689f967ef6699ef": "Usar el modelo del hilo",
+  "8bfb7356123e45c4": "Elegir automáticamente",
   "200ff55eaf23c2f1": [["provider"], " no está disponible."],
   "97c143e17621f8a1": "No se guardó el modelo predeterminado",
   "c64ab020a8d1c210": "Modelo",
@@ -18423,8 +18431,22 @@
   "5978868bb41460ca": "Todos los modelos juntos",
   "2b39c315359853b2": "Un modelo por tarea",
   "b4cefaebe3d1385e": "Predeterminado del plugin",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usa ", ["count"], " modelo más cuando tengas uno de otro fabricante."],
+        "other": ["Usa ", ["count"], " modelos más cuando tengas de otros fabricantes."]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automático: ", ["model"]],
+  "9655bf6697e4788a": "Automático",
   "4d38176457b35b92": "El mismo modelo que el hilo",
   "08d884ee90f00b6b": [["role"], ", modelo ", ["number"]],
+  "e8aebe080c718a7f": ["Descartado por «", ["entry"], "» en «No usar nunca»"],
+  "dfe7f76e062ec1e1": ["Razonamiento para ", ["seat"]],
   "a79d9276ca8f41fb": ["Cambiar ", ["seat"]],
   "291685096cf33912": ["Añadir un modelo a ", ["role"]],
   "120268943c9c97ad": ["Un rol puede tener hasta ", ["count"], " modelos"],

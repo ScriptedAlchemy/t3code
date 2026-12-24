@@ -75,13 +75,23 @@ each environment has its own choices.
   uses the first that works, unless the agent picks another, so put your favorite first.
 - **Same model as the thread** follows whatever the thread uses.
 - A role can have up to eight models. The menu beside a model moves or removes it.
-- If a model can't run, its row says why and what T3 Code uses instead. A role with one model per task
-  moves on to its next model. A role that runs all models together uses the thread's model in its place.
+- **Automatic** follows the providers and models you have now. It takes the thread's model first, then
+  your starred models and each provider's default, with a different maker for each model in the role. If
+  you have fewer makers than the plugin asks for, the role runs fewer models. The page shows the picks for
+  a new thread on your default model.
+- If a chosen model's provider is off, signed out or removed, T3 Code runs the same model on another of
+  your providers. If none has it, a role with one model per task moves on to its next model, and a role
+  that runs all models together uses the thread's model in its place. The page says what happens now.
 - **Plugin default** marks a role you haven't changed. After you change a role, it no longer follows the
-  plugin's defaults. Default models you can't use now are not kept, so reset the role to get them back.
-- **Reasoning for all** sets one level for every model you can use now, or the nearest level a model has.
-- **Your rules** is for rules in your own words, such as "never use preview models". Agents follow them
-  when they suggest models. They don't change what you chose.
+  plugin's defaults, though its automatic models stay automatic. Default models you can't use now are not
+  kept, so reset the role to get them back.
+- **Reasoning for all** sets one level for every model in every role. A model without that level gets the
+  nearest one it has.
+- **Never use** is a list that T3 Code enforces. It never picks a matching model for a role, even one you
+  chose. Roles that use the thread's model still follow the thread. Each line matches part of a model's
+  name, its ID or its provider's ID, so `preview` rules out every model with that word in its name.
+- **Your rules** is advice in your own words, such as "keep reviews on two different makers". Agents read it
+  when they suggest models, but T3 Code does not enforce it.
 
 You can also ask for a model in your message. That choice wins over the role.
 

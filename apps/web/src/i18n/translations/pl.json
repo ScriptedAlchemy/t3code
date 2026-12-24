@@ -19529,24 +19529,38 @@
   "2c2b70298334477c": ["Dostawca ", ["provider"], " nie oferuje już tego modelu."],
   "5ce70a944917e3f7": ["Model ", ["model"], " nie ma już zapisanych opcji. Wybierz go ponownie."],
   "b82358de73e03a0b": ["Żaden z Twoich dostawców nie oferuje modelu ", ["model"], "."],
-  "7cfeb75101a8e01f": ["Kilka Twoich modeli pasuje do ", ["model"], ". Wybierz jeden."],
+  "adb6f76f60e2222b": ["Lista „Nigdy nie używaj” wyklucza ", ["model"], "."],
+  "d9824909f419d016": "Nie masz modelu innego producenta na to miejsce.",
   "b09e02b65f53402e": ["Żaden dostępny teraz dostawca nie uruchamia modelu ", ["model"], "."],
-  "437696fb2f4478e5": ["T3 Code używa zamiast tego modelu ", ["model"], "."],
+  "654f826b234b9d93": [
+    "T3 Code używa zamiast tego modelu ",
+    ["model"],
+    " u dostawcy ",
+    ["provider"],
+    "."
+  ],
   "ee89f4411c8b0708": "T3 Code używa zamiast tego modelu wątku.",
+  "6f7e8841212617c7": "Domyślny",
+  "8b15127c4caffcca": "Nigdy nie używaj",
+  "bed4f71bc164f1e0": "T3 Code egzekwuje tę listę: nigdy nie wybiera dla roli pasującego modelu, nawet wskazanego powyżej. Role używające modelu wątku nadal podążają za wątkiem. Wpisz jedną pozycję w wierszu. Pozycja pasuje do części nazwy modelu, jego identyfikatora lub identyfikatora dostawcy.",
+  "0a04baac091c9a19": "Nie pasuje teraz do żadnego z Twoich modeli.",
+  "5d34cf5518b91ca7": ["Teraz wyklucza: ", ["models"], " i jeszcze ", ["count"]],
+  "9599388b09f55398": ["Teraz wyklucza: ", ["models"]],
   "45dd30973a82902f": "Twoje reguły",
-  "bc214d5b228af7d4": "Agenci stosują je, gdy proponują modele dla tej wtyczki. Nie zmieniają modeli wybranych powyżej.",
-  "e38ede2826aec7de": "Na przykład: nigdy nie używaj modeli w wersji zapoznawczej. Recenzje uruchamiaj u dwóch różnych dostawców.",
-  "d07a8dbd210cb922": [
+  "671bb5f58b69a386": "Wskazówki dla agentów, gdy proponują modele dla tej wtyczki. T3 Code ich nie egzekwuje. Aby wykluczyć model, użyj listy „Nigdy nie używaj”.",
+  "ca9c23f243363b3d": "Na przykład: recenzje u dwóch różnych producentów, a do małych zadań tańsze modele.",
+  "a13500458d570eeb": [
     "Wybierz, na czym działają agenci tej wtyczki. Zmiany dotyczą nowych zadań w środowisku ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Role z jednym modelem na zadanie używają pierwszego działającego, chyba że agent wybierze inny. Jeśli kilka Twoich kont oferuje model domyślny, najpierw używane jest konto wątku."
+    ". Role z jednym modelem na zadanie używają pierwszego działającego, chyba że agent wybierze inny. „Automatycznie” dopasowuje się do modeli, które masz: najpierw model wątku, potem modele oznaczone gwiazdką i domyślny model każdego dostawcy, na każdym miejscu inny producent."
   ],
   "e9294e4896f408fd": "Rozumowanie dla wszystkich",
   "915466e02155535d": "Każdy model otrzyma ten poziom lub najbliższy, jaki ma.",
   "b689f967ef6699ef": "Użyj modelu wątku",
+  "8bfb7356123e45c4": "Wybierz automatycznie",
   "200ff55eaf23c2f1": [["provider"], " jest niedostępny."],
   "97c143e17621f8a1": "Nie zapisano domyślnego modelu",
   "c64ab020a8d1c210": "Model",
@@ -19892,8 +19906,36 @@
   "5978868bb41460ca": "Wszystkie modele razem",
   "2b39c315359853b2": "Jeden model na zadanie",
   "b4cefaebe3d1385e": "Domyślne ustawienie wtyczki",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Użyje jeszcze ", ["count"], " modelu, gdy będziesz mieć model innego producenta."],
+        "few": [
+          "Użyje jeszcze ",
+          ["count"],
+          " modeli, gdy będziesz mieć modele innych producentów."
+        ],
+        "many": [
+          "Użyje jeszcze ",
+          ["count"],
+          " modeli, gdy będziesz mieć modele innych producentów."
+        ],
+        "other": [
+          "Użyje jeszcze ",
+          ["count"],
+          " modelu, gdy będziesz mieć modele innych producentów."
+        ]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automatycznie: ", ["model"]],
+  "9655bf6697e4788a": "Automatycznie",
   "4d38176457b35b92": "Ten sam model co wątek",
   "08d884ee90f00b6b": [["role"], ", model ", ["number"]],
+  "e8aebe080c718a7f": ["Wykluczony przez „", ["entry"], "” na liście „Nigdy nie używaj”"],
+  "dfe7f76e062ec1e1": ["Rozumowanie dla: ", ["seat"]],
   "a79d9276ca8f41fb": ["Zmień: ", ["seat"]],
   "291685096cf33912": ["Dodaj model do roli ", ["role"]],
   "120268943c9c97ad": ["Maksymalna liczba modeli w roli: ", ["count"]],

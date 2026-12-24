@@ -18145,24 +18145,32 @@
     " hat die gespeicherten Optionen nicht mehr. Wähle es erneut aus."
   ],
   "b82358de73e03a0b": ["Keiner deiner Anbieter bietet ", ["model"], " an."],
-  "7cfeb75101a8e01f": ["Mehrere deiner Modelle passen zu ", ["model"], ". Wähle eines aus."],
+  "adb6f76f60e2222b": ["„Nie verwenden“ schließt ", ["model"], " aus."],
+  "d9824909f419d016": "Du hast für diesen Platz kein Modell eines anderen Herstellers.",
   "b09e02b65f53402e": ["Kein Anbieter, den du gerade nutzen kannst, führt ", ["model"], " aus."],
-  "437696fb2f4478e5": ["T3 Code verwendet stattdessen ", ["model"], "."],
+  "654f826b234b9d93": ["T3 Code verwendet stattdessen ", ["model"], " bei ", ["provider"], "."],
   "ee89f4411c8b0708": "T3 Code verwendet stattdessen das Modell des Threads.",
+  "6f7e8841212617c7": "Standard",
+  "8b15127c4caffcca": "Nie verwenden",
+  "bed4f71bc164f1e0": "T3 Code setzt diese Liste durch: Es wählt nie ein passendes Modell für eine Rolle, auch wenn du es oben ausgewählt hast. Rollen mit dem Modell des Threads folgen weiterhin dem Thread. Schreibe einen Eintrag pro Zeile. Ein Eintrag passt auf einen Teil des Modellnamens, der Modell-ID oder der Anbieter-ID.",
+  "0a04baac091c9a19": "Passt derzeit auf keines deiner Modelle.",
+  "5d34cf5518b91ca7": ["Derzeit ausgeschlossen: ", ["models"], " und ", ["count"], " weitere"],
+  "9599388b09f55398": ["Derzeit ausgeschlossen: ", ["models"]],
   "45dd30973a82902f": "Deine Regeln",
-  "bc214d5b228af7d4": "Agenten befolgen sie, wenn sie Modelle für dieses Plugin vorschlagen. Die oben ausgewählten Modelle ändern sich dadurch nicht.",
-  "e38ede2826aec7de": "Zum Beispiel: nie Vorschaumodelle verwenden. Reviews auf zwei verschiedene Anbieter verteilen.",
-  "d07a8dbd210cb922": [
+  "671bb5f58b69a386": "Hinweise für Agenten, wenn sie Modelle für dieses Plugin vorschlagen. T3 Code setzt sie nicht durch. Um ein Modell auszuschließen, nutze „Nie verwenden“.",
+  "ca9c23f243363b3d": "Zum Beispiel: Reviews auf zwei verschiedene Hersteller verteilen und für kleine Aufgaben günstigere Modelle verwenden.",
+  "a13500458d570eeb": [
     "Wähle aus, womit die Agenten dieses Plugins laufen. Änderungen gelten für neue Aufgaben auf ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Rollen mit einem Modell pro Aufgabe verwenden das erste, das funktioniert, sofern der Agent kein anderes wählt. Wenn mehrere deiner Konten ein Standardmodell anbieten, wird zuerst das Konto des Threads verwendet."
+    ". Rollen mit einem Modell pro Aufgabe verwenden das erste, das funktioniert, sofern der Agent kein anderes wählt. „Automatisch“ richtet sich nach den Modellen, die du hast: zuerst das Modell des Threads, dann deine markierten Modelle und der Standard jedes Anbieters, mit einem anderen Hersteller für jeden Platz."
   ],
   "e9294e4896f408fd": "Denken für alle",
   "915466e02155535d": "Jedes Modell erhält diese Stufe oder die nächstliegende, die es hat.",
   "b689f967ef6699ef": "Modell des Threads verwenden",
+  "8bfb7356123e45c4": "Automatisch auswählen",
   "200ff55eaf23c2f1": [["provider"], " ist nicht verfügbar."],
   "97c143e17621f8a1": "Standardmodell nicht gespeichert",
   "c64ab020a8d1c210": "Modell",
@@ -18514,8 +18522,30 @@
   "5978868bb41460ca": "Alle Modelle zusammen",
   "2b39c315359853b2": "Ein Modell pro Aufgabe",
   "b4cefaebe3d1385e": "Plugin-Standard",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Verwendet ",
+          ["count"],
+          " weiteres Modell, sobald du eines von einem anderen Hersteller hast."
+        ],
+        "other": [
+          "Verwendet ",
+          ["count"],
+          " weitere Modelle, sobald du welche von anderen Herstellern hast."
+        ]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automatisch: ", ["model"]],
+  "9655bf6697e4788a": "Automatisch",
   "4d38176457b35b92": "Gleiches Modell wie der Thread",
   "08d884ee90f00b6b": [["role"], ", Modell ", ["number"]],
+  "e8aebe080c718a7f": ["Durch „", ["entry"], "“ unter „Nie verwenden“ ausgeschlossen"],
+  "dfe7f76e062ec1e1": ["Denken für ", ["seat"]],
   "a79d9276ca8f41fb": [["seat"], " ändern"],
   "291685096cf33912": ["Modell zu ", ["role"], " hinzufügen"],
   "120268943c9c97ad": ["Eine Rolle kann bis zu ", ["count"], " Modelle haben"],

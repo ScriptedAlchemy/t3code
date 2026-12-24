@@ -17957,24 +17957,32 @@
   "2c2b70298334477c": [["provider"], " erbjuder inte längre den här modellen."],
   "5ce70a944917e3f7": [["model"], " har inte längre de alternativ du sparade. Välj den igen."],
   "b82358de73e03a0b": ["Ingen av dina leverantörer erbjuder ", ["model"], "."],
-  "7cfeb75101a8e01f": ["Flera av dina modeller matchar ", ["model"], ". Välj en."],
+  "adb6f76f60e2222b": ["”Använd aldrig” utesluter ", ["model"], "."],
+  "d9824909f419d016": "Du har ingen modell från en annan tillverkare för den här platsen.",
   "b09e02b65f53402e": ["Ingen leverantör du kan använda nu kör ", ["model"], "."],
-  "437696fb2f4478e5": ["T3 Code använder ", ["model"], " i stället."],
+  "654f826b234b9d93": ["T3 Code använder ", ["model"], " på ", ["provider"], " i stället."],
   "ee89f4411c8b0708": "T3 Code använder trådens modell i stället.",
+  "6f7e8841212617c7": "Standard",
+  "8b15127c4caffcca": "Använd aldrig",
+  "bed4f71bc164f1e0": "T3 Code upprätthåller listan: den väljer aldrig en matchande modell för en roll, även om du valde den ovan. Roller som använder trådens modell följer fortfarande tråden. Skriv en post per rad. En post matchar en del av modellens namn, dess ID eller leverantörens ID.",
+  "0a04baac091c9a19": "Matchar ingen av dina modeller just nu.",
+  "5d34cf5518b91ca7": ["Utesluter nu: ", ["models"], " och ", ["count"], " till"],
+  "9599388b09f55398": ["Utesluter nu: ", ["models"]],
   "45dd30973a82902f": "Dina regler",
-  "bc214d5b228af7d4": "Agenter följer dem när de föreslår modeller för det här pluginet. De ändrar inte modellerna du valde ovan.",
-  "e38ede2826aec7de": "Till exempel: använd aldrig förhandsmodeller. Kör granskningar hos två olika leverantörer.",
-  "d07a8dbd210cb922": [
+  "671bb5f58b69a386": "Råd till agenter när de föreslår modeller för det här pluginet. T3 Code upprätthåller dem inte. Uteslut en modell med ”Använd aldrig”.",
+  "ca9c23f243363b3d": "Till exempel: kör granskningar hos två olika tillverkare och använd billigare modeller för små jobb.",
+  "a13500458d570eeb": [
     "Välj vad det här pluginets agenter körs på. Ändringar gäller nya uppgifter på ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Roller med en modell per uppgift använder den första som fungerar, om inte agenten väljer en annan. Om flera av dina konton erbjuder en standardmodell används trådens eget konto först."
+    ". Roller med en modell per uppgift använder den första som fungerar, om inte agenten väljer en annan. ”Automatiskt” följer modellerna du har: först trådens modell, sedan dina stjärnmärkta modeller och varje leverantörs standard, med en ny tillverkare för varje plats."
   ],
   "e9294e4896f408fd": "Resonemang för alla",
   "915466e02155535d": "Varje modell får den här nivån eller den närmaste den har.",
   "b689f967ef6699ef": "Använd trådens modell",
+  "8bfb7356123e45c4": "Välj automatiskt",
   "200ff55eaf23c2f1": [["provider"], " är inte tillgänglig."],
   "97c143e17621f8a1": "Standardmodellen sparades inte",
   "c64ab020a8d1c210": "Modell",
@@ -18325,8 +18333,26 @@
   "5978868bb41460ca": "Alla modeller tillsammans",
   "2b39c315359853b2": "En modell per uppgift",
   "b4cefaebe3d1385e": "Pluginets standard",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använder ", ["count"], " modell till när du har en från en annan tillverkare."],
+        "other": [
+          "Använder ",
+          ["count"],
+          " modeller till när du har modeller från andra tillverkare."
+        ]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automatiskt: ", ["model"]],
+  "9655bf6697e4788a": "Automatiskt",
   "4d38176457b35b92": "Samma modell som tråden",
   "08d884ee90f00b6b": [["role"], ", modell ", ["number"]],
+  "e8aebe080c718a7f": ["Utesluten av ”", ["entry"], "” under ”Använd aldrig”"],
+  "dfe7f76e062ec1e1": ["Resonemang för ", ["seat"]],
   "a79d9276ca8f41fb": ["Ändra ", ["seat"]],
   "291685096cf33912": ["Lägg till en modell i ", ["role"]],
   "120268943c9c97ad": ["En roll kan ha upp till ", ["count"], " modeller"],

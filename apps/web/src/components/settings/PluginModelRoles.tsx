@@ -643,7 +643,7 @@ function PluginModelExclusions({
       managedPaths={EXCLUSION_PATHS}
       className="wrap-anywhere"
       title={gt`Never use`}
-      description={gt`T3 Code enforces this list: no role runs on a matching model, even one you chose above. Write one entry per line. An entry matches part of a model's name, its ID or its provider's ID.`}
+      description={gt`T3 Code enforces this list: it never picks a matching model for a role, even one you chose above. Roles that use the thread's model still follow the thread. Write one entry per line. An entry matches part of a model's name, its ID or its provider's ID.`}
       status={
         value.length === 0
           ? undefined

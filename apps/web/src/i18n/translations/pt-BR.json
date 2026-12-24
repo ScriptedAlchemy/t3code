@@ -18095,24 +18095,32 @@
   "2c2b70298334477c": [["provider"], " não oferece mais este modelo."],
   "5ce70a944917e3f7": [["model"], " não tem mais as opções que você salvou. Escolha-o novamente."],
   "b82358de73e03a0b": ["Nenhum dos seus provedores oferece ", ["model"], "."],
-  "7cfeb75101a8e01f": ["Vários dos seus modelos correspondem a ", ["model"], ". Escolha um."],
+  "adb6f76f60e2222b": ["“Nunca usar” exclui ", ["model"], "."],
+  "d9824909f419d016": "Você não tem um modelo de outro fabricante para esta vaga.",
   "b09e02b65f53402e": ["Nenhum provedor que você pode usar agora executa ", ["model"], "."],
-  "437696fb2f4478e5": ["O T3 Code usa ", ["model"], " no lugar."],
+  "654f826b234b9d93": ["O T3 Code usa ", ["model"], " em ", ["provider"], " no lugar."],
   "ee89f4411c8b0708": "O T3 Code usa o modelo da thread no lugar.",
+  "6f7e8841212617c7": "Padrão",
+  "8b15127c4caffcca": "Nunca usar",
+  "bed4f71bc164f1e0": "O T3 Code impõe esta lista: nunca escolhe um modelo correspondente para uma função, mesmo que você o tenha escolhido acima. Funções que usam o modelo da thread continuam seguindo a thread. Escreva uma entrada por linha. Uma entrada corresponde a parte do nome do modelo, do ID dele ou do ID do provedor.",
+  "0a04baac091c9a19": "Não corresponde a nenhum dos seus modelos agora.",
+  "5d34cf5518b91ca7": ["Exclui agora: ", ["models"], " e mais ", ["count"]],
+  "9599388b09f55398": ["Exclui agora: ", ["models"]],
   "45dd30973a82902f": "Suas regras",
-  "bc214d5b228af7d4": "Os agentes seguem estas regras ao sugerir modelos para este plugin. Elas não mudam os modelos escolhidos acima.",
-  "e38ede2826aec7de": "Por exemplo: nunca usar modelos em prévia. Manter as revisões em dois provedores diferentes.",
-  "d07a8dbd210cb922": [
+  "671bb5f58b69a386": "Orientações para os agentes ao sugerir modelos para este plugin. O T3 Code não as impõe. Para excluir um modelo, use “Nunca usar”.",
+  "ca9c23f243363b3d": "Por exemplo: manter as revisões em dois fabricantes diferentes e usar modelos mais baratos para tarefas pequenas.",
+  "a13500458d570eeb": [
     "Escolha em que os agentes deste plugin são executados. As mudanças valem para novas tarefas em ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Funções com um modelo por tarefa usam o primeiro que funcionar, a menos que o agente escolha outro. Se várias das suas contas oferecerem um modelo padrão, a conta da thread é usada primeiro."
+    ". Funções com um modelo por tarefa usam o primeiro que funcionar, a menos que o agente escolha outro. “Automático” acompanha os modelos que você tem: primeiro o da thread, depois os marcados com estrela e o padrão de cada provedor, com um fabricante diferente em cada vaga."
   ],
   "e9294e4896f408fd": "Raciocínio para todos",
   "915466e02155535d": "Cada modelo recebe este nível ou o mais próximo que tiver.",
   "b689f967ef6699ef": "Usar o modelo da thread",
+  "8bfb7356123e45c4": "Escolher automaticamente",
   "200ff55eaf23c2f1": [["provider"], " está indisponível."],
   "97c143e17621f8a1": "Modelo padrão não salvo",
   "c64ab020a8d1c210": "Modelo",
@@ -18460,8 +18468,22 @@
   "5978868bb41460ca": "Todos os modelos juntos",
   "2b39c315359853b2": "Um modelo por tarefa",
   "b4cefaebe3d1385e": "Padrão do plugin",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usa mais ", ["count"], " modelo quando você tiver um de outro fabricante."],
+        "other": ["Usa mais ", ["count"], " modelos quando você tiver de outros fabricantes."]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automático: ", ["model"]],
+  "9655bf6697e4788a": "Automático",
   "4d38176457b35b92": "Mesmo modelo da thread",
   "08d884ee90f00b6b": [["role"], ", modelo ", ["number"]],
+  "e8aebe080c718a7f": ["Excluído por “", ["entry"], "” em “Nunca usar”"],
+  "dfe7f76e062ec1e1": ["Raciocínio para ", ["seat"]],
   "a79d9276ca8f41fb": ["Alterar ", ["seat"]],
   "291685096cf33912": ["Adicionar um modelo a ", ["role"]],
   "120268943c9c97ad": ["Uma função pode ter até ", ["count"], " modelos"],

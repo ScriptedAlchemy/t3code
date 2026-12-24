@@ -26,8 +26,9 @@ effect without a restart, and keeps your model choices. You can also disable or 
 ## Choose models
 
 Open **Settings → Plugins → pstack** on web or desktop. **Models** lists every pstack role with what it
-runs on now, and changes apply to new tasks without a restart. Until you choose, pstack uses its
-defaults where one of your providers offers them. [How plugin models work](./plugins.md#choose-a-plugins-models)
+runs on now, and changes apply to new tasks without a restart. The defaults follow the providers and
+models you have, so they change when you add or remove one.
+[How plugin models work](./plugins.md#choose-a-plugins-models)
 
 If you want help choosing, run `$pstack:setup-pstack` in a thread. It reads the providers and models of
 this environment and suggests a model for each role. You never have to run it. Run it in the project
