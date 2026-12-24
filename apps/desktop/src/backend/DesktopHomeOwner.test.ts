@@ -8,6 +8,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { lanDiscoveryProofMessage } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -298,6 +299,13 @@ describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
                 ),
           }),
         );
+        // Windows has no POSIX ps to verify that the owner was launched over SSH.
+        if (yield* HostProcess.isWindows) {
+          assert.isFalse(reclaimed);
+          assert.isNull(owner.exitCode ?? owner.signalCode);
+          assert.isFalse(yield* fs.exists(launchLock));
+          return;
+        }
         assert.isTrue(reclaimed);
         if (owner.signalCode === null) {
           yield* Effect.promise(() => new Promise((resolve) => owner.once("exit", resolve)));
@@ -316,12 +324,12 @@ describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
 });
 
 describe("DesktopHomeOwner.awaitHomeAvailable", () => {
-  it.live("reclaims a server launched over SSH that records itself while startup waits", () =>
+  it.live("reclaims a late-recorded SSH server only when it can verify the process", () =>
     withTempHome((userdata) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const home = userdata.slice(0, -"/userdata".length);
-        const runtimePath = `${userdata}/server-runtime.json`;
+        const runtimePath = (yield* Path.Path).join(userdata, "server-runtime.json");
         const owner = yield* spawnSshLaunchedOwner(userdata);
         yield* fs.makeDirectory(`${home}/ssh-launch/key`, { recursive: true });
         yield* fs.writeFileString(`${home}/ssh-launch/key/managed`, "managed\n");
@@ -347,6 +355,12 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
                 ),
           }),
         );
+        assert.isTrue(yield* fs.exists(runtimePath));
+        if (yield* HostProcess.isWindows) {
+          assert.isFalse(available);
+          assert.isNull(owner.exitCode ?? owner.signalCode);
+          return;
+        }
         assert.isTrue(available);
         if (owner.signalCode === null) {
           yield* Effect.promise(() => new Promise((resolve) => owner.once("exit", resolve)));
