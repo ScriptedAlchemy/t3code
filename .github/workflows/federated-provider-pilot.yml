@@ -454,7 +454,7 @@ jobs:
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 
-      - name: Open both project search destinations in a paired browser without creating a thread
+      - name: Search two projects indexed from their source files in a paired browser
         timeout-minutes: 5
         run: node scripts/check-project-index-search.ts
 

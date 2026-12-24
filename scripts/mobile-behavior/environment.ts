@@ -149,8 +149,8 @@ export interface EnvironmentOptions {
   readonly prepareWorkspace?: (
     workspace: string,
   ) => Effect.Effect<void, { readonly message: string }>;
-  readonly projectTitle?: string;
-  readonly serverEnv?: Readonly<Record<string, string>>;
+  /** An undefined value removes the variable from the server's environment. */
+  readonly serverEnv?: Readonly<Record<string, string | undefined>>;
 }
 
 /** Starts the server in the caller's scope; the scope's end stops it. */
@@ -262,7 +262,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     );
     return projectId;
   });
-  const projectId = yield* createProject(input.projectTitle ?? "acme-app", workspace);
+  const projectId = yield* createProject("acme-app", workspace);
   const ticket = yield* http
     .execute(HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`))
     .pipe(
@@ -444,6 +444,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     origin,
     environmentId,
     client,
+    createProject,
     projectId,
     archive: (threadId: ThreadId) =>
       command.pipe(
