@@ -13,6 +13,8 @@ on:
       - scripts/lib/server-compile-cache.ts
       - apps/server/src/desktopPort.ts
       - apps/server/src/desktopPort.test.ts
+      - scripts/lib/server-quit-cache-report.ts
+      - apps/desktop/src/compileCache.ts
       - apps/server/src/cliCompileCache.ts
       - apps/server/src/compileCache.test.ts
       - scripts/provider-plugin-smoke-selection.ts

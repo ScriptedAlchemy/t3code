@@ -90,6 +90,9 @@ it.each([
     ],
     {
       cwd: home,
+      // Leave time for finally to clean up even when the server never reports.
+      timeout: 60_000,
+      killSignal: "SIGKILL",
       stdio: "ignore",
       env: {
         PATH: process.env.PATH,
@@ -159,6 +162,15 @@ const { crc32 } = NodeZlib.default;
 NodeZlib.default.crc32 = (data, value) => (crc32(data, value) ^ 1) >>> 0;
 NodeModule.syncBuiltinESMExports();`;
 
+const restrictedCache = `
+import fs from "node:fs";
+const read = fs.readdirSync;
+fs.readdirSync = (folder, ...args) => {
+  if (String(folder).startsWith(process.env.XDG_CACHE_HOME)) throw new Error("Access denied");
+  return read(folder, ...args);
+};
+NodeModule.syncBuiltinESMExports();`;
+
 // CI also runs these on Windows, where nothing else shows that Node's entry names are predicted.
 it.each([
   {
@@ -190,13 +202,39 @@ it.each([
     warmUpNeeded: "false",
   },
   {
-    name: "a warm-up whose writes all failed is repeated",
+    name: "an unreadable cache stops retrying after two unconfirmed warm-ups",
+    setup: restrictedCache,
+    steps: [
+      { body: "process.exitCode = await Cache.writeServerCompileCache(cli, load);", env: {} },
+      {
+        body: `
+const status = await Cache.writeServerCompileCache(cli, load);
+if (status !== Cache.WARM_UP_GAVE_UP) throw new Error("Expected retry limit");`,
+        env: {},
+      },
+    ],
+    warmUpNeeded: "false",
+  },
+  {
+    name: "a failed flush preserves concurrent writes and is retried",
     steps: [
       {
         body: `
-NodeModule.default.flushCompileCache = () => {};
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { crc32 } from "node:zlib";
+const url = ${JSON.stringify(new URL("./cli/consoleStdin.ts", import.meta.url).href)};
+const key = crc32(url, crc32(new Uint8Array([1]))).toString(16).padStart(8, "0");
+const temporary = suffix => path.join(NodeModule.getCompileCacheDir(), key + "." + suffix);
+NodeModule.default.flushCompileCache = () => fs.writeFileSync(temporary("new123"), "");
 NodeModule.syncBuiltinESMExports();
-${warmUp}`,
+await Cache.writeServerCompileCache(cli, () => {
+  fs.writeFileSync(temporary("old123"), "");
+  return load();
+});
+if (!fs.existsSync(temporary("new123")) || !fs.existsSync(temporary("old123"))) {
+  throw new Error("Warm-up removed another writer’s temporary file.");
+}`,
         env: {},
       },
     ],
@@ -224,7 +262,10 @@ ${warmUp}`,
       .filter((file) => /[\\/][0-9a-f]{8}$/.test(file))
       .sort();
   try {
-    for (const step of steps) run("args" in step ? step.args : script(step.body), step.env);
+    for (const step of steps) {
+      const result = run("args" in step ? step.args : script(step.body), step.env);
+      assert.strictEqual(result.status, 0, result.stderr);
+    }
     for (const entry of (await entries()).slice(0, lost)) {
       await NodeFSP.rm(NodePath.join(home, entry));
     }

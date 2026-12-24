@@ -37,6 +37,12 @@ let pendingWarmUp: WarmUp | undefined;
 /** The marker a warm-up of this build has to write, if one is needed. */
 export const compileCacheMarker = () => pendingWarmUp?.marker;
 
+/** Whether Node is caching compiled modules in this process, and if the desktop prepared the cache. */
+export const compileCacheState = () => {
+  if (NodeModule.getCompileCacheDir() === undefined) return "off";
+  return Reflect.get(globalThis, Symbol.for("t3code.preparedServerCache")) ? "prepared" : "on";
+};
+
 function openCompileCacheDirectory(): string | undefined {
   const cacheRoot =
     process.env.XDG_CACHE_HOME ||
@@ -124,7 +130,7 @@ function readMarker(path: string, build: string): Marker | undefined {
 function hasEntries(folder: string, entries: ReadonlyArray<string>): boolean {
   try {
     const files = new Set(NodeFS.readdirSync(folder));
-    return entries.every((entry) => files.has(entry));
+    return entries.length > 0 && entries.every((entry) => files.has(entry));
   } catch {
     return false;
   }
@@ -180,6 +186,7 @@ export async function writeServerCompileCache(
     },
   });
   await loadServer();
+  // Other processes can flush the same keys concurrently. Only Node knows which temp files it owns.
   NodeModule.flushCompileCache();
   const expected = [...entries];
   // Node reports no write errors, so look for the files.
