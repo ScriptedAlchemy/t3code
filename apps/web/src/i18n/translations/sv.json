@@ -17951,6 +17951,30 @@
   "84f1752d64c3152e": "Lägg till åtgärder som den här utcheckningen deklarerar utan att redigera dem först.",
   "7802c1a28d81ded4": "Leverantören är inte tillgänglig i den här miljön.",
   "ac497701853768ee": [["provider"], " är avstängd."],
+  "b4a331b48a30ea1f": [["provider"], " är inte installerat."],
+  "909773af42d36774": [["provider"], " är utloggat."],
+  "c0de1e8823e810d8": [["provider"], " fungerar inte just nu."],
+  "2c2b70298334477c": [["provider"], " erbjuder inte längre den här modellen."],
+  "5ce70a944917e3f7": [["model"], " har inte längre de alternativ du sparade. Välj den igen."],
+  "b82358de73e03a0b": ["Ingen av dina leverantörer erbjuder ", ["model"], "."],
+  "7cfeb75101a8e01f": ["Flera av dina modeller matchar ", ["model"], ". Välj en."],
+  "b09e02b65f53402e": ["Ingen leverantör du kan använda nu kör ", ["model"], "."],
+  "437696fb2f4478e5": ["T3 Code använder ", ["model"], " i stället."],
+  "ee89f4411c8b0708": "T3 Code använder trådens modell i stället.",
+  "45dd30973a82902f": "Dina regler",
+  "bc214d5b228af7d4": "Agenter följer dem när de föreslår modeller för det här pluginet. De ändrar inte modellerna du valde ovan.",
+  "e38ede2826aec7de": "Till exempel: använd aldrig förhandsmodeller. Kör granskningar hos två olika leverantörer.",
+  "d07a8dbd210cb922": [
+    "Välj vad det här pluginets agenter körs på. Ändringar gäller nya uppgifter på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Roller med en modell per uppgift använder den första som fungerar, om inte agenten väljer en annan. Om flera av dina konton erbjuder en standardmodell används trådens eget konto först."
+  ],
+  "e9294e4896f408fd": "Resonemang för alla",
+  "915466e02155535d": "Varje modell får den här nivån eller den närmaste den har.",
+  "b689f967ef6699ef": "Använd trådens modell",
   "200ff55eaf23c2f1": [["provider"], " är inte tillgänglig."],
   "97c143e17621f8a1": "Standardmodellen sparades inte",
   "c64ab020a8d1c210": "Modell",
@@ -18295,6 +18319,18 @@
   "35ec87449559ba42": "Konfiguration",
   "7785b9c923092c58": "Körmiljö",
   "245c4473a9c5c88f": "Modeller",
+  "51cc7d25bfcb6a8b": "Alla roller använder pluginets standardvärden",
+  "7c78c00671d2d80a": ["Återställ ", ["role"], " till pluginets standardvärden"],
+  "420a83bb8de13b81": "Återställ till pluginets standardvärden",
+  "5978868bb41460ca": "Alla modeller tillsammans",
+  "2b39c315359853b2": "En modell per uppgift",
+  "b4cefaebe3d1385e": "Pluginets standard",
+  "4d38176457b35b92": "Samma modell som tråden",
+  "08d884ee90f00b6b": [["role"], ", modell ", ["number"]],
+  "a79d9276ca8f41fb": ["Ändra ", ["seat"]],
+  "291685096cf33912": ["Lägg till en modell i ", ["role"]],
+  "120268943c9c97ad": ["En roll kan ha upp till ", ["count"], " modeller"],
+  "5f65df6c1518960e": "Leverantören för den här modellen har tagits bort.",
   "e141c49816ed7a1f": "Åsidosatt för det här projektet",
   "efdd729d1ffcfa07": [
     "Autentiserad som",
@@ -18363,6 +18399,7 @@
   "1f52ac7bf9eba697": "Lägg till anpassad modell",
   "05766f1d708a32a9": "Flytta upp",
   "f3208165e06efd92": "Flytta ned",
+  "d5b51fad95208520": "Ta bort",
   "b6ad307ba765d6f4": "Redigera namn och alternativ",
   "082c6baa31baf1c7": "Ta bort anpassad modell",
   "6dd647ab5f06aad0": "Startargument",
@@ -21170,11 +21207,28 @@
   "abf30d2b57772b3b": "Låg",
   "bba997742bff6876": "Medel",
   "822b2e379e3b5146": "Hög",
+  "c4a6fa6919957ea6": "Extra hög",
   "e2e8d16bb34d30c9": "Extra hög",
   "e3b9b812bf577bde": "Hastighet",
   "cbe8fe54536d2f1a": "Standard",
   "b708198b57dd1531": "Snabb",
   "a2095e1dd5ceb0a2": "Max",
+  "ca8d8d82db366b9f": [
+    "Alla modeller använder redan ",
+    ["level"],
+    " eller den närmaste nivån de har"
+  ],
+  "0e6f9be695ce209c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Resonemang satt till ", ["level"], " i ", ["count"], " roll"],
+        "other": ["Resonemang satt till ", ["level"], " i ", ["count"], " roller"]
+      }
+    ]
+  ],
+  "92837cff58426190": "Standardmodeller som du inte kan använda nu utelämnades. Återställ en roll för att få tillbaka dem.",
   "21c4783f565470ea": "Snabbläge",
   "6c454ad3dfb0f8f3": "Tänkande",
   "3b240ec4e6df5717": "Av",
@@ -25006,11 +25060,7 @@
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
   "5f1ca6a116a5f77e": "Automatically find and search agent conversations on an environment. Sources stay in place.",
-  "138ce7607c3a4a83": [
-    "Erbjuder pstack-pluginets arbetsflöden som skills hos alla leverantörer. Installera pstack i Inställningar → Plugins och kör sedan ",
-    ["command"],
-    " en gång för att välja modeller."
-  ],
+  "4dde87042cfa279d": "Erbjuder pstack-pluginets arbetsflöden som skills hos alla leverantörer. Installera pstack och välj dess modeller i Inställningar → Plugins.",
   "7cd11a39c4f59f53": "Reset pstack to default",
   "a4ebecc4a44a34f7": [
     "T3 sends supported ",
@@ -25329,6 +25379,8 @@
     },
     ", till exempel en installation eller uppdatering. Ett avinstallerat plugin kan inte återställas."
   ],
+  "d40a27b95bebb885": ["Modeller för ", ["plugin"]],
+  "a1e9f5fc60f1d574": "välj modell leverantör resonemang nivå roll agenter regler",
   "40a88370dc955bd5": "Anslutningen bröts. Kontrollera pluginet när anslutningen har återupprättats innan du försöker igen.",
   "324994b59ffaf94f": [
     {

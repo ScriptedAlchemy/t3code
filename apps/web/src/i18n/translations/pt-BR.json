@@ -18089,6 +18089,30 @@
   "84f1752d64c3152e": "Adiciona as ações declaradas por este checkout sem editá-las antes.",
   "7802c1a28d81ded4": "Este provedor não está disponível neste ambiente.",
   "ac497701853768ee": [["provider"], " está desativado."],
+  "b4a331b48a30ea1f": [["provider"], " não está instalado."],
+  "909773af42d36774": [["provider"], " está desconectado."],
+  "c0de1e8823e810d8": [["provider"], " não está funcionando no momento."],
+  "2c2b70298334477c": [["provider"], " não oferece mais este modelo."],
+  "5ce70a944917e3f7": [["model"], " não tem mais as opções que você salvou. Escolha-o novamente."],
+  "b82358de73e03a0b": ["Nenhum dos seus provedores oferece ", ["model"], "."],
+  "7cfeb75101a8e01f": ["Vários dos seus modelos correspondem a ", ["model"], ". Escolha um."],
+  "b09e02b65f53402e": ["Nenhum provedor que você pode usar agora executa ", ["model"], "."],
+  "437696fb2f4478e5": ["O T3 Code usa ", ["model"], " no lugar."],
+  "ee89f4411c8b0708": "O T3 Code usa o modelo da thread no lugar.",
+  "45dd30973a82902f": "Suas regras",
+  "bc214d5b228af7d4": "Os agentes seguem estas regras ao sugerir modelos para este plugin. Elas não mudam os modelos escolhidos acima.",
+  "e38ede2826aec7de": "Por exemplo: nunca usar modelos em prévia. Manter as revisões em dois provedores diferentes.",
+  "d07a8dbd210cb922": [
+    "Escolha em que os agentes deste plugin são executados. As mudanças valem para novas tarefas em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Funções com um modelo por tarefa usam o primeiro que funcionar, a menos que o agente escolha outro. Se várias das suas contas oferecerem um modelo padrão, a conta da thread é usada primeiro."
+  ],
+  "e9294e4896f408fd": "Raciocínio para todos",
+  "915466e02155535d": "Cada modelo recebe este nível ou o mais próximo que tiver.",
+  "b689f967ef6699ef": "Usar o modelo da thread",
   "200ff55eaf23c2f1": [["provider"], " está indisponível."],
   "97c143e17621f8a1": "Modelo padrão não salvo",
   "c64ab020a8d1c210": "Modelo",
@@ -18430,6 +18454,18 @@
   "35ec87449559ba42": "Configuração",
   "7785b9c923092c58": "Runtime",
   "245c4473a9c5c88f": "Modelos",
+  "51cc7d25bfcb6a8b": "Todas as funções usam os padrões do plugin",
+  "7c78c00671d2d80a": ["Redefinir ", ["role"], " para os padrões do plugin"],
+  "420a83bb8de13b81": "Redefinir para os padrões do plugin",
+  "5978868bb41460ca": "Todos os modelos juntos",
+  "2b39c315359853b2": "Um modelo por tarefa",
+  "b4cefaebe3d1385e": "Padrão do plugin",
+  "4d38176457b35b92": "Mesmo modelo da thread",
+  "08d884ee90f00b6b": [["role"], ", modelo ", ["number"]],
+  "a79d9276ca8f41fb": ["Alterar ", ["seat"]],
+  "291685096cf33912": ["Adicionar um modelo a ", ["role"]],
+  "120268943c9c97ad": ["Uma função pode ter até ", ["count"], " modelos"],
+  "5f65df6c1518960e": "O provedor deste modelo foi removido.",
   "e141c49816ed7a1f": "Substituído neste projeto",
   "efdd729d1ffcfa07": [
     "Autenticado como",
@@ -18498,6 +18534,7 @@
   "1f52ac7bf9eba697": "Adicionar modelo personalizado",
   "05766f1d708a32a9": "Mover para cima",
   "f3208165e06efd92": "Mover para baixo",
+  "d5b51fad95208520": "Remover",
   "b6ad307ba765d6f4": "Editar nome e opções",
   "082c6baa31baf1c7": "Remover modelo personalizado",
   "6dd647ab5f06aad0": "Argumentos de inicialização",
@@ -21298,11 +21335,24 @@
   "abf30d2b57772b3b": "Baixo",
   "bba997742bff6876": "Médio",
   "822b2e379e3b5146": "Alto",
+  "c4a6fa6919957ea6": "Muito alto",
   "e2e8d16bb34d30c9": "Muito alto",
   "e3b9b812bf577bde": "Velocidade",
   "cbe8fe54536d2f1a": "Padrão",
   "b708198b57dd1531": "Rápido",
   "a2095e1dd5ceb0a2": "Máximo",
+  "ca8d8d82db366b9f": ["Todos os modelos já usam ", ["level"], " ou o nível mais próximo que têm"],
+  "0e6f9be695ce209c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Raciocínio definido como ", ["level"], " em ", ["count"], " função"],
+        "other": ["Raciocínio definido como ", ["level"], " em ", ["count"], " funções"]
+      }
+    ]
+  ],
+  "92837cff58426190": "Os modelos padrão que você não pode usar agora foram deixados de fora. Redefina uma função para recuperá-los.",
   "21c4783f565470ea": "Modo rápido",
   "6c454ad3dfb0f8f3": "Raciocínio",
   "3b240ec4e6df5717": "Desativado",
@@ -25178,11 +25228,7 @@
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
   "5f1ca6a116a5f77e": "Automatically find and search agent conversations on an environment. Sources stay in place.",
-  "138ce7607c3a4a83": [
-    "Oferece os fluxos de trabalho do plugin pstack como skills em todos os provedores. Instale o pstack em Configurações → Plugins e execute ",
-    ["command"],
-    " uma vez para escolher os modelos."
-  ],
+  "4dde87042cfa279d": "Oferece os fluxos de trabalho do plugin pstack como skills em todos os provedores. Instale o pstack e escolha os modelos dele em Configurações → Plugins.",
   "7cd11a39c4f59f53": "Reset pstack to default",
   "a4ebecc4a44a34f7": [
     "T3 sends supported ",
@@ -25501,6 +25547,8 @@
     },
     ", como uma instalação ou atualização. Não pode restaurar um plugin desinstalado."
   ],
+  "d40a27b95bebb885": ["Modelos de ", ["plugin"]],
+  "a1e9f5fc60f1d574": "escolher modelo provedor raciocínio esforço nível função agentes regras",
   "40a88370dc955bd5": "A conexão foi interrompida. Após reconectar, confira o plugin antes de tentar novamente.",
   "324994b59ffaf94f": [
     {

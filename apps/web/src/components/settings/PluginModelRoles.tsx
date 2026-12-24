@@ -23,6 +23,7 @@ import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
+  resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
@@ -160,7 +161,8 @@ export function PluginModelRoles({
       description={
         <T>
           Choose what this plugin's agents run on. Changes apply to new tasks on <Var>{label}</Var>.
-          If several of your accounts offer a default model, the thread's own account is used first.
+          Roles with one model per task use the first that works, unless the agent picks another. If
+          several of your accounts offer a default model, the thread's own account is used first.
         </T>
       }
       headerAction={
@@ -263,9 +265,7 @@ function RoleSummary({
 }) {
   const gt = useGT();
   return [
-    kind === "panel"
-      ? gt`Runs all its models together`
-      : gt`Runs one model per task, the first that works unless the agent picks another`,
+    kind === "panel" ? gt`All models together` : gt`One model per task`,
     ...(chosen ? [] : [gt`Plugin default`]),
   ].join(" · ");
 }
@@ -318,41 +318,51 @@ function ModelRoleSeat({
 
   return (
     <li className="min-w-0 space-y-1">
-      <div className="flex min-w-0 items-center gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-1 @min-[32rem]/settings-row:flex-nowrap">
         <ProviderModelPicker
           environmentId={environment.environmentId}
-          activeInstanceId={selection?.instanceId ?? NO_PROVIDER_MODEL_SELECTION.instanceId}
+          activeInstanceId={
+            selection?.instanceId ??
+            // Opens the list on a provider the user can pick from.
+            resolveSelectableProviderInstanceEntry(entries, undefined)?.instanceId ??
+            NO_PROVIDER_MODEL_SELECTION.instanceId
+          }
           model={selection?.model ?? ""}
           lockedProvider={null}
           instanceEntries={entries}
           modelOptionsByInstance={modelOptions}
           disabled={disabled}
           popupAlign="end"
-          triggerClassName={cn(SETTINGS_PICKER_TRIGGER_CLASSNAME, "flex-1 shrink")}
-          triggerAriaLabel={triggerLabel === undefined ? name : `${name}: ${triggerLabel}`}
+          triggerClassName={cn(
+            SETTINGS_PICKER_TRIGGER_CLASSNAME,
+            "flex-1 shrink text-start sm:max-w-none",
+          )}
+          triggerAriaLabel={`${name}: ${triggerLabel ?? (selection ? modelName(selection.instanceId, selection.model) : "")}`}
           {...(triggerLabel !== undefined && { triggerLabel })}
           onInstanceModelChange={(instanceId, model) =>
             replace({ kind: "model", selection: createModelSelection(instanceId, model) })
           }
         />
         {selection && entry && seat.kind === "model" ? (
-          <TraitsPicker
-            provider={entry.driverKind}
-            instanceId={entry.instanceId}
-            models={entry.models}
-            model={selection.model}
-            modelOptions={selection.options ?? []}
-            allowPromptInjectedEffort={false}
-            planModeEnabled={false}
-            disabled={disabled}
-            triggerClassName={cn(SETTINGS_PICKER_TRIGGER_CLASSNAME, "max-w-32")}
-            onModelOptionsChange={(options) =>
-              replace({
-                kind: "model",
-                selection: createModelSelection(selection.instanceId, selection.model, options),
-              })
-            }
-          />
+          <div className="order-last w-full empty:hidden @min-[32rem]/settings-row:order-none @min-[32rem]/settings-row:w-auto">
+            <TraitsPicker
+              provider={entry.driverKind}
+              instanceId={entry.instanceId}
+              models={entry.models}
+              model={selection.model}
+              modelOptions={selection.options ?? []}
+              allowPromptInjectedEffort={false}
+              planModeEnabled={false}
+              disabled={disabled}
+              triggerClassName={cn(SETTINGS_PICKER_TRIGGER_CLASSNAME, "max-w-32 sm:max-w-32")}
+              onModelOptionsChange={(options) =>
+                replace({
+                  kind: "model",
+                  selection: createModelSelection(selection.instanceId, selection.model, options),
+                })
+              }
+            />
+          </div>
         ) : null}
         <Menu>
           <MenuTrigger
