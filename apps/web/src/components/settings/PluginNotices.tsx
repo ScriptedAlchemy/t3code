@@ -17,12 +17,13 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { leftoverPlugins } from "./pluginCatalog.logic";
 import { PluginRestartNotice } from "./PluginRestartNotice";
-import { waitWhile } from "./usePluginActions";
+import { waitWhile, type PluginActions } from "./usePluginActions";
 
 /** What holds for every plugin on the environment, or for one kind on a details page. */
 export function PluginNotices({
   catalog,
   canChange,
+  actions,
   environmentId,
   environmentLabel,
   busy,
@@ -30,17 +31,37 @@ export function PluginNotices({
 }: {
   readonly catalog: PluginCatalog;
   readonly canChange: boolean;
+  readonly actions: Pick<PluginActions, "run">;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly busy: boolean;
   readonly kind?: PluginKind;
 }) {
+  const gt = useGT();
   const overridden = [
     ...(catalog.overridden.provider && kind !== "feature" ? ["T3CODE_PROVIDER_PLUGINS"] : []),
     ...(catalog.overridden.feature && kind !== "provider" ? ["T3CODE_FEATURE_PLUGINS"] : []),
   ];
   return (
     <>
+      {catalog.intelligenceProblem && kind !== "provider" ? (
+        <Alert variant="warning">
+          <TriangleAlertIcon />
+          <AlertTitle>{gt`Project intelligence`}</AlertTitle>
+          <AlertDescription>{catalog.intelligenceProblem.message}</AlertDescription>
+          {canChange && catalog.intelligenceProblem.canReset ? (
+            <AlertAction>
+              <Button
+                size="xs"
+                variant="outline"
+                {...waitWhile(busy, () => void actions.run({ action: "resetInvalidIntelligence" }))}
+              >
+                <T>Reset</T>
+              </Button>
+            </AlertAction>
+          ) : null}
+        </Alert>
+      ) : null}
       {catalog.restartRequired ? (
         <PluginRestartNotice
           environmentId={environmentId}

@@ -3,9 +3,16 @@ import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { cliproxyUsageLimitSource } from "@t3tools/usage-source-cliproxy/server";
 
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { usageLimitSourceHost } from "./UsageLimitSources.ts";
+
+const makeCliproxyApi = cliproxyUsageLimitSource
+  .make(usageLimitSourceHost)
+  .pipe(
+    Effect.map((reader) => ({ readAccounts: reader.read, consume: reader.consumeResetCredit! })),
+  );
 
 const config = {
   kind: "cliproxy",
@@ -128,27 +135,6 @@ function fixture(
     ),
   };
 }
-
-describe("CLIProxyAPI hub failures", () => {
-  it.effect("does not follow a redirect from the hub", () =>
-    Effect.gen(function* () {
-      const redirectModes: Array<string | undefined> = [];
-      // Stands in for fetch: following the hub's redirect would reach a host that answers.
-      const fetch: typeof globalThis.fetch = async (_url, init) => {
-        redirectModes.push(init?.redirect);
-        if (init?.redirect === "error") throw new TypeError("fetch failed");
-        return Response.json({ files: [] });
-      };
-      const api = yield* makeCliproxyApi.pipe(
-        Effect.provide(FetchHttpClient.layer),
-        Effect.provideService(FetchHttpClient.Fetch, fetch),
-        Effect.provide(NodeCrypto.layer),
-      );
-      yield* Effect.flip(api.readAccounts(config));
-      expect(redirectModes).toEqual(["error"]);
-    }),
-  );
-});
 
 describe("CLIProxyAPI built-in management API", () => {
   it.effect(

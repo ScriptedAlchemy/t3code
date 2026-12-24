@@ -275,6 +275,7 @@ export function makeToolDispatch(
     const sessionId = principal.sessionId;
     // Reissuing a thread's credential gives its agent a new MCP session, so the thread owns its
     // retries and receipts. The key's first part keeps them apart from every client session.
+    const { effects } = tool.declaration;
     const callerThreadId = principal.callerThreadId;
     const callerKey =
       callerThreadId === undefined ? ["mcp", sessionId] : ["mcp-thread", callerThreadId];
@@ -320,9 +321,7 @@ export function makeToolDispatch(
       commandName: tool.declaration.commandId,
       commandVersion: tool.declaration.commandVersion,
       requestId,
-      commandId: CommandId.make(
-        stableId(...callerKey, tool.name, tool.declaration.effects, commandId),
-      ),
+      commandId: CommandId.make(stableId(...callerKey, tool.name, effects, commandId)),
       scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
       input: input.input,
       ...(input.expectedRevision === undefined ? {} : { expectedRevision: input.expectedRevision }),
@@ -330,8 +329,12 @@ export function makeToolDispatch(
     const commits = yield* DomainCommit.DomainCommit;
     const outcome = yield* Effect.result(
       commits.execute(request, caller, {
-        effects: tool.declaration.effects,
+        effects,
         derivedCommandId: true,
+        ...(callerThreadId !== undefined && {
+          legacyCommandId: (session: string) =>
+            stableId("mcp", session, tool.name, effects, commandId),
+        }),
       }),
     );
     const latest = yield* resolve;

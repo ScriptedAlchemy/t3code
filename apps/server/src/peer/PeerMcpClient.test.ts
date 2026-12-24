@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { expect, it } from "effect-rstest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -309,6 +309,10 @@ const probeThrough = Effect.fn(function* (
   http: HttpClient.HttpClient,
   links: Partial<PeerLinks.PeerLinks["Service"]> = {},
   admit?: (pairingId: string) => Effect.Effect<boolean>,
+  write?: {
+    readonly reserve: Effect.Effect<void, OrchestratorMcpFailure>;
+    readonly release: Effect.Effect<void, OrchestratorMcpFailure>;
+  },
 ) {
   const box = descriptorOf("environment-box", "Box");
   const context = yield* Layer.build(
@@ -326,6 +330,7 @@ const probeThrough = Effect.fn(function* (
     environmentId: box.environmentId,
     tool: "probe",
     ...(admit && { admit }),
+    ...(write && { write }),
     arguments: {},
     limits: { runtimeMode: "approval-required", interactionMode: "plan" },
     success: Result,
@@ -636,6 +641,132 @@ it.effect.each([
     for (const said of failure.says) expect(failed.message).toMatch(said);
     // A lost transport says nothing lasting about the link, so the listing stays clean.
     expect(outcomes).toEqual([]);
+  }),
+);
+
+const toolFailureHttp = (failure: Record<string, unknown>) => {
+  let requests = 0;
+  return HttpClient.make((request) =>
+    Effect.sync(() => {
+      const index = requests++;
+      if (index === 0)
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            { jsonrpc: "2.0", id: 0, result: {} },
+            { headers: { "mcp-session-id": "session" } },
+          ),
+        );
+      if (index === 1)
+        return HttpClientResponse.fromWeb(request, new Response(null, { status: 202 }));
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json(
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              content: [{ type: "text", text: JSON.stringify(failure) }],
+              isError: true,
+            },
+          },
+          { headers: { "mcp-session-id": "session" } },
+        ),
+      );
+    }),
+  );
+};
+
+it.effect.each([
+  {
+    name: "an untyped refusal keeps the reservation",
+    failure: {
+      _tag: "OrchestratorMcpFailure",
+      code: "invalid_request",
+      message: "Refused.",
+    },
+    calls: ["reserve"],
+  },
+  {
+    name: "a refused call marked nothingWritten releases the reservation",
+    failure: {
+      _tag: "OrchestratorMcpFailure",
+      code: "invalid_request",
+      message: "Refused.",
+      nothingWritten: true,
+    },
+    calls: ["reserve", "release"],
+  },
+  {
+    name: "a refusal after a write keeps the reservation",
+    failure: {
+      _tag: "OrchestratorMcpFailure",
+      code: "thread_not_found",
+      message: "Missing.",
+      nothingWritten: false,
+    },
+    calls: ["reserve"],
+  },
+  {
+    name: "an older peer's admission refusal releases the reservation",
+    failure: {
+      _tag: "OrchestratorMcpFailure",
+      code: "thread_not_found",
+      message: "Missing.",
+    },
+    calls: ["reserve", "release"],
+  },
+] as const)("$name", ({ failure, calls }) =>
+  Effect.gen(function* () {
+    const seen: string[] = [];
+    const probe = yield* probeThrough(toolFailureHttp(failure), {}, undefined, {
+      reserve: Effect.sync(() => {
+        seen.push("reserve");
+      }),
+      release: Effect.sync(() => {
+        seen.push("release");
+      }),
+    });
+    const failed = yield* probe.pipe(Effect.flip);
+    expect(failed.code).toBe(failure.code);
+    expect(seen).toEqual(calls);
+  }),
+);
+
+it.effect.each([
+  { status: 401, reserves: 1, releases: 1 },
+  { status: 403, reserves: 1, releases: 1 },
+  { status: 404, reserves: 2, releases: 2 },
+] as const)("releases a write reservation after HTTP $status", ({ status, reserves, releases }) =>
+  Effect.gen(function* () {
+    const seen: string[] = [];
+    const answers = status === 404 ? [200, 202, 404, 200, 202, 404] : [200, 202, status];
+    let requests = 0;
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        const answer = answers[requests++]!;
+        return HttpClientResponse.fromWeb(
+          request,
+          answer === 200
+            ? Response.json(
+                { jsonrpc: "2.0", id: 0, result: {} },
+                { headers: { "mcp-session-id": `session-${requests}` } },
+              )
+            : new Response(null, { status: answer }),
+        );
+      }),
+    );
+    const probe = yield* probeThrough(http, {}, undefined, {
+      reserve: Effect.sync(() => {
+        seen.push("reserve");
+      }),
+      release: Effect.sync(() => {
+        seen.push("release");
+      }),
+    });
+    yield* probe.pipe(Effect.flip);
+    expect(seen.filter((call) => call === "reserve")).toHaveLength(reserves);
+    expect(seen.filter((call) => call === "release")).toHaveLength(releases);
   }),
 );
 

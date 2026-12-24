@@ -613,7 +613,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
 
       const failed = yield* thread.rewind(1).pipe(Effect.flip);
 
-      assert.equal(failed.reason, "unexpected-failure");
+      assert.equal(failed.reason, "restore-after-rewind");
       assert.deepEqual(
         yield* Effect.all([
           read(path.join(folders.shop, "a.txt")),
@@ -622,9 +622,21 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ]),
         ["2", "2", "2"],
       );
+      // The provider already rewound, so the discarded run is recorded as such.
       const recorded = yield* thread.recorded;
-      assert.deepEqual(recorded.runs, ["completed", "completed"]);
-      assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });
+      assert.deepEqual(recorded.runs, ["completed", "rolled_back"]);
+      assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "stale" });
+
+      yield* thread.fileSystem.remove(lock);
+      yield* thread.rewind(1);
+      assert.deepEqual(
+        yield* Effect.all([
+          read(path.join(folders.shop, "a.txt")),
+          read(path.join(folders.api, "a.txt")),
+          read(path.join(folders.web, "a.txt")),
+        ]),
+        ["1", "1", "1"],
+      );
     }),
   ),
 );

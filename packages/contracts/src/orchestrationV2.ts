@@ -967,6 +967,8 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /** Why a queued run cannot start yet: owned work waits for the request in `policyWork`. */
+  queueWaitReason: Schema.optional(Schema.Literal("request-queued")),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
@@ -1181,6 +1183,19 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * How a cancel already sent the stop it still owes, so the follower repeats that request and
+   * the linked environment recognises it. It belongs to the stop `stopCount` names (0 when
+   * absent); a later Stop raises the count and is sent under its own key.
+   */
+  cancelStop: Schema.optional(
+    Schema.Struct({
+      stopCount: NonNegativeInt,
+      key: Schema.String,
+      /** The cancel named only the task's run there, not its whole thread. */
+      runOnly: Schema.Boolean,
+    }),
+  ),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -4410,6 +4425,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped"])),
     /** The stop generation this report acknowledges; absent for the original unnumbered stop. */
     stopCount: Schema.optional(NonNegativeInt),
+    /** How a cancel sent its stop, kept as `remoteChild.cancelStop` while that stop is owed. */
+    cancelStop: Schema.optional(Schema.Struct({ key: Schema.String, runOnly: Schema.Boolean })),
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on

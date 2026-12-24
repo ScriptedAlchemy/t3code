@@ -15,6 +15,7 @@ import {
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
@@ -67,6 +68,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { ProjectWorkersError } from "./FeatureProjectWorkers.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { stableId } from "./canonicalIdentity.ts";
@@ -320,7 +322,7 @@ const setup = Effect.fn("test.featureTools")(function* () {
     repositoryReads: 0,
     duringRepositoryRead: Effect.void as Effect.Effect<void>,
     during: Effect.void as Effect.Effect<void>,
-    duringWorker: Effect.void as Effect.Effect<void>,
+    duringWorker: Effect.void as Effect.Effect<void, ProjectWorkersError>,
     afterScopeRead: Effect.void as Effect.Effect<void>,
   };
   const afterScopeRead = <A, E>(read: Effect.Effect<A, E>) =>
@@ -540,6 +542,23 @@ describe("feature tool dispatch", () => {
           code: "unavailable",
         });
       }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("keeps the output limit when a plugin translates a worker error", () =>
+    Effect.gen(function* () {
+      const { runtime, request, state } = yield* setup();
+      const call = request("local", "worker");
+      for (const code of ["output-limit", "process"] as const) {
+        state.duringWorker = Effect.fail(
+          new ProjectWorkersError({
+            reason: "unavailable",
+            cause: new FeatureResourceError({ code }),
+          }),
+        );
+        const error = yield* Effect.flip(runtime.invokeTool(call, files));
+        expect(error.resultTooLarge === true).toBe(code === "output-limit");
+      }
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
   it.effect("lists and queries a scoped repository only on explicit, authorized reads", () =>
@@ -1515,6 +1534,34 @@ describe("feature command retries from a T3 thread", () => {
       expect(decisions).toEqual([`thread:${threadId}`, `thread:${threadId}`]);
       expect(yield* count("orchestration_v2_effect_outbox")).toBe(1);
       expect(yield* revision).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("does not queue a second job for a pre-upgrade session receipt", () =>
+    Effect.gen(function* () {
+      const { call, count, revision } = yield* serveCommandTools();
+      const registry = yield* makeRegistry;
+      const old = yield* threadAgent(registry);
+      // The old dispatcher used the same key for a thread and a client with this session ID.
+      const legacy = callerWith("full-access", old.thread.providerSessionId);
+      const command = { commandId: "deploy" };
+      const client = callerWith("full-access", "client:standalone");
+      expect(yield* call("queue", command, legacy)).toMatchObject({ revision: 1 });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE plugin_domain_commands SET receipt_json = json_remove(receipt_json, '$.callerVersion')`;
+      expect(yield* call("save", { commandId: "shared" }, client)).toMatchObject({ revision: 2 });
+      yield* registry.revokeThread(threadId);
+      const restarted = yield* threadAgent(registry);
+      expect(yield* call("queue", command, restarted)).toMatchObject({ code: "command-conflict" });
+      expect(yield* count("orchestration_v2_effect_outbox")).toBe(1);
+      expect(yield* revision).toBe(2);
+      expect(yield* call("save", { commandId: "shared" }, restarted)).toMatchObject({
+        revision: 3,
+      });
+      expect(yield* call("queue", { commandId: "new" }, restarted)).toMatchObject({ revision: 4 });
+      expect(yield* call("queue", { commandId: "new" }, restarted)).toMatchObject({
+        replayed: true,
+      });
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

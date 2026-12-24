@@ -1240,5 +1240,6 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "delegation_denied",
     ]),
     message: Schema.String,
+    nothingWritten: Schema.optional(Schema.Boolean),
   },
 ) {}

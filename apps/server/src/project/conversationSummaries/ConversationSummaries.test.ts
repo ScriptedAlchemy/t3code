@@ -40,8 +40,10 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { historyCost } from "@t3tools/provider-core/server/handoffBudget";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -61,6 +63,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { traceSqlRouting } from "../../persistence/testkit/SqliteRouting.ts";
 import { conversationSummariesRpcHandlers } from "../../conversationSummariesRpc.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as FeaturePlanners from "../../plugins/FeaturePlanners.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as SummaryHandlers from "../../mcp/toolkits/conversationSummaries/handlers.ts";
@@ -3641,3 +3644,166 @@ it.effect(
     }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
   },
 );
+
+type PlannerRequest = Parameters<FeaturePlanners.FeaturePlanners["Service"]["invoke"]>[0];
+const PlanInput = Schema.Struct({
+  ranges: Schema.Array(Schema.Struct({ covered: Schema.Boolean })),
+});
+const RetrievalInput = Schema.Union([
+  Schema.Struct({
+    operation: Schema.Literal("search"),
+    documents: Schema.Array(Schema.Struct({ chars: Schema.Number })),
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("expand"),
+    lengths: Schema.Array(Schema.NullOr(Schema.Number)),
+  }),
+  Schema.Struct({ operation: Schema.Literal("handoff"), groupSizes: Schema.Array(Schema.Number) }),
+]);
+const decodePlanInput = Schema.decodeUnknownSync(PlanInput);
+const decodeRetrievalInput = Schema.decodeUnknownSync(RetrievalInput);
+// Each answer differs from the built-in choice, so a result shows which planner made it: leaves
+// of two sources, the longest summary first, five characters of the first source, and the oldest
+// handoff group.
+const contrarian = (request: PlannerRequest) => {
+  if (request.id === "t3/conversation-summary-plan") {
+    const { ranges } = decodePlanInput(request.input);
+    const start = ranges.findIndex((range) => !range.covered);
+    return {
+      leaves: start === -1 || start + 2 > ranges.length ? [] : [{ start, end: start + 2 }],
+      rollups: [],
+    };
+  }
+  const input = decodeRetrievalInput(request.input);
+  switch (input.operation) {
+    case "search":
+      return { operation: input.operation, scores: input.documents.map(({ chars }) => chars) };
+    case "expand":
+      return {
+        operation: input.operation,
+        lengths: input.lengths.map((length, index) => (index === 0 ? Math.min(5, length ?? 0) : 0)),
+      };
+    case "handoff":
+      return { operation: input.operation, groups: input.groupSizes.length > 0 ? [0] : [] };
+  }
+};
+const summaryPlugin = () => {
+  const requests: Array<PlannerRequest> = [];
+  let answer = (request: PlannerRequest): Effect.Effect<unknown, FeatureServiceError> =>
+    Effect.succeed(contrarian(request));
+  return {
+    requests,
+    answer: (next: typeof answer) => {
+      answer = next;
+    },
+    provide: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(
+          FeaturePlanners.FeaturePlanners,
+          FeaturePlanners.FeaturePlanners.of({
+            publish: () => Effect.void,
+            invoke: (request) => {
+              requests.push(request);
+              return answer(request);
+            },
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_CONVERSATION_SUMMARY_PLUGIN: "tracedecay/workspace",
+        }),
+      ),
+  };
+};
+
+it.effect("plans summary passes with the selected plugin and never falls back without it", () => {
+  const model = citing();
+  const plugin = summaryPlugin();
+  return Effect.gen(function* () {
+    yield* seed;
+    yield* summarize;
+    // The built-in planner would send all ten settled messages in one leaf.
+    assert.deepEqual(
+      model.calls.map((call) => call.messages.length),
+      [2, 2, 2],
+    );
+    const covered = plugin.requests.map((request) =>
+      decodePlanInput(request.input).ranges.map((range) => range.covered),
+    );
+    assert.deepEqual(
+      covered.map((ranges) => ranges.filter(Boolean).length),
+      [0, 2, 4, 6],
+    );
+
+    for (const answer of [
+      () => Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+      // A leaf over sources that summaries already cover.
+      () => Effect.succeed({ leaves: [{ start: 0, end: 8 }], rollups: [] }),
+    ]) {
+      plugin.answer(answer);
+      assert.instanceOf(yield* Effect.flip(summarize), ConversationSummaryPassError);
+      assert.equal((yield* list).lastPass?.result, "failed");
+      assert.equal(model.calls.length, 3);
+    }
+  }).pipe(Effect.provide(makeLayer(model.generate, optedIn)), plugin.provide);
+});
+
+it.effect("scores, expands and offers summaries with the selected plugin", () => {
+  let written = 0;
+  const model = scripted((input) =>
+    Effect.succeed({
+      statements: [
+        {
+          text: `Exact summary ${"padding ".repeat((written += 1))}.`,
+          citations: [input.messages[0]!.ref],
+        },
+      ],
+    }),
+  );
+  const plugin = summaryPlugin();
+  return Effect.gen(function* () {
+    yield* seed;
+    yield* summarize;
+    const service = yield* ConversationSummaries.ConversationSummaries;
+    const summaries = (yield* list).summaries.flatMap((read) =>
+      read.state === "available" ? [read.summary] : [],
+    );
+    assert.equal(summaries.length, 3);
+    const byLength = summaries
+      .toSorted((a, b) => b.statements[0]!.text.length - a.statements[0]!.text.length)
+      .map((summary) => summary.id);
+    assert.deepEqual(
+      (yield* service.search({ projectId, query: "exact" })).summaries.map((hit) => hit.id),
+      byLength,
+    );
+
+    const first = summaries.find((summary) =>
+      summary.sources.some(
+        (source) => source.kind === "message" && source.messageId === messageId(0),
+      ),
+    )!;
+    const expansion = yield* service.expand({ ...scope, summaryId: first.id });
+    assert.deepEqual(
+      expansion.sources.map((source) =>
+        source.result.state === "available" ? source.result.text : null,
+      ),
+      [rawText(0).slice(0, 5)],
+    );
+    assert.deepEqual([expansion.nextOffset, expansion.nextTextOffset], [0, 5]);
+
+    const handoff = {
+      projectId,
+      handoffs: [yield* prepareHandoff(MESSAGE_COUNT)],
+      itemIds: new Set(Array.from({ length: 10 }, (_, index) => itemId(index))),
+    };
+    assert.deepEqual(
+      (yield* service.forHandoff(handoff)).map((offer) => offer.coveredItemIds),
+      [[itemId(0), itemId(1)]],
+    );
+    assert.deepInclude(plugin.requests.at(-1)?.input, { groupSizes: [2, 2, 2], limit: 40 });
+
+    plugin.answer(() => Effect.fail(new FeatureServiceError({ reason: "unavailable" })));
+    assert.deepEqual(yield* service.forHandoff(handoff), []);
+    const failed = yield* Effect.flip(service.search({ projectId, query: "exact" }));
+    assert.equal(failed.reason, "storage");
+  }).pipe(Effect.provide(makeLayer(model.generate, optedIn)), plugin.provide);
+});

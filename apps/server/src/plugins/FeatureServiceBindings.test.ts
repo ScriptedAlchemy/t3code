@@ -6,6 +6,7 @@ import {
   FeatureServiceInvocation,
   implementFeatureService,
 } from "@t3tools/plugin-api/feature-services";
+import * as FeaturePlanners from "./FeaturePlanners.ts";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
@@ -26,12 +27,6 @@ const projectId = ProjectId.make("project:service");
 const provider = "example/provider";
 const consumer = "example/consumer";
 const token = { id: "example/lookup", version: "1", target: "node", scope: "project" } as const;
-const definition = defineFeatureService({
-  ...token,
-  input: Schema.String,
-  output: Schema.String,
-  error: Schema.String,
-});
 const principal = { sessionId: "reader" };
 const privateCaller = Context.Service<string>("test/private-caller");
 const invokeAsConsumer = Effect.provideService(FeatureServiceInvocation, {
@@ -41,13 +36,19 @@ const invokeAsConsumer = Effect.provideService(FeatureServiceInvocation, {
   scope: { type: "thread", threadId: ThreadId.make("thread:service"), environmentId, projectId },
 });
 
-const prepare = Effect.fn("test.prepareService")(function* () {
+const prepare = Effect.fn("test.prepareService")(function* (planner = false) {
+  const serviceToken = planner ? { ...token, id: "t3/project-memory-plan" } : token;
   const scope = yield* Scope.fork(yield* Effect.scope);
   const activations = new Map<string, ServiceProvider>();
   let admitted = true;
   const implementation = implementFeatureService({
     localId: "lookup",
-    definition,
+    definition: defineFeatureService({
+      ...serviceToken,
+      input: Schema.String,
+      output: Schema.String,
+      error: Schema.String,
+    }),
     acquire: Effect.serviceOption(privateCaller).pipe(
       Effect.map(
         (ambient) => (key: string) =>
@@ -60,9 +61,9 @@ const prepare = Effect.fn("test.prepareService")(function* () {
             const invocation = yield* FeatureServiceInvocation;
             expect(invocation).toEqual({
               scope: { type: "project", environmentId, projectId },
-              principal,
+              principal: planner ? { sessionId: "t3/host-planning" } : principal,
               pluginId: provider,
-              consumerPluginId: consumer,
+              consumerPluginId: planner ? "t3/host-planning" : consumer,
             });
             if (key.startsWith("revoke")) {
               yield* Effect.addFinalizer(() =>
@@ -79,7 +80,10 @@ const prepare = Effect.fn("test.prepareService")(function* () {
   });
   const plan = planFeatureDependencies(
     [
-      { pluginId: consumer, requiredServices: [{ localId: "read", providers: [provider], token }] },
+      {
+        pluginId: consumer,
+        requiredServices: [{ localId: "read", providers: [provider], token: serviceToken }],
+      },
       { pluginId: provider, providedServices: [implementation] },
     ],
     new Set([consumer, provider]),
@@ -94,7 +98,7 @@ const prepare = Effect.fn("test.prepareService")(function* () {
       bindings: plan.plugins.find((entry) => entry.pluginId === pluginId)!.services,
     });
   const services = bind(consumer);
-  expect((yield* Effect.flip(services.resolve("read", token))).reason).toBe("unavailable");
+  expect((yield* Effect.flip(services.resolve("read", serviceToken))).reason).toBe("unavailable");
   const acquired = yield* acquireFeatureServices({
     plugin: {
       pluginId: provider,
@@ -114,10 +118,15 @@ const prepare = Effect.fn("test.prepareService")(function* () {
     projectStorage: unavailableProjectStorage,
   });
   activations.set(provider, { releaseId: "v1", scope, ...acquired });
-  const handle = yield* services.resolve("read", token);
+  const handle = yield* services.resolve("read", serviceToken);
   if (handle.status !== "bound") return yield* Effect.die("Missing declared service");
   const invoke = (key: string) => handle.invoke(key).pipe(invokeAsConsumer);
-  return { scope, invoke, refusal: (key: string) => invoke(key).pipe(Effect.asVoid, Effect.flip) };
+  return {
+    scope,
+    activations,
+    invoke,
+    refusal: (key: string) => invoke(key).pipe(Effect.asVoid, Effect.flip),
+  };
 });
 
 describe("Node feature services", () => {
@@ -150,3 +159,28 @@ describe("Node feature services", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+it.effect(
+  "resolves a late planner and rejects failures, revoked providers and withdrawn publications",
+  () =>
+    Effect.gen(function* () {
+      const planners = yield* FeaturePlanners.FeaturePlanners;
+      const selected = yield* FeaturePlanners.selected(provider);
+      const invoke = (input: string) =>
+        selected!({ id: "t3/project-memory-plan", projectId, input });
+      const refusal = (input: string) => invoke(input).pipe(Effect.asVoid, Effect.flip);
+      expect((yield* refusal("read")).reason).toBe("unavailable");
+      const { scope, activations } = yield* prepare(true);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* planners.publish({ environmentId, activations });
+          expect(yield* invoke("read")).toBe("private result");
+          expect((yield* refusal("error")).reason).toBe("provider-error");
+        }),
+      );
+      expect((yield* refusal("read")).reason).toBe("unavailable");
+      yield* planners.publish({ environmentId, activations });
+      yield* Scope.close(scope, Exit.void);
+      expect((yield* refusal("read")).reason).toBe("unavailable");
+    }).pipe(Effect.provide(FeaturePlanners.layer), Effect.scoped),
+);

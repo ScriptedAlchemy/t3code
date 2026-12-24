@@ -21,27 +21,45 @@ import * as NodeSqlite from "node:sqlite";
 
 const fork = "9f2b4fa64bfb7222973145fb1f636056766c34d0";
 const rehearsal = "f43faaadad01125a4b1466add2f7025c2d688ef9";
+const nightly407 = "831d177bb14e742d355c10727a2d9efe43c54286";
+const agentRequests = "c21c66557f50829c4da1bfc79f03c32a365c880f";
+const mainDec23 = "f5756dadd589deab5ee6422b9b7ecea91de496c6";
+
+const federated = {
+  ledger: "f86ccd092169c799add23125a900232b8375de890e54d0824f788397768960ae",
+  federation: "4982bd017157b3965df52932ae887694ac173c1a0c37d59e7b6825eda9c271cf",
+  // Migration 130 used a different slash-command index before the JSON validity check.
+  schemas: [
+    "a22a205bdbb02298a42eeface7ea5a318ef5003946634591be31661b88f60040",
+    "f646aed0ef8d70ed53f803afeb080b0c519d604b642b6be49696a77652488673",
+  ],
+};
 const forks = {
+  [nightly407]: federated,
+  [mainDec23]: federated,
+  [agentRequests]: federated,
   [fork]: {
     ledger: "1cdad6f2e04c4d3459b0a3c83a0f0f0ecfd44f7c0c422404224207d92e330475",
-    schema: "de55e1ef13f074cc58dd7c9109d148c4f2fa44bfb0ce557657b4014cdf196a12",
+    schemas: ["de55e1ef13f074cc58dd7c9109d148c4f2fa44bfb0ce557657b4014cdf196a12"],
   },
   [rehearsal]: {
     ledger: "70075872bd7d5f2c14663d1a74945ce8214b26c95405275dd9e2d3591a1614eb",
-    schema: "c5f3d6b6b0424b1618127e0107316378a070eee7188bca6d345b5ef059a7a84f",
+    schemas: ["c5f3d6b6b0424b1618127e0107316378a070eee7188bca6d345b5ef059a7a84f"],
   },
 };
 const id = Schema.String.check(Schema.isPattern(/^[^\s\p{Cc}]{1,256}$/u));
 const inputSchema = Schema.Struct({
   database: Schema.NonEmptyString,
   output: Schema.String.check(Schema.isEndingWith(".json")),
-  sourceCommit: Schema.Literals([fork, rehearsal]),
+  sourceCommit: Schema.Literals([fork, rehearsal, nightly407, mainDec23, agentRequests]),
   project: id,
   sourceEnvironment: id,
   targetEnvironment: id,
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
 }).check(Schema.makeFilter((input) => input.sourceEnvironment !== input.targetEnvironment));
-const maxBytes = 262_144;
+// A capture is one reviewed artifact. Individual rows still have to fit the converter.
+const maxRowBytes = 262_144;
+const maxBytes = 64 * 1024 * 1024;
 
 class ForkExportError extends Schema.TaggedError<ForkExportError>()("ForkExportError", {
   reason: Schema.Literals([
@@ -148,7 +166,9 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
         "invalid-record",
       );
       redact?.(row);
-      bytes += Buffer.byteLength(JSON.stringify(row));
+      const size = Buffer.byteLength(JSON.stringify(row));
+      check(size <= maxRowBytes, "oversized");
+      bytes += size;
       check(bytes <= maxBytes, "oversized");
       result.push(row);
     }
@@ -173,6 +193,7 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
   }
   const history = rows("project_knowledge_fact_history", "sequence");
   const revisions = new Map<string, number>();
+  const curated = new Set<string>();
   for (const row of [...facts, ...history]) {
     const fact = factFor(row.fact_id ?? row.id);
     const actor = parse(origin, row.actor_json ?? row.origin_json, false);
@@ -191,8 +212,6 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
     }
     if (row.supersedes_id != null)
       check(factFor(row.supersedes_id).supersededBy === fact.id, "reference-mismatch");
-    if (row.superseded_by_id != null)
-      check(factFor(row.superseded_by_id).supersedes === fact.id, "reference-mismatch");
     if (row.related_fact_id != null) factFor(row.related_fact_id);
     if (row.sequence === undefined) continue;
     const previous = revisions.get(fact.id);
@@ -211,15 +230,38 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
     if (row.event === "forgotten")
       check(fact.status === "forgotten" && row.revision === fact.revision, "forgotten-content");
     revisions.set(fact.id, row.revision);
-    for (const key of parse(reviewed, row.reviewed_fact_ids_json)) {
+    const reviewedIds = parse(reviewed, row.reviewed_fact_ids_json);
+    if (row.event === "curated" && fact.status === "forgotten" && row.revision === fact.revision) {
+      check(
+        actor.kind === "curator" &&
+          row.related_fact_id === fact.supersededBy &&
+          reviewedIds.includes(fact.id) &&
+          (row.related_fact_id === null ||
+            (row.related_fact_id !== fact.id &&
+              reviewedIds.includes(factFor(row.related_fact_id).id))),
+        "reference-mismatch",
+      );
+      curated.add(fact.id);
+    } else {
+      curated.delete(fact.id);
+    }
+    for (const key of reviewedIds) {
       check(factFor(key).status !== "forgotten" || row.reason === null, "forgotten-content");
     }
   }
-  for (const fact of facts)
+  for (const fact of facts) {
     check(
       typeof fact.id === "string" && revisions.get(fact.id) === fact.revision,
       "incomplete-history",
     );
+
+    // Curation can retire multiple facts in favor of one existing fact. Only a
+    // matching final curator event can stand in for a reciprocal replacement.
+    if (fact.superseded_by_id != null) {
+      const replacement = factFor(fact.superseded_by_id);
+      check(replacement.supersedes === fact.id || curated.has(fact.id), "reference-mismatch");
+    }
+  }
 
   const commands = rows("project_knowledge_commands", "command_id");
   const commandIds = new Set(commands.map((row) => row.command_id));
@@ -349,15 +391,22 @@ export const exportForkAdoption = Effect.fn("exportForkAdoption")(function* (inp
   );
   const expected = forks[input.sourceCommit];
   yield* readFork(() => db.exec("PRAGMA query_only = ON; BEGIN"));
-  for (const [query, fingerprint] of [
-    [
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name",
-      expected.schema,
-    ],
-    ["SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id", expected.ledger],
-  ] as const) {
-    const encoded = yield* readFork(() => JSON.stringify(db.prepare(query).all()));
-    if ((yield* sha256(encoded)) !== fingerprint)
+  const fingerprint = (query: string) =>
+    readFork(() => JSON.stringify(db.prepare(query).all())).pipe(Effect.flatMap(sha256));
+  const schema = yield* fingerprint(
+    "SELECT type, name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name",
+  );
+  if (!expected.schemas.includes(schema))
+    return yield* new ForkExportError({ reason: "unsupported-fork" });
+  const ledger = yield* fingerprint(
+    "SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id",
+  );
+  if (ledger !== expected.ledger) return yield* new ForkExportError({ reason: "unsupported-fork" });
+  if ("federation" in expected) {
+    const federation = yield* fingerprint(
+      "SELECT migration_id, name FROM federation_sql_migrations ORDER BY migration_id",
+    );
+    if (federation !== expected.federation)
       return yield* new ForkExportError({ reason: "unsupported-fork" });
   }
   const { json, receipt } = yield* readFork(() => readSnapshot(db, input));

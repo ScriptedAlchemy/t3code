@@ -3358,10 +3358,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (Result.isFailure(ownedAdmission)) {
         const { reason } = ownedAdmission.failure;
         // Busy work waits for its parent, whose start or end reaches it again.
+        if (reason === "busy") yield* markRequestWait(storedQueuedRun, true);
         if (reason === "unavailable" || reason === "busy") return;
         yield* cancelUnstartedPolicyRun(projection, storedQueuedRun, ownedAdmission.failure);
         return true;
       }
+      storedQueuedRun = yield* markRequestWait(storedQueuedRun, false);
       const ownerResolution =
         ownedAdmission.success === undefined
           ? undefined
@@ -12919,21 +12921,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const remoteChild =
-      command.stoppedThere === undefined
-        ? task.remoteChild
-        : { ...task.remoteChild!, stoppedThere: true };
+      command.stoppedThere !== undefined
+        ? { ...task.remoteChild!, stoppedThere: true }
+        : command.cancelStop === undefined
+          ? task.remoteChild
+          : {
+              ...task.remoteChild!,
+              cancelStop: {
+                ...command.cancelStop,
+                stopCount: task.remoteChild?.stopCount ?? 0,
+              },
+            };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
     if (task.result !== null) {
+      const owesStop =
+        task.remoteChild?.stoppedThere === false ||
+        (task.remoteChild?.stoppedThere !== true &&
+          (task.status === "cancelled" || task.status === "interrupted"));
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild!);
+        // One already owed covers a cancel. It may have arrived, so it keeps its key; a new one
+        // would end newer work. A parent Stop is always a stop of its own.
+        if (owesStop && command.cancelStop !== undefined) return;
+        return yield* emitRemoteStopOwed(
+          events,
+          command,
+          task,
+          task.remoteChild!,
+          command.cancelStop,
+        );
       }
-      const owesStop =
-        task.status === "cancelled" ||
-        task.status === "interrupted" ||
-        task.remoteChild?.stoppedThere === false;
       if (
         task.remoteChild?.stoppedThere === true ||
         (owesStop && command.stoppedThere !== "stopped")
@@ -13149,8 +13168,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     task: OrchestrationV2Subagent,
     remoteChild: OrchestrationV2RemoteTaskChild,
+    cancelStop?: { readonly key: string; readonly runOnly: boolean },
   ) {
     const now = yield* DateTime.now;
+    const stopCount = (remoteChild.stopCount ?? 0) + 1;
     yield* emit(
       events,
       command,
@@ -13166,7 +13187,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         remoteChild: {
           ...remoteChild,
           stoppedThere: false,
-          stopCount: (remoteChild.stopCount ?? 0) + 1,
+          stopCount,
+          ...(cancelStop === undefined ? {} : { cancelStop: { ...cancelStop, stopCount } }),
         },
         updatedAt: now,
       },
@@ -18222,6 +18244,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : admission;
   });
 
+  /** Tells clients why queued owned work does not start: its request has not started yet. */
+  const markRequestWait = Effect.fn("Orchestrator.markRequestWait")(function* (
+    run: OrchestrationV2Run,
+    waiting: boolean,
+  ) {
+    if (run.status !== "queued" || (run.queueWaitReason === "request-queued") === waiting)
+      return run;
+    const { queueWaitReason: _queueWaitReason, ...rest } = run;
+    const next: OrchestrationV2Run = waiting
+      ? { ...rest, queueWaitReason: "request-queued" }
+      : rest;
+    yield* writeSystemEvents([
+      {
+        type: "run.updated",
+        threadId: run.threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: next,
+      },
+    ]);
+    return next;
+  });
+
   const policyWorkNotRunNotice = (
     run: OrchestrationV2Run,
     end: PolicyWorkEnd | undefined,
@@ -18317,6 +18363,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     options.decidedContinuationOf,
                   );
                   if (Result.isSuccess(admission)) {
+                    yield* markRequestWait(run, false);
                     // This skips held runs: a hold is the user's to release.
                     if (run.status === "queued") yield* startNextQueuedRun(threadId);
                     return;

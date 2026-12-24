@@ -151,6 +151,7 @@ export const ProjectCodeError = Schema.Union([
     path: BoundedPath,
     reason: Schema.Literals(["worker-failed", "invalid-result"]),
     // Beside `reason`, not in it: older clients reject reasons they do not know.
+    settingsProblem: Schema.optionalKey(Schema.String),
     plugin: Schema.optionalKey(
       Schema.Struct({ id: Schema.String, failure: ProjectCodePluginFailure }),
     ),

@@ -16,6 +16,7 @@ import {
   ProviderInstanceId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   type SourceControlCloneRepositoryInput,
   ThreadId,
   TurnItemId,
@@ -26,6 +27,10 @@ import { expect, it } from "effect-rstest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -39,6 +44,7 @@ import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AgentRequests from "../mcp/AgentRequests.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -54,6 +60,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -66,6 +73,7 @@ const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
 const boxRun = RunId.make("run:box-auto");
+const boxScheduledTaskId = ScheduledTaskId.make("scheduled-task:box-seed");
 
 /** What B's thread service was asked to do. */
 interface Seen {
@@ -159,6 +167,26 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
                 linkOrigin: { sessionId, label: "T3 Code · Laptop" },
               })),
             );
+      const launchedShell = (threadId: ThreadId) =>
+        Ref.get(seen).pipe(
+          Effect.map((current) => {
+            const input = current.launches.find((candidate) => candidate.threadId === threadId);
+            return input === undefined
+              ? null
+              : {
+                  ...liveThreadShell(threadId, {
+                    runtimeMode: input.runtimeMode,
+                    interactionMode: input.interactionMode,
+                  }),
+                  projectId: input.projectId,
+                  title: input.title,
+                  modelSelection: input.modelSelection ?? {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5.4",
+                  },
+                };
+          }),
+        );
       return ThreadManagement.ThreadManagementService.of({
         ...real,
         getThreadShell: (threadId) =>
@@ -166,29 +194,47 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
             .getThreadShell(threadId)
             .pipe(
               Effect.flatMap((shell) =>
-                shell === null ? Effect.succeed(null) : attachLinkOrigin(shell),
+                shell !== null
+                  ? attachLinkOrigin(shell)
+                  : launchedShell(threadId).pipe(
+                      Effect.flatMap((launched) =>
+                        launched === null ? Effect.succeed(null) : attachLinkOrigin(launched),
+                      ),
+                    ),
               ),
             ),
         getProjectThreadRecords: (input, kinds, options) =>
-          real
-            .getProjectThreadRecords(input, kinds, options)
-            .pipe(
-              Effect.flatMap((records) =>
-                attachLinkOrigin(records.thread).pipe(
-                  Effect.map((thread) => ({ ...records, thread })),
-                ),
-              ),
+          launchedShell(input.threadId).pipe(
+            Effect.flatMap((launched) =>
+              launched === null
+                ? real
+                    .getProjectThreadRecords(input, kinds, options)
+                    .pipe(
+                      Effect.flatMap((records) =>
+                        attachLinkOrigin(records.thread).pipe(
+                          Effect.map((thread) => ({ ...records, thread })),
+                        ),
+                      ),
+                    )
+                : attachLinkOrigin(launched).pipe(Effect.map(idleThreadProjection)),
             ),
+          ),
         getThreadRecords: (threadId, kinds, options) =>
-          real
-            .getThreadRecords(threadId, kinds, options)
-            .pipe(
-              Effect.flatMap((records) =>
-                attachLinkOrigin(records.thread).pipe(
-                  Effect.map((thread) => ({ ...records, thread })),
-                ),
-              ),
+          launchedShell(threadId).pipe(
+            Effect.flatMap((launched) =>
+              launched === null
+                ? real
+                    .getThreadRecords(threadId, kinds, options)
+                    .pipe(
+                      Effect.flatMap((records) =>
+                        attachLinkOrigin(records.thread).pipe(
+                          Effect.map((thread) => ({ ...records, thread })),
+                        ),
+                      ),
+                    )
+                : attachLinkOrigin(launched).pipe(Effect.map(idleThreadProjection)),
             ),
+          ),
         listProjectThreads: (input) =>
           real
             .listProjectThreads(input)
@@ -296,34 +342,70 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
   );
 
 /** B launches whatever it is asked to, and records it. */
-const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
+const wrapBoxLaunches = (seen: Ref.Ref<Seen>, failAfterWrite = false) =>
   Layer.effect(
     ThreadLaunch.ThreadLaunchService,
     Effect.map(ThreadLaunch.ThreadLaunchService, (real) =>
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
-        launch: (input) =>
-          Ref.update(seen, (current) => ({
-            ...current,
-            launches: [...current.launches, input],
-          })).pipe(
-            Effect.as({
-              threadId: input.threadId!,
-              projection: idleThreadProjection({
-                ...liveThreadShell(input.threadId!, {
-                  runtimeMode: input.runtimeMode,
-                  interactionMode: input.interactionMode,
+        checkWorktreeBase: (input) =>
+          input.workspaceStrategy.type === "worktree" &&
+          input.workspaceStrategy.baseRef === "no-such-branch"
+            ? Effect.fail(
+                new ThreadLaunch.ThreadLaunchBaseRefError({
+                  projectId: input.projectId,
+                  projectTitle: "t3code",
+                  workspaceRoot: "/box/t3code",
+                  baseRef: "no-such-branch",
                 }),
-                projectId: input.projectId,
-                title: input.title,
-                modelSelection: input.modelSelection ?? {
-                  instanceId: ProviderInstanceId.make("codex"),
-                  model: "gpt-5.4",
-                },
-              }),
-              resumed: false,
-            }),
-          ),
+              )
+            : Effect.void,
+        launch: (input) =>
+          failAfterWrite
+            ? real.launch(input).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+                      projectId: input.projectId,
+                      instanceId: input.modelSelection.instanceId,
+                    }),
+                  ),
+                ),
+              )
+            : Ref.update(seen, (current) => ({
+                ...current,
+                launches: [...current.launches, input],
+              })).pipe(
+                Effect.as({
+                  threadId: input.threadId!,
+                  projection: {
+                    ...idleThreadProjection({
+                      ...liveThreadShell(input.threadId!, {
+                        runtimeMode: input.runtimeMode,
+                        interactionMode: input.interactionMode,
+                      }),
+                      projectId: input.projectId,
+                      title: input.title,
+                      modelSelection: input.modelSelection ?? {
+                        instanceId: ProviderInstanceId.make("codex"),
+                        model: "gpt-5.4",
+                      },
+                    }),
+                    ...(input.initialMessage?.messageId === undefined
+                      ? {}
+                      : {
+                          runs: [
+                            {
+                              ...makeRun(input.threadId!, "running"),
+                              id: boxRun,
+                              userMessageId: input.initialMessage.messageId,
+                            },
+                          ],
+                        }),
+                  },
+                  resumed: false,
+                }),
+              ),
       }),
     ),
   );
@@ -444,7 +526,7 @@ const layerNamedProjectsRoot = Layer.effect(
 const serveBox = (
   seen: Ref.Ref<Seen>,
   linkSession: Ref.Ref<string>,
-  policy?: ManagedPolicySummary,
+  options?: { readonly failLaunchAfterWrite?: boolean; readonly policy?: ManagedPolicySummary },
 ) =>
   Effect.gen(function* () {
     const layerConfig = ServerConfig.layerTest(process.cwd(), {
@@ -472,21 +554,40 @@ const serveBox = (
       Layer.provide(layerBoxEnv),
       Layer.provide(FetchHttpClient.layer),
     );
+    const layerSeedSchedule = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const schedules = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* schedules.upsert({
+          id: boxScheduledTaskId,
+          title: "Box seed",
+          prompt: "Seed",
+          projectId: boxProject,
+          schedule: { type: "interval", everyMs: 60_000 },
+          enabled: true,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "auto",
+          interactionMode: "default",
+        });
+      }),
+    );
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit,
+      layerSeedSchedule,
     ).pipe(
       Layer.provide(DocumentText.layer),
+      Layer.provide(AgentRequests.layer),
       Layer.provide(wrapBoxThreads(seen, linkSession)),
-      Layer.provide(wrapBoxLaunches(seen)),
+      Layer.provide(wrapBoxLaunches(seen, options?.failLaunchAfterWrite === true)),
       Layer.provide(wrapBoxProjects(seen)),
       Layer.provide(layerNamedProjectsRoot),
       Layer.provide(layerBoxSupport),
       Layer.provide(layerBoxCore),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
-    return yield* servePeer(box, tools, Layer.empty, policy);
+    return yield* servePeer(box, tools, Layer.empty, options?.policy);
   });
 
 const mcpClient = McpSchema.McpServerClient.of({
@@ -551,85 +652,119 @@ const seedLaptopThreads = Layer.effectDiscard(
  * Environment A: its own orchestrator toolkit with forwarding, and a thread
  * caller whose modes the test picks. Its local threads never matter here.
  */
-const makeLaptop = Effect.gen(function* () {
-  const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-  const layerLaptopCore = layerOrchestrationCore("peer-forwarding-laptop").pipe(
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerHere = Layer.mergeAll(
-    McpHttpServer.layerOrchestratorToolkit,
-    McpHttpServer.layerProjectRegistration,
-    McpHttpServer.layerThreadToolkit,
-  ).pipe(
-    Layer.provide(DocumentText.layer),
-    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(layerNamedProjectsRoot),
-    Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
-    Layer.provide(seedLaptopThreads),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(layerLaptopCore),
-    Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-laptop-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    Layer.fresh,
-  );
-  const here = yield* Layer.build(layerHere);
-  const server = Context.get(here, McpServer.McpServer);
-  const scopeOf = (
-    caller: string,
-    capabilities: ReadonlySet<McpInvocationContext.McpCapability> = new Set(["orchestration"]),
-    providerSessionId = `provider-session:${caller}`,
-  ): McpInvocationContext.McpInvocationScope => ({
-    environmentId: laptop.environmentId,
-    requestNamespace: providerSessionId,
-    thread: {
-      threadId: ThreadId.make(caller),
-      providerSessionId,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-    },
-    client: undefined,
-    capabilities,
-    issuedAt: 1,
-  });
-  const call = (
-    caller: string,
-    name: string,
-    args: Record<string, unknown>,
-    capabilities?: ReadonlySet<McpInvocationContext.McpCapability>,
-    providerSessionId?: string,
-  ) =>
-    server
-      .callTool({ name, arguments: args })
-      .pipe(
-        Effect.provideService(
-          McpInvocationContext.McpInvocationContext,
-          scopeOf(caller, capabilities, providerSessionId),
+const makeLaptop = (options?: {
+  readonly wrapThreads?: (
+    real: ThreadManagement.ThreadManagementService["Service"],
+  ) => Partial<ThreadManagement.ThreadManagementService["Service"]>;
+}) =>
+  Effect.gen(function* () {
+    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const layerLaptopCore = layerOrchestrationCore("peer-forwarding-laptop").pipe(
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const core = yield* Layer.build(layerLaptopCore);
+    const threads = Context.get(core, ThreadManagement.ThreadManagementService);
+    const wrappedCore =
+      options?.wrapThreads === undefined
+        ? core
+        : Context.add(
+            core,
+            ThreadManagement.ThreadManagementService,
+            ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              ...options.wrapThreads(threads),
+            }),
+          );
+    const layerHere = Layer.mergeAll(
+      McpHttpServer.layerOrchestratorToolkit,
+      McpHttpServer.layerProjectRegistration,
+      McpHttpServer.layerThreadToolkit,
+    ).pipe(
+      Layer.provide(DocumentText.layer),
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(layerNamedProjectsRoot),
+      Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+      Layer.provide(AgentRequests.layer),
+      Layer.provide(seedLaptopThreads),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provideMerge(Layer.succeedContext(wrappedCore)),
+      Layer.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-laptop-" }).pipe(
+          Layer.provide(NodeServices.layer),
         ),
+      ),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.fresh,
+    );
+    const here = yield* Layer.build(layerHere);
+    const server = Context.get(here, McpServer.McpServer);
+    const scopeOf = (
+      caller: string,
+      capabilities: ReadonlySet<McpInvocationContext.McpCapability> = new Set(["orchestration"]),
+      providerSessionId = `provider-session:${caller}`,
+    ): McpInvocationContext.McpInvocationScope => ({
+      environmentId: laptop.environmentId,
+      requestNamespace: providerSessionId,
+      thread: {
+        threadId: ThreadId.make(caller),
+        providerSessionId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+      client: undefined,
+      capabilities,
+      issuedAt: 1,
+    });
+    const call = (
+      caller: string,
+      name: string,
+      args: Record<string, unknown>,
+      capabilities?: ReadonlySet<McpInvocationContext.McpCapability>,
+      providerSessionId?: string,
+    ) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            scopeOf(caller, capabilities, providerSessionId),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        );
+    const callAsClient = (name: string, args: Record<string, unknown>) =>
+      server.callTool({ name, arguments: args }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scopeOf("outside-client"),
+          requestNamespace: "client:session-1",
+          thread: undefined,
+          client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
+        }),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  const callAsClient = (name: string, args: Record<string, unknown>) =>
-    server.callTool({ name, arguments: args }).pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, {
-        ...scopeOf("outside-client"),
-        requestNamespace: "client:session-1",
-        thread: undefined,
-        client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
-      }),
-      Effect.provideService(McpSchema.McpServerClient, mcpClient),
-    );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
-});
+    return {
+      links: Context.get(linking, PeerLinks.PeerLinks),
+      sql: Context.get(linking, SqlClient.SqlClient),
+      threads: Context.get(here, ThreadManagement.ThreadManagementService),
+      call,
+      callAsClient,
+    };
+  });
 
-const setupLinked = (access: AuthMcpClientAccess = "auto", boxPolicy?: ManagedPolicySummary) =>
+const setupLinked = (
+  access: AuthMcpClientAccess = "auto",
+  options?: {
+    readonly failLaunchAfterWrite?: boolean;
+    readonly policy?: ManagedPolicySummary;
+    readonly wrapThreads?: (
+      real: ThreadManagement.ThreadManagementService["Service"],
+    ) => Partial<ThreadManagement.ThreadManagementService["Service"]>;
+  },
+) =>
   Effect.gen(function* () {
     const seen = yield* Ref.make<Seen>(nothingSeen);
     const linkSession = yield* Ref.make("");
-    const b = yield* serveBox(seen, linkSession, boxPolicy);
-    const a = yield* makeLaptop;
+    const b = yield* serveBox(seen, linkSession, options);
+    const a = yield* makeLaptop(options);
     yield* linkTo(a.links, b, access);
     yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
     return { a, b, seen };
@@ -700,6 +835,17 @@ it.effect("an agent here works on a linked environment's threads within its own 
         clientRequestId: "stop-1",
       });
       expect(stopped.structuredContent).toMatchObject({
+        threadId: boxThread,
+        runId: boxRun,
+        status: "interrupt_requested",
+      });
+      const replay = yield* a.call("thread:laptop-full", "t3_thread_interrupt", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        stop: true,
+        clientRequestId: "stop-1",
+      });
+      expect(replay.structuredContent).toMatchObject({
         threadId: boxThread,
         runId: boxRun,
         status: "interrupt_requested",
@@ -788,7 +934,7 @@ it.effect(
 it.effect("a policy turning links off refuses what an existing link sends here", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { a, seen } = yield* setupLinked("full-access", linksOff);
+      const { a, seen } = yield* setupLinked("full-access", { policy: linksOff });
       const target = { environmentId: box.environmentId, threadId: boxThread };
       const sent = yield* a.call("thread:laptop-full", "t3_thread_send", {
         ...target,
@@ -837,15 +983,302 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
           clientRequestId,
         });
       yield* send("thread:laptop-full", "same-key");
-      yield* send("thread:laptop-full", "same-key");
+      const retry = yield* send("thread:laptop-full", "same-key");
+      expect(retry.structuredContent).toMatchObject({
+        replay: expect.stringContaining("Nothing new"),
+      });
       yield* send("thread:laptop-other", "same-key");
-      const [first, retried, other] = (yield* Ref.get(seen)).sends.map((input) => input.commandId);
-      // The box sees every caller here as the one link, so the key is scoped
-      // to its caller before it leaves: a retry matches, another agent's same
-      // key does not.
-      expect(retried).toBe(first);
+      const [first, other] = (yield* Ref.get(seen)).sends.map((input) => input.commandId);
+      // The origin intercepts retries before contacting even an older peer.
+      expect((yield* Ref.get(seen)).sends).toHaveLength(2);
       expect(other).not.toBe(first);
       expect(first).not.toContain("same-key");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("an offline peer leaves the key free and a write requires a durable reservation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, b, seen } = yield* setupLinked("auto");
+      const send = a.call("thread:laptop-full", "t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "When ready",
+        clientRequestId: "offline",
+      });
+      yield* Ref.set(b.asleep, true);
+      const offline = yield* send.pipe(Effect.forkScoped);
+      yield* Queue.take(b.unanswered);
+      yield* TestClock.adjust("3 seconds");
+      expect(failureOf(yield* Fiber.join(offline)).message).toContain("did not run");
+      yield* Ref.set(b.asleep, false);
+      const sql = a.sql;
+      yield* sql`CREATE TEMP TRIGGER block_reservation BEFORE INSERT ON mcp_agent_requests
+      WHEN json_extract(NEW.outcome,'$.pending')=1 BEGIN SELECT RAISE(ABORT,'offline'); END`;
+      expect((yield* send).isError).toBe(true);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(0);
+      yield* sql`DROP TRIGGER block_reservation`;
+      const replies = yield* Effect.all([send, send], { concurrency: 2 });
+      for (const result of replies)
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a definite peer refusal leaves the key free for a corrected send", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, seen } = yield* setupLinked("auto");
+      const send = (threadId: string) =>
+        a.call("thread:laptop-full", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId,
+          message: "Retry",
+          clientRequestId: "corrected",
+        });
+      const refused = yield* send("thread:missing");
+      expect(refused.isError, JSON.stringify(refused.content)).toBe(true);
+      const corrected = yield* send(boxThread);
+      expect(corrected.isError, JSON.stringify(corrected.content)).toBe(false);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("refused linked launches keep their key free for the corrected launch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop();
+      yield* linkTo(a.links, b, "full-access");
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+      const launch = (args: Record<string, unknown>, key: string) =>
+        a.call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          title: "Once",
+          modelSelection,
+          message: "Run",
+          clientRequestId: key,
+          ...args,
+        });
+      for (const [name, wrong, right] of [
+        [
+          "wrong project",
+          { projectId: ProjectId.make("project:missing") },
+          { projectId: boxProject },
+        ],
+        [
+          "missing base branch",
+          {
+            projectId: boxProject,
+            workspaceStrategy: { type: "worktree", baseRef: "no-such-branch" },
+          },
+          { projectId: boxProject, workspaceStrategy: { type: "worktree", baseRef: "main" } },
+        ],
+      ] as const) {
+        const key = `launch-${name}`;
+        const first = yield* launch(wrong, key);
+        expect(failureOf(first), name).toMatchObject({ code: "invalid_request" });
+        const repeated = yield* launch(wrong, key);
+        expect(failureOf(repeated), name).toEqual(failureOf(first));
+        const corrected = yield* launch(right, key);
+        expect(corrected.isError, `${name}: ${JSON.stringify(corrected.content)}`).toBe(false);
+        const replay = yield* launch(right, key);
+        expect(replay.structuredContent, name).toMatchObject({
+          replay: expect.stringContaining("Nothing new"),
+        });
+      }
+      expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked refusal for a missing run keeps its key free for the corrected interrupt", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupLinked("full-access");
+      const interrupt = (args: Record<string, unknown>) =>
+        a.call("thread:laptop-full", "t3_thread_interrupt", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          clientRequestId: "interrupt-run",
+          ...args,
+        });
+      const wrong = { runId: RunId.make("run:none") };
+      const first = yield* interrupt(wrong);
+      expect(failureOf(first)).toMatchObject({ code: "run_not_found" });
+      const repeated = yield* interrupt(wrong);
+      expect(failureOf(repeated)).toEqual(failureOf(first));
+      const corrected = yield* interrupt({ stop: true });
+      expect(corrected.isError, JSON.stringify(corrected.content)).toBe(false);
+      const replay = yield* interrupt({ stop: true });
+      expect(replay.structuredContent).toMatchObject({
+        replay: expect.stringContaining("Nothing new"),
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked refusal for a missing schedule keeps its key free for the corrected run", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupLinked("full-access");
+      const runNow = (taskId: ScheduledTaskId) =>
+        a.call("thread:laptop-full", "run_scheduled_task_now", {
+          environmentId: box.environmentId,
+          taskId,
+          clientRequestId: "run-schedule",
+        });
+      const missing = ScheduledTaskId.make("scheduled-task:none");
+      const first = yield* runNow(missing);
+      expect(failureOf(first)).toMatchObject({ code: "invalid_request" });
+      const repeated = yield* runNow(missing);
+      expect(failureOf(repeated)).toEqual(failureOf(first));
+      const corrected = yield* runNow(boxScheduledTaskId);
+      expect(corrected.isError, JSON.stringify(corrected.content)).toBe(false);
+      const replay = yield* runNow(boxScheduledTaskId);
+      expect(replay.structuredContent).toMatchObject({
+        replay: expect.stringContaining("Nothing new"),
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("a linked launch retry arms its completion notice again and delivers one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const attempts = yield* Ref.make(0);
+      const tried = yield* Queue.unbounded<string>();
+      const dispatched = yield* Queue.unbounded<string>();
+      const accepted = yield* Ref.make<ReadonlySet<string>>(new Set());
+      const { a } = yield* setupLinked("full-access", {
+        wrapThreads: (threads) => ({
+          dispatch: (command) =>
+            command.type === "message.dispatch" &&
+            command.commandId.startsWith("server:launch-notice:")
+              ? Ref.modify(attempts, (count) => [count, count + 1] as const).pipe(
+                  Effect.tap(() => Queue.offer(tried, command.commandId)),
+                  Effect.flatMap((count) =>
+                    count === 0
+                      ? Effect.die("first notice lost")
+                      : Ref.modify(
+                          accepted,
+                          (set) =>
+                            [
+                              set.has(command.commandId),
+                              set.has(command.commandId)
+                                ? set
+                                : new Set([...set, command.commandId]),
+                            ] as const,
+                        ).pipe(
+                          Effect.tap(() => Queue.offer(dispatched, command.text)),
+                          Effect.as({ sequence: 1, storedEvents: [] }),
+                        ),
+                  ),
+                )
+              : threads.dispatch(command),
+        }),
+      });
+      const launch = () =>
+        a.call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Noticed",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "Work",
+          notifyOnCompletion: true,
+          clientRequestId: "linked-notice",
+        });
+      const first = yield* launch();
+      expect(first.isError, JSON.stringify(first.content)).toBe(false);
+      const launchedId = (first.structuredContent as { threadId: ThreadId }).threadId;
+      expect(Option.isSome(yield* Queue.take(tried).pipe(Effect.timeoutOption("1 second")))).toBe(
+        true,
+      );
+      for (let retry = 0; retry < 3; retry++) {
+        const replayed = yield* launch();
+        expect(replayed.structuredContent).toMatchObject({
+          threadId: launchedId,
+          replay: expect.stringContaining("Nothing new"),
+        });
+        expect(Option.isSome(yield* Queue.take(tried).pipe(Effect.timeoutOption("1 second")))).toBe(
+          true,
+        );
+        expect(
+          Option.isSome(yield* Queue.take(dispatched).pipe(Effect.timeoutOption("1 second"))),
+        ).toBe(true);
+      }
+      expect((yield* Ref.get(accepted)).size).toBe(1);
+      expect(yield* Ref.get(attempts)).toBe(4);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live.each([
+  { name: "omitted", notify: undefined },
+  { name: "false", notify: false },
+] as const)(
+  "a linked launch replay sends no completion notice when notifyOnCompletion is $name",
+  ({ notify }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const notices = yield* Queue.unbounded<string>();
+        const { a } = yield* setupLinked("full-access", {
+          wrapThreads: (threads) => ({
+            dispatch: (command) =>
+              command.type === "message.dispatch" &&
+              command.commandId.startsWith("server:launch-notice:")
+                ? Queue.offer(notices, command.commandId).pipe(
+                    Effect.andThen(threads.dispatch(command)),
+                  )
+                : threads.dispatch(command),
+          }),
+        });
+        const launch = () =>
+          a.call("thread:laptop-full", "t3_thread_launch", {
+            environmentId: box.environmentId,
+            projectId: boxProject,
+            title: "Quiet",
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            message: "Work",
+            ...(notify === undefined ? {} : { notifyOnCompletion: notify }),
+            clientRequestId: "linked-quiet-notice",
+          });
+        const first = yield* launch();
+        expect(first.isError, JSON.stringify(first.content)).toBe(false);
+        const retry = yield* launch();
+        expect(retry.structuredContent).toMatchObject({
+          replay: expect.stringContaining("Nothing new"),
+        });
+        expect(
+          Option.isNone(yield* Queue.take(notices).pipe(Effect.timeoutOption("1 second"))),
+        ).toBe(true);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked launch that wrote before an invalid_request keeps its key uncertain", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupLinked("full-access", { failLaunchAfterWrite: true });
+      const args = {
+        environmentId: box.environmentId,
+        projectId: boxProject,
+        title: "Once",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        clientRequestId: "wrote-then-refused",
+      };
+      const first = yield* a.call("thread:laptop-full", "t3_thread_launch", args);
+      const refused = failureOf(first);
+      expect(refused).toMatchObject({ code: "invalid_request" });
+      expect(refused).not.toHaveProperty("nothingWritten");
+      const retry = yield* a.call("thread:laptop-full", "t3_thread_launch", args);
+      expect(failureOf(retry)).toMatchObject({ code: "orchestration_error" });
+      expect(failureOf(retry)?.message).toContain("may already have reached");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -856,7 +1289,7 @@ it.effect("keeps a forwarded launch's identity after the provider credential is 
       const seen = yield* Ref.make<Seen>(nothingSeen);
       const linkSession = yield* Ref.make("");
       const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b, "full-access");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
       const args = {
@@ -877,9 +1310,12 @@ it.effect("keeps a forwarded launch's identity after the provider credential is 
         );
         expect(result.isError, JSON.stringify(result.content)).toBe(false);
       }
-      const [first, retry] = (yield* Ref.get(seen)).launches;
-      expect(retry?.commandId).toBe(first?.commandId);
-      expect(retry?.threadId).toBe(first?.threadId);
+      const different = yield* a.call("thread:laptop-full", "t3_thread_launch", {
+        ...args,
+        message: "Other",
+      });
+      expect(failureOf(different)).toMatchObject({ code: "invalid_request" });
+      expect((yield* Ref.get(seen)).launches).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -890,7 +1326,7 @@ it.effect("does not alias newline-containing caller and request keys", () =>
       const seen = yield* Ref.make<Seen>(nothingSeen);
       const linkSession = yield* Ref.make("");
       const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b, "full-access");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
       for (const [caller, clientRequestId] of [
@@ -938,11 +1374,17 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
-      expect(relaunched?.threadId).toBe(launched?.threadId);
-      expect(retried.structuredContent).toEqual(first.structuredContent);
+      expect(relaunched).toBeUndefined();
+      expect(retried.structuredContent).toMatchObject({
+        threadId: launched?.threadId,
+        replay: expect.stringContaining("Nothing new"),
+      });
 
       // An escalation past the caller's own modes is refused here.
-      const escalated = yield* launch("thread:laptop-plan", { interactionMode: "default" });
+      const escalated = yield* launch("thread:laptop-plan", {
+        interactionMode: "default",
+        clientRequestId: "escalate",
+      });
       expect(failureOf(escalated)).toMatchObject({ code: "interaction_mode_escalation_denied" });
       // A pending upload lives here, so it cannot go along.
       yield* Ref.set(b.bearers, []);
@@ -954,7 +1396,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       });
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
-      expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+      expect((yield* Ref.get(seen)).launches).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

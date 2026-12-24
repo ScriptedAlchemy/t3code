@@ -33,6 +33,7 @@
     "replay:project-memory": "node --experimental-strip-types scripts/replay-project-memory.ts",
     "generate": "graphqlgen",
     "generate:expo-schema": "node scripts/fetch-expo-schema.ts",
+    "check:federation:intelligence": "node scripts/check-installed-intelligence.ts",
     "check:federation:grok": "node scripts/check-grok-federation.ts"
   },
   "dependencies": {
@@ -109,6 +110,7 @@
     "@t3tools/source-control-testing": "workspace:*",
     "@t3tools/ssh": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
+    "@t3tools/usage-source-cliproxy": "workspace:*",
     "@t3tools/web": "workspace:*",
     "@types/node": "catalog:",
     "@types/proper-lockfile": "^4.1.4",

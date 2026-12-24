@@ -176,6 +176,10 @@ describe("project code atoms", () => {
         return yield* Effect.flip(AtomRegistry.getResult(registry, query));
       });
       expect(yield* fail(builtIn)).toEqual(builtIn);
+      const settingsProblem = "Cannot read intelligence.json.";
+      expect(errorDisplayMessage(yield* fail({ ...builtIn, settingsProblem }))).toBe(
+        settingsProblem,
+      );
       const error = yield* fail({
         ...builtIn,
         plugin: { id: "example/code", failure: "too-large" },

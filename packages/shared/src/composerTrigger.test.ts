@@ -7,6 +7,7 @@ import {
   detectComposerTrigger,
   parseSideChatCommand,
   serializeComposerFileLink,
+  splitSideQuestion,
 } from "./composerTrigger.ts";
 
 interface MarkdownNode {
@@ -216,6 +217,72 @@ describe("parseSideChatCommand", () => {
     });
     expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
       prompt: "  retries: 3\n  timeout: 30",
+    });
+  });
+});
+
+describe("splitSideQuestion", () => {
+  it("finds no question in ordinary text, even with paths or mentions of the command", () => {
+    for (const text of [
+      "",
+      "note for later",
+      "src/sidebar.tsx",
+      "/sidebar",
+      "/sidepanel is a file",
+      "/sidesecret question",
+      "explain /side to me",
+      "see /btw in the docs",
+      "use /side for that",
+      "please review the /side command docs",
+    ])
+      expect(splitSideQuestion(text)).toBeNull();
+  });
+
+  it.each(["/side", "/btw", "/SIDE", "/Btw question"])(
+    "recognises %j as a question line",
+    (question) => {
+      expect(splitSideQuestion(question)).toEqual({ note: "", question });
+    },
+  );
+
+  it("puts everything from the first question line on into the question", () => {
+    const question = "/side secret question\nsecond line\n  /btw not a second split";
+    expect(splitSideQuestion(`note for later\n\n${question}`)).toEqual({
+      note: "note for later",
+      question,
+    });
+    expect(splitSideQuestion(`  /btw\n    if ready:\n        go()`)).toEqual({
+      note: "",
+      question: "  /btw\n    if ready:\n        go()",
+    });
+  });
+
+  it("removes only the blank lines between the note and the question", () => {
+    expect(splitSideQuestion("line one\n\nline two\n \n\t\n/side why?")).toEqual({
+      note: "line one\n\nline two",
+      question: "/side why?",
+    });
+    expect(splitSideQuestion("note\n/side why?")).toEqual({
+      note: "note",
+      question: "/side why?",
+    });
+    expect(splitSideQuestion("\n\n/side why?")).toEqual({
+      note: "",
+      question: "/side why?",
+    });
+  });
+
+  it("accepts indentation before the command and keeps mid-line mentions in the note", () => {
+    expect(splitSideQuestion("see /side in the docs\n\t/side why?")).toEqual({
+      note: "see /side in the docs",
+      question: "\t/side why?",
+    });
+  });
+
+  it("handles windows line endings", () => {
+    expect(splitSideQuestion("note\r\n\r\n/btw why?\r\nmore")).toEqual({
+      note: "note",
+      question: "/btw why?\r\nmore",
     });
   });
 });

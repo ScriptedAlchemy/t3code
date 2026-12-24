@@ -64,6 +64,7 @@ export class DomainCommit extends Context.Service<
         readonly effects: "data" | "host";
         /** Set only by the host when it derived `commandId` itself. */
         readonly derivedCommandId?: boolean;
+        readonly legacyCommandId?: (sessionId: string) => string;
       },
     ) => Effect.Effect<PluginCommandResult, PluginCommandError>;
     readonly snapshot: (
@@ -83,6 +84,7 @@ export class DomainCommit extends Context.Service<
       input: TaskPreparation & {
         readonly claim: FeatureTaskClaim;
         readonly plan: FeatureDomainPlan;
+        readonly allowThreadAdvance?: boolean;
       },
     ) => Effect.Effect<boolean, DomainStore.DomainError>;
   }
@@ -423,6 +425,7 @@ export const layer = Layer.effect(
               ...request,
               fingerprint,
               sessionId: principal.sessionId,
+              ...(options?.legacyCommandId && { legacyCommandId: options.legacyCommandId }),
             });
             if (receipt !== null) {
               const { value, revision } = receipt;
@@ -692,6 +695,7 @@ export const layer = Layer.effect(
         logicalTime: input.logicalTime,
         plan,
         taskClaim: input.claim,
+        allowThreadAdvance: input.allowThreadAdvance === true,
       });
       return yield* commitPlan(registration.scope, compiled).pipe(
         Effect.as(true),

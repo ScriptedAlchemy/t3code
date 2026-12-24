@@ -1361,7 +1361,9 @@ function toProjectCodeError(
         _tag: "analysis-failed",
         path: error.checkoutPath,
         reason: "worker-failed",
-        plugin: { id: error.pluginId, failure: error.failure },
+        ...(error.settingsUnavailable
+          ? { settingsProblem: error.message }
+          : { plugin: { id: error.pluginId, failure: error.failure } }),
       } as const;
     case "CodeIntelligenceProjectNotFound":
       return {
@@ -1408,7 +1410,7 @@ export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.Authenticate
     Effect.gen(function* () {
       const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
       const reader = yield* selectedThreadCodeReader;
-      const readThread = reader?.(
+      const readThread = reader?.bind(
         yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId,
         currentSession,
       );

@@ -113,6 +113,8 @@ import { DomainRegistry } from "./DomainRegistry.ts";
 import { DomainStore } from "./DomainStore.ts";
 import { subscribeFeatureDomain } from "./FeatureSubscriptions.ts";
 import { FeatureEvidenceHost, unavailableEvidence } from "./FeatureEvidenceHost.ts";
+import * as IntelligencePlugins from "./IntelligencePlugins.ts";
+import * as FeaturePlanners from "./FeaturePlanners.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import {
   acquireFeatureServices,
@@ -177,6 +179,7 @@ class FeatureActivationError extends Schema.TaggedError<FeatureActivationError>(
 const isFeatureActivationError = Schema.is(FeatureActivationError);
 const isProjectWorkersError = Schema.is(ProjectWorkers.ProjectWorkersError);
 const isResourceError = Schema.is(FeatureResourceError);
+const isUnavailable = Schema.is(Schema.Struct({ reason: Schema.Literal("unavailable") }));
 
 /** Only host-owned codes. A plugin's own error can carry private details. */
 function unavailableReason(cause: Cause.Cause<unknown>): string {
@@ -218,6 +221,15 @@ export class FeatureRuntime extends Context.Service<
       input: PluginOperationInput,
       principal: FeaturePrincipal,
     ) => Effect.Effect<PluginOperationResult, PluginOperationError>;
+    readonly queryProjectRoot: (
+      tool: FeatureToolBinding,
+      scope: PluginProjectScope,
+      principal: FeaturePrincipal,
+      isSessionCurrent: Effect.Effect<boolean>,
+      workerId: string,
+      resourceId: string,
+      input: unknown,
+    ) => Effect.Effect<Schema.Json, FeatureServiceError>;
     readonly subscribe: (
       input: PluginSubscriptionInput,
       principal: FeaturePrincipal,
@@ -1117,6 +1129,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   if (Option.isSome(contexts)) yield* contexts.value.finish;
   if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
   published = !closed;
+  const planners = yield* Effect.serviceOption(FeaturePlanners.FeaturePlanners);
+  if (published && Option.isSome(planners))
+    yield* planners.value.publish({ environmentId, activations });
   yield* publishCatalog;
   yield* Deferred.succeed(publication, undefined);
   if (closed) yield* stopStarts;
@@ -1414,42 +1429,61 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
     // A thread scope never reaches a project handler, and a project scope never names a thread.
     if (operation.scope !== (requestScope.type === "project" ? "project" : "thread"))
       return yield* failure("invalid-scope");
+    let workerReplyTooLarge = false;
+    const onWorkerReply = (tooLarge: boolean) => {
+      workerReplyTooLarge = tooLarge;
+    };
     const mapHandlerError =
       (verify: Effect.Effect<void, PluginOperationError>) => (error: FeatureHandlerError) =>
-        isFeatureDomainReadError(error.cause)
-          ? Effect.fail(failure(error.cause.reason))
-          : isEvidenceError(error.cause)
-            ? Effect.fail(
-                failure(error.cause.reason === "invalid-scope" ? "invalid-scope" : "unavailable"),
-              )
-            : isPluginPreviewError(error.cause)
+        // A worker's output cap is at most the operation limit, so the caller's advice is the same.
+        (workerReplyTooLarge && isUnavailable(error.cause)) ||
+        (isResourceError(error.cause) && error.cause.code === "output-limit")
+          ? verify.pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new PluginOperationError({
+                    requestId,
+                    code: "internal",
+                    retryable: false,
+                    resultTooLarge: true,
+                  }),
+                ),
+              ),
+            )
+          : isFeatureDomainReadError(error.cause)
+            ? Effect.fail(failure(error.cause.reason))
+            : isEvidenceError(error.cause)
               ? Effect.fail(
-                  failure(
-                    error.cause.code === "ended"
-                      ? "cancelled"
-                      : error.cause.code === "capture" ||
-                          error.cause.code === "limit" ||
-                          error.cause.code === "input-uncertain"
-                        ? "unavailable"
-                        : error.cause.code,
-                    error.cause.code === "capture",
-                  ),
+                  failure(error.cause.reason === "invalid-scope" ? "invalid-scope" : "unavailable"),
                 )
-              : operation.encodeError(error.cause).pipe(
-                  Effect.flatMap(decodeJson),
-                  Effect.mapError(() => failure("internal")),
-                  Effect.tap(() => verify),
-                  Effect.flatMap((pluginError) =>
-                    Effect.fail(
-                      new PluginOperationError({
-                        requestId: request.requestId,
-                        code: "plugin-error",
-                        retryable: false,
-                        pluginError,
-                      }),
+              : isPluginPreviewError(error.cause)
+                ? Effect.fail(
+                    failure(
+                      error.cause.code === "ended"
+                        ? "cancelled"
+                        : error.cause.code === "capture" ||
+                            error.cause.code === "limit" ||
+                            error.cause.code === "input-uncertain"
+                          ? "unavailable"
+                          : error.cause.code,
+                      error.cause.code === "capture",
                     ),
-                  ),
-                );
+                  )
+                : operation.encodeError(error.cause).pipe(
+                    Effect.flatMap(decodeJson),
+                    Effect.mapError(() => failure("internal")),
+                    Effect.tap(() => verify),
+                    Effect.flatMap((pluginError) =>
+                      Effect.fail(
+                        new PluginOperationError({
+                          requestId: request.requestId,
+                          code: "plugin-error",
+                          retryable: false,
+                          pluginError,
+                        }),
+                      ),
+                    ),
+                  );
     const encodeResult = (value: unknown) =>
       operation.encode(value).pipe(
         Effect.flatMap(decodeUnboundedJson),
@@ -1519,6 +1553,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         principal.scopes.includes(AuthFilesystemReadScope)
           ? {
               query: activation.queryWorker,
+              onWorkerReply,
               project,
               verifyProject: verifyProject.pipe(
                 Effect.filterOrFail(
@@ -1722,6 +1757,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           authority?.admission.admitted
             ? makeThreadWorkerQuery({
                 query: activation.queryWorker,
+                onWorkerReply,
                 scope: threadScope,
                 projectFolder: activation.projectFolder === true,
                 workspaceRoot: project.workspaceRoot,
@@ -2047,8 +2083,55 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       Fiber.interrupt,
     );
   });
+  const queryProjectRoot: FeatureRuntime["Service"]["queryProjectRoot"] = Effect.fn(
+    "FeatureRuntime.queryProjectRoot",
+  )(function* (tool, scope, principal, isSessionCurrent, workerId, resourceId, input) {
+    const unavailable = () => new FeatureServiceError({ reason: "unavailable" });
+    const activation = activations.get(tool.pluginId);
+    if (
+      scope.environmentId !== environmentId ||
+      !tools.includes(tool) ||
+      tool.declaration.access !== "read" ||
+      !activation?.queryWorker ||
+      activation.generation !== tool.generation ||
+      Option.isNone(checkouts) ||
+      Option.isNone(repositories)
+    )
+      return yield* unavailable();
+    const sessionId = principal.sessionId;
+    const current = Effect.map(
+      isSessionCurrent,
+      (active) =>
+        active &&
+        !isClosed() &&
+        tool.isCurrent() &&
+        principal.sessionId === sessionId &&
+        principal.scopes.includes(AuthOrchestrationReadScope) &&
+        principal.scopes.includes(AuthFilesystemReadScope),
+    );
+    if (!(yield* current)) return yield* unavailable();
+    const project = yield* projects.get(scope.projectId).pipe(Effect.mapError(unavailable));
+    if (
+      Option.isNone(project) ||
+      project.value.projectId !== scope.projectId ||
+      project.value.archivedAt !== null ||
+      project.value.deletedAt !== null
+    )
+      return yield* unavailable();
+    const queries = makeProjectWorkerQueries({
+      query: activation.queryWorker,
+      project: project.value,
+      verifyProject: verifyAdmittedProject(project.value, projects, current),
+      checkouts: checkouts.value,
+      repositories: repositories.value,
+      withholdOthers: activation.projectFolder === true,
+    });
+    const value = yield* decodeJson(input).pipe(Effect.mapError(unavailable));
+    return yield* queries.queryProjectRoot(workerId, resourceId, value);
+  });
   return {
     invoke,
+    queryProjectRoot,
     ...makeToolDispatch(tools, environmentId, projects, threads, invoke, previews),
   };
 });
@@ -2092,6 +2175,9 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
   retry: Effect.fn("FeatureRuntime.retry")(() => Effect.succeed("unavailable" as const)),
   distributionThreadPolicyDefaultAvailable: Effect.succeed(false),
   tools: [],
+  queryProjectRoot: Effect.fn("FeatureRuntime.queryProjectRoot")(() =>
+    Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+  ),
   invokeTool: Effect.fn("FeatureRuntime.invokeTool")(({ requestId }: FeatureToolInput) =>
     Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false })),
   ),
@@ -2197,7 +2283,24 @@ const layerCompanions = Layer.effect(
   }),
 );
 
-export const layerInstalled = layerCompanions.pipe(Layer.provideMerge(layerInstalledSelection));
+const layerIntelligence = Layer.effect(
+  IntelligencePlugins.AtStartup,
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return {};
+    const root = yield* featureInstallationRoot((yield* ServerConfig.ServerConfig).stateDir);
+    return yield* IntelligencePlugins.read(root).pipe(
+      Effect.catch(({ problem }) =>
+        // An unreadable selection must not silently restart the built-in index or planners.
+        Effect.logWarning(problem).pipe(Effect.as(IntelligencePlugins.unavailableChoices)),
+      ),
+    );
+  }),
+);
+
+export const layerInstalled = layerCompanions.pipe(
+  Layer.provideMerge(layerInstalledSelection),
+  Layer.merge(layerIntelligence),
+);
 
 const makeSelectionCheck = Effect.fn("FeatureRuntime.makeSelectionCheck")(function* (
   installation: FeatureInstallation,

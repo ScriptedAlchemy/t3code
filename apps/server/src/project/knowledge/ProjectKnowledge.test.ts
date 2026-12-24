@@ -2,6 +2,7 @@ import * as HolographicMemory from "./HolographicMemory.ts";
 import { deliveredKnowledgeForHistory, resolveKnowledgeComposer } from "./composer.ts";
 import { readKnowledgeDeliveryState } from "./delivery.ts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import * as FeaturePlanners from "../../plugins/FeaturePlanners.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "effect-rstest";
 import {
@@ -2862,6 +2863,58 @@ it.effect("a selected recall planner sees only statistics and cannot promote or 
       Effect.provideService(HostProcess.Environment, { T3CODE_PROJECT_MEMORY_PLAN: entry }),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "uses the installed memory planner before a local container and refuses malformed decisions",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("installed-memory");
+      const calls: Array<unknown> = [];
+      const planner = FeaturePlanners.FeaturePlanners.of({
+        publish: () => Effect.void,
+        invoke: (request) =>
+          Effect.sync(() => {
+            calls.push(request);
+            return [
+              { index: 1, eligible: calls.length === 1 ? true : "yes" },
+              { index: 0, eligible: false },
+            ];
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+        yield* createProject(projectId);
+        for (const id of ["a", "b"])
+          yield* knowledge.mutate(createFact(projectId, id), { kind: "user" });
+        const query = "cache keys tenant";
+        const recall = (key: string) =>
+          knowledge.recall({
+            projectId,
+            threadId: ThreadId.make("reader"),
+            requestId: CommandId.make(key),
+            query,
+            composer: { text: query, records: [] },
+            knowledgeAllowance: 48000,
+          });
+        assert.deepEqual(attachedFactIds(yield* recall("first")), ["b"]);
+        assert.deepEqual(yield* recall("malformed"), { _tag: "Omitted", reason: "failed" });
+        assert.lengthOf(calls, 2);
+        assert.deepInclude(calls[0], {
+          pluginId: "example/memory",
+          projectId,
+          id: "t3/project-memory-plan",
+        });
+        assert.notInclude(JSON.stringify(calls), "tenant");
+      }).pipe(
+        Effect.provide(layerTest),
+        Effect.provideService(FeaturePlanners.FeaturePlanners, planner),
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_PROJECT_MEMORY_PLUGIN: "example/memory",
+          T3CODE_PROJECT_MEMORY_PLAN: "absent.cjs",
+        }),
+      );
+    }),
 );
 
 it.effect("recall preserves trust order for equally covered eligible near-duplicates", () =>

@@ -48,7 +48,8 @@ OWNER_MAC = "macbook-pro"
 OWNER_MAC_CONDITION = (
     "github.actor_id == github.repository_owner_id && "
     "(github.event_name != 'pull_request' || "
-    "github.event.pull_request.head.repo.full_name == github.repository) && "
+    "(github.event.pull_request.user.id == github.repository_owner_id && "
+    "github.event.pull_request.head.repo.full_name == github.repository)) && "
     "'macbook-pro' || 'macos-latest'"
 )
 

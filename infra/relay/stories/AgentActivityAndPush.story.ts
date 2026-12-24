@@ -206,6 +206,37 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ).toHaveLength(0);
         }),
 
+        // A lost reply causes a fresh publish with the same state and a new proof.
+        Story.Host.publishActivity(box, "thread-1", { phase: "completed", headline: "All green" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("the completion only rings once", ({ ctx }) => {
+          expect(
+            ctx.http.apnsRequests.filter((req) => req.url.includes("push-only-1")),
+          ).toHaveLength(1);
+        }),
+        Story.External.clearRecorded("apns"),
+        Story.Host.publishActivity(box, "approval", { phase: "waiting_for_approval" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.Host.publishActivity(box, "approval", { phase: "waiting_for_approval" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("a repeated approval only rings once", ({ ctx }) => {
+          expect(
+            ctx.http.apnsRequests.filter((req) => req.url.includes("push-only-1")),
+          ).toHaveLength(1);
+        }),
+        Story.advance("5 seconds"),
+        Story.Host.publishActivity(box, "approval", { phase: "waiting_for_approval" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("a later approval rings again", ({ ctx }) => {
+          expect(
+            ctx.http.apnsRequests.filter((req) => req.url.includes("push-only-1")),
+          ).toHaveLength(2);
+        }),
+
         // APNs 410 Unregistered clears the dead Live Activity token in Postgres.
         Story.External.setApnsResponder((req) =>
           req.url.includes("la-prod-token-1")

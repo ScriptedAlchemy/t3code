@@ -51,14 +51,24 @@ const ProviderReleaseMetadata = Schema.Struct({
   preparations: Schema.optionalKey(
     Schema.NonEmptyArray(ProviderPreparationDeclaration).check(Schema.isMaxLength(32)),
   ),
+  /** Usage limit source kinds the Node artifact reads in place of the host's bundled reader. */
+  usageLimitSources: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.Literal("cliproxy")).check(Schema.isMaxLength(1)),
+  ),
 });
 type ProviderReleaseMetadata = typeof ProviderReleaseMetadata.Type;
 
 const validContribution = Schema.makeFilter(
   (release: ProviderReleaseMetadata) =>
-    (release.format >= 2 || release.preparations === undefined) &&
-    (release.providers.length > 0 || (release.preparations?.length ?? 0) > 0),
-  { message: "Provider preparations require format 2 and releases must contribute a capability." },
+    (release.format >= 2 ||
+      (release.preparations === undefined && release.usageLimitSources === undefined)) &&
+    (release.providers.length > 0 ||
+      (release.preparations?.length ?? 0) > 0 ||
+      (release.usageLimitSources?.length ?? 0) > 0),
+  {
+    message:
+      "Provider preparations and usage sources require format 2 and releases must contribute a capability.",
+  },
 );
 
 export const BrowserProviderRelease = Schema.Struct({
@@ -243,11 +253,18 @@ export function planProviderOwnership(
   }
 
   const pluginIds = new Set<string>();
+  const usageSourceKinds = new Set<string>();
   for (const { release } of selection.plugins) {
     if (pluginIds.has(release.pluginId)) {
       throw new Error(`Plugin '${release.pluginId}' has more than one selected release.`);
     }
     pluginIds.add(release.pluginId);
+    for (const kind of release.usageLimitSources ?? []) {
+      if (release.pluginId === BUILT_IN_PROVIDER_PLUGIN_ID || usageSourceKinds.has(kind)) {
+        throw new Error(`Usage limit source '${kind}' is already owned by another plugin.`);
+      }
+      usageSourceKinds.add(kind);
+    }
     const preparationIds = new Set<string>();
     const preparationDrivers = new Set<ProviderDriverKind>();
     for (const preparation of release.preparations ?? []) {

@@ -1,5 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a plain loopback server stands in for a CPA hub.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it } from "effect-rstest";
+import { describe, expect, it } from "effect-rstest";
 import {
   AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
@@ -10,6 +11,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   ServerConfigStreamEvent,
+  UsageLimitSourceError,
   UsageLimitSourceId,
   applyUsageLimitSourceCheckStamps,
   usageLimitSourceCheckStamps,
@@ -18,7 +20,15 @@ import {
   type ServerSettings as ServerSettingsValue,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import type { ProviderPluginRelease, ProviderPluginSelection } from "@t3tools/plugin-api/release";
+import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
+import type {
+  UsageLimitSourceImplementation,
+  UsageLimitSourceReader,
+} from "@t3tools/plugin-api/usage-limit-source";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { cliproxyUsageLimitSource } from "@t3tools/usage-source-cliproxy/server";
+import * as NodeHttp from "node:http";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -30,10 +40,12 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import { loadProviderPlugins, type UsageLimitSourceClaim } from "../plugins/providerPlugins.ts";
+import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -880,3 +892,333 @@ it.effect(
     });
   },
 );
+
+describe("installed hub readers", () => {
+  const HUB_KEY = "hub-management-canary";
+  const hubId = UsageLimitSourceId.make("hub");
+  const hubPlugin: ProviderPluginRelease = {
+    format: 2,
+    pluginId: "example/cpa",
+    releaseId: "cpa-v1",
+    ...providerHostCompatibility,
+    providers: [],
+    usageLimitSources: ["cliproxy"],
+    artifacts: {
+      node: { entry: "http://127.0.0.1:9/node/mf-manifest.json", expose: "./preparation" },
+      web: { entry: "http://127.0.0.1:9/web/mf-manifest.json", expose: "./preparation" },
+    },
+  };
+  const remoteModule = (implementation: UsageLimitSourceImplementation) => ({
+    providerPlugin: {
+      pluginId: hubPlugin.pluginId,
+      releaseId: hubPlugin.releaseId,
+      hostApiVersion: hubPlugin.hostApiVersion,
+      target: "node",
+      providers: [],
+      usageLimitSources: [implementation],
+    },
+  });
+  const claimsOf = (
+    selection: ProviderPluginSelection,
+    loader: () => Promise<unknown> = () => Promise.reject(new Error("not loaded")),
+    held?: ReadonlyMap<string, string>,
+  ) =>
+    loadProviderPlugins(selection, loader, [], undefined, held).pipe(
+      Effect.map((catalog) => catalog.usageLimitSources),
+    );
+
+  // A stand-in CPA hub on loopback: one Codex account, and the upstream answers it relays.
+  const startHub = Effect.gen(function* () {
+    const requests: Array<string> = [];
+    const server = yield* Effect.acquireRelease(
+      Effect.callback<NodeHttp.Server>((resume) => {
+        const listening = NodeHttp.createServer((request, response) => {
+          const path = request.url ?? "";
+          requests.push(path);
+          const json = (status: number, body: unknown) => {
+            response.writeHead(status, { "content-type": "application/json" });
+            response.end(JSON.stringify(body));
+          };
+          if (path.startsWith("/moved/")) {
+            response.writeHead(302, { location: path.slice("/moved".length) });
+            return response.end();
+          }
+          if (request.headers.authorization !== `Bearer ${HUB_KEY}`) return json(401, {});
+          if (path === "/v0/management/auth-files") {
+            return json(200, {
+              files: [{ id: "a.json", auth_index: "a", provider: "codex", email: "a@example.com" }],
+            });
+          }
+          if (path !== "/v0/management/api-call") return json(404, {});
+          let raw = "";
+          request.on("data", (chunk) => (raw += chunk));
+          request.on("end", () => {
+            const upstream = String(JSON.parse(raw).url);
+            const body = upstream.endsWith("/consume")
+              ? { code: "no_credit" }
+              : upstream.endsWith("/rate-limit-reset-credits")
+                ? { credits: [] }
+                : {
+                    plan_type: "pro",
+                    rate_limit: {
+                      secondary_window: {
+                        used_percent: 40,
+                        reset_at: 4070908800,
+                        limit_window_seconds: 604800,
+                      },
+                    },
+                  };
+            json(200, { status_code: 200, body: JSON.stringify(body) });
+          });
+        });
+        listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
+      }),
+      (listening) =>
+        Effect.callback<void>((resume) => {
+          listening.close(() => resume(Effect.void));
+        }),
+    );
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    return { url: `http://127.0.0.1:${port}`, requests };
+  });
+
+  const withSources = <A, E>(
+    claims: ReadonlyMap<"cliproxy", UsageLimitSourceClaim> | undefined,
+    url: string,
+    http: HttpClient.HttpClient,
+    use: (sources: UsageLimitSources.UsageLimitSources["Service"]) => Effect.Effect<A, E>,
+  ) =>
+    UsageLimitSources.make.pipe(
+      Effect.flatMap((sources) => sources.refresh.pipe(Effect.andThen(use(sources)))),
+      Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+        ...ProviderDriverCatalog.ProviderDriverCatalog.defaultValue(),
+        ...(claims ? { usageLimitSources: claims } : {}),
+      }),
+      Effect.provide(
+        layerUsageTestEnv(
+          {
+            usageLimitSources: {
+              [hubId]: { kind: "cliproxy", url, managementKey: HUB_KEY, enabled: true },
+            },
+          },
+          http,
+        ),
+      ),
+    );
+  const fetchClient = Effect.service(HttpClient.HttpClient).pipe(
+    Effect.provide(FetchHttpClient.layer),
+  );
+
+  it.live(
+    "an installed plugin reads and redeems through the hub in place of the bundled reader",
+    () =>
+      Effect.gen(function* () {
+        const hub = yield* startHub;
+        let pluginCalls = 0;
+        const installed: UsageLimitSourceImplementation = {
+          kind: "cliproxy",
+          make: (host) =>
+            cliproxyUsageLimitSource.make(host).pipe(
+              Effect.map((reader) => ({
+                read: (target) => Effect.suspend(() => ((pluginCalls += 1), reader.read(target))),
+                consumeResetCredit: (target, accountId, creditId) =>
+                  Effect.suspend(
+                    () => (
+                      (pluginCalls += 1),
+                      reader.consumeResetCredit!(target, accountId, creditId)
+                    ),
+                  ),
+              })),
+            ),
+        };
+        const claims = yield* claimsOf(
+          { format: 1, plugins: [{ enabled: true, release: hubPlugin }] },
+          () => Promise.resolve(remoteModule(installed)),
+        );
+        const { snapshot, redeemed } = yield* withSources(
+          claims,
+          hub.url,
+          yield* fetchClient,
+          (sources) =>
+            Effect.gen(function* () {
+              const redeemed = yield* sources.consumeResetCredit({
+                sourceId: hubId,
+                accountId: "a.json",
+                creditId: "credit-1",
+              });
+              return { snapshot: (yield* sources.current)[0], redeemed };
+            }),
+        );
+        expect(snapshot?.error).toBeUndefined();
+        expect(
+          snapshot?.accounts.map((account) => [account.id, account.email, account.plan]),
+        ).toEqual([["a.json", "a@example.com", "ChatGPT Pro 200 Subscription"]]);
+        expect(snapshot?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(40);
+        expect(redeemed).toEqual({ outcome: "noCredit" });
+        expect(pluginCalls).toBeGreaterThanOrEqual(3);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "a selected plugin that cannot load or waits keeps hub reads off, and removing it rolls back",
+    () =>
+      Effect.gen(function* () {
+        const hub = yield* startHub;
+        const http = yield* fetchClient;
+        const unavailable = yield* claimsOf({
+          format: 1,
+          plugins: [{ enabled: true, release: hubPlugin }],
+        });
+        const disabled = yield* claimsOf({
+          format: 1,
+          plugins: [{ enabled: false, release: hubPlugin }],
+        });
+        // A new source waits for permission, and its code must not load meanwhile.
+        const held = yield* claimsOf(
+          { format: 1, plugins: [{ enabled: true, release: hubPlugin }] },
+          () => Promise.reject(new Error("loaded while held")),
+          new Map([[hubPlugin.pluginId, "Waits for your permission."]]),
+        );
+        expect(held.get("cliproxy")?.heldReason).toBe("Waits for your permission.");
+        for (const claims of [unavailable, disabled, held]) {
+          const { snapshot, consume } = yield* withSources(claims, hub.url, http, (sources) =>
+            Effect.gen(function* () {
+              const consume = yield* Effect.flip(
+                sources.consumeResetCredit({ sourceId: hubId, accountId: "a.json", creditId: "c" }),
+              );
+              return { snapshot: (yield* sources.current)[0], consume };
+            }),
+          );
+          expect(snapshot?.error).toBe(
+            claims === held
+              ? "Waits for your permission."
+              : "The selected hub reader plugin 'example/cpa' is unavailable on this device.",
+          );
+          expect(consume.detail).toBe(snapshot?.error);
+        }
+        // Nothing reached the hub, so no other reader stood in for the selected plugin.
+        expect(hub.requests).toEqual([]);
+
+        const removed = yield* claimsOf({ format: 1, plugins: [] });
+        const restored = yield* withSources(removed, hub.url, http, (sources) => sources.current);
+        expect(restored[0]?.error).toBeUndefined();
+        expect(restored[0]?.accounts.map((account) => account.id)).toEqual(["a.json"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("hub reads refuse a redirect whichever reader runs", () =>
+    Effect.gen(function* () {
+      const hub = yield* startHub;
+      const snapshot = (yield* withSources(
+        undefined,
+        `${hub.url}/moved`,
+        yield* fetchClient,
+        (sources) => sources.current,
+      ))[0];
+      expect(snapshot?.error).toBeDefined();
+      expect(snapshot?.accounts).toEqual([]);
+      expect(hub.requests).toEqual(["/moved/v0/management/auth-files"]);
+    }).pipe(Effect.scoped),
+  );
+
+  const unusedHttp = HttpClient.make(() => Effect.die("unexpected request"));
+  const claimFor = (read: UsageLimitSourceReader["read"]) =>
+    new Map([
+      [
+        "cliproxy" as const,
+        {
+          pluginId: hubPlugin.pluginId,
+          implementation: {
+            kind: "cliproxy" as const,
+            make: () => Effect.succeed({ read }),
+          },
+        },
+      ],
+    ]);
+
+  it.effect.each([
+    [
+      "an error that names the key",
+      (hub: { managementKey: string }) =>
+        Effect.fail(new UsageLimitSourceError({ detail: `refused ${hub.managementKey}` })),
+      "The hub reader failed.",
+    ],
+    [
+      "a reading that names the key",
+      (hub: { managementKey: string }) =>
+        Effect.succeed({
+          accounts: [
+            {
+              id: "a.json",
+              driver: ProviderDriverKind.make("codex"),
+              usageLimits: {
+                checkedAt: "2026-01-01T00:00:00.000Z",
+                windows: [],
+                unavailable: { reason: "probeFailed", message: `key=${hub.managementKey}` },
+              },
+            },
+          ],
+          unreadProviders: [],
+        }),
+      "The hub reader returned the management key, so its result was withheld.",
+    ],
+    ["a defect", () => Effect.die(new Error(`crash ${HUB_KEY}`)), "The hub reader failed."],
+    [
+      "an invalid reading",
+      () => Effect.succeed({ accounts: [{ id: "" }], unreadProviders: [] }),
+      "The hub reader failed.",
+    ],
+  ] as const)("the host withholds %s from a plugin reader", ([, read, expected]) =>
+    Effect.gen(function* () {
+      const snapshot = (yield* withSources(
+        claimFor(read as UsageLimitSourceReader["read"]),
+        "http://hub.test",
+        unusedHttp,
+        (sources) => sources.current,
+      ))[0];
+      expect(snapshot?.error).toBe(expected);
+      expect(JSON.stringify(snapshot)).not.toContain(HUB_KEY);
+    }),
+  );
+
+  it.effect("a plugin reader that fails to start leaves its hubs unavailable", () =>
+    Effect.gen(function* () {
+      const claims = new Map([
+        [
+          "cliproxy" as const,
+          {
+            pluginId: hubPlugin.pluginId,
+            implementation: {
+              kind: "cliproxy" as const,
+              make: () => Effect.die(new Error("broken build")),
+            },
+          },
+        ],
+      ]);
+      const snapshot = (yield* withSources(
+        claims,
+        "http://hub.test",
+        unusedHttp,
+        (sources) => sources.current,
+      ))[0];
+      expect(snapshot?.error).toBe(
+        "The selected hub reader plugin 'example/cpa' is unavailable on this device.",
+      );
+    }),
+  );
+
+  it.effect("the host deadline ends a plugin read that never answers", () =>
+    Effect.gen(function* () {
+      const fiber = yield* withSources(
+        claimFor(() => Effect.never),
+        "http://hub.test",
+        unusedHttp,
+        (sources) => sources.current,
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 minutes");
+      const snapshot = (yield* Fiber.join(fiber))[0];
+      expect(snapshot?.error).toBe("The hub did not answer in time.");
+    }),
+  );
+});

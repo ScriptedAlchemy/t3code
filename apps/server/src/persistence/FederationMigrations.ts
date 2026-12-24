@@ -1,16 +1,25 @@
 import * as Migrator from "effect/sql/Migrator";
 
+// A new database runs every migration. One shared module makes them one chunk, which Node's
+// compile cache writes as one file instead of about 200 when the first server quits.
+export const migrationProgram = (ledger: "core" | "federation", id: number) => () =>
+  import("./MigrationPrograms.ts").then((programs) => {
+    const migration = programs[ledger].get(id);
+    if (migration === undefined) throw new Error(`Migration ${id} has no program.`);
+    return { default: migration };
+  });
+
 export const federationEntries = [
   [
     134,
     "FeaturePluginState",
-    () => import("./FederationMigrations/134_FeaturePluginState.ts"),
+    migrationProgram("federation", 134),
     ["plugin_feature_state", "plugin_feature_state_migrations", "plugin_feature_state_adoptions"],
   ],
   [
     135,
     "FeatureDomainTransactions",
-    () => import("./FederationMigrations/135_FeatureDomainTransactions.ts"),
+    migrationProgram("federation", 135),
     [
       "plugin_domain_namespaces",
       "plugin_domain_task_definitions",
@@ -24,31 +33,31 @@ export const federationEntries = [
   [
     136,
     "FeatureFinalizationContributions",
-    () => import("./FederationMigrations/136_FeatureFinalizationContributions.ts"),
+    migrationProgram("federation", 136),
     ["plugin_finalization_definitions", "plugin_finalization_receipts"],
   ],
   [
     137,
     "FeatureContextDeliveries",
-    () => import("./FederationMigrations/137_FeatureContextDeliveries.ts"),
+    migrationProgram("federation", 137),
     ["plugin_context_deliveries"],
   ],
   [
     138,
     "ThreadPolicyBindings",
-    () => import("./FederationMigrations/138_ThreadPolicyBindings.ts"),
+    migrationProgram("federation", 138),
     ["orchestration_v2_thread_policy_history"],
   ],
   [
     139,
     "ThreadPolicyCommands",
-    () => import("./FederationMigrations/139_ThreadPolicyCommands.ts"),
+    migrationProgram("federation", 139),
     ["orchestration_v2_thread_policy_commands"],
   ],
   [
     140,
     "ThreadPolicyContinuations",
-    () => import("./FederationMigrations/140_ThreadPolicyContinuations.ts"),
+    migrationProgram("federation", 140),
     [
       "plugin_thread_policy_continuation_definitions",
       "plugin_thread_policy_observations",
@@ -58,19 +67,19 @@ export const federationEntries = [
   [
     141,
     "ThreadPolicyWorkKeys",
-    () => import("./FederationMigrations/141_ThreadPolicyWorkKeys.ts"),
+    migrationProgram("federation", 141),
     ["plugin_thread_policy_work_keys"],
   ],
   [
     142,
     "ThreadPolicyApprovals",
-    () => import("./FederationMigrations/142_ThreadPolicyApprovals.ts"),
+    migrationProgram("federation", 142),
     ["plugin_thread_policy_approvals", "plugin_thread_policy_approval_receipts"],
   ],
   [
     143,
     "FeatureContextHistory",
-    () => import("./FederationMigrations/143_FeatureContextHistory.ts"),
+    migrationProgram("federation", 143),
     [
       "plugin_context_native_sessions",
       "plugin_context_native_boundaries",
@@ -84,33 +93,33 @@ export const federationEntries = [
   [
     144,
     "FeatureTaskScheduling",
-    () => import("./FederationMigrations/144_FeatureTaskScheduling.ts"),
+    migrationProgram("federation", 144),
     [],
     ["plugin_task_coalescing", "plugin_task_resource_capacity"],
   ],
   [
     145,
     "FeatureDomainMigrations",
-    () => import("./FederationMigrations/145_FeatureDomainMigrations.ts"),
+    migrationProgram("federation", 145),
     ["plugin_domain_migrations"],
   ],
   [
     146,
     "ThreadRoutingCoordinators",
-    () => import("./FederationMigrations/146_ThreadRoutingCoordinators.ts"),
+    migrationProgram("federation", 146),
     [],
     ["orchestration_v2_routing_coordinator_child"],
   ],
   [
     147,
     "FeatureProjectCollections",
-    () => import("./FederationMigrations/147_FeatureProjectCollections.ts"),
+    migrationProgram("federation", 147),
     ["plugin_project_collections", "plugin_project_records", "plugin_project_commits"],
   ],
   [
     148,
     "ThreadProjectEvidenceIndex",
-    () => import("./FederationMigrations/148_ThreadProjectEvidenceIndex.ts"),
+    migrationProgram("federation", 148),
     [],
     [
       "idx_orchestration_events_thread_project_evidence",
@@ -120,7 +129,7 @@ export const federationEntries = [
   [
     149,
     "ExecutionEvidenceIndexes",
-    () => import("./FederationMigrations/149_ExecutionEvidenceIndexes.ts"),
+    migrationProgram("federation", 149),
     [],
     [
       "orchestration_v2_projection_runs_evidence_active_idx",
@@ -132,47 +141,43 @@ export const federationEntries = [
   [
     150,
     "ExecutionEvidenceOwners",
-    () => import("./FederationMigrations/150_ExecutionEvidenceOwners.ts"),
+    migrationProgram("federation", 150),
     ["orchestration_v2_execution_evidence_changes"],
   ],
   [
     151,
     "ProviderThreadMetadata",
-    () => import("./FederationMigrations/151_ProviderThreadMetadata.ts"),
+    migrationProgram("federation", 151),
     [],
     ["orchestration_v2_thread_metadata_sequence_idx"],
   ],
-  [
-    152,
-    "IsolateSubagentPromptAnchors",
-    () => import("./FederationMigrations/152_IsolateSubagentPromptAnchors.ts"),
-    [],
-  ],
+  [152, "IsolateSubagentPromptAnchors", migrationProgram("federation", 152), []],
   [
     153,
     "FeatureProviderDispatches",
-    () => import("./FederationMigrations/153_FeatureProviderDispatches.ts"),
+    migrationProgram("federation", 153),
     ["t3_feature_provider_dispatches"],
   ],
   [
     155,
     "RestoreProviderMetadataRevisions",
-    () => import("./FederationMigrations/155_RestoreProviderMetadataRevisions.ts"),
+    migrationProgram("federation", 155),
     [],
     ["orchestration_v2_active_provider_selection_idx"],
   ],
-  [
-    156,
-    "TurnItemEvidenceRevisions",
-    () => import("./FederationMigrations/156_TurnItemEvidenceRevisions.ts"),
-    [],
-  ],
+  [156, "TurnItemEvidenceRevisions", migrationProgram("federation", 156), []],
   [
     157,
     "AttachmentRemovals",
-    () => import("./FederationMigrations/157_AttachmentRemovals.ts"),
+    migrationProgram("federation", 157),
     ["orchestration_v2_attachment_removals"],
     ["orchestration_v2_projection_messages_files_idx"],
+  ],
+  [
+    158,
+    "ThreadPolicyStopExceptions",
+    migrationProgram("federation", 158),
+    ["plugin_thread_policy_stop_exceptions"],
   ],
 ] as const;
 

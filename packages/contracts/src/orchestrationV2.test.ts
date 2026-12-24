@@ -1,8 +1,10 @@
 import { describe, expect, it } from "effect-rstest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import {
+  OrchestrationV2RemoteTaskChild,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -21,6 +23,7 @@ import {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2Run,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadHistoryPage,
@@ -560,6 +563,37 @@ describe("background work kinds from older or newer servers", () => {
   });
 });
 
+const { queueWaitReason: _queueWaitReason, ...preWaitReasonRunFields } = OrchestrationV2Run.fields;
+const decodePreWaitReasonRun = Schema.decodeUnknownSync(
+  Schema.toCodecJson(Schema.Struct(preWaitReasonRunFields)),
+);
+const encodeRunJson = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2Run));
+
+describe("queued run wait reasons", () => {
+  it("leave the run queued for clients from before the reason existed", () => {
+    const wire = encodeRunJson({
+      id: RunId.make("run"),
+      threadId: ThreadId.make("child"),
+      ordinal: 1,
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+      providerThreadId: null,
+      userMessageId: MessageId.make("message"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "queued",
+      queueWaitReason: "request-queued",
+      requestedAt: now,
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    } as never);
+    expect(wire).toMatchObject({ queueWaitReason: "request-queued" });
+    expect(decodePreWaitReasonRun(wire).status).toBe("queued");
+  });
+});
+
 describe("latestProviderTurnForAttempt", () => {
   it("returns the attempt's highest-ordinal turn, as a Codex goal run spans several", () => {
     const turns = [
@@ -706,5 +740,20 @@ describe("thread stream text-delta contract", () => {
       threadId: ThreadId.make("thread-1"),
       acceptTextDeltas: true,
     });
+  });
+});
+
+describe("a remote child that saves how its cancel was sent", () => {
+  const older = Schema.Struct(Struct.omit(OrchestrationV2RemoteTaskChild.fields, ["cancelStop"]));
+  const decodeOlder = Schema.decodeUnknownSync(older);
+  const encode = Schema.encodeUnknownSync(OrchestrationV2RemoteTaskChild);
+  const decode = Schema.decodeUnknownSync(OrchestrationV2RemoteTaskChild);
+  const before = { environmentId: "env", threadId: "thread", label: "Box", stopCount: 1 };
+
+  it("is read by an older server, and an older record is read here", () => {
+    const saved = { ...before, cancelStop: { stopCount: 1, key: "cancel:a", runOnly: false } };
+    expect(encode(decode(saved))).toEqual(saved);
+    expect(decodeOlder(saved)).toEqual(before);
+    expect(decode(before)).toEqual(before);
   });
 });

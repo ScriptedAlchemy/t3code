@@ -10,6 +10,9 @@ const PluginId = PluginOperationInput.fields.pluginId;
 const Sha256 = LocalProviderInstallPointer.fields.lockSha256;
 const RegistryUrl = TrimmedNonEmptyString.check(Schema.isMaxLength(2048));
 
+export const PluginIntelligenceCapability = Schema.Literals(["code", "memory", "summaries"]);
+export type PluginIntelligenceCapability = typeof PluginIntelligenceCapability.Type;
+
 export const PluginKind = Schema.Literals(["provider", "feature"]);
 export type PluginKind = typeof PluginKind.Type;
 
@@ -83,6 +86,15 @@ export const PluginCatalogEntry = Schema.Struct({
   update: Schema.Literals(["none", "available", "digest-changed"]),
   usedBy: Schema.Array(Schema.Struct({ instanceId: ProviderInstanceId, name: Schema.String })),
   hasSettings: Schema.Boolean,
+  intelligence: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        capability: PluginIntelligenceCapability,
+        selected: Schema.Boolean,
+        overridden: Schema.Boolean,
+      }),
+    ),
+  ),
   /** Composer editors this plugin provides, by the ID that `setComposerEditor` takes. */
   composerEditors: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, selected: Schema.Boolean })),
@@ -118,6 +130,9 @@ export const PluginCatalog = Schema.Struct({
   plugins: Schema.Array(PluginCatalogEntry),
   /** True when a restart is still needed to apply the saved selection. */
   restartRequired: Schema.Boolean,
+  intelligenceProblem: Schema.optionalKey(
+    Schema.Struct({ message: Schema.String, canReset: Schema.Boolean }),
+  ),
   canRollback: PluginKindFlags,
   /** An environment variable replaces the saved selection, so changes are refused. */
   overridden: PluginKindFlags,
@@ -153,6 +168,13 @@ export const PluginChangeInput = Schema.Union([
     kind: PluginKind,
     revision: Schema.optionalKey(Schema.String),
   }),
+  Schema.Struct({
+    action: Schema.Literal("setIntelligencePlugin"),
+    pluginId: PluginId,
+    capability: PluginIntelligenceCapability,
+    selected: Schema.Boolean,
+  }),
+  Schema.Struct({ action: Schema.Literal("resetInvalidIntelligence") }),
   /** Null restores the built-in editor. */
   Schema.Struct({
     action: Schema.Literal("setComposerEditor"),

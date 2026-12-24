@@ -2,6 +2,7 @@ import {
   canonicalizeJson,
   canonicalJsonDigest,
   type FeatureInstallPointer,
+  PluginIntelligenceCapability,
   type PluginCatalog as PluginCatalogResult,
   type PluginCatalogEntry,
   type PluginChangeInput,
@@ -43,9 +44,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { holdPluginChangeLock } from "./pluginChangeLock.ts";
@@ -88,6 +91,7 @@ interface Installed {
   readonly provider: ProviderPluginRelease | undefined;
   /** The plugin API and Effect versions the release was built for. */
   readonly builtFor: BuiltFor;
+  readonly capabilities?: ReadonlyArray<PluginIntelligenceCapability>;
   readonly editors: ReadonlyArray<string>;
 }
 
@@ -212,6 +216,10 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const savedSelections = Effect.all({
     provider: readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
     feature: readFeaturePin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
+    intelligence: featureInstallationRoot(stateDir).pipe(
+      Effect.flatMap(IntelligencePlugins.read),
+      Effect.result,
+    ),
     companions: featureInstallationRoot(stateDir).pipe(
       Effect.flatMap(readFeatureCompanionPins),
       Effect.map((pins) => Object.fromEntries(pins)),
@@ -222,6 +230,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const loaded = {
     provider: selectionKey(running.provider ?? saved.provider),
     feature: selectionKey(running.feature ?? saved.feature),
+    intelligence: canonicalizeJson(
+      (yield* IntelligencePlugins.AtStartup) ??
+        Result.getOrUndefined(saved.intelligence) ??
+        IntelligencePlugins.unavailableChoices,
+    ),
     companions: canonicalizeJson(saved.companions),
   };
   // Nothing asks about plugins that an environment variable chose.
@@ -240,11 +253,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       : yield* accountRequests.pipe(Effect.orElseSucceed(() => []))
     ).map(({ pluginId }) => pluginId),
   );
-  const checkRestart = Effect.fn("PluginCatalog.checkRestart")(function* (
+  const checkRestart = (
     plugins: ReadonlyArray<Installed>,
     requests: ReadonlyArray<AccountRequest>,
-  ) {
-    const now = yield* savedSelections;
+    now: typeof saved,
+  ) => {
     // Enabling Peekaboo again does not revive the native runtime stopped by disabling it.
     return (
       (!overridden.provider && selectionKey(now.provider) !== loaded.provider) ||
@@ -252,11 +265,14 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       heldAtStart.symmetricDifference(new Set(requests.map(({ pluginId }) => pluginId))).size > 0 ||
       (!overridden.feature &&
         (selectionKey(now.feature) !== loaded.feature ||
+          canonicalizeJson(
+            Result.getOrUndefined(now.intelligence) ?? IntelligencePlugins.unavailableChoices,
+          ) !== loaded.intelligence ||
           canonicalizeJson(now.companions) !== loaded.companions ||
           (running.companionDisabled?.() === true &&
             plugins.some(({ pluginId, enabled }) => pluginId === PEEKABOO_PLUGIN_ID && enabled))))
     );
-  });
+  };
 
   const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* (
     previous?: PluginKind,
@@ -315,6 +331,9 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           url: undefined,
           provider: undefined,
           builtFor: release,
+          capabilities: PluginIntelligenceCapability.literals.filter((capability) =>
+            IntelligencePlugins.supports(release, capability),
+          ),
           editors:
             unavailable === undefined
               ? (release.contributions ?? [])
@@ -381,12 +400,35 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     options = {},
   ) {
     const { refresh, settings } = options;
-    const [sources, records, installed, requests] = yield* Effect.all([
+    const [sources, records, installed, requests, now] = yield* Effect.all([
       registries.read({ refresh }),
       registries.installs,
       readInstalled(undefined, true),
       accountRequests,
+      savedSelections,
     ]);
+    const choices = IntelligencePlugins.resolve(
+      environment,
+      Result.getOrUndefined(now.intelligence),
+    );
+    const problem =
+      !overridden.feature && Result.isFailure(now.intelligence)
+        ? now.intelligence.failure
+        : undefined;
+    const canReset = problem !== undefined && IntelligencePlugins.canReset(problem);
+    const intelligence = (plugin: Installed) => {
+      if (plugin.kind !== "feature") return {};
+      const options = PluginIntelligenceCapability.literals.flatMap((capability) => {
+        const { pluginId, overridden } = choices[capability];
+        if (problem && !overridden) return [];
+        const selected =
+          pluginId === plugin.pluginId && (capability !== "code" || choices.code.includeProject);
+        return selected || plugin.capabilities?.includes(capability)
+          ? [{ capability, selected, overridden }]
+          : [];
+      });
+      return options.length ? { intelligence: options } : {};
+    };
     const joined = installed.plugins.map((plugin) => {
       const record = recordOf(records, plugin);
       const origin = originOf(plugin, record, sources);
@@ -467,6 +509,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         hasSettings: (plugin.provider?.preparations ?? []).some(
           (preparation) => "settings" in preparation && preparation.settings !== undefined,
         ),
+        ...intelligence(plugin),
         ...(plugin.editors.length > 0
           ? {
               composerEditors: plugin.editors.map((id) => ({
@@ -504,7 +547,17 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             })),
         ),
       ],
-      restartRequired: yield* checkRestart(installed.plugins, requests),
+      ...(problem
+        ? {
+            intelligenceProblem: {
+              canReset,
+              message: canReset
+                ? "T3 Code cannot read intelligence.json. Reset saves a backup and restores the default code, memory and summary choices after restart."
+                : "T3 Code cannot read intelligence.json. Check the file and its permissions on the server, then refresh the list.",
+            },
+          }
+        : {}),
+      restartRequired: checkRestart(installed.plugins, requests, now),
       canRollback: installed.canRollback,
       overridden,
     };
@@ -761,6 +814,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         yield* input.kind === "provider"
           ? providers.rollback()
           : features.manageCompanions({ action: "rollback" }, revoke);
+        return;
+      case "resetInvalidIntelligence":
+      case "setIntelligencePlugin":
+        yield* requireEditable("feature");
+        yield* features.selectIntelligence(input);
         return;
       case "setComposerEditor":
         yield* requireEditable("feature");
