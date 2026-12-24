@@ -11193,7 +11193,6 @@
     " para salvá-la."
   ],
   "bec1ad1f8e0c8823": "Sua edição continua no editor de mensagens.",
-  "6523120a122f473a": "Contexto demais",
   "13e193600720c760": "Chat paralelo não iniciado",
   "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Fazer uma pergunta paralela",
@@ -13468,6 +13467,7 @@
   "af3f008d527296eb": "Parar a entrada de voz",
   "90a904efa41ed1d8": "Abrir configurações do microfone",
   "7b24d6356be51736": "Iniciar ditado",
+  "290f5c80b4627e65": "Parte do contexto está indisponível. Remova-a do rascunho e tente novamente.",
   "6cd19936ba9f9f89": "Tentar o ditado novamente",
   "136e886dfbe5951a": "O gravador de voz não está pronto. Tente novamente.",
   "8aa3e3ac3bbc5255": "Atualize o T3 Code para transcrever em um ambiente.",

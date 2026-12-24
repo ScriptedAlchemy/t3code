@@ -1062,7 +1062,7 @@ export const Composer = memo(function Composer(props: {
         threadId: props.threadRef.threadId,
       })
     ) {
-      setError("Some context is unavailable. Remove it from the draft and try again.");
+      setError(m(msg("Some context is unavailable. Remove it from the draft and try again.")));
       return;
     }
     const approvals = props.run?.approvals ?? [];

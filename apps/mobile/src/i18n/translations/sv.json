@@ -11118,7 +11118,6 @@
     " för att spara det."
   ],
   "bec1ad1f8e0c8823": "Din redigering finns kvar i inmatningsfältet.",
-  "6523120a122f473a": "För mycket kontext",
   "13e193600720c760": "Sidochatten startades inte",
   "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Ställ en sidofråga",
@@ -13353,6 +13352,7 @@
   "af3f008d527296eb": "Stoppa röstinmatning",
   "90a904efa41ed1d8": "Öppna mikrofoninställningar",
   "7b24d6356be51736": "Starta diktering",
+  "290f5c80b4627e65": "En del av kontexten är inte tillgänglig. Ta bort den från utkastet och försök igen.",
   "6cd19936ba9f9f89": "Försök diktera igen",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",

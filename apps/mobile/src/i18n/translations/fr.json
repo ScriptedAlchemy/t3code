@@ -11268,7 +11268,6 @@
     " pour l’enregistrer."
   ],
   "bec1ad1f8e0c8823": "Votre modification est toujours dans la zone de saisie.",
-  "6523120a122f473a": "Trop de contexte",
   "13e193600720c760": "Discussion annexe non démarrée",
   "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Poser une question annexe",
@@ -13529,6 +13528,7 @@
   "af3f008d527296eb": "Arrêter la saisie vocale",
   "90a904efa41ed1d8": "Ouvrir les paramètres du microphone",
   "7b24d6356be51736": "Démarrer la dictée",
+  "290f5c80b4627e65": "Une partie du contexte est indisponible. Retirez-la du brouillon et réessayez.",
   "6cd19936ba9f9f89": "Relancer la dictée",
   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
   "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",

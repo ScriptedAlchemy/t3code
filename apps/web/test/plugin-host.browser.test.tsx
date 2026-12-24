@@ -391,7 +391,9 @@ async function openHost(
     expect(reading("alpha:child").presentation).toBeDefined();
     expect(reading("alpha:nested").navigation?.getSnapshot()).toHaveLength(2);
   }, 10_000);
-  const source = (projectId: string = other.id): WorkspaceSourceLocation => ({
+  const source = (
+    projectId: string = other.id,
+  ): Extract<WorkspaceSourceLocation, { kind: "workspace" }> => ({
     kind: "workspace",
     environmentId: ENVIRONMENT_ID,
     projectId,

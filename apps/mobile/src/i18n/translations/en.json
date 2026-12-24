@@ -11007,7 +11007,6 @@
     " to save it."
   ],
   "bec1ad1f8e0c8823": "Your edit is still in the composer.",
-  "6523120a122f473a": "Too much context",
   "13e193600720c760": "Side chat not started",
   "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Ask a side question",
@@ -13255,6 +13254,7 @@
   "af3f008d527296eb": "Stop voice input",
   "90a904efa41ed1d8": "Open microphone settings",
   "7b24d6356be51736": "Start dictation",
+  "290f5c80b4627e65": "Some context is unavailable. Remove it from the draft and try again.",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",

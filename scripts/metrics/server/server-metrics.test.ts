@@ -4,6 +4,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import { cgroupMemory, linuxMemory, processMemory, retirementExits } from "./linuxMemory.ts";
 import {
   compareMetrics,
@@ -219,18 +220,20 @@ describe("Linux process and service memory", () => {
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
-        FileSystem.layerNoop({
-          readDirectory: () => Effect.succeed(["10", "11"]),
-          readFileString: (file) =>
-            Effect.sync(() => {
-              if (file === "/proc/10/stat") return stat(10, 1, 50);
-              if (file === "/proc/11/stat") return stat(11, 10, childReads++ === 0 ? 100 : 200);
-              if (file.endsWith("/environ")) return "HOME=/bench\0T3CODE_THREAD_ID=thread-a\0";
-              return file.endsWith("/status") ? "Name:\tnode\nVmRSS: 4 kB\n" : "";
-            }),
-        }),
+        Layer.merge(
+          NodeServices.layer,
+          FileSystem.layerNoop({
+            readDirectory: () => Effect.succeed(["10", "11"]),
+            readFileString: (file) =>
+              Effect.sync(() => {
+                if (file === "/proc/10/stat") return stat(10, 1, 50);
+                if (file === "/proc/11/stat") return stat(11, 10, childReads++ === 0 ? 100 : 200);
+                if (file.endsWith("/environ")) return "HOME=/bench\0T3CODE_THREAD_ID=thread-a\0";
+                return file.endsWith("/status") ? "Name:\tnode\nVmRSS: 4 kB\n" : "";
+              }),
+          }),
+        ),
       ),
-      Effect.provide(NodeServices.layer),
     );
   });
 
