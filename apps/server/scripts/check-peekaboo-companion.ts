@@ -73,6 +73,7 @@ import { PEEKABOO_ACCESS_FILE, peekabooSelection } from "../src/plugins/Peekaboo
 import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
+const encodeGrant = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4AWP4DwQACfsD/c8LaHIAAAAASUVORK5CYII=",
   "base64",
@@ -865,7 +866,7 @@ const check = Effect.gen(function* () {
     NodeAssert.ok(granted);
     // Enabling a release can clear the file directly without invoking the test access service.
     const accessFile = path.join(root, PEEKABOO_ACCESS_FILE);
-    const savedGrant = JSON.stringify(granted);
+    const savedGrant = yield* encodeGrant(granted);
     yield* fs.writeFileString(accessFile, savedGrant);
     // Roll back with every v2 source gone. Only the copy saved by the upgrade is left.
     yield* fs.remove(previous, { recursive: true });
