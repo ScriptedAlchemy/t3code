@@ -333,6 +333,9 @@ export const PluginContextRecord = Schema.Struct({
 });
 export type PluginContextRecord = typeof PluginContextRecord.Type;
 
+/** The receipt payload of one web send, whose live codec produced `prepared` for that send. */
+export const PluginContextReceiptPayload = Schema.Struct({ prepared: PluginContextPrepared });
+
 /** Excludes known discriminators so malformed known records fail their own schema. */
 export const UnknownContextRecord = Schema.Struct({
   ...recordBase,

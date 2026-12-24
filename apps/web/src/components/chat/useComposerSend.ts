@@ -2,7 +2,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { captureComposerPreparation, type ComposerPreparation } from "./composerPreparation";
 import { getComposerSubmissionValidationMessage } from "./composerSubmission";
-import { prepareComposerContext } from "./composerContextAction";
+import { prepareComposerContext, prepareInlineComposerContexts } from "./composerContextAction";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -694,25 +694,34 @@ export function useComposerSend(input: ComposerSendInput) {
     const extension = draftAtSend?.extensionContext;
     const unavailableContext = () =>
       m(msg("This context is no longer available. Remove it or attach it again."));
+    const inlineContexts = draftAtSend?.extensionContexts?.length
+      ? draftAtSend.extensionContexts
+      : undefined;
+    // Plugin context is read for this thread right before dispatch, so a send that would wait,
+    // move or fan out cannot carry it.
+    const refusesPluginContext =
+      !isServerThread ||
+      typeof composerDraftTarget === "string" ||
+      detachedOverride ||
+      directAnnotation ||
+      queuedRunEdit.isEditing ||
+      answeringQuestion ||
+      startsSideChat ||
+      showPlanFollowUpPrompt ||
+      sendQueuesBehindSetup ||
+      phase === "running" ||
+      phase === "connecting" ||
+      pendingApprovalsRef.current.length > 0 ||
+      sendCtx?.multipleModelSelections !== null ||
+      !isCurrentRouteThread();
     if (
-      extension &&
-      (!isServerThread ||
-        typeof composerDraftTarget === "string" ||
-        detachedOverride ||
-        directAnnotation ||
-        queuedRunEdit.isEditing ||
-        answeringQuestion ||
-        showPlanFollowUpPrompt ||
-        sendQueuesBehindSetup ||
-        phase === "running" ||
-        phase === "connecting" ||
-        pendingApprovalsRef.current.length ||
-        sendCtx?.multipleModelSelections !== null ||
-        !isCurrentRouteThread() ||
-        composerRef.current?.hasPendingAttachments() ||
-        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) ||
-        promptAtSend.trim() ||
-        composerDraftHasUserContent({ ...draftAtSend, extensionContext: undefined }))
+      (inlineContexts && refusesPluginContext) ||
+      (extension &&
+        (refusesPluginContext ||
+          composerRef.current?.hasPendingAttachments() ||
+          countPreparingComposerImages(composerTargetKey(composerDraftTarget)) ||
+          promptAtSend.trim() ||
+          composerDraftHasUserContent({ ...draftAtSend, extensionContext: undefined })))
     ) {
       setThreadError(
         activeThread.id,
@@ -744,10 +753,13 @@ export function useComposerSend(input: ComposerSendInput) {
         };
       }
     }
+    const heldInlineContexts = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)?.extensionContexts;
     if (
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.extensionContexts
-        ?.length ||
-      hasUnavailablePluginContext(promptAtSend)
+      inlineContexts
+        ? heldInlineContexts !== inlineContexts
+        : heldInlineContexts?.length || hasUnavailablePluginContext(promptAtSend)
     ) {
       setThreadError(activeThread.id, unavailableContext());
       return;
@@ -1142,7 +1154,11 @@ export function useComposerSend(input: ComposerSendInput) {
           projectId: activeThread.projectId,
           threadId: activeThread.id,
           text: sourcePrompt,
-          attachmentCount: composerImages.length + composerFiles.length + (extension ? 1 : 0),
+          attachmentCount:
+            composerImages.length +
+            composerFiles.length +
+            (extension ? 1 : 0) +
+            (inlineContexts?.length ?? 0),
         },
         dispatchMode,
         submissionTarget: "provider-turn",
@@ -1190,10 +1206,12 @@ export function useComposerSend(input: ComposerSendInput) {
         composerPreviewAnnotations.length +
         composerReviewComments.length +
         composerThreadContexts.length +
-        composerEnvironmentContexts.length,
+        composerEnvironmentContexts.length +
+        (inlineContexts?.length ?? 0),
     });
     const feedbackCommand =
       ctxSelectedProvider === "codex" &&
+      !inlineContexts &&
       composerImages.length === 0 &&
       composerFiles.length === 0 &&
       sendableComposerTerminalContexts.length === 0 &&
@@ -1257,6 +1275,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const composerHoldsOnlyText =
+      !inlineContexts &&
       composerImages.length === 0 &&
       composerFiles.length === 0 &&
       sendableComposerTerminalContexts.length === 0 &&
@@ -1480,8 +1499,14 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const prepareWorktree = baseBranchForWorktree !== null;
-    let preparedContext: Awaited<ReturnType<typeof prepareComposerContext>> | undefined;
-    if (extension) {
+    let preparedContext:
+      | {
+          readonly standalone?: Awaited<ReturnType<typeof prepareComposerContext>>;
+          readonly inline?: Awaited<ReturnType<typeof prepareInlineComposerContexts>>["records"];
+          readonly current: () => boolean;
+        }
+      | undefined;
+    if (extension || inlineContexts) {
       if (
         prepareWorktree ||
         compactBeforeSend ||
@@ -1495,13 +1520,33 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const scope = { environmentId, projectId: activeProject.id, threadId: threadIdForSend };
       const controller = new AbortController();
-      const stop = useComposerDraftStore.subscribe((state) => {
-        if (state.getComposerDraft(composerDraftTarget) !== draftAtSend) controller.abort();
+      // Uploads for a mixed draft can finish meanwhile, which changes the draft but not its content.
+      const draftBeforeContext = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      const contextDraftChanged = () => {
+        const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+        return extension
+          ? draft !== draftAtSend
+          : composerDraftContentChanged(draftBeforeContext, draft);
+      };
+      const stop = useComposerDraftStore.subscribe(() => {
+        if (contextDraftChanged()) controller.abort();
       });
       sendInFlightRef.current = true;
-      const prepared = await settlePromise(() =>
-        prepareComposerContext(scope, extension, controller.signal),
-      );
+      const prepared = await settlePromise(async () => {
+        if (extension) {
+          const standalone = await prepareComposerContext(scope, extension, controller.signal);
+          return { standalone, current: standalone.current };
+        }
+        const { records, current } = await prepareInlineComposerContexts(
+          scope,
+          messageTextForSend,
+          inlineContexts ?? [],
+          controller.signal,
+        );
+        return { inline: records, current };
+      });
       stop();
       sendInFlightRef.current = false;
       if (
@@ -1511,7 +1556,7 @@ export function useComposerSend(input: ComposerSendInput) {
         !isCurrentRouteThread() ||
         composerRef.current?.hasPendingAttachments() ||
         pendingApprovalsRef.current.length ||
-        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) !== draftAtSend
+        contextDraftChanged()
       ) {
         setThreadError(threadIdForSend, unavailableContext());
         return;
@@ -1567,7 +1612,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
-      preparedContext?.context ??
+      preparedContext?.standalone?.context ??
       buildMessageContext({
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
@@ -1575,6 +1620,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         knowledgeContexts: sendCtx.knowledgeContexts,
         environmentContexts: composerEnvironmentContextsSnapshot,
+        pluginContexts: preparedContext?.inline,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
@@ -1601,7 +1647,7 @@ export function useComposerSend(input: ComposerSendInput) {
       effort: ctxSelectedPromptEffort,
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
-    if (preparedContext && preparedContext.command !== outgoingMessageText) {
+    if (preparedContext?.standalone && preparedContext.standalone.command !== outgoingMessageText) {
       setThreadError(threadIdForSend, unavailableContext());
       return;
     }

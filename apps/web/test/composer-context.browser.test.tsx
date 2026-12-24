@@ -3,7 +3,10 @@ import {
   AuthSessionId,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
+  ComposerContextId,
+  ThreadId,
   WS_METHODS,
+  type PluginContextRecord,
   type PluginOperationInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -12,6 +15,7 @@ import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import { defineComposerContextCodec, type PluginSearchQuery } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -20,7 +24,7 @@ import { page } from "@rstest/browser";
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { composerTargetKey, useComposerDraftStore } from "~/composerDraftStore";
 import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -39,12 +43,13 @@ import { act, render } from "./render";
 import {
   bindComposerContext,
   prepareComposerContext,
+  prepareInlineComposerContexts,
 } from "~/components/chat/composerContextAction";
 import { pressKeys } from "./browserActions";
 
-it("sends only the explicitly selected reference from a live release and preserves refused drafts", async () => {
+it.each(["standalone", "mixed"] as const)("authorizes a %s draft on send", async (mode) => {
   await page.viewport(1400, 900);
-  const thread = threadWithHistory("request", 1);
+  const thread = threadWithHistory(mode, 1);
   const target = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
   const scope = { ...target, projectId: PROJECT_ID };
   const declaration = {
@@ -124,7 +129,7 @@ it("sends only the explicitly selected reference from a live release and preserv
     // AppRoot owns this router.
     router: false,
   });
-  await expect.element(page.getByText("Answer 0 for request.")).toBeVisible();
+  await expect.element(page.getByText(`Answer 0 for ${mode}.`)).toBeVisible();
   const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
   const original = AsyncResult.getOrElse(appAtomRegistry.get(session), () => null);
   if (!original) throw new Error("No fixture session.");
@@ -135,6 +140,90 @@ it("sends only the explicitly selected reference from a live release and preserv
   expect(registry.getSnapshot().contextCodecs).toHaveLength(1);
   expect(appAtomRegistry.get(session)).toMatchObject({ value: { sessionId: owner.sessionId } });
   expect(bindComposerContext(scope, registry.getSnapshot().contextCodecs[0]!)).not.toBeNull();
+  const send = async () => {
+    await page.getByTestId("composer-editor").click();
+    await pressKeys("{Enter}");
+  };
+  if (mode === "mixed") {
+    const record: PluginContextRecord = {
+      version: 1,
+      kind: "plugin",
+      contextId: ComposerContextId.make("inline"),
+      label: "Decision 7",
+      pluginId: release.pluginId,
+      codecId: declaration.localId,
+      schemaVersion: 1,
+      required: true,
+      scope,
+      scopePolicy: "block",
+      sources: [{ sourceId: "decisions/7", sourceRevision: "r1" }],
+      payload: "private-key",
+    };
+    const prompt = `Compare ${formatComposerContextReference(record)} with the current code`;
+    const key = composerTargetKey(target);
+    await act(() => {
+      useComposerDraftStore.getState().setPrompt(target, prompt);
+      useComposerDraftStore.setState((state) => ({
+        draftsByThreadKey: {
+          ...state.draftsByThreadKey,
+          [key]: { ...state.draftsByThreadKey[key]!, extensionContexts: [record] },
+        },
+      }));
+    });
+    const prepare = (change: Partial<PluginContextRecord> = {}, text = prompt) =>
+      prepareInlineComposerContexts(
+        scope,
+        text,
+        [{ ...record, ...change }],
+        new AbortController().signal,
+      );
+    await setSession({ ...owner, permissions: [AuthOrchestrationReadScope] });
+    await expect(prepare()).rejects.toThrow();
+    await setSession(owner);
+    for (const change of [
+      { codecId: "missing" },
+      { schemaVersion: 2 },
+      { scope: { ...scope, threadId: ThreadId.make("other") } },
+      { payload: "unreadable" },
+    ])
+      await expect(prepare(change)).rejects.toThrow();
+    await expect(prepare({}, "The reference was removed")).rejects.toThrow();
+    const optional = await prepare({ codecId: "missing", required: false });
+    expect(JSON.stringify(optional.records)).not.toContain("private-key");
+    expect(requests).toEqual([]);
+    revision = "r2";
+    await send();
+    await expect.element(page.getByText(/This context is no longer available/)).toBeVisible();
+    expect(useComposerDraftStore.getState().getComposerDraft(target)).toMatchObject({
+      prompt,
+      extensionContexts: [record],
+    });
+    expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
+    revision = "r1";
+    await send();
+    await rs.waitFor(() =>
+      expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(true),
+    );
+    const sent = dispatchedCommands().find((c) => c.type === "message.dispatch");
+    expect(sent).toMatchObject({
+      text: prompt,
+      context: {
+        records: [
+          {
+            kind: "plugin",
+            contextId: record.contextId,
+            payload: {
+              scope,
+              generation: "active",
+              prepared: { releaseId: "v1", text: "recall 7", sources: record.sources },
+            },
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(sent)).not.toContain("private-key");
+    return;
+  }
   const draft = () => useComposerDraftStore.getState().getComposerDraft(target)?.extensionContext;
   const attach = async () => {
     await page.getByRole("button", { name: "Attach citation" }).click();
@@ -170,10 +259,6 @@ it("sends only the explicitly selected reference from a live release and preserv
   expect(draft()).toBeUndefined();
   await act(() => publishFeaturePlugins([plugin]));
   await attach();
-  const send = async () => {
-    await page.getByTestId("composer-editor").click();
-    await pressKeys("{Enter}");
-  };
   revision = "r2";
   await send();
   await expect.element(page.getByText(/This context is no longer available/)).toBeVisible();

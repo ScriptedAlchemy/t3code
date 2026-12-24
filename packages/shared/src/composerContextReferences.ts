@@ -8,11 +8,13 @@ import {
   type ElementContextDetails,
   type EnvironmentId,
   type KnownComposerContextRecord,
+  PluginContextReceiptPayload,
   type PluginContextScope,
   type ScopedThreadRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
+import * as Schema from "effect/Schema";
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -277,7 +279,7 @@ export function pluginContextMatchesScope(scope: PluginContextScope, target: Plu
   );
 }
 
-/** Inline plugin records have no live codec binding on these send paths. */
+/** Admission without a live codec: native sends, and web references that have no record. */
 export function hasUnavailablePluginContext(
   text: string,
   records: ReadonlyArray<ComposerContextRecord> = [],
@@ -505,6 +507,17 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
   }
 }
 
+const isPreparedReceipt = Schema.is(PluginContextReceiptPayload);
+
+/** A draft record's payload and saved preview are never provider input; only a send receipt is. */
+function preparedPluginText(record: ComposerContextRecord): string | null {
+  if ("pluginId" in record || !("payload" in record)) return null;
+  const { payload } = record;
+  if (!isPreparedReceipt(payload)) return null;
+  const { text, sources } = payload.prepared;
+  return JSON.stringify({ text, sources });
+}
+
 function formatEnvelopeEntry(
   kind: ComposerContextKind,
   contextId: ComposerContextId,
@@ -512,14 +525,16 @@ function formatEnvelopeEntry(
   knowledgeText?: string,
 ): string {
   const open = `<${CONTEXT_ENTRY_TAG} kind="${escapeAttribute(kind)}" id="${escapeAttribute(contextId)}"`;
-  // Neither opaque plugin data nor a saved preview is freshly authorized provider input.
-  if (!record || record.kind === "plugin") return `${open} unavailable="true"/>`;
+  const pluginText = record?.kind === "plugin" ? preparedPluginText(record) : null;
+  if (!record || (record.kind === "plugin" && pluginText === null))
+    return `${open} unavailable="true"/>`;
   const body =
-    record.kind === "project-knowledge" && knowledgeText !== undefined
+    pluginText ??
+    (record.kind === "project-knowledge" && knowledgeText !== undefined
       ? knowledgeText
       : "payload" in record
         ? JSON.stringify(record.payload)
-        : formatComposerContextProviderPayload(record);
+        : formatComposerContextProviderPayload(record));
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
