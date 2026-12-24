@@ -11631,6 +11631,7 @@
   "3a642798c6a63f6d": "Las menciones de hilos del stash pertenecen a otro entorno",
   "766a05f89d701f65": "Restaura este prompt en un entorno que pueda leer esos hilos.",
   "0fd73b26bb7d56d5": "Restaura este prompt cuando se hayan guardado sus imágenes.",
+  "788756f423b93677": "Restaura este mensaje en el hilo original con el cuadro de texto vacío.",
   "ba7c2c6a906261d5": "Puede que el prompt restaurado vuelva a aparecer en el stash",
   "8cab6f88570418eb": "El almacenamiento del navegador rechazó la actualización, así que esta entrada podría seguir ahí tras recargar.",
   "441e8d3f2548ab3f": [

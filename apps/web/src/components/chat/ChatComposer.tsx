@@ -2184,7 +2184,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptHistoryPositionRef.current = null;
     }
     promptRef.current = nextPrompt;
-    setPrompt(nextPrompt);
+    const retained = retainedContextPayloads;
+    for (const record of draft?.extensionContexts ?? []) {
+      if (!contextIds.includes(record.contextId)) retained.plugins.set(record.contextId, record);
+    }
+    setComposerDraftPrompt(
+      composerDraftTarget,
+      nextPrompt,
+      extensionScope && contextIds.length > 0 && retained.plugins.size > 0
+        ? { scope: extensionScope, records: retained.plugins }
+        : undefined,
+    );
     if (
       contextIds.length === 0 &&
       !activeEditingQueuedAttachments?.length &&
@@ -2193,7 +2203,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     const referenced = new Set(contextIds);
-    const retained = retainedContextPayloads;
     const knowledgeRecord = draft?.knowledgeContexts?.[0];
     const previousReferencedContextIds = new Set(
       draft && (draft.files.length > 0 || knowledgeRecord)
@@ -3626,6 +3635,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     toggleStashMenuStable,
   } = useComposerStash({
     environmentId,
+    extensionScope,
     linkedEnvironments,
     composerDraftTarget,
     promptRef,

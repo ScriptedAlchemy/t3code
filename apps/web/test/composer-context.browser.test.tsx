@@ -27,6 +27,7 @@ import "~/components/ChatView";
 import { composerTargetKey, useComposerDraftStore } from "~/composerDraftStore";
 import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { usePromptStashStore } from "~/promptStashStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
@@ -220,6 +221,20 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
       await expect
         .element(page.getByRole("button", { name: "Decision 7. Show details" }))
         .toBeVisible();
+      await page.getByTestId("composer-editor").click();
+      await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+      await rs.waitFor(() => expect(held()?.extensionContexts ?? []).toEqual([]));
+      await pressKeys("{ControlOrMeta>}z{/ControlOrMeta}");
+      await rs.waitFor(() => expect(held()?.extensionContexts).toEqual([record]));
+      await pressKeys("{ControlOrMeta>}s{/ControlOrMeta}");
+      await rs.waitFor(() => {
+        expect(usePromptStashStore.getState().entries[0]?.records).toEqual([record]);
+        expect(held()?.extensionContexts ?? []).toEqual([]);
+      });
+      await pressKeys("{ControlOrMeta>}s{/ControlOrMeta}");
+      await rs.waitFor(() => expect(held()?.extensionContexts).toEqual([record]));
+      expect(held()?.prompt.trimEnd()).toBe(prompt.trimEnd());
+      prompt = held()!.prompt;
       requests.length = 0;
     } else {
       await act(() => {

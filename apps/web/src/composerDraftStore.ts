@@ -145,7 +145,7 @@ import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewC
 const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
-const isPluginContextRecord = Schema.is(PluginContextRecord);
+export const isPluginContextRecord = Schema.is(PluginContextRecord);
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
 const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
 const isSnapShotSource = Schema.is(SnapShotSource);
@@ -903,7 +903,14 @@ interface ComposerDraftStoreState {
   /** `erase` also removes what other pages saved for it, now and when they wake up. */
   clearDraftThread: (threadRef: ComposerThreadTarget, options?: { erase?: boolean }) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
-  setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
+  setPrompt: (
+    threadRef: ComposerThreadTarget,
+    prompt: string,
+    restore?: {
+      readonly scope: PluginContextScope;
+      readonly records: ReadonlyMap<string, PluginContextRecord>;
+    },
+  ) => void;
   /** Remembers that a held approval message was put back in this draft. */
   addRestoredMessage: (threadRef: ComposerThreadTarget, restored: RestoredHeldMessage) => void;
   setExtensionContext: (target: ScopedThreadRef, context: ComposerContextDraft | null) => boolean;
@@ -3919,7 +3926,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }));
           return true;
         },
-        setPrompt: (threadRef, prompt) => {
+        setPrompt: (threadRef, prompt, restore) => {
           const current = get();
           const threadKey = resolveComposerDraftKey(current, threadRef);
           if (!threadKey || (current.draftsByThreadKey[threadKey]?.prompt ?? "") === prompt) {
@@ -3928,14 +3935,32 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const nextDraft: ComposerThreadDraftState = { ...existing, prompt };
-            if (existing.extensionContexts?.length) {
-              const refs = collectComposerContextReferences(prompt);
-              const kept = existing.extensionContexts.filter((record) =>
-                refs.some((ref) => ref.kind === "plugin" && ref.contextId === record.contextId),
+            if (existing.extensionContexts?.length || restore) {
+              const referenced = new Set(
+                collectComposerContextReferences(prompt).flatMap((ref) =>
+                  ref.kind === "plugin" ? [ref.contextId] : [],
+                ),
               );
+              const previous = existing.extensionContexts ?? [];
+              const kept = previous.filter((record) => referenced.has(record.contextId));
+              const removed = kept.length < previous.length;
+              if (
+                restore &&
+                !existing.extensionContext &&
+                typeof threadRef !== "string" &&
+                restore.scope.environmentId === threadRef.environmentId &&
+                restore.scope.threadId === threadRef.threadId
+              ) {
+                for (const record of kept) referenced.delete(record.contextId);
+                for (const id of referenced) {
+                  if (kept.length >= COMPOSER_CONTEXT_MAX_RECORDS) break;
+                  const record = restore.records.get(id);
+                  if (record && pluginContextMatchesScope(record.scope, restore.scope))
+                    kept.push(record);
+                }
+              }
               // Sends compare this list by identity, and a finished image rewrites the prompt.
-              if (kept.length < existing.extensionContexts.length)
-                nextDraft.extensionContexts = kept;
+              if (removed || kept.length > previous.length) nextDraft.extensionContexts = kept;
             }
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

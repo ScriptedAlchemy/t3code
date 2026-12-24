@@ -19,6 +19,7 @@ import {
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
   CommandId,
+  ComposerContextId,
   MessageId,
   AuthSessionId,
   defaultInstanceIdForDriver,
@@ -34,6 +35,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
+  type PluginContextRecord,
   type PreviewAnnotationPayload,
   type ProviderOptionSelection,
   type ScopedThreadRef,
@@ -572,6 +574,40 @@ describe("composerDraftStore context persistence", () => {
   };
 
   beforeEach(resetComposerDraftStore);
+
+  it("restores only referenced plugin chips in the original draft without reinserting their links", () => {
+    const store = useComposerDraftStore.getState();
+    const scope = { ...threadRef, projectId: ProjectId.make("project") };
+    const record: PluginContextRecord = {
+      version: 1,
+      kind: "plugin",
+      contextId: ComposerContextId.make("decision"),
+      pluginId: "example/plugin",
+      codecId: "citation",
+      schemaVersion: 1,
+      required: true,
+      scope,
+      scopePolicy: "block",
+      label: "Decision",
+      sources: [],
+      payload: "private reference",
+    };
+    const restore = { scope, records: new Map([[record.contextId, record]]) };
+    expect(store.addExtensionContext(threadRef, record)).toBe(true);
+    const prompt = store.getComposerDraft(threadRef)!.prompt;
+    store.setPrompt(threadRef, "");
+    expect(store.getComposerDraft(threadRef)?.extensionContexts ?? []).toEqual([]);
+    store.setPrompt(threadRef, prompt, restore);
+    const restored = store.getComposerDraft(threadRef)!;
+    expect(restored).toMatchObject({ prompt, extensionContexts: [record] });
+    store.setPrompt(threadRef, prompt + prompt, restore);
+    expect(store.getComposerDraft(threadRef)?.extensionContexts).toBe(restored.extensionContexts);
+    store.setPrompt(threadRef, prompt.replace("/plugin/", "/thread/"), restore);
+    expect(store.getComposerDraft(threadRef)?.extensionContexts ?? []).toEqual([]);
+    const other = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other"));
+    store.setPrompt(other, prompt, { ...restore, scope: { ...scope, ...other } });
+    expect(store.getComposerDraft(other)?.extensionContexts ?? []).toEqual([]);
+  });
 
   it("keeps cited extension requests scoped across reload, move, removal and send", () => {
     const scope = { ...threadRef, projectId: ProjectId.make("project") };
