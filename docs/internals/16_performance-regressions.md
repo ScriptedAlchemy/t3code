@@ -80,6 +80,15 @@ Anthropic API and the real `claude` CLI:
 - Test macOS, Windows, and Linux with `--no-agent-scope`: Linux systemd agent scopes mask
   per-process polling paths that other platforms run.
 
+On Linux, the last run’s `memorySamples` record process RSS, high-water RSS and proportional
+set size (PSS) in bytes for the server and each descendant, alongside cgroup v2 current, peak,
+anonymous and file memory. Compare `working.active` with `working.completed` at the same thread
+count and `soak.settled` with `soak.retired` around thread removal. The streaming sample captures
+five concurrent replies. Elapsed milliseconds are relative to the run start. Missing counters are
+null. A cgroup peak covers its entire lifetime, potentially including unrelated processes and file
+cache. Never add it to process memory or sum process high-water marks as a simultaneous peak.
+Agent scopes can put descendants outside the server’s cgroup, and heap snapshots affect RSS.
+
 ## Client switch metrics
 
 `report:client` builds the web app for production, seeds a server with replayed threads (no paid

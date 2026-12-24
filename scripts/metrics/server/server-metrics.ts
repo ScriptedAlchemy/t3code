@@ -51,6 +51,7 @@ import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
 import { run } from "../../scenarios/shell.ts";
+import { linuxMemory } from "./linuxMemory.ts";
 import { serveFakeGitHub, type FakeGitHub } from "../core/forge.ts";
 import { describeFailure, loadWarnings, round } from "../core/report.ts";
 import {
@@ -91,6 +92,7 @@ import {
   summarizeProfiles,
   type FirstWord,
   type Measured,
+  type MemorySample,
   type WorkingPoint,
   type ProfileSummary,
   type Window,
@@ -1508,6 +1510,7 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
   timing: { readonly warmupSeconds: number; readonly windowSeconds: number },
   /** The first turn's marker number; each window needs its own range, as ids never repeat. */
   firstMarker: number,
+  sampleActive: Effect.Effect<void, never, FileSystem.FileSystem>,
 ) {
   // One pending turn per thread: its message id and when the run's end reached the client.
   const pending = new Map<string, { messageId: string; done: Deferred.Deferred<string> }>();
@@ -1568,6 +1571,7 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
   return yield* Effect.raceFirst(
     Effect.gen(function* () {
       yield* Effect.sleep(Duration.seconds(timing.warmupSeconds));
+      yield* sampleActive;
       const from = yield* nowMs;
       const window = yield* server.measure(timing.windowSeconds);
       const to = yield* nowMs;
@@ -1644,6 +1648,16 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
     (options.only.length === 0 && !OPT_IN_SCENARIOS.includes(scenario));
   const measured: { -readonly [K in keyof Measured]: Measured[K] } = {};
   const profiles: Record<string, ProfileSummary> = {};
+  const memorySamples: MemorySample[] = [];
+  const started = yield* nowMs;
+  const recordMemory = Effect.fn("serverMetrics.recordMemory")(function* (
+    server: Server,
+    phase: string,
+  ) {
+    if (platform !== "linux") return;
+    const elapsedMs = Math.round((yield* nowMs) - started);
+    memorySamples.push({ phase, elapsedMs, ...(yield* linuxMemory(server.pid)) });
+  });
   let soakHeapGrowth: ReturnType<typeof heapGrowth> | undefined;
   let soakRetainerGrowth: ReadonlyArray<RetainerGrowth> | undefined;
   const withServer = <A, E, R>(
@@ -1796,7 +1810,9 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
               windowSeconds: options.profile.workingSeconds,
             },
             30_000 + index * 10_000,
+            recordMemory(server, `working.active.${count}`),
           );
+          yield* recordMemory(server, `working.completed.${count}`);
         }
         const fit = (pick: (point: WorkingPoint) => number) =>
           round(slope(counts.map((count) => [count, pick(active[`${count}`]!)] as const)), 3);
@@ -1850,6 +1866,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
         }
         yield* Effect.sleep(Duration.seconds(5));
         measured.streaming = yield* server.measure(options.profile.streamingSeconds);
+        yield* recordMemory(server, "streaming");
         yield* profile(server, "streaming");
       }),
     );
@@ -1976,6 +1993,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
           const takeSample = Effect.gen(function* () {
             const hours = (yield* elapsed) / 3_600_000;
             const window = yield* server.measure(5);
+            yield* recordMemory(server, "soak.settled");
             // Windows lists no descendants, which is not the same as having none.
             const processes =
               platform === "win32"
@@ -2024,6 +2042,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
               yield* forge.advanceRemote;
               yield* client.retire("thread.archive", oldest, `bench-archive-${turn}`);
               yield* client.retire("thread.delete", oldest, `bench-delete-${turn}`);
+              yield* recordMemory(server, "soak.retired");
             }
             // Round robin, so two soaks send the same turns to the same threads.
             const threadId = threads[turn % threads.length];
@@ -2062,7 +2081,13 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
     yield* forge.verify;
   }
   measured.machine = yield* machine;
-  return { measured: measured as Measured, profiles, soakHeapGrowth, soakRetainerGrowth };
+  return {
+    measured: measured as Measured,
+    profiles,
+    memorySamples,
+    soakHeapGrowth,
+    soakRetainerGrowth,
+  };
 }, Effect.scoped);
 
 const metaFor = Effect.fn("serverMetrics.metaFor")(function* (options: RunOptions) {
@@ -2315,6 +2340,7 @@ const runCommand = Command.make(
       meta: { ...meta, loadAfter: yield* machineLoad },
       runs,
       ...(last ? { profiles: last.profiles } : {}),
+      ...(last?.memorySamples.length ? { memorySamples: last.memorySamples } : {}),
       ...(last?.soakHeapGrowth ? { soakHeapGrowth: last.soakHeapGrowth } : {}),
       ...(last?.soakRetainerGrowth ? { soakRetainerGrowth: last.soakRetainerGrowth } : {}),
     });

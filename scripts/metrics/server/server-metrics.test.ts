@@ -1,4 +1,9 @@
-import { describe, expect, it } from "@rstest/core";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect } from "@rstest/core";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { it } from "effect-rstest";
+import * as Effect from "effect/Effect";
+import { cgroupMemory, linuxMemory, processMemory } from "./linuxMemory.ts";
 import { compareMetrics, heapRetainers, retainerGrowth, ServerMetrics } from "./report.ts";
 
 type Quiet = {
@@ -168,5 +173,38 @@ describe("retainerGrowth", () => {
       at({ 3: 5_000_000, 5: 4_900_000, 7: 3_500_000 }),
     ]);
     expect(growth).toEqual([{ path: "node 5", MB: 4, retainedMB: 4.9 }]);
+  });
+});
+
+describe("Linux process and service memory", () => {
+  it.effect("reads the current process from procfs on Linux", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) !== "linux") return;
+      const sample = yield* linuxMemory(yield* HostProcess.ProcessId);
+      expect(sample.server.rssBytes).toBeGreaterThan(0);
+      expect(sample.children).not.toBeNull();
+      if (sample.server.pssBytes !== null) {
+        expect(sample.server.pssBytes).toBeGreaterThan(0);
+        expect(sample.server.pssBytes).toBeLessThanOrEqual(sample.server.rssBytes!);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("distinguishes shared pages, file cache and inaccessible counters", () => {
+    const status = "Name:\tclaude\nVmHWM:   4500 kB\nVmRSS: 4000 kB\n";
+    expect(processMemory(status, "Rss: 4100 kB\nPss: 3500 kB\nPss_Anon: 1700 kB\n")).toEqual({
+      name: "claude",
+      rssBytes: 4100 * 1024,
+      pssBytes: 3500 * 1024,
+      peakRssBytes: 4500 * 1024,
+    });
+    expect(processMemory(status, "")).toMatchObject({ rssBytes: 4000 * 1024, pssBytes: null });
+    expect(processMemory("", "")).toMatchObject({ rssBytes: null, pssBytes: null });
+    expect(cgroupMemory("inactive_file 42\nfile 123\nanon 0\n", "150\n", "")).toEqual({
+      currentBytes: 150,
+      peakBytes: null,
+      fileBytes: 123,
+      anonBytes: 0,
+    });
   });
 });
