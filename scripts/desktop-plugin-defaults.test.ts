@@ -62,7 +62,10 @@ const webOnlyPolicyRelease = {
   artifacts: { web: policyRelease.artifacts.web },
 };
 
-const writeKit = Effect.fn("test.writeKit")(function* (root: string) {
+const writeKit = Effect.fn("test.writeKit")(function* (
+  root: string,
+  architectures: ReadonlyArray<"arm64" | "x64"> = ["arm64"],
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
@@ -97,37 +100,39 @@ const writeKit = Effect.fn("test.writeKit")(function* (root: string) {
   yield* fs.makeDirectory(path.join(files, "resources", "release"), { recursive: true });
   yield* fs.writeFileString(path.join(files, "node", "mf-manifest.json"), manifest("inspect"));
   yield* fs.writeFileString(path.join(files, "node", "entry.js"), "module.exports = 'node';");
-  yield* fs.writeFileString(path.join(files, "resources", "release", "data.txt"), "verified");
   const companion = path.join(root, "companion");
-  const prepared = yield* Effect.promise(() =>
-    preparePluginArtifacts({
-      release: policyRelease,
-      files,
-      store: path.join(companion, "plugin-artifacts"),
-      platforms: ["darwin"],
-      architectures: ["arm64"],
-      targets: {
-        node: "node/mf-manifest.json",
-        web: "web/mf-manifest.json",
-        resources: "resources/release",
-      },
+  const variants = yield* Effect.forEach(architectures, (architecture) =>
+    Effect.gen(function* () {
+      yield* fs.writeFileString(path.join(files, "resources", "release", "data.txt"), architecture);
+      const prepared = yield* Effect.promise(() =>
+        preparePluginArtifacts({
+          release: policyRelease,
+          files,
+          store: path.join(companion, "plugin-artifacts"),
+          platforms: ["darwin"],
+          architectures: [architecture],
+          targets: {
+            node: "node/mf-manifest.json",
+            web: "web/mf-manifest.json",
+            resources: "resources/release",
+          },
+        }),
+      );
+      return {
+        platform: "darwin",
+        architecture,
+        minNapi: 8,
+        release: prepared.release,
+        inventorySha256: prepared.lock.plugins[0]!.inventorySha256,
+      };
     }),
   );
-  const { inventorySha256 } = prepared.lock.plugins[0]!;
   const manifestBytes = new TextEncoder().encode(
     canonicalizeJson({
       format: 1,
       pluginId: policyRelease.pluginId,
       releaseId: policyRelease.releaseId,
-      variants: [
-        {
-          platform: "darwin",
-          architecture: "arm64",
-          minNapi: 8,
-          release: prepared.release,
-          inventorySha256,
-        },
-      ],
+      variants,
     }),
   );
   yield* fs.writeFile(path.join(companion, FEATURE_COMPANION_MANIFEST), manifestBytes);
@@ -142,7 +147,8 @@ const writeKit = Effect.fn("test.writeKit")(function* (root: string) {
     uiSource,
     companion,
     pin,
-    webEntry: prepared.release.artifacts.web.entry,
+    variants,
+    webEntry: variants[0]!.release.artifacts.web.entry,
   };
 });
 
@@ -190,6 +196,48 @@ it.live("requires release declarations and canonical deny origins in packer inpu
       expect(error.message, JSON.stringify(input)).toBe("Invalid feature plugin selection.");
     }
   }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("requires both companion variants before publishing a universal desktop selection", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    for (const architectures of [["x64"], ["arm64"], ["arm64", "x64"]] as const) {
+      const root = yield* fs.makeTempDirectoryScoped();
+      const appPath = path.join(root, "app.asar");
+      const resourcesPath = path.join(root, "resources");
+      const dist = path.join(appPath, "apps/desktop/dist-electron");
+      yield* fs.makeDirectory(dist, { recursive: true });
+      const kit = yield* writeKit(root, architectures);
+      const stage = stageDesktopPluginDefaults({
+        appPath,
+        resourcesPath,
+        configured: kit.configured,
+        platform: "darwin",
+        arch: "universal",
+      });
+      const feature = path.join(resourcesPath, PACKAGED_PLUGIN_DEFAULTS_DIR, "feature");
+      if (architectures.length === 1) {
+        const missing = architectures[0] === "arm64" ? "x64" : "arm64";
+        const error = yield* Effect.flip(stage);
+        expect(error.message).toContain(`No companion variant supports darwin/${missing}`);
+        expect(yield* fs.exists(path.join(feature, "selection.json"))).toBe(false);
+        expect(yield* fs.exists(path.join(dist, packagedPluginPinFile("feature")))).toBe(false);
+        continue;
+      }
+      expect(yield* stage).toBe(true);
+      yield* fs.remove(kit.companion, { recursive: true });
+      for (const variant of kit.variants) {
+        const resource = path.join(
+          feature,
+          "installed",
+          variant.inventorySha256,
+          "files/resources/release/data.txt",
+        );
+        expect(yield* fs.readFileString(resource)).toBe(variant.architecture);
+      }
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.live(
