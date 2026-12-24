@@ -4,6 +4,7 @@ import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } 
 
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
@@ -70,6 +71,7 @@ export default function ReadOnlySourcePreview(props: {
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
   const { text, onPostRender, onQuoteSelection, onSelectionChange } = props;
+  const reportSelection = useStableCallback((value: string | null) => onSelectionChange?.(value));
   const wrapper = useRef<HTMLDivElement>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const [selection] = useState(() => new SourceSelection());
@@ -94,14 +96,14 @@ export default function ReadOnlySourcePreview(props: {
       const shadowRoot = root();
       if (!shadowRoot) return;
       selection.sync(shadowRoot, text);
-      onSelectionChange?.(selection.selectedText());
+      reportSelection(selection.selectedText());
     };
     // A drag that autoscrolls is usually released outside the preview.
     const release = () => {
       const shadowRoot = root();
       if (!shadowRoot) return;
       selection.release(shadowRoot, text);
-      onSelectionChange?.(selection.selectedText());
+      reportSelection(selection.selectedText());
     };
     // The preview's own document: a thread pop-out is another one.
     const doc = wrapper.current?.ownerDocument ?? document;
@@ -113,8 +115,9 @@ export default function ReadOnlySourcePreview(props: {
       doc.removeEventListener("selectionchange", sync);
       view.removeEventListener("pointerup", release, true);
       view.removeEventListener("pointercancel", release, true);
+      reportSelection(null);
     };
-  }, [selection, text, onSelectionChange]);
+  }, [selection, text, reportSelection]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =
