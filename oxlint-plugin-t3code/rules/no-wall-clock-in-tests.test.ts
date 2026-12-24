@@ -1,4 +1,4 @@
-import { describe } from "@effect/vitest";
+import { describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -10,15 +10,15 @@ describe("t3code/no-wall-clock-in-tests", () => {
   rule.valid(
     "allows fixed dates and readings that seed mocks",
     `
-      import { vi } from "vitest";
+      import { rs } from "@rstest/core";
 
       const epoch = new Date("2026-01-01T00:00:00.000Z");
       export const later = new Date(epoch.getTime() + 1_000);
-      vi.setSystemTime(new Date());
-      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
-      const clock = vi.fn(() => performance.now());
+      rs.setSystemTime(new Date());
+      rs.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+      const clock = rs.fn(() => performance.now());
       clock.mockImplementation(() => Number(process.hrtime.bigint()));
-      vi.mock("./clock", () => ({ now: () => Date.now() }));
+      rs.mock("./clock", () => ({ now: () => Date.now() }));
     `,
   );
 

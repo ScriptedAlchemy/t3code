@@ -2,7 +2,7 @@ import { DiffHunksRenderer, hydratePartialDiff, type FileDiffMetadata } from "@p
 import { excerptRows, fileDiffRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
 import { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { createGitDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { getRenderablePatch } from "~/lib/diffRendering";

@@ -5,8 +5,12 @@ import {
   createComposerController,
   type ComposerHostParts,
   type ComposerActionButtonProps,
+  type ComposerActions,
+  type ComposerAvailableModel,
+  type ComposerModelChoice,
   type ComposerSnapshot,
 } from "@t3tools/plugin-api/ui";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { useUiComposition, useUiCompositionValue } from "../../federation/uiComposition";
@@ -14,6 +18,8 @@ import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { registerComposerCommandTarget } from "../../federation/uiCommands";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import type { AppModelOption } from "../../modelSelection";
+import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import { ComposerControl } from "./ComposerControl";
 
 export type ComposerExtensionOrigin = Pick<ComposerSnapshot, "environmentId" | "draftKey">;
@@ -25,6 +31,60 @@ type ComposerExtensionEdit = (
 ) => boolean;
 
 type ComposerExtensionSubmit = (origin: ComposerExtensionOrigin) => boolean;
+
+type ComposerExtensionInteractionMode = (
+  origin: ComposerExtensionOrigin,
+  mode: ComposerSnapshot["interactionMode"],
+) => boolean;
+
+type ComposerExtensionModel = (
+  origin: ComposerExtensionOrigin,
+  choice: ComposerModelChoice,
+) => boolean;
+
+/** The models the picker would let the user choose, so a plugin is offered no others. */
+export function selectableComposerModels(input: {
+  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
+  readonly lockedProvider: ProviderDriverKind | null;
+  readonly lockedContinuationGroupKey: string | null;
+  readonly getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
+}): ReadonlyArray<ComposerAvailableModel> {
+  const { lockedProvider, lockedContinuationGroupKey } = input;
+  return Object.freeze(
+    input.entries
+      .filter(
+        (entry) =>
+          isProviderInstancePickerReady(entry) &&
+          (lockedProvider === null ||
+            (entry.driverKind === lockedProvider &&
+              (!lockedContinuationGroupKey ||
+                entry.continuationGroupKey === lockedContinuationGroupKey))),
+      )
+      .flatMap(({ instanceId }) =>
+        (input.modelOptionsByInstance.get(instanceId) ?? [])
+          .filter(
+            (option) =>
+              !option.isUnavailable &&
+              input.getModelDisabledReason(instanceId, option.slug) === null,
+          )
+          .map((option) => Object.freeze({ instanceId, model: option.slug, label: option.name })),
+      ),
+  );
+}
+
+const sameModel = (left: ComposerModelChoice | null, right: ComposerModelChoice | null) =>
+  left?.instanceId === right?.instanceId && left?.model === right?.model;
+
+const sameModels = (
+  left: ReadonlyArray<ComposerAvailableModel>,
+  right: ReadonlyArray<ComposerAvailableModel>,
+) =>
+  left === right ||
+  (left.length === right.length &&
+    left.every(
+      (model, index) => sameModel(model, right[index]!) && model.label === right[index]!.label,
+    ));
 
 export function useComposerExtension(input: Omit<ComposerSnapshot, "revision">) {
   // Navigation and settings plugins do not need a draft snapshot on each edit.
@@ -57,7 +117,10 @@ export function useComposerExtension(input: Omit<ComposerSnapshot, "revision">) 
     snapshot.canEdit !== input.canEdit ||
     snapshot.canSubmit !== input.canSubmit ||
     snapshot.disabledReason !== input.disabledReason ||
-    snapshot.isRunning !== input.isRunning
+    snapshot.isRunning !== input.isRunning ||
+    snapshot.interactionMode !== input.interactionMode ||
+    !sameModel(snapshot.modelSelection, input.modelSelection) ||
+    !sameModels(snapshot.availableModels, input.availableModels)
   ) {
     const next = Object.freeze({
       ...input,
@@ -76,6 +139,8 @@ function createHostComposerController(
   snapshot: ComposerSnapshot,
   edit: ComposerExtensionEdit,
   submit: ComposerExtensionSubmit,
+  chooseInteractionMode: ComposerExtensionInteractionMode,
+  chooseModel: ComposerExtensionModel,
 ) {
   const origin = Object.freeze({
     environmentId: snapshot.environmentId,
@@ -85,7 +150,9 @@ function createHostComposerController(
     appendText: (text) => edit(origin, text, "append"),
     replaceText: (text) => edit(origin, text, "replace"),
     requestSubmit: () => submit(origin),
-  });
+    requestInteractionMode: (mode) => chooseInteractionMode(origin, mode),
+    requestModelSelection: (choice) => chooseModel(origin, choice),
+  } satisfies ComposerActions);
 }
 
 function ComposerExtensionActionButton(props: ComposerActionButtonProps) {
@@ -113,6 +180,8 @@ interface ComposerExtensionSurfaceProps {
   readonly surface?: "editor" | "footer";
   readonly onEdit: ComposerExtensionEdit;
   readonly onSubmit: ComposerExtensionSubmit;
+  readonly onInteractionMode: ComposerExtensionInteractionMode;
+  readonly onModel: ComposerExtensionModel;
   readonly children?: ReactNode;
   readonly layoutParts?: ComposerHostParts;
 }
@@ -157,12 +226,18 @@ export function ComposerExtensionSurface({
   snapshot,
   onEdit,
   onSubmit,
+  onInteractionMode,
+  onModel,
   children,
   layoutParts,
 }: ComposerExtensionSurfaceProps & { readonly snapshot: ComposerSnapshot }) {
   const edit = useStableCallback(onEdit);
   const submit = useStableCallback(onSubmit);
-  const [owner] = useState(() => createHostComposerController(snapshot, edit, submit));
+  const chooseInteractionMode = useStableCallback(onInteractionMode);
+  const chooseModel = useStableCallback(onModel);
+  const [owner] = useState(() =>
+    createHostComposerController(snapshot, edit, submit, chooseInteractionMode, chooseModel),
+  );
   const isLayout = layoutParts !== undefined;
   const hasCommands = useUiCompositionValue((snapshot) => snapshot.commands.length > 0);
 
@@ -183,9 +258,28 @@ export function ComposerExtensionSurface({
   );
 
   const registry = useUiComposition();
-  const composition = layoutParts ? (
+  const renderContribution = (
+    entry: { pluginId: string; instanceId: number },
+    children: ReactNode,
+  ) => (
+    <HostFeatureClientProvider
+      key={JSON.stringify([
+        snapshot.environmentId,
+        snapshot.projectId,
+        snapshot.threadId,
+        snapshot.draftKey,
+        entry.instanceId,
+      ])}
+      pluginId={entry.pluginId}
+      scope={snapshot}
+    >
+      {children}
+    </HostFeatureClientProvider>
+  );
+  return layoutParts ? (
     <ComposerLayoutSurface
       registry={registry}
+      renderContribution={renderContribution}
       controller={owner.controller}
       parts={layoutParts}
       ActionButton={ComposerExtensionActionButton}
@@ -197,34 +291,12 @@ export function ComposerExtensionSurface({
     <PublicComposerExtensionSurface
       surface={surface}
       registry={registry}
+      renderContribution={renderContribution}
       controller={owner.controller}
       ActionButton={ComposerExtensionActionButton}
       onError={reportComposerExtensionError}
     >
       {children}
     </PublicComposerExtensionSurface>
-  );
-  const { toolbar, decorators, replacement } = registry.getSnapshot();
-  if (
-    !layoutParts &&
-    surface === "footer" &&
-    toolbar.length === 0 &&
-    decorators.length === 0 &&
-    !replacement
-  ) {
-    return composition;
-  }
-  return (
-    <HostFeatureClientProvider
-      key={JSON.stringify([
-        snapshot.environmentId,
-        snapshot.projectId,
-        snapshot.threadId,
-        snapshot.draftKey,
-      ])}
-      scope={snapshot}
-    >
-      {composition}
-    </HostFeatureClientProvider>
   );
 }

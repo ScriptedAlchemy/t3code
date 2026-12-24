@@ -346,6 +346,9 @@ function shouldBroadcastDownloadProgress(
   nextPercent: number,
 ): boolean {
   if (currentState.status !== "downloading") {
+    return false;
+  }
+  if (currentState.message !== null) {
     return true;
   }
 
@@ -1409,8 +1412,10 @@ export const make = Effect.gen(function* () {
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
           const state = yield* Ref.get(updateStateRef);
           const percent = Math.floor(progress.percent);
-          if (shouldBroadcastDownloadProgress(state, progress.percent) || state.message !== null) {
-            yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
+          if (shouldBroadcastDownloadProgress(state, progress.percent)) {
+            yield* updateState((current) =>
+              reduceDesktopUpdateStateOnDownloadProgress(current, progress.percent),
+            );
           }
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);

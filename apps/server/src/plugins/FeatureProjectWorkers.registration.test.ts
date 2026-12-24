@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts";
 import type { FeatureProjectWorkerDeclaration } from "@t3tools/plugin-api/feature-project-workers";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";

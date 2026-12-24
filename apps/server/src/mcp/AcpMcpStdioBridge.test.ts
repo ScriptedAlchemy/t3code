@@ -1,12 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- in-memory PassThrough streams stand in for the bridge's stdio
 import * as NodeStream from "node:stream";
 
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { makeIncomingDecisionShadow } from "./IncomingDecisionShadow.ts";
 import { mcpToolSession, runAcpMcpCliFastPath, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
@@ -63,7 +63,7 @@ describe("AcpMcpStdioBridge", () => {
             });
           },
         );
-        using stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+        using stderr = rs.spyOn(process.stderr, "write").mockReturnValue(true);
         const bridge = runAcpMcpStdioBridge({
           endpoint: "http://127.0.0.1:1/mcp",
           authorization: "Bearer bridge-test",
@@ -136,7 +136,7 @@ describe("AcpMcpStdioBridge", () => {
           },
           "test-select",
         );
-        using _stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+        using _stderr = rs.spyOn(process.stderr, "write").mockReturnValue(true);
         const bridge = runAcpMcpStdioBridge({
           endpoint: "http://127.0.0.1:1/mcp",
           authorization: "test",
@@ -199,7 +199,7 @@ describe("AcpMcpStdioBridge", () => {
       content: [{ type: "text", text: JSON.stringify(structuredContent) }, explanation, image],
       isError: true,
     };
-    using fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    using fetch = rs.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 });
       const message = JSON.parse(String(init?.body)) as { id?: string; method: string };
       if (message.method === "notifications/initialized") {
@@ -214,7 +214,7 @@ describe("AcpMcpStdioBridge", () => {
         { headers: { "mcp-session-id": "session-42" } },
       );
     });
-    using output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    using output = rs.spyOn(process.stdout, "write").mockReturnValue(true);
 
     await runAcpMcpCliFastPath("acp-mcp-call", ["task_status", '{"taskId":"task-1"}']);
 
@@ -240,7 +240,7 @@ describe("AcpMcpStdioBridge", () => {
       T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
     };
     const calls: Array<unknown> = [];
-    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    using _fetch = rs.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 });
       const message = JSON.parse(String(init?.body)) as {
         id?: string;
@@ -258,8 +258,8 @@ describe("AcpMcpStdioBridge", () => {
           message.method === "initialize" ? { protocolVersion: "2025-06-18" } : { content: [] },
       });
     });
-    using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    using _stdin = vi
+    using _output = rs.spyOn(process.stdout, "write").mockReturnValue(true);
+    using _stdin = rs
       .spyOn(process, "stdin", "get")
       .mockReturnValue(
         NodeStream.Readable.from(['{"task":"say \\"hi\\"",', '"mode":"async"}\r\n']) as never,
@@ -286,7 +286,7 @@ describe("AcpMcpStdioBridge", () => {
       T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
       T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
     };
-    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    using _fetch = rs.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 });
       const message = JSON.parse(String(init?.body)) as { id?: string; method: string };
       if (message.method === "notifications/initialized") {
@@ -302,8 +302,8 @@ describe("AcpMcpStdioBridge", () => {
             },
       );
     });
-    using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    using errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    using _output = rs.spyOn(process.stdout, "write").mockReturnValue(true);
+    using errors = rs.spyOn(process.stderr, "write").mockReturnValue(true);
 
     await expect(
       runAcpMcpCliFastPath("acp-mcp-call", ["memory_retain", "{}"]),

@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   ComposerContextId,
   ContextTransferId,
@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { makeRun } from "../../testkit/PersistenceFixtures.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
@@ -437,6 +438,60 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
           REPLACEMENT_HANDOFF_TOKEN_CAP,
         );
       }),
+  );
+});
+
+it.layer(layerTest)("ContextHandoffService runs that never started", (it) => {
+  it.effect("leaves out only queued messages, whatever else the caller passes", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+      const threadId = ThreadId.make("thread:never-started");
+      const cases = [
+        // Sent directly and cancelled by a restart: the timeline still shows it.
+        { text: "SENT_DIRECTLY", inputIntent: "turn_start", status: "cancelled", startedAt: null },
+        { text: "DELETED", inputIntent: "queued_turn", status: "cancelled", startedAt: null },
+        // A restart queues the new input on a run whose original prompt was already delivered.
+        { text: "BEFORE_RESTART", inputIntent: "queued_turn", status: "queued", startedAt: null },
+        { text: "WAITING", inputIntent: "queued_turn", status: "queued", startedAt: null },
+        { text: "STOPPED", inputIntent: "queued_turn", status: "cancelled", startedAt: now },
+        // A fork keeps a run it inherited after the source rolls it back, so callers decide.
+        { text: "INHERITED", inputIntent: "turn_start", status: "rolled_back", startedAt: now },
+      ] as const;
+      const runs = cases.map(({ text, status, startedAt }, index) =>
+        makeRun(threadId, RunId.make(`run:${text}`), now, {
+          ordinal: index + 1,
+          userMessageId: MessageId.make(
+            text === "BEFORE_RESTART" ? "message:new" : `message:${text}`,
+          ),
+          status,
+          startedAt,
+        }),
+      );
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId,
+        targetRunId: RunId.make("run:target"),
+        transferId: null,
+        fromProviderThreadIds: [],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:never-started"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: cases.length },
+        strategy: "full_thread_summary",
+        runs,
+        items: cases.map(({ text, inputIntent }, index) => {
+          const item = importedItem({ role: "user", id: text, text, ordinal: index });
+          return item.type === "user_message"
+            ? { ...item, threadId, runId: runs[index]!.id, inputIntent }
+            : item;
+        }),
+        createdAt: now,
+      });
+      assert.deepEqual(
+        handoff.history?.messages.map(({ text }) => text),
+        ["SENT_DIRECTLY", "BEFORE_RESTART", "STOPPED", "INHERITED"],
+      );
+    }),
   );
 });
 

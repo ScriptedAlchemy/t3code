@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({ showBootError: vi.fn().mockName("showBootError") }));
+const mocks = rs.hoisted(() => ({ showBootError: rs.fn().mockName("showBootError") }));
 
-vi.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
+rs.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
 
-vi.mock("./main", () => ({
+rs.mock("./main", () => ({
   get startup() {
     throw Object.assign(new Error("Loading chunk app-main failed."), { name: "ChunkLoadError" });
   },
@@ -29,10 +29,10 @@ function createStorageStub(initial: Record<string, string> = {}): Storage {
 }
 
 async function bootWithFailingMainChunk(storage: Storage) {
-  vi.resetModules();
+  rs.resetModules();
   mocks.showBootError.mockClear();
-  const reload = vi.fn().mockName("location.reload");
-  vi.stubGlobal(
+  const reload = rs.fn().mockName("location.reload");
+  rs.stubGlobal(
     "window",
     Object.assign(new EventTarget(), { sessionStorage: storage, location: { reload } }),
   );
@@ -41,7 +41,7 @@ async function bootWithFailingMainChunk(storage: Storage) {
     await boot;
     return { reload, showBootError: mocks.showBootError };
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 }
 

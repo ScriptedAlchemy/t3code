@@ -8,35 +8,37 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../test/render";
 import { useRightPanelStore } from "../rightPanelStore";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   allowed: true,
   listeners: new Set<() => void>(),
-  openEditor: vi.fn(),
-  link: vi.fn(),
-  unlink: vi.fn(),
-  search: vi.fn(),
-  choose: vi.fn(),
-  openFile: vi.fn(),
-  openExternal: vi.fn(),
-  copy: vi.fn(),
-  download: vi.fn(),
+  openEditor: rs.fn(),
+  link: rs.fn(),
+  unlink: rs.fn(),
+  search: rs.fn(),
+  choose: rs.fn(),
+  openFile: rs.fn(),
+  openExternal: rs.fn(),
+  copy: rs.fn(),
+  download: rs.fn(),
   pullRequests: [] as ThreadPullRequestLink[],
 }));
 
-vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/use-atom-query-runner"), () => ({
+  ...rs.requireActual<typeof import("../state/use-atom-query-runner")>(
+    "../state/use-atom-query-runner",
+  ),
   useAtomQueryRunner: (() => state.search) as never,
 }));
-vi.mock(import("../state/use-atom-command"), async (original) => {
-  const { threadEnvironment } = await import("../state/threads");
+rs.mock(import("../state/use-atom-command"), () => {
+  const { threadEnvironment } =
+    rs.requireActual<typeof import("../state/threads")>("../state/threads");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../state/use-atom-command")>("../state/use-atom-command"),
     useAtomCommand: ((command: unknown) =>
       command === threadEnvironment.linkPullRequest
         ? state.link
@@ -45,13 +47,13 @@ vi.mock(import("../state/use-atom-command"), async (original) => {
           : state.openEditor) as never,
   };
 });
-vi.mock(import("../state/session"), async (original) => {
-  const { useSyncExternalStore } = await import("react");
+rs.mock(import("../state/session"), () => {
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     id !== null &&
     (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../state/session")>("../state/session"),
     readEnvironmentScope,
     useEnvironmentScope: (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
       useSyncExternalStore(
@@ -63,9 +65,9 @@ vi.mock(import("../state/session"), async (original) => {
       ),
   };
 });
-vi.mock(import("../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const config = Atom.make(() => serverConfig);
   return {
     ...actual,
@@ -75,40 +77,43 @@ vi.mock(import("../state/server"), async (original) => {
     ) as never,
   };
 });
-vi.mock(import("../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/entities"), () => ({
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   readThreadShell: (() => ({ pullRequests: state.pullRequests })) as never,
   useProjects: (() => [{ id: projectId, environmentId: threadRef.environmentId }]) as never,
 }));
-vi.mock(import("../remoteOpen"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../remoteOpen"), () => ({
+  ...rs.requireActual<typeof import("../remoteOpen")>("../remoteOpen"),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
-vi.mock(import("../hooks/useLocalStorage"), async (original) => ({
-  ...(await original()),
-  useLocalStorage: (() => ["vscode", vi.fn()]) as never,
+rs.mock(import("../hooks/useLocalStorage"), () => ({
+  ...rs.requireActual<typeof import("../hooks/useLocalStorage")>("../hooks/useLocalStorage"),
+  useLocalStorage: (() => ["vscode", rs.fn()]) as never,
   getLocalStorageItem: (() => "vscode") as never,
 }));
-vi.mock(import("../localApi"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../localApi"), () => ({
+  ...rs.requireActual<typeof import("../localApi")>("../localApi"),
   readLocalApi: () =>
     ({
       contextMenu: { show: state.choose },
       shell: { openExternal: state.openExternal },
     }) as never,
 }));
-vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../hooks/useFileMetadata"), () => ({
+  ...rs.requireActual<typeof import("../hooks/useFileMetadata")>("../hooks/useFileMetadata"),
   useFileMetadata: ((_id: unknown, path: string) =>
     path.includes("user.ts")
       ? null
       : { kind: path.includes("src") ? "directory" : "file" }) as never,
 }));
-vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
-vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectron: true }));
+rs.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
+rs.mock(import("../env"), () => ({
+  ...rs.requireActual<typeof import("../env")>("../env"),
+  isElectron: true,
+}));
 // Desktop can forward this environment's ports: it runs on another machine.
-vi.mock(import("../state/portForwards"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/portForwards"), () => ({
+  ...rs.requireActual<typeof import("../state/portForwards")>("../state/portForwards"),
   canForwardPorts: () => true,
   useForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
@@ -118,21 +123,25 @@ vi.mock(import("../state/portForwards"), async (original) => ({
     localPort: 45000,
   })) as never,
 }));
-vi.mock(import("../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../state/environments")>("../state/environments"),
   useEnvironment: (() => ({
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
     serverConfig: null,
   })) as never,
 }));
-vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@t3tools/client-runtime/change-request-links"), () => ({
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/change-request-links")>(
+    "@t3tools/client-runtime/change-request-links",
+  ),
   resolvePullRequestPreviewTarget: () => null,
   findProjectForChangeRequest: ((projects: readonly { id: ProjectId }[]) => projects[0]) as never,
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
+
+import { asLocator } from "../../test/browserActions";
 
 const threadRef = {
   environmentId: EnvironmentId.make("selected"),
@@ -173,9 +182,9 @@ function setup() {
   const { openFile } = useRightPanelStore.getState();
   useRightPanelStore.setState({ openFile: state.openFile });
   stack.defer(() => useRightPanelStore.setState({ openFile }));
-  stack.use(vi.spyOn(navigator.clipboard, "writeText").mockImplementation(state.copy));
+  stack.use(rs.spyOn(navigator.clipboard, "writeText").mockImplementation(state.copy));
   stack.use(
-    vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
+    rs.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
       const item = items[0]!;
       await state.copy(await (await item.getType("text/plain")).text());
     }),
@@ -226,7 +235,7 @@ it("removes host actions after revocation while keeping file preview and copying
   await expect(state.download.mock.lastCall![1]).resolves.toBe("/work/docs/readme.md");
   state.choose.mockResolvedValue("copy-full");
   await screen.openContextMenu();
-  await vi.waitFor(() => expect(state.copy).toHaveBeenCalledWith("/work/docs/readme.md"));
+  await rs.waitFor(() => expect(state.copy).toHaveBeenCalledWith("/work/docs/readme.md"));
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
@@ -238,14 +247,14 @@ it("copies a file link path over plain http, which has no async clipboard", asyn
   const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
   const copied: string[] = [];
-  const execCommand = vi.spyOn(document, "execCommand").mockImplementation(() => {
+  const execCommand = rs.spyOn(document, "execCommand").mockImplementation(() => {
     copied.push((document.activeElement as HTMLTextAreaElement).value);
     return true;
   });
   try {
     state.choose.mockResolvedValue("copy-full");
     await screen.openContextMenu();
-    await vi.waitFor(() => expect(copied).toEqual(["/work/docs/readme.md"]));
+    await rs.waitFor(() => expect(copied).toEqual(["/work/docs/readme.md"]));
     expect(execCommand).toHaveBeenCalledWith("copy");
   } finally {
     execCommand.mockRestore();
@@ -279,7 +288,7 @@ it.each(["link-to-thread"])("rechecks %s after a native context menu returns", a
   await setAllowed(true);
   state.choose.mockResolvedValue(action);
   await screen.openContextMenu();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(command).toHaveBeenCalledExactlyOnceWith({
       environmentId: threadRef.environmentId,
       input: expect.objectContaining({
@@ -298,11 +307,11 @@ it("opens a remote environment's localhost link in the system browser through a 
   const stopNavigation = (event: Event) => event.preventDefault();
   window.addEventListener("click", stopNavigation);
   try {
-    await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
+    await asLocator(screen.anchor()).click({ modifiers: ["ControlOrMeta"] });
   } finally {
     window.removeEventListener("click", stopNavigation);
   }
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(state.openExternal).toHaveBeenCalledWith("http://localhost:45000/docs?x=1#top"),
   );
   expect(state.openExternal).not.toHaveBeenCalledWith("http://localhost:3000/docs?x=1#top");

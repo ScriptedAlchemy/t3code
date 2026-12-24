@@ -1,3 +1,4 @@
+import * as navigationCore from "@react-navigation/core";
 import { RegistryContext } from "@effect/atom-react";
 import {
   NavigationContext,
@@ -9,11 +10,11 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import type { ConfirmDialogRequest } from "../../components/ui/Dialog.types";
 
 // Each listing probes every linked machine, so the test counts the fetches it starts and cuts.
-const fetches = vi.hoisted(() => ({
+const fetches = rs.hoisted(() => ({
   started: 0,
   interrupted: 0,
   gate: Promise.resolve(),
@@ -21,28 +22,21 @@ const fetches = vi.hoisted(() => ({
   links: [] as PeerLinkSummary[],
   error: null as string | null,
 }));
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   canUnlink: true,
-  confirm: vi.fn<(request: ConfirmDialogRequest) => void>(),
-  alert: vi.fn(),
-  unlink: vi.fn(),
+  confirm: rs.fn<(request: ConfirmDialogRequest) => void>(),
+  alert: rs.fn(),
+  unlink: rs.fn(),
 }));
 
-vi.mock("@react-navigation/native", async () => {
-  const { createRequire } = await import("node:module");
-  const { realpathSync } = await import("node:fs");
-  const require = createRequire(import.meta.url);
-  const nativeRequire = createRequire(
-    realpathSync(require.resolve("@react-navigation/native/package.json")),
-  );
-  // Use the shipped focus hook without importing the React Native view layer.
-  const { NavigationContext, useFocusEffect }: typeof import("@react-navigation/native") =
-    nativeRequire("@react-navigation/core");
-  return { NavigationContext, useFocusEffect };
-});
-const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
+// Use the shipped focus hook without importing the React Native view layer.
+rs.mock("@react-navigation/native", () => ({
+  NavigationContext: navigationCore.NavigationContext,
+  useFocusEffect: navigationCore.useFocusEffect,
+}));
+const appState = rs.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   AppState: {
     addEventListener: (_event: "change", listener: (state: string) => void) => {
       appState.listeners.add(listener);
@@ -51,10 +45,10 @@ vi.mock("react-native", () => ({
   },
   View: ({ children }: { children?: ReactNode }) => children,
 }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => children,
 }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
     disabled,
@@ -69,21 +63,21 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../components/ui/Dialog", () => ({ confirm: mocks.confirm, alert: mocks.alert }));
-vi.mock("../settings/components/SettingsSection", () => ({
+rs.mock("../../components/ui/Dialog", () => ({ confirm: mocks.confirm, alert: mocks.alert }));
+rs.mock("../settings/components/SettingsSection", () => ({
   SettingsSection: ({ children }: { children?: ReactNode }) => children,
 }));
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({
     environment: { capabilities: { peerLinks: true } },
   }),
 }));
-vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.unlink }));
-vi.mock("../../state/peerLinks", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const EffectModule = await import("effect/Effect");
-  const { TaggedError } = await import("effect/Data");
+rs.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.unlink }));
+rs.mock("../../state/peerLinks", () => {
+  const { Atom } = effectReactivity;
+  const EffectModule = effectEffect;
+  const { TaggedError } = effectData;
   class ListFailed extends TaggedError("ListFailed")<{ readonly message: string }> {}
   // Waits for the gate, as a list waits on its slowest linked machine.
   const list = Atom.make(
@@ -111,6 +105,9 @@ vi.mock("../../state/peerLinks", async () => {
 });
 
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
+import * as effectData from "effect/Data" with { rstest: "importActual" };
 
 function createNavigation() {
   const listeners = { focus: new Set<() => void>(), blur: new Set<() => void>() };

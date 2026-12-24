@@ -1,24 +1,24 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { afterEach, beforeEach, vi } from "vite-plus/test";
+import { afterEach, beforeEach, rs } from "@rstest/core";
 
-const electron = vi.hoisted(() => ({
-  configureWebAuthn: vi.fn(),
-  showMessageBox: vi.fn(),
-  fromWebContents: vi.fn(),
+const electron = rs.hoisted(() => ({
+  configureWebAuthn: rs.fn(),
+  showMessageBox: rs.fn(),
+  fromWebContents: rs.fn(),
 }));
-const webauthn = vi.hoisted(() => ({ createCredential: vi.fn(), getCredential: vi.fn() }));
+const webauthn = rs.hoisted(() => ({ createCredential: rs.fn(), getCredential: rs.fn() }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   app: { configureWebAuthn: electron.configureWebAuthn },
   dialog: { showMessageBox: electron.showMessageBox },
   BrowserWindow: { fromWebContents: electron.fromWebContents },
   webContents: { fromFrame: () => undefined },
 }));
-vi.mock("electron-webauthn", () => webauthn);
+rs.mock("electron-webauthn", () => webauthn);
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { PASSKEY_CREATE_CHANNEL, PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts";
@@ -86,14 +86,14 @@ const attestationObject = (authData: ReadonlyArray<number>) => {
 
 describe("PreviewPasskeys", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    rs.clearAllMocks();
     electron.fromWebContents.mockReturnValue({
       isDestroyed: () => false,
       getNativeWindowHandle: () => Buffer.from([1]),
     });
   });
   afterEach(() => {
-    vi.useRealTimers();
+    rs.useRealTimers();
   });
 
   it.effect("pins each guest ceremony to the origin of the frame that asked", () =>

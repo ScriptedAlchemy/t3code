@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 const SOUND_SECONDS = 0.6;
 
@@ -34,18 +34,18 @@ async function loadUnlocked() {
 }
 
 beforeEach(() => {
-  vi.resetModules();
+  rs.resetModules();
   audio.currentTime = 0;
   audio.started = 0;
-  vi.stubGlobal("AudioContext", FakeAudioContext);
-  vi.stubGlobal(
+  rs.stubGlobal("AudioContext", FakeAudioContext);
+  rs.stubGlobal(
     "fetch",
-    vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(0) })),
+    rs.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(0) })),
   );
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  rs.unstubAllGlobals();
 });
 
 describe("playNotificationSound", () => {

@@ -426,6 +426,17 @@ export function delegatedTaskRuns(
   );
   for (let grew = owned.size > 0; grew;) {
     grew = false;
+    for (const run of projection.runs) {
+      if (
+        run.restartContinuationOfRunId !== undefined &&
+        untagged.has(run.id) &&
+        !owned.has(run.id) &&
+        owned.has(run.restartContinuationOfRunId)
+      ) {
+        owned.add(run.id);
+        grew = true;
+      }
+    }
     for (const { runId, delegatedCompletion } of projection.messages) {
       if (
         runId === null ||

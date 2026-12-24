@@ -1,5 +1,5 @@
-import { assert, describe, it } from "@effect/vitest";
-import { afterEach, vi } from "vite-plus/test";
+import { assert, describe, it } from "effect-rstest";
+import { afterEach, rs } from "@rstest/core";
 
 import { PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts";
 import { installPasskeyBridge } from "./PasskeyBridge.ts";
@@ -21,8 +21,8 @@ const illegalInvocation = (): never => {
 };
 
 const install = (respond: (channel: string) => unknown) => {
-  const nativeCreate = vi.fn(async () => "native-create");
-  const nativeGet = vi.fn(async () => "native-get");
+  const nativeCreate = rs.fn(async () => "native-create");
+  const nativeGet = rs.fn(async () => "native-get");
   class FakeCredentialsContainer {
     create() {
       return nativeCreate();
@@ -49,12 +49,12 @@ const install = (respond: (channel: string) => unknown) => {
       return illegalInvocation();
     }
   }
-  vi.stubGlobal("CredentialsContainer", FakeCredentialsContainer);
-  vi.stubGlobal("PublicKeyCredential", FakePublicKeyCredential);
-  vi.stubGlobal("AuthenticatorAttestationResponse", FakeAttestationResponse);
-  vi.stubGlobal("AuthenticatorAssertionResponse", FakeAssertionResponse);
+  rs.stubGlobal("CredentialsContainer", FakeCredentialsContainer);
+  rs.stubGlobal("PublicKeyCredential", FakePublicKeyCredential);
+  rs.stubGlobal("AuthenticatorAttestationResponse", FakeAttestationResponse);
+  rs.stubGlobal("AuthenticatorAssertionResponse", FakeAssertionResponse);
 
-  const invoke = vi.fn(async (channel: string, _publicKey: unknown) => respond(channel));
+  const invoke = rs.fn(async (channel: string, _publicKey: unknown) => respond(channel));
   installPasskeyBridge(invoke);
   return {
     invoke,
@@ -69,7 +69,7 @@ const install = (respond: (channel: string) => unknown) => {
 
 describe("installPasskeyBridge", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it("serves passkey sign-in through the main process with a credential pages can verify", async () => {

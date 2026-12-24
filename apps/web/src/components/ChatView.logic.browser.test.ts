@@ -1,6 +1,8 @@
-import { expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+
 import { shouldRefocusComposerOnWindowFocus } from "./ChatView.logic";
+import { asLocator } from "../../test/browserActions";
+import { page } from "@rstest/browser";
 
 it("keeps keyboard focus on a sidebar row on window return, but not a clicked row", async () => {
   const list = document.createElement("ul");
@@ -18,13 +20,13 @@ it("keeps keyboard focus on a sidebar row on window return, but not a clicked ro
   document.body.append(list);
   using _list = { [Symbol.dispose]: () => list.remove() };
 
-  await userEvent.click(clicked);
+  await asLocator(clicked).click();
   expect(document.activeElement).toBe(clicked);
   expect(shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())).toBe(
     true,
   );
 
-  await userEvent.tab();
+  await page.keyboard.tab();
   expect(document.activeElement).toBe(tabbed);
   expect(shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())).toBe(
     false,

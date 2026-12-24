@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createHostFeatureClient } from "~/federation/featureClient";
 import { validatePluginPageSearch, type ProjectNavigationProject } from "./pluginPageNavigation";
@@ -54,7 +54,7 @@ function useTestTransport() {
   } as unknown as (typeof EnvironmentRegistry.EnvironmentRegistry)["Service"];
   const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry));
   const provide = Runtime.provideAtomRuntime;
-  return vi
+  return rs
     .spyOn(Runtime, "provideAtomRuntime")
     .mockImplementation((atoms, original) => provide(atoms, runtime as unknown as typeof original));
 }
@@ -139,7 +139,7 @@ function setup() {
 describe("project navigation", () => {
   it("reads only a listed destination for this release without moving the page or copying a thread", async () => {
     using _transport = useTestTransport();
-    using rpc = vi
+    using rpc = rs
       .spyOn(FeatureOperations, "invokeFeatureOperation")
       .mockReturnValue(Effect.succeed({ ok: true, value: "streets" }));
     const { controller, mount, router, change, state } = setup();
@@ -191,7 +191,7 @@ describe("project navigation", () => {
     async (reason) => {
       using _transport = useTestTransport();
       const started = Promise.withResolvers<AbortSignal>();
-      using _rpc = vi.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(
+      using _rpc = rs.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(
         Effect.callback((_resume, signal) => {
           started.resolve(signal);
         }),

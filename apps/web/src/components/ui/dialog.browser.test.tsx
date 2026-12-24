@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { requestConfirmDialog, resetConfirmDialogForTests } from "~/confirmDialog";
 import { act, render } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { pressKeys } from "../../../test/browserActions";
 
 describe("dialog initial focus", () => {
   it.each([
@@ -24,8 +25,8 @@ describe("dialog initial focus", () => {
         confirmation = requestConfirmDialog("Continue?", options);
       });
 
-      await expect.element(page.getByRole("button", { name: focused, exact: true })).toHaveFocus();
-      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByRole("button", { name: focused, exact: true })).toBeFocused();
+      await pressKeys("{Enter}");
       await expect(confirmation).resolves.toBe(confirmed);
     },
   );

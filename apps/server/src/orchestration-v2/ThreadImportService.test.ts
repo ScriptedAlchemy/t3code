@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   type CommandId,
   EnvironmentId,

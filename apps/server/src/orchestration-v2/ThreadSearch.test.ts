@@ -1,5 +1,5 @@
 import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   EnvironmentId,
   EventId,
@@ -339,6 +339,70 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       assert.equal(words.matches[1]?.itemId, noticeItemId);
       const quoted = yield* search.search({ projectId, query: '"expiry lease"' });
       assert.deepEqual(quoted.matches, []);
+    }),
+  );
+
+  it.effect("finds a delivered message of a restarted run, but not the unsent one", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:restarted");
+      const threadId = ThreadId.make("restarted");
+      const runId = RunId.make("restarted-run");
+      yield* createProject(projectId);
+      yield* projections.apply(thread(threadId, projectId));
+      for (const [ordinal, name] of ["delivered", "replacement"].entries()) {
+        yield* projections.apply(message(threadId, name, "user", `zebra ${name}`, { runId }));
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items
+            (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+          VALUES (${`item-${name}`}, ${threadId}, ${runId}, ${ordinal}, 'user_message', 'completed',
+            ${DateTime.formatIso(at(1))},
+            ${JSON.stringify({ messageId: name, inputIntent: "queued_turn" })})
+        `;
+      }
+      const found = Effect.fnUntraced(function* (
+        status: "cancelled" | "rolled_back",
+        startedAt: DateTime.Utc | null,
+      ) {
+        yield* projections.apply({
+          id: EventId.make(`restarted:${status}:${startedAt !== null}`),
+          type: "run.updated",
+          threadId,
+          runId,
+          providerInstanceId,
+          occurredAt: at(2),
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+            providerThreadId: null,
+            userMessageId: MessageId.make("replacement"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status,
+            requestedAt: at(1),
+            startedAt,
+            completedAt: at(2),
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        // One thread gives one match, so each message is looked up on its own.
+        const names = ["delivered", "replacement"];
+        const matches = yield* Effect.forEach(names, (name) =>
+          search.searchThreads({ projectId, query: `zebra ${name}` }),
+        );
+        return names.filter((name, index) =>
+          matches[index]!.matches.some((match) => match.snippet?.includes(name)),
+        );
+      });
+      assert.deepEqual(yield* found("cancelled", null), ["delivered"]);
+      assert.deepEqual(yield* found("cancelled", at(1)), ["delivered", "replacement"]);
+      assert.deepEqual(yield* found("rolled_back", null), []);
     }),
   );
 

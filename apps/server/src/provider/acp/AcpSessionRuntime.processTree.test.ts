@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it, rs } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -79,7 +79,7 @@ describe("terminatePosixOwnedProcessTree", () => {
       populated: () => false,
       remove: () => undefined,
     };
-    const packagedExecPath = vi.spyOn(process, "execPath", "get").mockReturnValue("/bin/sh");
+    const packagedExecPath = rs.spyOn(process, "execPath", "get").mockReturnValue("/bin/sh");
     try {
       const wrapped = AcpSessionRuntime.wrapCommandForLinuxCgroup(lease, "/bin/sh", [
         "-c",

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { deriveDeviceType, isDuoDevice } from "./device-type";
 import type { NativeLayoutMetrics } from "./reserved-regions";
 

@@ -977,7 +977,11 @@ export const ProviderEvents = {
   /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
   steerUpdated: (
     threadId: ThreadId,
-    input: { readonly status: "pending" | "completed"; readonly atPromptStart?: true },
+    input: {
+      readonly status: "pending" | "completed";
+      readonly atPromptStart?: true;
+      readonly declined?: true;
+    },
   ) =>
     builder(
       threadId,
@@ -1002,14 +1006,17 @@ export const ProviderEvents = {
               threadId: turn.threadId,
               runId: steer.runId,
               messageId: steer.messageId,
-              status: input.status,
-              ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
+              ...input,
             },
           ],
-          ingested: (event) =>
-            event.type === "turn-item.updated" &&
-            event.payload.id === steer.id &&
-            event.payload.status === input.status,
+          ...(input.status === "pending" && !input.declined
+            ? {}
+            : {
+                ingested: (event) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.id === steer.id &&
+                  event.payload.status === input.status,
+              }),
         };
       }),
     ),

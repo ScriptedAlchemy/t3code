@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { condensedCases, leafCases } from "./cases.ts";
 import { gradeCondensed, gradeLeaf } from "./grade.ts";
 

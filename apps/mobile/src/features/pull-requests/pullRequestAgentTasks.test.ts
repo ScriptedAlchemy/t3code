@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { pullRequestAgentThreadActions } from "./pullRequestAgentTasks";
 import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
 

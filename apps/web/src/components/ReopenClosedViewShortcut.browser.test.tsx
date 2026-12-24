@@ -11,52 +11,54 @@ import {
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   keybindings: [] as ResolvedKeybindingsConfig,
   params: {} as Record<string, string>,
   workspaceAvailable: true,
-  navigate: vi.fn(),
-  openPreview: vi.fn(),
-  setShortcuts: vi.fn(async () => undefined),
-  toast: vi.fn(),
+  navigate: rs.fn(),
+  openPreview: rs.fn(),
+  setShortcuts: rs.fn(async () => undefined),
+  toast: rs.fn(),
   workflowIds: ["remote"],
   shellLive: true,
 }));
 
-vi.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
+rs.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
   readWorkflowEnvironmentIds: () => state.workflowIds.map((id) => EnvironmentId.make(id)),
 }));
-vi.mock(import("./preview/openPreviewSession"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./preview/openPreviewSession"), () => ({
+  ...rs.requireActual<typeof import("./preview/openPreviewSession")>(
+    "./preview/openPreviewSession",
+  ),
   openPreviewSession: state.openPreview,
 }));
-vi.mock(import("@effect/atom-react"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@effect/atom-react"), () => ({
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (() => state.keybindings) as never,
 }));
-vi.mock(import("@tanstack/react-router"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@tanstack/react-router"), () => ({
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
   useNavigate: (() => state.navigate) as never,
   useParams: (() => state.params) as never,
 }));
-vi.mock(import("../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../state/use-atom-command")>("../state/use-atom-command"),
   useAtomCommand: ((command: unknown) => command) as never,
 }));
-vi.mock(import("../state/preview"), async (original) => {
-  const actual = await original();
+rs.mock(import("../state/preview"), () => {
+  const actual = rs.requireActual<typeof import("../state/preview")>("../state/preview");
   return {
     ...actual,
     previewEnvironment: { ...actual.previewEnvironment, open: state.openPreview as never },
   };
 });
-vi.mock(import("../connection/catalog"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../connection/catalog"), () => {
+  const actual = rs.requireActual<typeof import("../connection/catalog")>("../connection/catalog");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     ...actual,
     environmentCatalog: {
@@ -68,9 +70,9 @@ vi.mock(import("../connection/catalog"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/shell"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../state/shell"), () => {
+  const actual = rs.requireActual<typeof import("../state/shell")>("../state/shell");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const live = Atom.make({ status: "live" });
   const connecting = Atom.make({ status: "connecting" });
   return {
@@ -81,9 +83,9 @@ vi.mock(import("../state/shell"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const workflows = Atom.keepAlive(Atom.make<unknown>(null));
   return {
     ...actual,
@@ -93,14 +95,20 @@ vi.mock(import("../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/entities"), () => ({
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   readThreadShell: (() => ({ projectId: "project-1", worktreePath: null })) as never,
   readProject: (() =>
     state.workspaceAvailable ? { workspaceRoot: "/work/project" } : null) as never,
 }));
-vi.mock(import("./ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("./ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
 });
 
@@ -111,6 +119,14 @@ import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore"
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
+
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "./ui/toast" with { rstest: "importActual" };
 
 const ref = { environmentId: "remote", threadId: "thread-1" } as ScopedThreadRef;
 const snapshot = {
@@ -142,7 +158,7 @@ function setWorkflowRuns(result: readonly string[] | "pending" | "failed") {
 }
 
 function setup() {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   Object.assign(state, {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     params: {},
@@ -163,7 +179,7 @@ function setup() {
 
 async function renderShortcut() {
   await using stack = new AsyncDisposableStack();
-  stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
+  stack.use(rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
   window.desktopBridge = {
     preview: { setForwardedShortcuts: state.setShortcuts },
     onMenuAction: () => () => {},
@@ -266,7 +282,7 @@ describe("root reopen shortcut", () => {
       ]),
     });
     state.navigate.mockImplementation(router.navigate);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using _view = await render(<RouterProvider router={router} />, { router: false });
 
     await act(() => {

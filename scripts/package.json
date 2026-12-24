@@ -6,7 +6,7 @@
     "pack-provider-plugin": "node pack-provider-plugin.ts",
     "pack-feature-plugin": "node pack-feature-plugin.ts",
     "scenarios": "E2E_TELEMETRY_DISABLED=1 e2e run",
-    "test": "vp test run --config ../vite.config.ts --dir ."
+    "test": "rs test run -c ../rstack.config.ts"
   },
   "dependencies": {
     "@e2e-dev/mobile": "0.12.6",
@@ -32,12 +32,13 @@
     "sharp": "0.35.5"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
     "@module-federation/rsbuild-plugin": "2.9.4",
     "@module-federation/runtime": "2.9.4",
     "@rslib/core": "1.1.0",
+    "@rstest/core": "catalog:",
     "@types/plist": "catalog:",
     "@types/pngjs": "6.0.5",
+    "effect-rstest": "catalog:",
     "esbuild": "0.28.2",
     "jszip": "3.10.1",
     "tla": "0.0.22",

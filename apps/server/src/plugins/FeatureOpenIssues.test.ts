@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   IssueTrackerKind,
   IssueUnavailableError,
@@ -82,7 +82,52 @@ function page(entries: ReadonlyArray<IssueListEntry>): IssueListResult {
   };
 }
 
+const foldersOf = (key: string | undefined) => ({
+  folders: new Map(
+    key === undefined ? [] : [[project.workspaceRoot, { key, gitDirectory: `/git/${key}` }]],
+  ),
+  complete: key !== undefined,
+});
+const allReadable = { readableFolders: () => Effect.succeed(foldersOf("checkout")) };
+
 describe("readOpenIssues", () => {
+  it.effect("reads issues for the checkout that was proven, while it stays that one", () =>
+    Effect.gen(function* () {
+      const read = (...looks: ReadonlyArray<string | undefined>) => {
+        const left = [...looks];
+        const asked: Array<unknown> = [];
+        return readOpenIssues(
+          project,
+          projects,
+          {
+            list: (_input, checkout) =>
+              Effect.sync(() => {
+                asked.push(checkout && checkout.gitDirectory);
+                return page([issue("1")]);
+              }),
+          },
+          { readableFolders: () => Effect.sync(() => foldersOf(left.shift())) },
+          Effect.succeed(true),
+        ).pipe(
+          Effect.map(({ issues, partial }) => ({ asked, count: issues.length, partial })),
+          Effect.catch(({ reason }) => Effect.succeed({ asked, reason })),
+        );
+      };
+      expect(yield* read("mine", "mine")).toEqual({
+        asked: ["/git/mine"],
+        count: 1,
+        partial: false,
+      });
+      expect(yield* read("mine", "theirs")).toEqual({
+        asked: ["/git/mine"],
+        reason: "unavailable",
+      });
+      expect(yield* read("mine", undefined)).toMatchObject({ reason: "unavailable" });
+      // Only a tracker connected in Settings can answer then, so the Git host's issues are missing.
+      expect(yield* read(undefined)).toEqual({ asked: [null], count: 1, partial: true });
+    }),
+  );
+
   it.effect("projects a bounded, deduplicated page for the admitted project", () =>
     Effect.gen(function* () {
       const result = yield* readOpenIssues(
@@ -106,6 +151,7 @@ describe("readOpenIssues", () => {
             );
           },
         },
+        allReadable,
         Effect.succeed(true),
       );
 
@@ -143,6 +189,7 @@ describe("readOpenIssues", () => {
           project,
           projects,
           { list: () => Effect.succeed(result) },
+          allReadable,
           Effect.succeed(true),
         );
       const empty = page([]);
@@ -164,6 +211,7 @@ describe("readOpenIssues", () => {
         project,
         projects,
         { list: () => Effect.fail(new IssueUnavailableError({ reason: "unauthenticated" })) },
+        allReadable,
         Effect.succeed(true),
       );
       expect(yield* failed.pipe(Effect.flip)).toMatchObject({
@@ -191,6 +239,7 @@ describe("readOpenIssues", () => {
               return page([issue("1")]);
             }),
         },
+        allReadable,
         Effect.sync(() => current),
       );
       const pending = yield* Effect.forkChild(read);
@@ -216,6 +265,7 @@ describe("readOpenIssues", () => {
               return page([issue("1")]);
             }),
         },
+        allReadable,
         Effect.succeed(true),
       );
       expect(yield* read.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });

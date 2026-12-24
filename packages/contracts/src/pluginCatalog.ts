@@ -10,6 +10,9 @@ const PluginId = PluginOperationInput.fields.pluginId;
 const Sha256 = LocalProviderInstallPointer.fields.lockSha256;
 const RegistryUrl = TrimmedNonEmptyString.check(Schema.isMaxLength(2048));
 
+export const PluginIntelligenceCapability = Schema.Literals(["code", "memory", "summaries"]);
+export type PluginIntelligenceCapability = typeof PluginIntelligenceCapability.Type;
+
 export const PluginKind = Schema.Literals(["provider", "feature"]);
 export type PluginKind = typeof PluginKind.Type;
 
@@ -83,10 +86,40 @@ export const PluginCatalogEntry = Schema.Struct({
   update: Schema.Literals(["none", "available", "digest-changed"]),
   usedBy: Schema.Array(Schema.Struct({ instanceId: ProviderInstanceId, name: Schema.String })),
   hasSettings: Schema.Boolean,
+  intelligence: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        capability: PluginIntelligenceCapability,
+        selected: Schema.Boolean,
+        overridden: Schema.Boolean,
+      }),
+    ),
+  ),
   /** Composer editors this plugin provides, by the ID that `setComposerEditor` takes. */
   composerEditors: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, selected: Schema.Boolean })),
   ),
+  /** The installed plugin comes from a new source. It does not run until `allowAccounts` answers this. */
+  accountRequest: Schema.optionalKey(
+    Schema.Struct({
+      source: Schema.String,
+      origin: Schema.Literals(["registry", "url", "local", "unknown"]),
+      publisher: Schema.optionalKey(Schema.String),
+      registry: Schema.optionalKey(Schema.String),
+      url: Schema.optionalKey(Schema.String),
+      accounts: Schema.Array(Schema.String),
+      /** Where it came from when the user last let it use accounts. */
+      previous: Schema.optionalKey(
+        Schema.Struct({
+          origin: Schema.Literals(["registry", "url", "local", "unknown"]),
+          publisher: Schema.optionalKey(Schema.String),
+          url: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+  /** The user allowed it since this server started without it. */
+  startsAfterRestart: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PluginCatalogEntry = typeof PluginCatalogEntry.Type;
 
@@ -97,6 +130,9 @@ export const PluginCatalog = Schema.Struct({
   plugins: Schema.Array(PluginCatalogEntry),
   /** True when a restart is still needed to apply the saved selection. */
   restartRequired: Schema.Boolean,
+  intelligenceProblem: Schema.optionalKey(
+    Schema.Struct({ message: Schema.String, canReset: Schema.Boolean }),
+  ),
   canRollback: PluginKindFlags,
   /** An environment variable replaces the saved selection, so changes are refused. */
   overridden: PluginKindFlags,
@@ -120,12 +156,25 @@ export const PluginChangeInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("enable"), pluginId: PluginId }),
   Schema.Struct({ action: Schema.Literal("disable"), pluginId: PluginId }),
   Schema.Struct({ action: Schema.Literal("uninstall"), pluginId: PluginId }),
+  /** `source` repeats the `accountRequest` the user was shown. */
+  Schema.Struct({
+    action: Schema.Literal("allowAccounts"),
+    pluginId: PluginId,
+    source: Schema.String,
+  }),
   Schema.Struct({ action: Schema.Literal("previewRollback"), kind: PluginKind }),
   Schema.Struct({
     action: Schema.Literal("rollback"),
     kind: PluginKind,
     revision: Schema.optionalKey(Schema.String),
   }),
+  Schema.Struct({
+    action: Schema.Literal("setIntelligencePlugin"),
+    pluginId: PluginId,
+    capability: PluginIntelligenceCapability,
+    selected: Schema.Boolean,
+  }),
+  Schema.Struct({ action: Schema.Literal("resetInvalidIntelligence") }),
   /** Null restores the built-in editor. */
   Schema.Struct({
     action: Schema.Literal("setComposerEditor"),

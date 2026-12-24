@@ -1,5 +1,5 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { cloudChangeReplacesLink } from "./t3ConnectState";
 

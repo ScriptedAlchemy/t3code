@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
-import { afterEach, beforeEach, expect, it as test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it as test, rs } from "@rstest/core";
 import { CaptureShortcutConfig } from "./CaptureShortcutConfig.ts";
 import { captureConfigBinding } from "./captureConfigEdit.ts";
 
@@ -12,10 +12,10 @@ let directory: string;
 let path: string;
 let setup: CaptureShortcutConfig;
 const tools = {
-  validateNiri: vi.fn<(path: string) => Promise<void>>(),
+  validateNiri: rs.fn<(path: string) => Promise<void>>(),
   hyprlandBindings:
-    vi.fn<() => Promise<{ modmask: number; key: string; dispatcher: string; arg: string }[]>>(),
-  reloadHyprland: vi.fn<() => Promise<void>>(),
+    rs.fn<() => Promise<{ modmask: number; key: string; dispatcher: string; arg: string }[]>>(),
+  reloadHyprland: rs.fn<() => Promise<void>>(),
 };
 const appId = "com.t3tools.T3Code";
 const install = { operation: "install", chooseFile: false } as const;

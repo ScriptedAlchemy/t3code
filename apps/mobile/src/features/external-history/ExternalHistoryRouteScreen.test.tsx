@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { RegistryContext } from "@effect/atom-react";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -9,23 +9,23 @@ import {
   type ExternalHistoryResponse,
 } from "@t3tools/contracts";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   config: null as unknown,
   allowed: null as unknown,
   focused: false,
   requests: [] as ExternalHistoryRequest[],
-  update: vi.fn(),
+  update: rs.fn(),
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useIsFocused: () => state.focused,
-  useNavigation: () => ({ goBack: vi.fn(), navigate: vi.fn() }),
+  useNavigation: () => ({ goBack: rs.fn(), navigate: rs.fn() }),
 }));
-vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => <header>External history</header> }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("../../components/ui/AppBar", () => ({ AppBar: () => <header>External history</header> }));
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   AppTextInput: ({
     accessibilityLabel,
@@ -47,10 +47,10 @@ vi.mock("../../components/ui/AppText", () => ({
     />
   ),
 }));
-vi.mock("../../components/ui/ScreenContent", () => ({
+rs.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
     disabled,
@@ -65,12 +65,12 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../components/ui/SelectionRow", () => ({
+rs.mock("../../components/ui/SelectionRow", () => ({
   SelectionRow: ({ title, onPress }: { title: string; onPress: () => void }) => (
     <button onClick={onPress}>{title}</button>
   ),
 }));
-vi.mock("../settings/components/SettingsSwitchRow", () => ({
+rs.mock("../settings/components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
     value,
@@ -92,15 +92,15 @@ vi.mock("../settings/components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
-vi.mock("../../state/entities", () => ({ useProject: () => null }));
-vi.mock("../../state/server", () => ({
+rs.mock("../../state/entities", () => ({ useProject: () => null }));
+rs.mock("../../state/server", () => ({
   serverEnvironment: {
     configValueAtom: () => state.config,
     updateSettings: { permissionAtom: () => state.allowed },
   },
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.update }));
-vi.mock("../../state/externalHistory", () => ({
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.update }));
+rs.mock("../../state/externalHistory", () => ({
   externalHistory: { query: ({ input }: { input: ExternalHistoryRequest }) => input },
 }));
 const ref = {
@@ -109,10 +109,10 @@ const ref = {
   readCursor: "native-read-locator",
   digest: "a".repeat(64),
 };
-vi.mock("../../state/query", () => ({
+rs.mock("../../state/query", () => ({
   useEnvironmentQuery: (request: ExternalHistoryRequest | null) => {
     if (request === null)
-      return { data: null, error: null, isPending: false, isSuccess: false, refresh: vi.fn() };
+      return { data: null, error: null, isPending: false, isSuccess: false, refresh: rs.fn() };
     state.requests.push(request);
     const data: ExternalHistoryResponse =
       request.operation === "sources"
@@ -159,7 +159,7 @@ vi.mock("../../state/query", () => ({
               totalChars: 33,
               nextTextOffset: request.textOffset ? null : 16,
             };
-    return { data, error: null, isPending: false, isSuccess: true, refresh: vi.fn() };
+    return { data, error: null, isPending: false, isSuccess: true, refresh: rs.fn() };
   },
 }));
 
@@ -181,7 +181,7 @@ it("keeps remote history read-only without settings permission and stops reads w
   state.focused = false;
   state.requests = [];
   state.update.mockReset();
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
   const render = () =>
@@ -250,6 +250,6 @@ it("keeps remote history read-only without settings permission and stops reads w
   } finally {
     act(() => root.unmount());
     registry.dispose();
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });

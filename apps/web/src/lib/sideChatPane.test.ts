@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadRightPanelState } from "../rightPanelStore";

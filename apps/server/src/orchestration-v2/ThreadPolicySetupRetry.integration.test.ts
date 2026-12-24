@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { CommandId, type OrchestrationV2Command } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 

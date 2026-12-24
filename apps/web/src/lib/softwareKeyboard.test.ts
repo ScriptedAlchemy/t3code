@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createSoftwareKeyboardStore } from "./softwareKeyboard";
 
@@ -80,7 +80,7 @@ describe("software keyboard detection", () => {
 
   it("bypasses both native geometry and viewport detection on desktop", () => {
     const { store, geometry, resize } = fixture({ native: true, overlay: true, desktop: true });
-    const listener = vi.fn();
+    const listener = rs.fn();
     const unsubscribe = store.subscribe(listener);
     geometry(300);
     resize(500);

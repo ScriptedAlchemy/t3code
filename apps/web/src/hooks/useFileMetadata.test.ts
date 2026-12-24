@@ -1,11 +1,11 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-vi.mock(import("../state/session"), () => ({ useEnvironmentScope: () => true }));
-vi.mock(import("../state/query"), () => ({
+rs.mock(import("../state/session"), () => ({ useEnvironmentScope: () => true }));
+rs.mock(import("../state/query"), () => ({
   useEnvironmentQuery: () => ({ data: undefined }) as never,
 }));
-vi.mock(import("../state/projects"), () => ({
+rs.mock(import("../state/projects"), () => ({
   projectEnvironment: {
     fileMetadata: ({ input }: { input: { path: string } }) => input.path,
   } as never,

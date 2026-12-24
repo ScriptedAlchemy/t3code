@@ -1,4 +1,3 @@
-import { restorePlanFollowUpComposer } from "./ChatView.logic";
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
@@ -58,7 +57,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { RpcClientError } from "effect/rpc";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
@@ -487,17 +486,19 @@ describe("waitForRevertedMessage", () => {
       ],
     } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
     const state = Atom.make({ data: Option.some(projection) });
-    vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state as never);
+    rs.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state as never);
     return { state, projection };
   }
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    rs.restoreAllMocks();
+  });
 
-  it("restores the rewound message's mentions, terminal excerpts and review comments beside the existing draft", async () => {
+  it("restores the rewound message's mentions, terminal excerpts and review comments as a draft of their own", async () => {
     const { state, projection } = projectionAtom();
     // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
-    vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
-    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+    rs.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
+    rs.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
     } as never);
     useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
@@ -506,7 +507,6 @@ describe("waitForRevertedMessage", () => {
         { environmentId: threadRef.environmentId, threadId: ThreadId.make(id) },
         title,
       );
-    const drafted = thread("drafted-thread", "Drafted thread");
     const mentioned = thread("referenced-thread", "Other thread");
     const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
     const excerpt = terminalContextRecord({
@@ -530,8 +530,6 @@ describe("waitForRevertedMessage", () => {
       text: "Verify the release date.",
       diff: "+New release note",
     });
-    useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
-    const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
     const sentPrompt = ensureInlineContextReferences("Review", [
       threadContextReference(mentioned),
       environmentContextReference(machine),
@@ -578,11 +576,10 @@ describe("waitForRevertedMessage", () => {
       },
     });
 
-    const prompt = `${draftPrompt}\n\n${sentPrompt}`;
-    expect(result).toEqual({ error: null, prompt });
+    expect(result).toEqual({ error: null, prompt: sentPrompt });
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
-      prompt,
-      threadContexts: [drafted, mentioned],
+      prompt: sentPrompt,
+      threadContexts: [mentioned],
       environmentContexts: [machine],
       terminalContexts: [{ id: "excerpt", terminalId: "default", text: excerpt.text }],
       reviewComments: [{ id: "review", filePath: "notes.txt", text: review.text }],
@@ -646,11 +643,11 @@ describe("waitForRevertedMessage", () => {
     function setup() {
       const { state, projection } = projectionAtom();
       // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
-      vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
-      vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      rs.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
+      rs.spyOn(session, "readPreparedConnection").mockReturnValue({
         httpBaseUrl: "http://localhost",
       } as never);
-      const toast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      const toast = rs.spyOn(toastManager, "add").mockReturnValue("toast");
       useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
       const confirm = async () => {
         appAtomRegistry.set(state, {
@@ -668,7 +665,7 @@ describe("waitForRevertedMessage", () => {
         return AsyncResult.success(undefined);
       };
       const revert =
-        vi.fn<Parameters<typeof rewindToMessage>[0]["revertThreadCheckpoint"]>(confirm);
+        rs.fn<Parameters<typeof rewindToMessage>[0]["revertThreadCheckpoint"]>(confirm);
       const rewind = (
         text: string,
         records: ReadonlyArray<ComposerContextRecord> = [],
@@ -758,21 +755,31 @@ describe("waitForRevertedMessage", () => {
       expect(toast).not.toHaveBeenCalled();
     });
 
-    it("the reply and project knowledge, after what was typed since", async () => {
+    it("the reply and project knowledge", async () => {
       const { rewind, toast } = setup();
-      useComposerDraftStore.getState().setPrompt(threadRef, "Typed since");
       const { prompt } = await rewind(`${chip(reply("sent"))} Use ${chip(knowledge)} here`, [
         reply("sent"),
         knowledge,
       ]);
-      expect(prompt).toBe(`Typed since\n\nUse ${chip(knowledge)} here`);
+      expect(prompt).toBe(`Use ${chip(knowledge)} here`);
       expect(draft()).toMatchObject({ replyTo: reply("sent"), knowledgeContexts: [knowledge] });
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["text", () => useComposerDraftStore.getState().setPrompt(threadRef, "Typed since")],
+      ["a reply", () => useComposerDraftStore.getState().setReplyTo(threadRef, reply("mine"))],
+    ])("nothing in a composer that has %s, which stays as it is", async (_name, write) => {
+      const { rewind, toast } = setup();
+      write();
+      const before = draft();
+      expect(await rewind("Check the build", [reply("sent")])).toEqual({ error: null });
+      expect(draft()).toEqual(before);
       expect(toast).not.toHaveBeenCalled();
     });
 
     it("the rest of a message, naming the parts the composer cannot hold", async () => {
       const { rewind, toast } = setup();
-      useComposerDraftStore.getState().setReplyTo(threadRef, reply("mine"));
       const plugin = {
         version: 1 as const,
         kind: "example-ticket" as const,
@@ -785,31 +792,31 @@ describe("waitForRevertedMessage", () => {
         error: null,
         prompt: "Look at today",
       });
-      expect(draft()?.replyTo).toEqual(reply("mine"));
+      expect(draft()?.replyTo).toEqual(reply("sent"));
       expect(toast.mock.calls).toEqual([
         [
           {
             type: "warning",
-            title: "The composer could not take back: Reply sent, Ticket 7",
+            title: "The composer could not take back: Ticket 7",
           },
         ],
       ]);
     });
 
     it("the message when the server never confirms, since it may still rewind", async () => {
-      vi.useFakeTimers();
+      rs.useFakeTimers();
       try {
         const { rewind, revert } = setup();
         revert.mockResolvedValue(AsyncResult.success(undefined));
         const result = rewind("Check the build");
-        await vi.advanceTimersByTimeAsync(120_000);
+        await rs.advanceTimersByTimeAsync(120_000);
         expect(await result).toEqual({
           error: "Timed out waiting for the thread to rewind.",
           prompt: "Check the build",
         });
         expect(draft()?.prompt).toBe("Check the build");
       } finally {
-        vi.useRealTimers();
+        rs.useRealTimers();
       }
     });
 
@@ -855,14 +862,14 @@ describe("waitForRevertedMessage", () => {
     });
 
     it("one copy when the user rewinds again after a timeout, or a second once it was edited", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         const { rewind, revert } = setup();
         revert.mockResolvedValue(AsyncResult.success(undefined));
         const timedOut = async () => {
           const result = rewind("Check the build", [], { withFile: true });
-          await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
-          await vi.advanceTimersByTimeAsync(120_000);
+          await rs.waitFor(() => expect(rs.getTimerCount()).toBeGreaterThan(0));
+          await rs.advanceTimersByTimeAsync(120_000);
           return result;
         };
         await timedOut();
@@ -872,10 +879,11 @@ describe("waitForRevertedMessage", () => {
 
         useComposerDraftStore.getState().setPrompt(threadRef, "Check the build twice");
         await timedOut();
-        expect(draft()?.prompt).toBe("Check the build twice\n\nCheck the build");
+        // The words are the user's own now, so the message waits on its card.
+        expect(draft()?.prompt).toBe("Check the build twice");
         expect(draft()?.files).toHaveLength(1);
       } finally {
-        vi.useRealTimers();
+        rs.useRealTimers();
       }
     });
 
@@ -888,9 +896,6 @@ describe("waitForRevertedMessage", () => {
         .getState()
         .addFiles(threadRef, otherFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS));
       const before = draft();
-      expect(await rewind("Check the build", [], { withFile: true })).toEqual({
-        error: "Make room for this message's attachments in the composer before rewinding.",
-      });
       expect(revert).not.toHaveBeenCalled();
 
       revert.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Refused"))) as never);
@@ -924,7 +929,7 @@ describe("waitForRevertedMessage", () => {
   ] as const)(
     "waits for the retained rollback suffix when the edited message and run are paged out (%s provider, %s, ordinal %d)",
     async (providerIdentity, projectionSource, turnCount) => {
-      vi.useFakeTimers();
+      rs.useFakeTimers();
       const { state, projection } = projectionAtom();
       const latestRunId = RunId.make("latest-run-9");
       const latestRun = {
@@ -973,7 +978,7 @@ describe("waitForRevertedMessage", () => {
       );
 
       try {
-        await vi.advanceTimersByTimeAsync(0);
+        await rs.advanceTimersByTimeAsync(0);
         expect(outcome).toBe("pending");
 
         appAtomRegistry.set(state, {
@@ -995,12 +1000,12 @@ describe("waitForRevertedMessage", () => {
             ),
           }),
         });
-        await vi.advanceTimersByTimeAsync(0);
+        await rs.advanceTimersByTimeAsync(0);
         expect(outcome).toBe("reverted");
         await waiting;
       } finally {
-        vi.clearAllTimers();
-        vi.useRealTimers();
+        rs.clearAllTimers();
+        rs.useRealTimers();
       }
     },
   );
@@ -1399,90 +1404,6 @@ describe("resolveThreadErrorBanner", () => {
     },
   ])("$name", ({ input, expected }) => {
     expect(resolveThreadErrorBanner(input)).toEqual(expected);
-  });
-});
-
-describe("restorePlanFollowUpComposer", () => {
-  // The draft is the failed follow-up's thread; the refs and cursor are whatever thread is on
-  // screen.
-  it.each([
-    {
-      name: "puts the follow-up back while its thread is open",
-      before: {
-        draft: "",
-        refs: "",
-        cursor: null,
-      },
-      routeIsCurrent: true,
-      after: {
-        draft: "Tighten step 2",
-        refs: "Tighten step 2",
-        cursor: "Tighten step 2",
-      },
-    },
-    {
-      name: "keeps a draft typed while the follow-up was in flight",
-      before: {
-        draft: "Next idea",
-        refs: "Next idea",
-        cursor: null,
-      },
-      routeIsCurrent: true,
-      after: {
-        draft: "Next idea",
-        refs: "Next idea",
-        cursor: null,
-      },
-    },
-    {
-      name: "leaves another thread's composer alone after navigating away",
-      before: {
-        draft: "",
-        refs: "Other thread",
-        cursor: null,
-      },
-      routeIsCurrent: false,
-      after: {
-        draft: "Tighten step 2",
-        refs: "Other thread",
-        cursor: null,
-      },
-    },
-  ])("$name", ({ before, routeIsCurrent, after }) => {
-    const composer: {
-      draft: string;
-      refs: string;
-      cursor: string | null;
-    } = {
-      ...before,
-    };
-    restorePlanFollowUpComposer({
-      snapshot: {
-        prompt: "Tighten step 2",
-        environmentContexts: [],
-        terminalContexts: [],
-        reviewComments: [],
-        previewAnnotations: [],
-        threadContexts: [],
-      },
-      draftHasUserContent: composer.draft.trim().length > 0,
-      routeIsCurrent,
-      writeComposerRefs: (snapshot) => {
-        composer.refs = snapshot.prompt;
-      },
-      writePrompt: (prompt) => {
-        composer.draft = prompt;
-      },
-      writeTerminalContexts: () => undefined,
-      writeReviewComments: () => undefined,
-      writePreviewAnnotations: () => undefined,
-      writeThreadContexts: () => undefined,
-      writeEnvironmentContexts: () => undefined,
-      resetCursor: ({ prompt }) => {
-        composer.cursor = prompt;
-      },
-    });
-    expect(composer).toEqual(after);
   });
 });
 

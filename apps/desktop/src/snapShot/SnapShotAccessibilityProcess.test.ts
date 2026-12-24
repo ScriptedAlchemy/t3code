@@ -1,9 +1,9 @@
-import { assert, beforeEach, it } from "@effect/vitest";
+import { assert, beforeEach, it } from "effect-rstest";
 import * as NodeEvents from "node:events";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-const forkMock = vi.hoisted(() =>
-  vi.fn<
+const forkMock = rs.hoisted(() =>
+  rs.fn<
     (
       _path: string,
       _args: ReadonlyArray<string>,
@@ -12,7 +12,7 @@ const forkMock = vi.hoisted(() =>
   >(),
 );
 
-vi.mock("node:child_process", () => ({ fork: forkMock }));
+rs.mock("node:child_process", () => ({ fork: forkMock }));
 
 import {
   makeSnapShotAccessibilityProcessPool,
@@ -21,8 +21,8 @@ import {
 
 const makeWorker = () =>
   Object.assign(new NodeEvents.EventEmitter(), {
-    kill: vi.fn(() => true),
-    send: vi.fn(),
+    kill: rs.fn(() => true),
+    send: rs.fn(),
   });
 let worker = makeWorker();
 const request = {

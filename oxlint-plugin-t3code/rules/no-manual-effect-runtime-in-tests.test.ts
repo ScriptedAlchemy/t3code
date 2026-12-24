@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -8,9 +8,9 @@ const rule = createOxlintRuleHarness("t3code/no-manual-effect-runtime-in-tests",
 
 describe("t3code/no-manual-effect-runtime-in-tests", () => {
   rule.valid(
-    "allows @effect/vitest effect tests",
+    "allows effect-rstest effect tests",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       it.effect("runs an Effect", () => Effect.succeed("ok"));
@@ -30,7 +30,7 @@ describe("t3code/no-manual-effect-runtime-in-tests", () => {
         });
       `,
       (output) => {
-        assert.match(output, /Use @effect\/vitest with it\.effect/);
+        assert.match(output, /Use effect-rstest with it\.effect/);
       },
     );
   }

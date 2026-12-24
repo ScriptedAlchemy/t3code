@@ -15,6 +15,8 @@ import {
   type FeatureProviderRequest,
 } from "@t3tools/plugin-api/feature-generation";
 import * as Context from "effect/Context";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
+import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
@@ -35,11 +37,14 @@ import * as GenerationWorkspace from "./GenerationWorkspace.ts";
 
 export interface GenerationTaskBinding {
   readonly claim: FeatureTaskClaim;
+  readonly workspaceAccess?: WorkspaceAccess;
   readonly isCurrent: () => boolean;
   readonly admitted: Effect.Effect<boolean>;
   readonly sourcesCurrent?: (phase: "dispatch" | "delivery") => Effect.Effect<boolean>;
   /** The user's settings refused a call, so another attempt at this task would be refused too. */
   readonly onRefused?: () => void;
+  /** A decoded answer whose input did not include the host's live thread history. */
+  readonly onDelivered?: () => void;
 }
 
 type TaskGenerationService = FeatureGeneration["Service"] & {
@@ -199,10 +204,12 @@ const make = Effect.gen(function* () {
   return GenerationPort.of({
     forTask: Effect.fn("GenerationPort.forTask")(function* ({
       claim,
+      workspaceAccess,
       isCurrent,
       admitted,
       sourcesCurrent,
       onRefused,
+      onDelivered,
     }) {
       const scope = yield* Effect.scope;
       const fence = EffectOutbox.taskClaimFence(claim);
@@ -272,6 +279,7 @@ const make = Effect.gen(function* () {
               return {
                 updatedAt: thread.updatedAt,
                 cwd: thread.worktreePath ?? project.value.workspaceRoot,
+                worktreePath: thread.worktreePath,
                 historyRevision: withHistoryRevision
                   ? yield* projections.getTimelineRevision(threadId).pipe(Effect.mapError(internal))
                   : undefined,
@@ -308,6 +316,7 @@ const make = Effect.gen(function* () {
         const lines: string[] = [];
         for (const { item } of page.items.toReversed()) {
           if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+          if (item.type === "user_message" && !canReplayPrompt(item)) continue;
           if (item.textOmitted || (item.type === "assistant_message" && item.streaming)) continue;
           const role = item.type === "user_message" ? "user" : "assistant";
           const line = yield* encodeJsonLine({
@@ -328,6 +337,7 @@ const make = Effect.gen(function* () {
         effect: Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
         output: Schema.Codec<Output, unknown>,
         timeoutMs: number | undefined,
+        usesThreadHistory: boolean,
       ) {
         const request = Effect.gen(function* () {
           yield* assertCurrent();
@@ -364,11 +374,13 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-        return yield* Effect.acquireUseRelease(
+        const answer = yield* Effect.acquireUseRelease(
           Effect.forkIn(request, scope),
           Fiber.join,
           Fiber.interrupt,
         );
+        if (!usesThreadHistory) onDelivered?.();
+        return answer;
       });
 
       return {
@@ -399,6 +411,7 @@ const make = Effect.gen(function* () {
               }),
               request.output,
               input.timeoutMs,
+              false,
             );
           }),
         },
@@ -440,6 +453,7 @@ const make = Effect.gen(function* () {
           };
           const operation = Effect.gen(function* () {
             let source: Source | undefined;
+            let grant: Effect.Success<ReturnType<WorkspaceAccess>> | undefined;
             let historyRevision: number | undefined;
             const runner = yield* generators.featureRunner(modelSelection.instanceId);
             if (runner === undefined) return yield* unsupported();
@@ -453,6 +467,10 @@ const make = Effect.gen(function* () {
               yield* runner.checkConfig;
               if (source !== undefined)
                 yield* sourceUnchanged(source, policy.history, historyRevision);
+              if (grant) {
+                yield* grant.verify.pipe(Effect.mapError(stale));
+                yield* assertCurrent();
+              }
             });
             const dispatch = yield* dispatches.open(claim, route, assertCurrent());
             const send = <S extends Schema.Top>(
@@ -492,6 +510,12 @@ const make = Effect.gen(function* () {
               source = yield* readSource(false);
             }
             if (source !== undefined && workspaceFiles !== undefined) {
+              if (workspaceAccess) {
+                grant = yield* workspaceAccess(projectId, source.worktreePath).pipe(
+                  Effect.mapError(stale),
+                );
+                if (!grant.checkout) return yield* stale();
+              }
               let files = workspaceFiles;
               if (policy.tools === "read-only") {
                 const selectionPrompt =
@@ -518,7 +542,9 @@ const make = Effect.gen(function* () {
                   source.cwd,
                   files,
                   assertCurrent,
+                  grant?.checkout,
                 );
+                if (grant) yield* grant.verify.pipe(Effect.mapError(stale));
                 if (promptBytes(prompt) > maxPromptBytes) return yield* invalidInput();
               }
             }
@@ -527,9 +553,17 @@ const make = Effect.gen(function* () {
               historyRevision = yield* readHistoryRevision;
               prompt += yield* readHistory(maxPromptBytes - promptBytes(prompt));
             }
-            return yield* send(prompt, PluginOperationJson, answerTokens);
+            const result = yield* send(prompt, PluginOperationJson, answerTokens);
+            if (grant) yield* grant.verify.pipe(Effect.mapError(stale));
+            yield* assertCurrent();
+            return result;
           }).pipe(Effect.scoped);
-          return yield* execute(operation, request.output, input.timeoutMs);
+          return yield* execute(
+            operation,
+            request.output,
+            input.timeoutMs,
+            policy.history === "thread",
+          );
         }),
       } satisfies TaskGenerationService;
     }),

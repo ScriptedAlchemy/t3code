@@ -1,11 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { checkpointWorkspace } from "./replayWorkspace.ts";
 
@@ -34,11 +34,11 @@ it.layer(NodeServices.layer)("checkpointWorkspace", (it) => {
     { runner: "a git hook", selectors: ["GIT_DIR", "GIT_INDEX_FILE"] },
   ])("keeps to its own repository when run under $runner", ({ selectors }) =>
     Effect.gen(function* () {
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.unstubAllEnvs()));
       // These commits use the contributor's global config, which must not require a signing key.
-      vi.stubEnv("GIT_CONFIG_COUNT", "1");
-      vi.stubEnv("GIT_CONFIG_KEY_0", "commit.gpgsign");
-      vi.stubEnv("GIT_CONFIG_VALUE_0", "false");
+      rs.stubEnv("GIT_CONFIG_COUNT", "1");
+      rs.stubEnv("GIT_CONFIG_KEY_0", "commit.gpgsign");
+      rs.stubEnv("GIT_CONFIG_VALUE_0", "false");
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-replay-workspace-decoy-" });
@@ -65,9 +65,9 @@ it.layer(NodeServices.layer)("checkpointWorkspace", (it) => {
         GIT_DIR: worktreeGitDir,
         GIT_INDEX_FILE: worktreeIndex,
       };
-      for (const name of selectors) vi.stubEnv(name, inherited[name]);
+      for (const name of selectors) rs.stubEnv(name, inherited[name]);
       const workspace = yield* checkpointWorkspace("decoy-guard", { "src/a.txt": "a\n" });
-      vi.unstubAllEnvs();
+      rs.unstubAllEnvs();
 
       assert.deepStrictEqual(yield* repositoryState(repo, worktree, worktreeIndex), before);
       assert.strictEqual(

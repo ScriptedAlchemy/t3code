@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  EnvironmentId,
   CommandId,
   EventId,
   MessageId,
@@ -16,10 +17,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -143,9 +145,24 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
     Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
   );
+  /** Runs before a link card is recorded, so a test can hold calls there. */
+  const beforeRecord = { run: Effect.void as Effect.Effect<void> };
+  const layerHeldThreads = Layer.effect(
+    ThreadManagement.ThreadManagementService,
+    Effect.map(ThreadManagement.ThreadManagementService, (real) => ({
+      ...real,
+      dispatch: (command) =>
+        command.type === "link_request.record"
+          ? Effect.andThen(
+              Effect.suspend(() => beforeRecord.run),
+              real.dispatch(command),
+            )
+          : real.dispatch(command),
+    })),
+  );
   const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provideMerge(PeerLinkRequests.layer),
+    Layer.provideMerge(PeerLinkRequests.layer.pipe(Layer.provide(layerHeldThreads))),
     Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeedContext(linking)),
@@ -162,6 +179,7 @@ const makeLaptop = Effect.gen(function* () {
   const here = yield* Layer.build(layerHere);
   const server = Context.get(here, McpServer.McpServer);
   return {
+    beforeRecord,
     links: Context.get(linking, PeerLinks.PeerLinks),
     requests: Context.get(here, PeerLinkRequests.PeerLinkRequests),
     threads: Context.get(here, ThreadManagement.ThreadManagementService),
@@ -872,6 +890,55 @@ it.effect("naming a machine that is already linked returns the link at once, wit
       // Not both: the address could name another machine than the id.
       const both = yield* a.call({ environmentId: box.environmentId, url: b.url });
       expect(errorOf(both)).toMatchObject({ code: "invalid_request" });
+    }),
+  ),
+);
+
+it.effect("only one of two calls that both found no card may answer for it", () =>
+  Effect.gen(function* () {
+    const a = yield* makeLaptop;
+    yield* seedThread(a);
+    const bothLooked = yield* Deferred.make<void>();
+    let looked = 0;
+    a.beforeRecord.run = Effect.suspend(() => {
+      looked += 1;
+      return looked === 2 ? Deferred.succeed(bothLooked, undefined) : Deferred.await(bothLooked);
+    });
+    const results = yield* Effect.forEach(
+      ["https://one.example", "https://two.example"],
+      (url) => a.call({ url, clientRequestId: "both" }),
+      { concurrency: 2 },
+    );
+    expect(looked).toBe(2);
+    const card = yield* pendingCard(a);
+    const refused = results.filter((result) => result.isError === true);
+    expect(refused).toHaveLength(1);
+    expect(errorOf(refused[0]!)).toMatchObject({ code: "invalid_request" });
+    const answered = results.findIndex((result) => result.isError !== true);
+    expect(card.url).toBe(["https://one.example", "https://two.example"][answered]);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("naming a linked machine leaves a card for another machine open", () =>
+  withBoth((a, b) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      const other = EnvironmentId.make("environment:other");
+      yield* a.call({ environmentId: other, clientRequestId: "used" });
+      yield* a.call({ environmentId: box.environmentId, clientRequestId: "own" });
+      yield* linkTo(a.links, b, "read-only");
+      for (const clientRequestId of ["used", "own"]) {
+        const asked = yield* a.call({ environmentId: box.environmentId, clientRequestId });
+        expect(asked.structuredContent).toMatchObject({
+          status: "linked",
+          environmentId: box.environmentId,
+        });
+      }
+      const cards = yield* linkCards(a);
+      expect(cards.map((card) => [card.environmentId, card.linkStatus])).toEqual([
+        [other, "pending"],
+        [box.environmentId, "linked"],
+      ]);
     }),
   ),
 );

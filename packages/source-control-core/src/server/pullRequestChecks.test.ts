@@ -1,5 +1,5 @@
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { CHECK_LOG_EXCERPT_BUDGET, dedupeChecks, excerptCheckLog } from "./pullRequestChecks.ts";
 

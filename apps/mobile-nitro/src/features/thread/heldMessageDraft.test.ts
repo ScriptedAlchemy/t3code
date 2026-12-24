@@ -8,7 +8,7 @@ import {
   ProjectId,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { heldMessageDraftContent } from "./heldMessageDraft.ts";
 

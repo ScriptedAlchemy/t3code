@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it, rs } from "effect-rstest";
 
 import {
   autoRevealInspectorVisibility,
@@ -82,7 +82,7 @@ describe("shouldHideComposeTabBar", () => {
 
 describe("tab split layout registry", () => {
   it("deduplicates identical updates and notifies subscribers on layout changes", () => {
-    const listener = vi.fn();
+    const listener = rs.fn();
     const unsubscribe = subscribeTabSplitLayout(listener);
     try {
       clearTabSplitLayout("Chats");
@@ -113,8 +113,8 @@ describe("tab split layout registry", () => {
 
 describe("selectSplitDetail", () => {
   it("dispatches SHOW_DETAIL from sidebar and pushes from detail or non-split contexts", () => {
-    const dispatch = vi.fn();
-    const push = vi.fn();
+    const dispatch = rs.fn();
+    const push = rs.fn();
     type Routes = { Thread: { readonly id: string }; Settings: undefined };
     const nav = { dispatch, push } as unknown as Parameters<
       typeof selectSplitDetail<Routes, "Thread">
@@ -250,15 +250,15 @@ describe("tab split controller registry", () => {
     const controller: TabSplitController = {
       isCollapsed: () => false,
       displayMode: () => "sidebarBesideDetail",
-      showSidebar: vi.fn(),
-      hideSidebar: vi.fn(),
+      showSidebar: rs.fn(),
+      hideSidebar: rs.fn(),
       hasInspector: () => true,
       isInspectorVisible: () => false,
-      showInspector: vi.fn(),
-      hideInspector: vi.fn(),
-      toggleInspector: vi.fn(),
+      showInspector: rs.fn(),
+      hideInspector: rs.fn(),
+      toggleInspector: rs.fn(),
     };
-    const other: TabSplitController = { ...controller, toggleInspector: vi.fn() };
+    const other: TabSplitController = { ...controller, toggleInspector: rs.fn() };
     try {
       registerTabSplitController("Chats", controller);
       expect(getTabSplitController("Chats")).toBe(controller);

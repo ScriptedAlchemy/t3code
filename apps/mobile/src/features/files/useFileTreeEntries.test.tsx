@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 type Query = {
   readonly environmentId: EnvironmentId;
@@ -38,7 +38,7 @@ type QueryState = {
 const rootEntries: ProjectEntry[] = [{ kind: "directory", path: "src" }];
 const firstTarget = { cwd: "/first", environmentId: EnvironmentId.make("first") };
 
-const mocks = vi.hoisted(() => {
+const mocks = rs.hoisted(() => {
   const createState = () => ({
     requests: [] as {
       readonly query: Query;
@@ -62,24 +62,24 @@ const mocks = vi.hoisted(() => {
   return { createState, state: createState() };
 });
 
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   executeAtomQuery: (_registry: unknown, query: Query, options: { signal?: AbortSignal }) =>
     new Promise<Result>((resolve) =>
       mocks.state.requests.push({ query, signal: options.signal, resolve }),
     ),
 }));
-vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
-vi.mock("../../state/projects", () => ({
+rs.mock("../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
+rs.mock("../../state/projects", () => ({
   projectEnvironment: {
     listEntries: (query: Query) => query,
     searchEntries: (query: Query) => query,
   },
 }));
-vi.mock("../../connection/catalog", () => ({
+rs.mock("../../connection/catalog", () => ({
   environmentCatalog: { sessionGenerationAtom: () => ({}) },
 }));
-vi.mock("../../state/queries", () => ({ useDebouncedValue: (value: string) => value }));
-vi.mock("@effect/atom-react", () => ({
+rs.mock("../../state/queries", () => ({ useDebouncedValue: (value: string) => value }));
+rs.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: Partial<Query>) => {
     const state = mocks.state;
     const query = atom.input?.query === undefined ? state.rootQuery : state.searchQuery;
@@ -116,11 +116,11 @@ vi.mock("@effect/atom-react", () => ({
   },
 }));
 
-const { Children, Nothing } = vi.hoisted(() => ({
+const { Children, Nothing } = rs.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Nothing: () => null,
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,
   RefreshControl: Nothing,
@@ -138,14 +138,14 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
-vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: Nothing }));
-vi.mock("../../native/native-layout-metrics", () => ({ useNativeColumnLayoutMetrics: () => null }));
-vi.mock("../../components/ui/useBarInset", () => ({
+rs.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
+rs.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: Nothing }));
+rs.mock("../../native/native-layout-metrics", () => ({ useNativeColumnLayoutMetrics: () => null }));
+rs.mock("../../components/ui/useBarInset", () => ({
   useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
 }));
-vi.mock("@legendapp/list/react-native", () => ({
+rs.mock("@legendapp/list/react-native", () => ({
   LegendList: <T,>(props: {
     data: ReadonlyArray<T>;
     keyExtractor: (item: T) => string;
@@ -163,7 +163,7 @@ vi.mock("@legendapp/list/react-native", () => ({
     </div>
   ),
 }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
     onPress,
@@ -178,11 +178,11 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: Nothing }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: Nothing }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
-vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: Nothing }));
-vi.mock("../../lib/cn", () => ({ cn: () => "" }));
+rs.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: Nothing }));
+rs.mock("../../components/ui/AppSymbol", () => ({ SymbolView: Nothing }));
+rs.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+rs.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: Nothing }));
+rs.mock("../../lib/cn", () => ({ cn: () => "" }));
 
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
@@ -200,7 +200,7 @@ function setup(withBrowser = false) {
     error: null,
     failure: null,
     isPending: false,
-    refresh: vi.fn(),
+    refresh: rs.fn(),
   };
   state.rootQuery = rootQuery;
   const searchQuery: QueryState = { ...rootQuery, data: { entries: [], truncated: false } };

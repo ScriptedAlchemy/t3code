@@ -380,7 +380,8 @@ export function createWorkspaceFocusController(doc: Document) {
   doc.addEventListener("focusout", recover);
 
   // A request names a destination React has not committed yet, so it retries as the
-  // DOM changes. User input cancels it, and it gives up after two seconds.
+  // DOM changes. User input cancels it, and it gives up after its lifetime,
+  // or with null when its caller cancels it.
   let pending: WorkspaceFocusTarget | undefined;
   let frame = 0;
   let deadline = 0;
@@ -403,7 +404,11 @@ export function createWorkspaceFocusController(doc: Document) {
         cancelRequest();
     });
   };
-  const request = (target: WorkspaceFocusTarget, isAvailable?: () => boolean) => {
+  const request = (
+    target: WorkspaceFocusTarget,
+    isAvailable?: () => boolean,
+    lifetimeMs: number | null = 2000,
+  ) => {
     cancelRequest();
     pending = target;
     canFocus = isAvailable;
@@ -417,7 +422,7 @@ export function createWorkspaceFocusController(doc: Document) {
       attributes: true,
       attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
     });
-    deadline = window.setTimeout(cancelRequest, 2000);
+    if (lifetimeMs !== null) deadline = window.setTimeout(cancelRequest, lifetimeMs);
     schedule();
     return () => {
       if (pending === target) cancelRequest();
@@ -509,9 +514,10 @@ export function requestWorkspaceFocus(
   target: WorkspaceFocusTarget,
   doc?: Document,
   isAvailable?: () => boolean,
+  lifetimeMs?: number | null,
 ) {
   focusRequestVersion++;
-  return controllerOf(doc)?.request(target, isAvailable);
+  return controllerOf(doc)?.request(target, isAvailable, lifetimeMs);
 }
 
 export function requestWorkspaceContentFocus(doc?: Document) {

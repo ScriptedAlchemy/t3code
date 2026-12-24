@@ -1,5 +1,5 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -15,31 +15,30 @@ import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
-const listAnswers = vi.hoisted(() => new Map<string, unknown>());
-const observations = vi.hoisted(() => ({
+const listAnswers = rs.hoisted(() => new Map<string, unknown>());
+const observations = rs.hoisted(() => ({
   handlers: undefined as PullRequestAnswerHandlers | undefined,
 }));
-const registry = await vi.hoisted(async () =>
+const registry = await rs.hoisted(async () =>
   (await import("effect/reactivity")).AtomRegistry.make(),
 );
 
-vi.mock("gt-react", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react")>();
+rs.mock("gt-react", () => {
+  const gt = actualGtReact;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("@effect/atom-react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@effect/atom-react")>()),
+rs.mock("@effect/atom-react", () => ({
+  ...actualEffectAtomReact,
   useAtomValue: <A, B>(atom: Atom.Atom<A>, select?: (value: A) => B) => {
     const value = registry.get(atom);
     return select === undefined ? value : select(value);
   },
 }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
-vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@t3tools/client-runtime/state/pull-requests")>();
+rs.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
+rs.mock("@t3tools/client-runtime/state/pull-requests", () => {
+  const actual = actualT3toolsClientRuntimeStatePullRequests;
   return {
     ...actual,
     createPullRequestEnvironmentAtoms: (
@@ -69,6 +68,11 @@ import {
   usePullRequestList,
   useSharedPullRequestSummary,
 } from "./pullRequests";
+import * as actualGtReact from "gt-react" with { rstest: "importActual" };
+import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
+import * as actualT3toolsClientRuntimeStatePullRequests from "@t3tools/client-runtime/state/pull-requests" with {
+  rstest: "importActual",
+};
 
 function summary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
   return {
@@ -328,7 +332,7 @@ describe("pull request list answers across a reload", () => {
       const provider = SourceControlProviderKind.make("azure-devops");
       const repository = "contoso/payments/_git/checkout";
       const row = { ...listEntry(43), provider, host: "dev.azure.com", repository: "checkout" };
-      const projectLookup = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(
+      const projectLookup = rs.spyOn(environmentProjects, "projectAtom").mockReturnValue(
         Atom.make({
           ...project,
           environmentId: local,
@@ -364,7 +368,7 @@ describe("pull request list answers across a reload", () => {
 
   effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
     Effect.gen(function* () {
-      const projectLookup = vi
+      const projectLookup = rs
         .spyOn(environmentProjects, "projectAtom")
         .mockReturnValue(Atom.make(project));
       try {

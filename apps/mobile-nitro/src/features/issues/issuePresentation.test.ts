@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import type { IssueComment, IssueEvent } from "@t3tools/contracts";
 import { mSource } from "gt-i18n";
 

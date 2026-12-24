@@ -1,5 +1,5 @@
 import { PerspectiveCamera, Texture, Vector3 } from "three";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { createPhoneScene, phoneDisplayLayout } from "./phoneScene.ts";
 import { IOS_PHONE_SHAPE } from "./shapeProfile.ts";
 

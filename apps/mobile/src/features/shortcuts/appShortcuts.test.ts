@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import type { RecentThreadShortcut } from "../../persistence/imperative";
 import { shortcutHref, withRecentThreadShortcut } from "./appShortcuts";

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
@@ -24,7 +24,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -38,7 +38,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createProjectCodeAtoms, projectCodeIndexBadge } from "./index.ts";
 
-vi.mock("../state/session.ts", () => ({
+rs.mock("../state/session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
 }));
 const sessions = Atom.family((_id: EnvironmentId) =>
@@ -176,6 +176,10 @@ describe("project code atoms", () => {
         return yield* Effect.flip(AtomRegistry.getResult(registry, query));
       });
       expect(yield* fail(builtIn)).toEqual(builtIn);
+      const settingsProblem = "Cannot read intelligence.json.";
+      expect(errorDisplayMessage(yield* fail({ ...builtIn, settingsProblem }))).toBe(
+        settingsProblem,
+      );
       const error = yield* fail({
         ...builtIn,
         plugin: { id: "example/code", failure: "too-large" },

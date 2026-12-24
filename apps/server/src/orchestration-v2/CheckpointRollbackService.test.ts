@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it, vi } from "@effect/vitest";
+import { assert, it, rs } from "effect-rstest";
 import {
   CheckpointId,
   CheckpointRef,
@@ -38,6 +38,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { resolveCodexRollbackTurnCount } from "./Adapters/CodexAdapter.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -77,9 +78,9 @@ it.effect.each(["waiting"])(
     const checkpointId = CheckpointId.make("checkpoint:rollback-non-ready");
     const scopeId = CheckpointScopeId.make("checkpoint-scope:rollback-non-ready");
     const providerInstanceId = ProviderInstanceId.make("provider_rollback_non_ready");
-    const restore = vi.fn(() => Effect.die("checkpoint restore must not run"));
-    const open = vi.fn(() => Effect.die("provider session open must not run"));
-    const resolveRuntimePolicy = vi.fn(() => Effect.die("runtime policy resolution must not run"));
+    const restore = rs.fn(() => Effect.die("checkpoint restore must not run"));
+    const open = rs.fn(() => Effect.die("provider session open must not run"));
+    const resolveRuntimePolicy = rs.fn(() => Effect.die("runtime policy resolution must not run"));
     const readEntered = Deferred.makeUnsafe<void>();
     const release = Deferred.makeUnsafe<void>();
     let projection = {
@@ -98,10 +99,10 @@ it.effect.each(["waiting"])(
       },
       scope: { id: scopeId, cwd: process.cwd() },
     } as unknown as ProjectionStore.ProjectionCheckpointRollbackContext;
-    const getThread = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThread"]>(() =>
+    const getThread = rs.fn<ProjectionStore.ProjectionStoreV2Shape["getThread"]>(() =>
       Deferred.succeed(readEntered, undefined).pipe(Effect.as(projection.thread)),
     );
-    const getCheckpointRollbackContext = vi.fn(() => Effect.succeed(projection));
+    const getCheckpointRollbackContext = rs.fn(() => Effect.succeed(projection));
     const testLayer = layerCheckpointRollbackService.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1063,6 +1064,7 @@ const seedRollbackHistory = Effect.fn(function* (
             Effect.sync(() => {
               openedContinuationKeys.push(input.expectedContinuationKey);
               return {
+                providerSession: { capabilities: CodexProviderCapabilities },
                 rollbackThread: (input: ProviderAdapter.ProviderAdapterRollbackThreadInput) =>
                   Effect.gen(function* () {
                     rollbackCounts.push(yield* resolveCodexRollbackTurnCount(input));
@@ -1235,6 +1237,37 @@ it.layer(layerRollbackHistory.pipe(Layer.provideMerge(SqlitePersistence.layerMem
             ),
           ),
         ),
+    );
+
+    it.effect("records a provider rewind whose file restore failed", () =>
+      Effect.gen(function* () {
+        const restoreError = new CheckpointService.CheckpointRestoreError({
+          scopeId: CheckpointScopeId.make("rollback-history-root"),
+          checkpointId: CheckpointId.make("rollback-history-checkpoint-2"),
+          cause: "checkpoint ref is unavailable",
+        });
+        const deleteStaleRefs = rs.fn(() => Effect.void);
+        const history = yield* seedRollbackHistory({
+          checkpoints: { restore: () => Effect.fail(restoreError), deleteStaleRefs },
+        });
+        const sql = yield* SqlClient.SqlClient;
+
+        const failure = yield* history.rollback(2).pipe(Effect.flip);
+        if (failure._tag !== "CheckpointRollbackExecutionError") return assert.fail(failure._tag);
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(failure),
+          "The conversation was rewound, but the files could not be restored. Retry the rewind to restore the files.",
+        );
+        assert.deepEqual(history.rollbackCounts, [4]);
+        const runs = yield* sql<{ status: string }>`
+          SELECT status FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${history.threadId} ORDER BY ordinal`;
+        assert.deepEqual(
+          runs.map((run) => run.status),
+          ["completed", "completed", ...Array.from({ length: 5 }, () => "rolled_back")],
+        );
+        assert.equal(deleteStaleRefs.mock.calls.length, 0);
+      }),
     );
 
     it.effect("rolls back later terminal runs despite obsolete unrelated SQLite payloads", () =>
@@ -1463,6 +1496,28 @@ it.layer(layerRollbackHistory.pipe(Layer.provideMerge(SqlitePersistence.layerMem
           records.providerThreads[0]?.nativeThreadRef?.nativeId,
           "native-before-restart",
         );
+      }),
+    );
+
+    it.effect("keeps the origin of the session a rollback rewinds before a restart", () =>
+      Effect.gen(function* () {
+        const history = yield* seedRollbackHistory({ restartedAtRun: 4 });
+        const row = (yield* history.store.getThreadRecords(history.threadId, ["providerThreads"]))
+          .providerThreads[0]!;
+        yield* history.store.apply({
+          id: EventId.make("rollback-origin-before"),
+          type: "provider-thread.updated",
+          threadId: history.threadId,
+          driver: row.driver,
+          providerInstanceId: row.providerInstanceId,
+          occurredAt: history.now,
+          payload: { ...row, nativeHistory: { origin: "native-after-restart" } },
+        });
+        yield* history.rollback(2);
+        const after = (yield* history.store.getThreadRecords(history.threadId, ["providerThreads"]))
+          .providerThreads[0]!;
+        assert.equal(after.nativeThreadRef?.nativeId, "native-before-restart");
+        assert.deepEqual(after.nativeHistory, { origin: "native-before-restart" });
       }),
     );
 

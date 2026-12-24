@@ -3,13 +3,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 it("loads the Metro config without generating bundle assets or accessing the network", async () => {
   const configPath = new URL("../apps/mobile/metro.config.js", import.meta.url);
   const require = NodeModule.createRequire(configPath);
-  const getTransformOptions = vi.fn(async () => ({ transform: { inlineRequires: true } }));
-  const generateImport = vi.fn(async () => {
+  const getTransformOptions = rs.fn(async () => ({ transform: { inlineRequires: true } }));
+  const generateImport = rs.fn(async () => {
     throw new Error("Bundle generation must not run while loading the config");
   });
   const module = { exports: undefined as unknown };

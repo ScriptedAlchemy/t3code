@@ -14,9 +14,9 @@
         ".github/scripts/thread-transfer-report.cjs",
         ".github/scripts/pr-limits.cjs",
         ".github/scripts/test-delta.cjs",
+        ".github/**/*.test.cjs",
+        "rstack.config.ts",
       ],
-      "vite": { "entry": [".github/**/*.test.cjs"] },
-      "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.
@@ -67,6 +67,9 @@
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [
+        "rstack.config.ts",
+        "src/testUtils/*.setup.ts",
+        "stories/*.story.ts",
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "src/project/knowledge/codeIntelligenceWorkerThread.ts!",
@@ -82,6 +85,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // TLA-ts checks these models from disk.
+        "src/**/*.tla.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],
@@ -105,6 +110,7 @@
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.
       "entry": [
+        "rstack.config.ts",
         "gnome-extension/extension.js!",
         "src/backend/DesktopBackendRecoveryWorker.ts!",
         "src/electron/WindowsForegroundFocusWorker.ts!",
@@ -136,7 +142,8 @@
         "test/fixtures/**/*.mjs",
         "test/fixtures/plugin-host/{alpha,beta,child}.tsx",
         "test/*.renders.tsx",
-        "test/federation.vite.config.ts",
+        "test/*.rstack.config.ts",
+        "rstack.config.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
@@ -150,9 +157,11 @@
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
       // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
+      "entry": ["rstack.config.ts"],
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
+      "entry": ["src/index.tsx!", "rstack.config.ts"],
       // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
       // Nitro UI loads the bundler plugin by its path in app.json.
       "ignore": ["src/ui/EnvironmentConnectionNotice.tsx", "bundler/stripImportMetaEnv.ts"],
@@ -160,6 +169,7 @@
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
+        "rstack.config.ts",
         "index.ts!",
         "index.js!",
         "babel-native-federation.cjs",
@@ -214,21 +224,30 @@
     },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
-      "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
-      "vitest": { "entry": ["{src,stories}/**/*.{test,story}.ts"] },
+      "entry": [
+        "alchemy.run.ts!",
+        "src/persistence/schema.ts!",
+        "src/worker.ts!",
+        "stories/*.story.ts",
+      ],
     },
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      "entry": ["rstack.config.ts", "stories/*.story.ts"],
+    },
     "packages/pstack": {
       "includeEntryExports": true,
+      "entry": ["rstack.config.ts"],
       "ignore": ["content/**"],
     },
     "packages/provider-cursor": {
       "includeEntryExports": true,
       // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
-      "entry": ["src/federation/{client,server}.ts!"],
+      "entry": ["rstack.config.ts", "src/federation/{client,server}.ts!"],
       "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
     },
     "examples/plugin-browser-action": {
@@ -241,21 +260,26 @@
       "entry": [
         "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}!",
         "src/conversationServer.ts!",
+        "src/draftClient.tsx!",
         "src/policyRecoveryServer.ts!",
         "src/threadPolicyServer.ts!",
+        "src/projectReadsServer.ts!",
         "src/threadRoutingServer*.ts!",
         "src/threadContinuationServer.ts!",
         "src/threadPolicyControls.tsx!",
         "src/context{Notes,Policy}Server.ts!",
         "resources/index.mjs!",
+        "resources/worktree-marker.mjs!",
       ],
       "ignoreIssues": {
         "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}": [
           "exports",
         ],
         "src/conversationServer.ts": ["exports"],
+        "src/draftClient.tsx": ["exports"],
         "src/policyRecoveryServer.ts": ["exports"],
         "src/threadPolicyServer.ts": ["exports"],
+        "src/projectReadsServer.ts": ["exports"],
         "src/threadRoutingServer*.ts": ["exports"],
         "src/threadContinuationServer.ts": ["exports"],
         "src/threadPolicyControls.tsx": ["exports"],
@@ -281,7 +305,11 @@
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
-      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+      "entry": [
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!",
+        // rstack.shared.ts names these setup files by path.
+        "src/testing/{i18n,providerEnv}.ts",
+      ],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

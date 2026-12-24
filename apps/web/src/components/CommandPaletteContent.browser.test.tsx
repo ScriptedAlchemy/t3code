@@ -1,8 +1,8 @@
 import "~/index.css";
 
 import { useState } from "react";
-import { describe, expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { render } from "../../test/render";
 import { CommandPaletteContent } from "./CommandPaletteContent";
@@ -42,8 +42,8 @@ describe("CommandPaletteContent", () => {
   it("focuses the search input, not the Back button, when it opens into a submenu", async () => {
     await using _screen = await render(<SubmenuPalette />);
 
-    await userEvent.click(page.getByRole("button", { name: "Open" }));
+    await page.getByRole("button", { name: "Open" }).click();
 
-    await expect.element(page.getByPlaceholder("Search projects")).toHaveFocus();
+    await expect.element(page.getByPlaceholder("Search projects")).toBeFocused();
   });
 });

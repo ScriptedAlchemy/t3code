@@ -1,21 +1,24 @@
+import { within } from "@testing-library/dom";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const linking = vi.hoisted(() => ({
-  changeLink: vi.fn<(...args: unknown[]) => Promise<void>>(),
+const linking = rs.hoisted(() => ({
+  changeLink: rs.fn<(...args: unknown[]) => Promise<void>>(),
 }));
 
-vi.mock(import("~/hooks/usePullRequestLinking"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/hooks/usePullRequestLinking"), () => ({
+  ...rs.requireActual<typeof import("~/hooks/usePullRequestLinking")>(
+    "~/hooks/usePullRequestLinking",
+  ),
   usePullRequestLinking: (() => ({
     mode: "multiple",
     canLink: () => true,
     changeLink: linking.changeLink,
   })) as never,
 }));
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/entities"), () => ({
+  ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   useProjects: () => [],
 }));
 
@@ -23,6 +26,8 @@ import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 import { LinkPullRequestDialogHost, openLinkPullRequestDialog } from "./LinkPullRequestDialog";
+
+import { pressKeys } from "../../../test/browserActions";
 
 const PR_URL = "https://github.com/acme/demo-app/pull/7";
 
@@ -62,11 +67,13 @@ it("starts only one link request on repeated Enter presses while pending and ret
   await dialog.input.fill(PR_URL);
 
   await act(() => {
-    const element = dialog.input.element();
+    const element = within(document.body).getByPlaceholderText("Pull request URL or #42", {
+      exact: false,
+    });
     element.dispatchEvent(enterEvent());
     element.dispatchEvent(enterEvent());
   });
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
 
   expect(linking.changeLink).toHaveBeenCalledOnce();
   await expect.element(dialog.input).toHaveAttribute("readonly");
@@ -75,7 +82,7 @@ it("starts only one link request on repeated Enter presses while pending and ret
   await expect.element(page.getByText("link failed")).toBeVisible();
   await expect.element(dialog.input).not.toHaveAttribute("readonly");
 
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   expect(linking.changeLink).toHaveBeenCalledTimes(2);
-  await expect.element(dialog.input).not.toBeInTheDocument();
+  await expect.element(dialog.input).not.toBeAttached();
 });

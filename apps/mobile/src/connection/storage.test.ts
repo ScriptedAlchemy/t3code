@@ -1,15 +1,15 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Platform: { OS: "ios" },
 }));
 
-vi.mock("expo-secure-store", () => ({
-  deleteItemAsync: vi.fn(),
-  getItemAsync: vi.fn(),
-  setItemAsync: vi.fn(),
+rs.mock("expo-secure-store", () => ({
+  deleteItemAsync: rs.fn(),
+  getItemAsync: rs.fn(),
+  setItemAsync: rs.fn(),
 }));
 
 import { CONNECTION_CATALOG_KEY, LEGACY_CONNECTIONS_KEY, make } from "./catalog-store";

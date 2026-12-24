@@ -1,5 +1,5 @@
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   ProjectId,
   EnvironmentId,
@@ -217,6 +217,30 @@ describe("handoff budget", () => {
         nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: "native:fresh" },
       }),
     );
+  });
+
+  it("keeps settled retry coverage on live copies and drops it on an early replacement", () => {
+    const itemId = messages[0]!.itemId;
+    const covered = (nativeHistory: OrchestrationV2ProviderThread["nativeHistory"]) =>
+      nativeContextHistory(
+        {
+          thread,
+          runs: [],
+          attempts: [],
+          providerTurns: [],
+          contextHandoffs: [
+            {
+              ...handoff,
+              delivery: { status: "inline", nativeThreadId: "before-copy", itemIds: [itemId] },
+            },
+          ],
+        },
+        { ...providerThread, nativeHistory },
+      ).coveredItemIds.has(itemId);
+    assert.isTrue(covered({ origin: "before-copy" }));
+    assert.isFalse(covered({ origin: "before-copy", replacing: "after-copy" }));
+    assert.isFalse(covered({ origin: "unrelated" }));
+    assert.isFalse(covered(undefined));
   });
 
   it("keeps old preview handoffs readable and delivery history off the wire", () => {

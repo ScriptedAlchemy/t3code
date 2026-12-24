@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -62,6 +62,115 @@ const guards = [
       "parkSteerForLaterWork",
       "runCleanup",
     ],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["QUESTION_ONLY_TO_SIDE"],
+    property: "noteNeverReachesSide",
+    steps: ["sendQuestion"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["NOTE_STAYS_IN_COMPOSER"],
+    property: "noteStaysInComposer",
+    steps: ["sendQuestion"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["EDIT_KEEPS_SAVED_ENTRY"],
+    property: "nothingRunsTwice",
+    steps: ["sendQuestion", "lostReply", "editQuestion", "undoEdit", "sendQuestion"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["RETRY_REUSES_SAVED_IDS"],
+    property: "nothingRunsTwice",
+    steps: ["sendQuestion", "lostReply", "sendQuestion"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["EDITED_GETS_NEW_IDS"],
+    property: "editedQuestionRuns",
+    steps: ["sendQuestion", "lostReply", "editQuestion", "sendQuestion"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["GLUED_MARKER_STOPS"],
+    property: "gluedQuestionNeverReachesMain",
+    steps: ["sendQuestion", "lostReply", "glueMarker", "sendQuestion"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["SAFETY_NEEDS_SAVED_PROMPT"],
+    property: "ordinaryMidlineTextStillSends",
+    steps: ["sendQuestion", "lostReply", "replaceWithOrdinary", "sendQuestion"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["MAIN_SEND_DROPS_SAVED_ENTRY"],
+    property: "ordinarySendDropsSavedEntry",
+    steps: ["sendQuestion", "lostReply", "replaceWithOrdinary", "sendQuestion"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["ARRIVAL_KEEPS_EDITED"],
+    property: "editedQuestionSurvivesArrival",
+    steps: ["sendQuestion", "lostReply", "editQuestion", "arriveOriginal"],
+  },
+  {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["ARRIVAL_REMOVES_UNCHANGED"],
+    property: "unchangedQuestionLeavesOnArrival",
+    steps: ["sendQuestion", "lostReply", "arriveOriginal"],
+  },
+  {
+    model: "mobile-side-restore.tla.ts",
+    off: ["KEEP_ARCHIVED_WITHOUT_SETTINGS"],
+    property: "typedQuestionsKeptOnce",
+    steps: ["typeUnsentQuestionA", "typeQuestionWhileSignedOut", "restoreTypedQuestions"],
+  },
+  {
+    model: "mobile-side-restore.tla.ts",
+    off: ["JOIN_KEEPS_RETURNED_SETTINGS"],
+    property: "joinedQuestionKeepsPermission",
+    steps: [
+      "typeUnsentQuestionA",
+      "typeQuestionWhileSignedOut",
+      "returnQuestionB",
+      "restoreTypedQuestions",
+      "widenThread",
+      "sendJoinedQuestion",
+    ],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["REQUEST_RELAUNCHES_APP"],
+    property: "restartAppliesChanges",
+    steps: ["changePlugins", "pressRestart", "superviseStop"],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["BACKEND_USES_LAUNCH_SELECTION"],
+    property: "windowAndBackendAgree",
+    steps: ["changePlugins", "stopUnasked", "superviseStop"],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["HELD_UNTIL_RELAUNCH"],
+    property: "windowAndBackendAgree",
+    steps: ["allow", "stopUnasked", "superviseStop"],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["ONLY_REQUEST_RELAUNCHES"],
+    property: "onlyARequestRelaunches",
+    steps: ["stopUnasked", "superviseStop"],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["PAGE_SAVES_LAST"],
+    property: "relaunchKeepsText",
+    steps: ["pressRestart", "superviseStop", "type", "relaunch"],
   },
   {
     model: "stop-commit.tla.ts",
@@ -131,13 +240,42 @@ const guards = [
     off: ["STOP_RAISES_LIMIT"],
     property: "stoppedWorkNeverStarts",
     steps: [
+      "startPreparedRun",
+      "delegateFromA",
+      "completeRun",
+      "sendLaterMessage",
+      "stopThread",
+      "startWorkOfA",
+    ],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_EXEMPTS_RUN"],
+    property: "retriedRunCanDelegate",
+    steps: [
       "stopThread",
       "sendLaterMessage",
-      "delegate",
-      "completeRun",
-      "retryPreparation",
       "stopThread",
-      "startWork",
+      "deliverInterrupt",
+      "retryPreparation",
+      "startPreparedRun",
+    ],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["STOP_CLEARS_EXEMPTION"],
+    property: "stoppedWorkNeverStarts",
+    steps: [
+      "stopThread",
+      "sendLaterMessage",
+      "stopThread",
+      "deliverInterrupt",
+      "retryPreparation",
+      "startPreparedRun",
+      "delegateFromA",
+      "completeRun",
+      "stopThread",
+      "startWorkOfA",
     ],
   },
   {
@@ -178,7 +316,7 @@ async function verify(fileName: string, source: string) {
     ...compiled,
     workers: 1,
     maxSetSize: 5000,
-    maxStoredValues: 100_000,
+    maxStoredValues: 200_000,
     maxHeapObjects: 10_000,
     onPrint: () => {},
   });

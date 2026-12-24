@@ -23,7 +23,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { parseAst, transformWithOxc } from "vite-plus";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
@@ -277,7 +277,7 @@ describe("plugin activity projection", () => {
   });
 
   it("uses the item's updatedAt instead of the device or projection clock", () => {
-    using _now = vi.spyOn(Date, "now").mockReturnValue(0);
+    using _now = rs.spyOn(Date, "now").mockReturnValue(0);
     const item = { ...command(1), updatedAt: DateTime.makeUnsafe("2026-06-20T01:02:03.456Z") };
     const snapshot = derivePluginActivity({
       scope,

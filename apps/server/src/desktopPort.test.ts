@@ -2,7 +2,7 @@
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NetService from "@t3tools/shared/Net";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

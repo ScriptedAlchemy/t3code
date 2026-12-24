@@ -13,14 +13,17 @@ import {
   ThreadId,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { act, render } from "../../../test/render";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
+
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
@@ -60,15 +63,15 @@ const threadFamilyRead = {
   ],
 };
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   connected: true,
   tasksLoaded: true,
-  remove: vi.fn(),
+  remove: rs.fn(),
   tasks: [] as ScheduledTask[],
   secondary: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
-  upsert: vi.fn(),
+  upsert: rs.fn(),
 }));
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
@@ -103,8 +106,8 @@ function secondaryEnvironment() {
   return { ...environment(), environmentId: secondaryId, label: "Secondary" };
 }
 
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/session"), () => ({
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   readEnvironmentScope: () => true,
 }));
 
@@ -120,7 +123,7 @@ function environment() {
   };
 }
 
-vi.mock(import("./SettingsScopeContext"), async (original) => {
+rs.mock(import("./SettingsScopeContext"), () => {
   const scope = () => {
     const entry = environment();
     return {
@@ -137,12 +140,12 @@ vi.mock(import("./SettingsScopeContext"), async (original) => {
     };
   };
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("./SettingsScopeContext")>("./SettingsScopeContext"),
     useSettingsScope: scope as never,
   };
 });
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
 
   return {
     ...actual,
@@ -163,16 +166,16 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../../state/threads"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/threads"), () => {
+  const actual = rs.requireActual<typeof import("../../state/threads")>("../../state/threads");
   return {
     ...actual,
     threadFamilies: { ...actual.threadFamilies, familyAtom: (() => threadFamilyRead) as never },
   };
 });
 // Mirrors the real query: a null request (disconnected environment) has no data.
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/query"), () => ({
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: ((request: unknown) => ({
     data:
       request === null || request === threadFamilyRead
@@ -180,20 +183,20 @@ vi.mock(import("../../state/query"), async (original) => ({
         : { tasks: state.tasksLoaded ? state.tasks : [] },
     error: null,
     isPending: false,
-    refresh: vi.fn(),
+    refresh: rs.fn(),
   })) as never,
 }));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: ((id: EnvironmentId) =>
     id === secondaryId ? secondaryEnvironment() : environment()) as never,
 }));
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/entities"), () => ({
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
 }));
-vi.mock(import("../../hooks/useSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../hooks/useSettings"), () => ({
+  ...rs.requireActual<typeof import("../../hooks/useSettings")>("../../hooks/useSettings"),
   useEnvironmentSettings: (() => state.settings) as never,
 }));
 
@@ -246,8 +249,8 @@ function setupEffortTask() {
 }
 
 async function fillTitleAndPrompt() {
-  await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Effort task");
-  await userEvent.fill(page.getByRole("textbox", { name: "Prompt", exact: true }), "Review issues");
+  await page.getByRole("textbox", { name: "Name" }).fill("Effort task");
+  await page.getByRole("textbox", { name: "Prompt", exact: true }).fill("Review issues");
 }
 
 describe("ScheduledTasksSettings", () => {
@@ -259,19 +262,19 @@ describe("ScheduledTasksSettings", () => {
         <ConfirmDialogHost />
       </>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Delete", exact: true }));
+    await screen.getByRole("button", { name: "Actions for Review issues" }).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
     await expect.element(page.getByRole("alertdialog")).toBeVisible();
     expect(state.remove).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("button", { name: "Cancel", exact: true }));
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     expect(state.remove).not.toHaveBeenCalled();
     await expect
       .element(screen.getByRole("button", { name: "Actions for Review issues" }))
       .toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Delete", exact: true }));
-    await userEvent.click(page.getByRole("button", { name: "Confirm", exact: true }));
-    await vi.waitFor(() =>
+    await screen.getByRole("button", { name: "Actions for Review issues" }).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+    await rs.waitFor(() =>
       expect(state.remove).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         environmentId,
         input: { id: task.id },
@@ -296,7 +299,7 @@ describe("ScheduledTasksSettings", () => {
       await page.getByRole("option", { name: /GPT-5.4/ }).click();
       await expect.element(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
       await page.getByRole("button", { name: editing ? "Save task" : "Create task" }).click();
-      await vi.waitFor(() =>
+      await rs.waitFor(() =>
         expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
           environmentId,
           input: expect.objectContaining({ modelSelection: selection }),
@@ -313,7 +316,7 @@ describe("ScheduledTasksSettings", () => {
     await page.getByRole("menuitemradio", { name: /^Low/ }).click();
     await expect.element(page.getByRole("button", { name: "Low", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Save task" }).click();
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
         environmentId,
         input: expect.objectContaining({
@@ -329,9 +332,11 @@ describe("ScheduledTasksSettings", () => {
     await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
     await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
     await page.getByRole("option", { name: /Plain model/ }).click();
-    expect(page.getByRole("button", { name: "High", exact: true }).query()).toBeNull();
+    expect(
+      within(document.body).queryByRole("button", { name: accessibleName("High", true) }),
+    ).toBeNull();
     await page.getByRole("button", { name: "Save task" }).click();
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
         environmentId,
         input: expect.objectContaining({
@@ -358,6 +363,6 @@ describe("ScheduledTasksSettings", () => {
     await act(() => registry.set(permissions.get(secondaryId)!, true));
     await expect.element(create).toBeEnabled();
     await create.click();
-    await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
+    await expect.element(page.getByLabel("Runs on")).toContainText("Secondary");
   });
 });

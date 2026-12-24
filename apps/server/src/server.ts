@@ -42,6 +42,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
@@ -882,7 +883,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   FeatureRuntime.layer.pipe(
     Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
     Layer.provide(layerIssueService),
+    Layer.provide(layerPullRequestService),
     Layer.provide(ProjectionStoreV2.layer),
+    Layer.tap((context) =>
+      PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+    ),
   ),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -1337,8 +1342,16 @@ const layerMakeServer = Layer.unwrap(
       Effect.gen(function* () {
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+        const plugins = yield* Effect.serviceOption(ProviderPluginSource.ProviderPluginSource);
         yield* startup.awaitCommandReady.pipe(
-          Effect.andThen(receiver.announceServerReady),
+          Effect.andThen(
+            receiver.announceServerReady(
+              Option.match(plugins, {
+                onNone: () => [],
+                onSome: ({ waiting }) => waiting.map(({ pluginId }) => pluginId),
+              }),
+            ),
+          ),
           Effect.ignore,
           Effect.forkScoped,
         );

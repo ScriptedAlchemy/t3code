@@ -1,5 +1,5 @@
-import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { describe, expect, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
@@ -245,7 +245,7 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
 it.effect("re-reads a file patch read while its preview revalidated to a new fingerprint", () =>
   Effect.gen(function* () {
     let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
     const previewStarted = yield* Deferred.make<void>();
     const releasePreview = yield* Deferred.make<void>();
     let previewReads = 0;
@@ -351,7 +351,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let now = 0;
-      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
       const patch1Started = yield* Deferred.make<void>();
       const releasePatch1 = yield* Deferred.make<void>();
       let previewReads = 0;
@@ -480,7 +480,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let now = 0;
-      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
       const patch1Started = yield* Deferred.make<void>();
       const releasePatch1 = yield* Deferred.make<void>();
       const preview2Started = yield* Deferred.make<void>();
@@ -625,7 +625,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let now = 0;
-      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
       const paths = ["file-1.ts", "file-2.ts", "file-3.ts", "file-4.ts", "file-5.ts"] as const;
       const fingerprints = new Map<string, string>(
         paths.map((path, index) => [path, `fp-${index + 1}-v1`]),
@@ -787,7 +787,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let now = 0;
-      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
       const waitingPatchStarted = yield* Deferred.make<void>();
       const releaseWaitingPatch = yield* Deferred.make<void>();
       const previewFailed = yield* Deferred.make<void>();
@@ -943,7 +943,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let now = 0;
-      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
       const trackedPatchStarted = yield* Deferred.make<void>();
       const untrackedPatchStarted = yield* Deferred.make<void>();
       const releasePatches = yield* Deferred.make<void>();
@@ -1142,7 +1142,7 @@ it.effect(
 it.effect("refreshes only files whose fingerprint changed across diff preview refreshes", () =>
   Effect.gen(function* () {
     let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
     let previewReads = 0;
     const patchReads = new Map<string, number>();
     let aFingerprint: string | undefined = "fp-a1";
@@ -1273,7 +1273,7 @@ it.effect("refreshes only files whose fingerprint changed across diff preview re
 it.effect("re-reads a patch read at B once its preview returns to A, and on Refresh", () =>
   Effect.gen(function* () {
     let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
     let fileVersion = "A";
     let patchReads = 0;
     const rpcSession = {
@@ -1375,7 +1375,7 @@ it.effect("re-reads a patch read at B once its preview returns to A, and on Refr
 it.effect("re-reads a patch read during a pending preview once the user Refreshes", () =>
   Effect.gen(function* () {
     let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
     const previewStarted = yield* Deferred.make<void>();
     const releasePreview = yield* Deferred.make<void>();
     let fileVersion = "A";
@@ -2212,8 +2212,8 @@ describe("environment query lifecycle", () => {
 
   it.effect("stops interval polling and reconnect refetches while unmounted", () =>
     Effect.gen(function* () {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
       let executions = 0;
       const trigger = Atom.make(0).pipe(Atom.keepAlive);
       const harness = yield* makeEnvironmentQueryHarness(
@@ -2237,13 +2237,13 @@ describe("environment query lifecycle", () => {
       const unmount = registry.mount(harness.atom);
       expect(yield* read).toBe(1);
 
-      vi.advanceTimersByTime(1_000);
+      rs.advanceTimersByTime(1_000);
       expect(yield* read).toBe(2);
 
       unmount();
       // Drain the microtask removal cascade (member -> active -> interval) while `cache` stays warm.
       yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
-      vi.advanceTimersByTime(5_000);
+      rs.advanceTimersByTime(5_000);
       expect(executions).toBe(2);
 
       yield* SubscriptionRef.set(harness.supervisorSession, Option.some({ ...QUERY_RPC_SESSION }));
@@ -2257,7 +2257,7 @@ describe("environment query lifecycle", () => {
       // Unmount until cache idle TTL expires, mutate trigger while cold, then remount: must run once, not twice.
       remount();
       yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
-      vi.advanceTimersByTime(65_000);
+      rs.advanceTimersByTime(65_000);
       registry.set(trigger, 1);
       expect(executions).toBe(3);
 
@@ -2271,7 +2271,7 @@ describe("environment query lifecycle", () => {
   it.effect("refetches a stale query on remount while another view keeps the cache live", () =>
     Effect.gen(function* () {
       let now = 0;
-      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
       let contents = "before edit";
       let fetches = 0;
       const harness = yield* makeEnvironmentQueryHarness(

@@ -11,9 +11,10 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import type { toastManager } from "./ui/toast";
+import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
 
 interface MockEnvState {
   phase: "connected" | "disconnected";
@@ -36,12 +37,12 @@ const {
   registryState,
   clientSettingsState,
   serverUpdateCalls,
-} = vi.hoisted(() => ({
-  add: vi.fn<typeof toastManager.add>(),
-  update: vi.fn<typeof toastManager.update>(),
-  closeToast: vi.fn<typeof toastManager.close>(),
+} = rs.hoisted(() => ({
+  add: rs.fn<typeof toastManager.add>(),
+  update: rs.fn<typeof toastManager.update>(),
+  closeToast: rs.fn<typeof toastManager.close>(),
   toastCallbacks: new Map<string, (() => void) | undefined>(),
-  openExternal: vi.fn(async (_url: string) => {}),
+  openExternal: rs.fn(async (_url: string) => {}),
   sourceControlCommands: { checkStarred: Symbol("checkStarred"), star: Symbol("star") },
   serverCommands: { updateSettings: Symbol("updateSettings") },
   starred: {
@@ -120,9 +121,9 @@ function getSessionAtom(environmentId: EnvironmentId) {
   return atom;
 }
 
-vi.mock("./ui/toast", () => ({ toastManager: { add, update, close: closeToast } }));
-vi.mock("../localApi", () => ({ readLocalApi: () => ({ shell: { openExternal } }) }));
-vi.mock("../rpc/atomRegistry", () => ({
+rs.mock("./ui/toast", () => ({ toastManager: { add, update, close: closeToast } }));
+rs.mock("../localApi", () => ({ readLocalApi: () => ({ shell: { openExternal } }) }));
+rs.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (atom: Atom.Atom<unknown>) => registryState.registry!.get(atom),
     subscribe: (
@@ -132,7 +133,7 @@ vi.mock("../rpc/atomRegistry", () => ({
     ) => registryState.registry!.subscribe(atom, listener, options),
   },
 }));
-vi.mock("../connection/catalog", () => ({
+rs.mock("../connection/catalog", () => ({
   environmentCatalog: {
     get catalogValueAtom() {
       return registryState.catalogAtom!;
@@ -140,14 +141,14 @@ vi.mock("../connection/catalog", () => ({
     stateAtom: (environmentId: EnvironmentId) => getConnectionAtom(environmentId),
   },
 }));
-vi.mock("../state/server", () => ({
+rs.mock("../state/server", () => ({
   serverEnvironment: {
     settingsValueAtom: (environmentId: EnvironmentId) => getSettingsAtom(environmentId),
     updateSettings: serverCommands.updateSettings,
   },
 }));
-vi.mock("../state/session", async () => {
-  const { sessionGrantsScope } = await import("@t3tools/contracts");
+rs.mock("../state/session", () => {
+  const { sessionGrantsScope } = t3toolsContracts;
   return {
     environmentSession: {
       sessionStateAtom: (environmentId: EnvironmentId) => getSessionAtom(environmentId),
@@ -161,7 +162,7 @@ vi.mock("../state/session", async () => {
     },
   };
 });
-vi.mock("../hooks/useSettings", () => ({
+rs.mock("../hooks/useSettings", () => ({
   ensureClientSettingsHydrated: async () => {
     if (clientSettingsState.hydrateError) throw clientSettingsState.hydrateError;
     if (!clientSettingsState.hydrated) {
@@ -195,8 +196,8 @@ vi.mock("../hooks/useSettings", () => ({
     };
   },
 }));
-vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: sourceControlCommands }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+rs.mock("../state/sourceControl", () => ({ sourceControlEnvironment: sourceControlCommands }));
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   runAtomCommand: async (
     _registry: unknown,
     command: unknown,
@@ -282,7 +283,7 @@ function setup({
   serverSettings = DEFAULT_SERVER_SETTINGS as ServerSettings | null,
   localDismissed = false,
 } = {}) {
-  vi.clearAllTimers();
+  rs.clearAllTimers();
   let nextToastId = 0;
   toastCallbacks.clear();
   add.mockReset().mockImplementation((options) => {
@@ -326,13 +327,13 @@ function setup({
 
   const store = new Map<string, string>([["t3code:github-star-prompt:sent", String(sent)]]);
   if (localDismissed) store.set(DISMISSED_KEY, "true");
-  vi.stubGlobal("document", {
+  rs.stubGlobal("document", {
     hasFocus: () => page.focused,
     get activeElement() {
       return page.activeElement;
     },
   });
-  vi.stubGlobal("window", {
+  rs.stubGlobal("window", {
     addEventListener: page.events.addEventListener.bind(page.events),
     removeEventListener: page.events.removeEventListener.bind(page.events),
     localStorage: {
@@ -348,14 +349,14 @@ function setup({
 
 // A fresh module import stands in for an app reload; storage and settings survive it.
 async function startSession() {
-  vi.resetModules();
+  rs.resetModules();
   const session = await import("./GitHubStarPrompt");
   return {
     startSync: session.startGitHubStarPromptSync,
     // Sends a prompt, then leaves the page idle long enough to ask.
     send: async () => {
       const sent = session.recordPromptSent(environmentId);
-      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      await rs.advanceTimersByTimeAsync(IDLE_MS);
       await sent;
     },
     sendWithoutWaiting: () => void session.recordPromptSent(environmentId),
@@ -363,7 +364,7 @@ async function startSession() {
 }
 
 describe("recordPromptSent", () => {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
 
   it("asks after five prompts, once per session, and never again once closed", async () => {
     const store = setup();
@@ -382,7 +383,7 @@ describe("recordPromptSent", () => {
     expect(add).toHaveBeenCalledTimes(2);
 
     add.mock.lastCall?.[0].onClose?.();
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(store.get(DISMISSED_KEY)).toBe("true");
     expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
     expect(serverDismissed(environmentId)).toBe(true);
@@ -393,6 +394,6 @@ describe("recordPromptSent", () => {
     session = await startSession();
     for (let sent = 0; sent < 10; sent++) await session.send();
     expect(add).toHaveBeenCalledTimes(2);
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 });

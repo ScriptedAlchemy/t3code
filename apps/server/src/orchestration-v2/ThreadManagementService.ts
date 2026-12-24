@@ -1572,6 +1572,7 @@ const make = Effect.gen(function* () {
         (item) =>
           item.type === "user_message" &&
           (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+          item.status === "completed" &&
           item.completedAt !== null &&
           !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt),
       )
@@ -2160,14 +2161,26 @@ const make = Effect.gen(function* () {
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
     if (input.scope !== undefined && input.stopThreadId === undefined) {
+      // Busy children share one wait, as in the parent's own Stop. The worker retries them soon.
+      const startedAt = yield* Clock.currentTimeMillis;
+      const stop = { stopThreadId: input.threadId, commandId: input.commandId };
+      const withinWait = (
+        end: (lockWaitMs: number) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>,
+      ) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) =>
+            end(Math.max(0, Orchestrator.STOP_CHILD_LOCK_WAIT_MS - Math.max(0, now - startedAt))),
+          ),
+          Effect.catch((error) => Effect.sync(() => failures.push(error))),
+        );
       for (const target of input.scope.policyWork)
-        yield* orchestrator
-          .stopPolicyOwnedWork({
-            stopThreadId: input.threadId,
-            commandId: input.commandId,
-            target,
-          })
-          .pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+        yield* withinWait((lockWaitMs) =>
+          orchestrator.stopPolicyOwnedWork({ ...stop, target, lockWaitMs }),
+        );
+      for (const { threadId } of input.scope.threads)
+        yield* withinWait((lockWaitMs) =>
+          orchestrator.stopPolicyChildRuns({ ...stop, threadId, lockWaitMs }),
+        );
       // The transaction captured the entire authorized subtree. A retry never
       // walks newly discovered tasks beneath one of these historical children.
       for (const captured of input.scope.threads)

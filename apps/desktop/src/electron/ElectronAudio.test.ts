@@ -1,18 +1,19 @@
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { app } from "electron";
-import { expect, vi } from "vite-plus/test";
-import { it } from "@effect/vitest";
+import { expect, rs } from "@rstest/core";
+import { it } from "effect-rstest";
 import * as Fiber from "effect/Fiber";
 
-const { getAppMetrics, kill } = vi.hoisted(() => ({ getAppMetrics: vi.fn(), kill: vi.fn() }));
-vi.mock("node:process", () => ({ kill }));
-vi.mock("electron", async () => {
-  const { EventEmitter } = await import("node:events");
+const { getAppMetrics, kill } = rs.hoisted(() => ({ getAppMetrics: rs.fn(), kill: rs.fn() }));
+rs.mock("node:process", () => ({ kill }));
+rs.mock("electron", () => {
+  const { EventEmitter } = nodeEvents;
   return { app: Object.assign(new EventEmitter(), { getAppMetrics }) };
 });
 
 import { restart } from "./ElectronAudio.ts";
+import * as nodeEvents from "node:events" with { rstest: "importActual" };
 
 const audio = { pid: 42, type: "Utility", serviceName: "audio.mojom.AudioService" };
 

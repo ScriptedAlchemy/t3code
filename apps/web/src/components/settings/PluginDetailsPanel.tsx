@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { looksLikeAnotherName } from "@t3tools/shared/displayText";
 import { ensureLocalApi } from "~/localApi";
 
 import { useUiCompositionValue } from "../../federation/uiComposition";
@@ -58,7 +59,12 @@ import {
 } from "./PluginNotices";
 import { PluginOptionNames, PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginToolApprovals } from "./PluginToolApprovals";
-import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
+import {
+  isRunning,
+  usePluginCatalog,
+  usePluginEnvironment,
+  usePluginSettings,
+} from "./pluginCatalog";
 import {
   findCatalogPlugin,
   getsNoUpdates,
@@ -142,6 +148,7 @@ function PluginDetails(props: ScopedProps) {
     return (
       <>
         <PluginNotices
+          actions={actions}
           catalog={catalog}
           canChange={api.canChange}
           environmentId={environmentId}
@@ -184,6 +191,7 @@ function PluginDetails(props: ScopedProps) {
   return (
     <>
       <PluginNotices
+        actions={actions}
         catalog={catalog}
         canChange={api.canChange}
         environmentId={environmentId}
@@ -355,6 +363,15 @@ function PluginSummary({
       {installed?.unavailable ? (
         <Notice title={gt`This plugin couldn't start`}>{installed.unavailable}</Notice>
       ) : null}
+      {plugin.accountRequest ? (
+        <AccountRequestNotice
+          request={plugin.accountRequest}
+          environmentLabel={environmentLabel}
+          busy={busy}
+          disabled={locked}
+          onAllow={api.canChange ? () => actions.allowAccounts(plugin) : undefined}
+        />
+      ) : null}
       {!installed && available?.problem ? (
         <Notice title={gt`This plugin can't run on ${{ environment: environmentLabel }}`}>
           {available.problem}
@@ -431,6 +448,92 @@ function Notice({ title, children }: { readonly title: string; readonly children
   );
 }
 
+type RequestSource = NonNullable<PluginCatalogEntry["accountRequest"]>["previous"];
+
+/** A registry chooses its own name, so the address comes first and names are only what it says. */
+function SourceFacts({
+  source: { origin, publisher, url },
+  registry,
+}: {
+  readonly source: NonNullable<RequestSource>;
+  readonly registry?: string | undefined;
+}) {
+  const gt = useGT();
+  return (
+    <div>
+      {url ? (
+        <p className="font-medium">{url}</p>
+      ) : origin === "local" ? (
+        <p>{gt`Installed from a local copy.`}</p>
+      ) : origin === "unknown" ? (
+        <p>{gt`T3 Code cannot tell where this copy came from.`}</p>
+      ) : null}
+      {publisher ? <p>{gt`Publisher: ${{ publisher }}`}</p> : null}
+      {registry ? <p>{gt`Name of the registry: ${{ registry }}`}</p> : null}
+      {[publisher, registry].some((name) => name && looksLikeAnotherName(name)) ? (
+        <p className="font-medium">
+          {gt`A name here uses letters from another alphabet that look like others. Check the address.`}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** T3 Code doesn't load a plugin from a new source until the user lets it use saved accounts. */
+function AccountRequestNotice({
+  request,
+  environmentLabel,
+  busy,
+  disabled,
+  onAllow,
+}: {
+  readonly request: NonNullable<PluginCatalogEntry["accountRequest"]>;
+  readonly environmentLabel: string;
+  readonly busy: boolean;
+  readonly disabled: boolean;
+  /** Absent when this connection may not change plugins. */
+  readonly onAllow: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const { registry, previous } = request;
+  const names = request.accounts.join(", ");
+  return (
+    <Alert variant="warning" controlAlignment="first-line">
+      <TriangleAlertIcon />
+      <AlertTitle>{gt`This plugin comes from a new source`}</AlertTitle>
+      <AlertDescription className="min-w-0 break-words">
+        <p>
+          <T>
+            T3 Code does not run it or give it your existing accounts until you allow it. Its code
+            then runs in T3 Code on <Var>{environmentLabel}</Var> with full access.
+          </T>
+        </p>
+        <SourceFacts source={request} registry={registry} />
+        {previous ? (
+          <div>
+            <p>
+              <T>Before, this plugin came from:</T>
+            </p>
+            {previous.origin === "local" && request.origin === "local" ? (
+              <p>{gt`A local copy with other files.`}</p>
+            ) : (
+              <SourceFacts source={previous} />
+            )}
+          </div>
+        ) : null}
+        {names ? <p>{gt`Accounts: ${{ names }}`}</p> : null}
+      </AlertDescription>
+      {onAllow ? (
+        <AlertAction>
+          <Button size="xs" variant="outline" disabled={disabled} {...waitWhile(busy, onAllow)}>
+            {gt`Allow accounts`}
+          </Button>
+        </AlertAction>
+      ) : null}
+    </Alert>
+  );
+}
+
 function InstalledPluginOptions(
   props: ScopedProps & {
     readonly catalog: PluginCatalog;
@@ -450,6 +553,7 @@ function InstalledPluginOptions(
   );
   const { enabled } = plugin.installed;
   const editors = plugin.composerEditors ?? [];
+  const intelligence = plugin.intelligence ?? [];
   const { serverConfig, environmentId } = environment;
   const usesModels =
     supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
@@ -458,6 +562,7 @@ function InstalledPluginOptions(
     usesModels ||
     plugin.hasSettings ||
     editors.length > 0 ||
+    intelligence.length > 0 ||
     plugin.pluginId === PEEKABOO_PLUGIN_ID;
   return (
     <>
@@ -487,6 +592,50 @@ function InstalledPluginOptions(
         </Alert>
       ) : null}
       {enabled ? <PluginPlaces pluginId={plugin.pluginId} /> : null}
+      {intelligence.length > 0 ? (
+        <SettingsSection
+          id="plugin-intelligence"
+          title={gt`Project intelligence`}
+          description={gt`Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.`}
+        >
+          {intelligence.map(({ capability, selected, overridden }) => {
+            const title = {
+              code: gt`Code search in drafts and threads`,
+              memory: gt`Memory recall and curation`,
+              summaries: gt`Summary planning and search`,
+            }[capability];
+            return (
+              <SettingsRow
+                key={capability}
+                title={title}
+                description={
+                  overridden ? gt`An environment variable controls this setting.` : undefined
+                }
+                control={
+                  <Switch
+                    checked={selected}
+                    disabled={
+                      disabled ||
+                      overridden ||
+                      (!selected && (!enabled || !!plugin.installed.unavailable))
+                    }
+                    readOnly={busy}
+                    aria-label={title}
+                    onCheckedChange={(next) =>
+                      void actions.run({
+                        action: "setIntelligencePlugin",
+                        pluginId: plugin.pluginId,
+                        capability,
+                        selected: next,
+                      })
+                    }
+                  />
+                }
+              />
+            );
+          })}
+        </SettingsSection>
+      ) : null}
       {editors.length > 0 ? (
         <SettingsSection
           id="plugin-composer-editor"
@@ -651,6 +800,8 @@ function ProviderPluginOptions({
   const gt = useGT();
   const navigate = useNavigate();
   const { pluginId } = plugin;
+  // Its options come from the running plugin, and one that waits does not run.
+  const active = plugin.installed.enabled && isRunning(plugin);
   const providers = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.providers ?? NO_PROVIDERS,
@@ -708,11 +859,16 @@ function ProviderPluginOptions({
   });
   return (
     <>
-      {!plugin.hasSettings ? null : settingsApi.canChange ? (
+      {plugin.startsAfterRestart ? (
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">
+          <T>If this plugin has more options, they appear here after the restart.</T>
+        </p>
+      ) : null}
+      {!plugin.hasSettings || !isRunning(plugin) ? null : settingsApi.canChange ? (
         <PluginSettingsForm
           environmentId={environmentId}
           api={settingsApi}
-          active={plugin.installed.enabled}
+          active={active}
           restartRequired={restartRequired}
           actions={actions}
           accountsUsing={accountsUsing}
@@ -733,7 +889,7 @@ function ProviderPluginOptions({
             : gt`Each account chooses its own connection in Providers.`
         }
         headerAction={
-          connectable.length > 0 && !needsSetup && plugin.installed.enabled ? (
+          connectable.length > 0 && !needsSetup && active ? (
             <Menu>
               <MenuTrigger render={<Button size="xs" variant="ghost-muted" />}>
                 <PlusIcon />
@@ -757,7 +913,7 @@ function ProviderPluginOptions({
                 ))}
               </MenuPopup>
             </Menu>
-          ) : addsProvider && plugin.installed.enabled ? (
+          ) : addsProvider && active ? (
             <Button
               size="xs"
               variant="ghost-muted"
@@ -775,7 +931,7 @@ function ProviderPluginOptions({
       >
         {plugin.usedBy.length === 0 ? (
           <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-            {!plugin.installed.enabled || !settingsApi.canChange ? (
+            {!active || !settingsApi.canChange ? (
               <T>No accounts use this plugin.</T>
             ) : needsSetup ? (
               <T>Finish the options above first, then connect an account.</T>

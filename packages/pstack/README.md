@@ -18,8 +18,8 @@ delivered content, including file paths and executable flags.
 From the repository root:
 
 ```sh
-vp test run packages/pstack
-vp test run apps/server/src/pstack
+vp exec rs test run packages/pstack
+vp exec rs test run apps/server/src/pstack
 ```
 
 Review upstream changes against the recorded revision and apply the relevant changes directly

@@ -7,7 +7,7 @@ import {
 import * as Predicate from "effect/Predicate";
 import { RpcSchema } from "effect/rpc";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { v2ShellSnapshot, v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
 import { WsRpcClientGroup } from "./clientGroup.ts";

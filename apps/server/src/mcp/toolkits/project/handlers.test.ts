@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   EnvironmentId,
   EventId,
@@ -154,6 +154,18 @@ const clientLaunchHarness = (input: {
                   modelSelection: launch.modelSelection ?? modelSelection,
                   deletedAt: null,
                 },
+          );
+        },
+        getThreadRecords: (threadId, kinds, options) => {
+          const launch = input.launched.find((candidate) => candidate.threadId === threadId);
+          if (launch === undefined) return real.getThreadRecords(threadId, kinds, options);
+          return Effect.succeed(
+            idleThreadProjection({
+              ...liveThreadShell(launch.threadId!),
+              projectId: launch.projectId,
+              modelSelection: launch.modelSelection ?? modelSelection,
+              deletedAt: null,
+            }),
           );
         },
       }),

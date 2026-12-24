@@ -2,6 +2,7 @@ import {
   canonicalizeJson,
   canonicalJsonDigest,
   type FeatureInstallPointer,
+  PluginIntelligenceCapability,
   type PluginCatalog as PluginCatalogResult,
   type PluginCatalogEntry,
   type PluginChangeInput,
@@ -22,6 +23,12 @@ import {
   readProviderActivation,
   readProviderPin,
 } from "@t3tools/plugin-api/installation";
+import {
+  findInstallRecord,
+  type InstallRecord,
+  isCertainRecord,
+  releaseSource,
+} from "@t3tools/plugin-api/provider-sources";
 import { isCompanionRelease } from "@t3tools/plugin-api/registry";
 import {
   contributedDriverKinds,
@@ -37,15 +44,18 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
-import { pluginWriteError } from "./pluginArtifactStore.ts";
+import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import { holdPluginChangeLock } from "./pluginChangeLock.ts";
 import * as PluginRegistries from "./PluginRegistries.ts";
+import * as ProviderPluginSource from "./ProviderPluginSource.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
+import type { AccountRequest } from "./providerAccounts.ts";
 import { preparationMarker } from "./providerPreparationSelection.ts";
 
 type PluginChange = Exclude<
@@ -81,6 +91,7 @@ interface Installed {
   readonly provider: ProviderPluginRelease | undefined;
   /** The plugin API and Effect versions the release was built for. */
   readonly builtFor: BuiltFor;
+  readonly capabilities?: ReadonlyArray<PluginIntelligenceCapability>;
   readonly editors: ReadonlyArray<string>;
 }
 
@@ -114,6 +125,28 @@ interface BuiltFor {
 const sameBuildTarget = (listing: BuiltFor, installed: BuiltFor) =>
   listing.hostApiVersion === installed.hostApiVersion &&
   (installed.effectVersion === undefined || listing.effectVersion === installed.effectVersion);
+
+const accountRequestEntry = ({
+  source: { key, origin, publisher, registry, url },
+  accounts,
+  previous,
+}: AccountRequest): NonNullable<PluginCatalogEntry["accountRequest"]> => ({
+  source: key,
+  origin,
+  ...(publisher === undefined ? {} : { publisher }),
+  ...(registry === undefined ? {} : { registry }),
+  ...(url === undefined ? {} : { url }),
+  accounts,
+  ...(previous === undefined
+    ? {}
+    : {
+        previous: {
+          origin: previous.origin,
+          ...(previous.publisher === undefined ? {} : { publisher: previous.publisher }),
+          ...(previous.url === undefined ? {} : { url: previous.url }),
+        },
+      }),
+});
 
 const incompatible = (release: ProviderPluginRelease) => {
   try {
@@ -172,8 +205,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const features = yield* FeaturePluginInstaller.FeaturePluginInstaller;
   const registries = yield* PluginRegistries.PluginRegistries;
   const environment = yield* HostProcess.Environment;
-  const lockFile = (yield* Path.Path).join(stateDir, "plugin-changes");
   const changes = yield* Semaphore.make(1);
+  const path = yield* Path.Path;
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const overridden = {
     provider: environment.T3CODE_PROVIDER_PLUGINS !== undefined,
@@ -183,6 +216,10 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const savedSelections = Effect.all({
     provider: readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
     feature: readFeaturePin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
+    intelligence: featureInstallationRoot(stateDir).pipe(
+      Effect.flatMap(IntelligencePlugins.read),
+      Effect.result,
+    ),
     companions: featureInstallationRoot(stateDir).pipe(
       Effect.flatMap(readFeatureCompanionPins),
       Effect.map((pins) => Object.fromEntries(pins)),
@@ -193,22 +230,49 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const loaded = {
     provider: selectionKey(running.provider ?? saved.provider),
     feature: selectionKey(running.feature ?? saved.feature),
+    intelligence: canonicalizeJson(
+      (yield* IntelligencePlugins.AtStartup) ??
+        Result.getOrUndefined(saved.intelligence) ??
+        IntelligencePlugins.unavailableChoices,
+    ),
     companions: canonicalizeJson(saved.companions),
   };
-  const checkRestart = Effect.fn("PluginCatalog.checkRestart")(function* (
+  // Nothing asks about plugins that an environment variable chose.
+  // What this server left out when it started. The command line has no server to ask.
+  const started = yield* Effect.serviceOption(ProviderPluginSource.ProviderPluginSource);
+  const accountRequests = overridden.provider
+    ? Effect.succeed([])
+    : Effect.andThen(
+        // An account that was just added with a running plugin is no reason to ask about it.
+        Option.getOrUndefined(started)?.rememberAccounts ?? Effect.void,
+        providers.accountRequests,
+      );
+  const heldAtStart = new Set(
+    (Option.isSome(started)
+      ? started.value.waiting
+      : yield* accountRequests.pipe(Effect.orElseSucceed(() => []))
+    ).map(({ pluginId }) => pluginId),
+  );
+  const checkRestart = (
     plugins: ReadonlyArray<Installed>,
-  ) {
-    const now = yield* savedSelections;
+    requests: ReadonlyArray<AccountRequest>,
+    now: typeof saved,
+  ) => {
     // Enabling Peekaboo again does not revive the native runtime stopped by disabling it.
     return (
       (!overridden.provider && selectionKey(now.provider) !== loaded.provider) ||
+      // Allowed since this server started without it, or not allowed any more while it still runs.
+      heldAtStart.symmetricDifference(new Set(requests.map(({ pluginId }) => pluginId))).size > 0 ||
       (!overridden.feature &&
         (selectionKey(now.feature) !== loaded.feature ||
+          canonicalizeJson(
+            Result.getOrUndefined(now.intelligence) ?? IntelligencePlugins.unavailableChoices,
+          ) !== loaded.intelligence ||
           canonicalizeJson(now.companions) !== loaded.companions ||
           (running.companionDisabled?.() === true &&
             plugins.some(({ pluginId, enabled }) => pluginId === PEEKABOO_PLUGIN_ID && enabled))))
     );
-  });
+  };
 
   const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* (
     previous?: PluginKind,
@@ -267,6 +331,9 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           url: undefined,
           provider: undefined,
           builtFor: release,
+          capabilities: PluginIntelligenceCapability.literals.filter((capability) =>
+            IntelligencePlugins.supports(release, capability),
+          ),
           editors:
             unavailable === undefined
               ? (release.contributions ?? [])
@@ -287,15 +354,15 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   });
 
   // A provider added by URL has no artifact, and nothing here installed it.
-  const recordOf = (records: ReadonlyArray<PluginRegistries.InstallRecord>, plugin: Installed) =>
+  const recordOf = (records: ReadonlyArray<InstallRecord>, plugin: Installed) =>
     plugin.artifact === undefined
       ? undefined
-      : PluginRegistries.findInstallRecord(records, { ...plugin, artifact: plugin.artifact });
+      : findInstallRecord(records, { ...plugin, artifact: plugin.artifact });
 
   /** The registry an installed release came from. The host's catalog predates install records. */
   const originOf = (
     plugin: Installed,
-    record: PluginRegistries.InstallRecord | undefined,
+    record: InstallRecord | undefined,
     sources: ReadonlyArray<PluginRegistries.ReadRegistry>,
   ) =>
     record
@@ -333,11 +400,35 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     options = {},
   ) {
     const { refresh, settings } = options;
-    const [sources, records, installed] = yield* Effect.all([
+    const [sources, records, installed, requests, now] = yield* Effect.all([
       registries.read({ refresh }),
       registries.installs,
       readInstalled(undefined, true),
+      accountRequests,
+      savedSelections,
     ]);
+    const choices = IntelligencePlugins.resolve(
+      environment,
+      Result.getOrUndefined(now.intelligence),
+    );
+    const problem =
+      !overridden.feature && Result.isFailure(now.intelligence)
+        ? now.intelligence.failure
+        : undefined;
+    const canReset = problem !== undefined && IntelligencePlugins.canReset(problem);
+    const intelligence = (plugin: Installed) => {
+      if (plugin.kind !== "feature") return {};
+      const options = PluginIntelligenceCapability.literals.flatMap((capability) => {
+        const { pluginId, overridden } = choices[capability];
+        if (problem && !overridden) return [];
+        const selected =
+          pluginId === plugin.pluginId && (capability !== "code" || choices.code.includeProject);
+        return selected || plugin.capabilities?.includes(capability)
+          ? [{ capability, selected, overridden }]
+          : [];
+      });
+      return options.length ? { intelligence: options } : {};
+    };
     const joined = installed.plugins.map((plugin) => {
       const record = recordOf(records, plugin);
       const origin = originOf(plugin, record, sources);
@@ -378,10 +469,23 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         source,
         digest,
         update,
+        request:
+          plugin.kind === "provider"
+            ? requests.find(({ pluginId }) => pluginId === plugin.pluginId)
+            : undefined,
       };
     });
     const installedRows = joined.map(
-      ({ plugin, record, origin, listing, source, digest, update }): PluginCatalogEntry => ({
+      ({
+        plugin,
+        record,
+        origin,
+        listing,
+        source,
+        digest,
+        update,
+        request,
+      }): PluginCatalogEntry => ({
         pluginId: plugin.pluginId,
         kind: plugin.kind,
         ...PluginRegistries.presentation(
@@ -405,6 +509,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         hasSettings: (plugin.provider?.preparations ?? []).some(
           (preparation) => "settings" in preparation && preparation.settings !== undefined,
         ),
+        ...intelligence(plugin),
         ...(plugin.editors.length > 0
           ? {
               composerEditors: plugin.editors.map((id) => ({
@@ -412,6 +517,13 @@ const make = Effect.fn("PluginCatalog.make")(function* (
                 selected: id === installed.savedEditor,
               })),
             }
+          : {}),
+        ...(request ? { accountRequest: accountRequestEntry(request) } : {}),
+        ...(plugin.kind === "provider" &&
+        plugin.enabled &&
+        !request &&
+        heldAtStart.has(plugin.pluginId)
+          ? { startsAfterRestart: true as const }
           : {}),
       }),
     );
@@ -435,7 +547,17 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             })),
         ),
       ],
-      restartRequired: yield* checkRestart(installed.plugins),
+      ...(problem
+        ? {
+            intelligenceProblem: {
+              canReset,
+              message: canReset
+                ? "T3 Code cannot read intelligence.json. Reset saves a backup and restores the default code, memory and summary choices after restart."
+                : "T3 Code cannot read intelligence.json. Check the file and its permissions on the server, then refresh the list.",
+            },
+          }
+        : {}),
+      restartRequired: checkRestart(installed.plugins, requests, now),
       canRollback: installed.canRollback,
       overridden,
     };
@@ -506,9 +628,16 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const expected = {
       ...entry,
       keepDisabled: current?.enabled === false,
+      // What was allowed for one source is not for another, nor for files whose source is a guess.
       changesSource:
-        PluginRegistries.releaseSource(record) !==
-        PluginRegistries.releaseSource({ ...entry, registryUrl: status.url }),
+        !record ||
+        !isCertainRecord(record) ||
+        releaseSource(record) !== releaseSource({ ...entry, registryUrl: status.url }),
+      registry: {
+        registryUrl: status.url,
+        registryName: status.name,
+        ...(entry.publisher === undefined ? {} : { publisher: entry.publisher }),
+      },
     };
     const installer: Effect.Effect<unknown, ProviderInstallationError> =
       entry.kind === "provider"
@@ -525,7 +654,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       registryName: status.name,
       ...PluginRegistries.presentation(entry),
     };
-    const isPending = (item: PluginRegistries.InstallRecord) => item.artifact === undefined;
+    const isPending = (item: InstallRecord) => item.artifact === undefined;
     yield* registries.saveInstalls((saved) => [
       ...saved,
       { ...source, ...(current?.artifact === undefined ? {} : { replaces: current.artifact }) },
@@ -574,7 +703,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         const record = recordOf(records, plugin);
         if (!record || record.artifact !== undefined || plugin.artifact === undefined) return [];
         const { replaces: _, ...source } = record;
-        return [{ ...source, artifact: plugin.artifact }];
+        return [{ ...source, artifact: plugin.artifact, restored: true as const }];
       });
       yield* registries.saveInstalls((saved) => [
         ...saved.filter(({ artifact }) => artifact !== undefined),
@@ -589,18 +718,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   // An install decides from what is installed, so nothing may change that until it finishes. The
   // file lock covers the CLI, which changes the same selection from another process.
   const exclusive: PluginCatalog["Service"]["exclusive"] = (change) =>
-    Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => acquireServiceSelectionLock(lockFile),
-        catch: (cause) =>
-          pluginWriteError(
-            "Another plugin change is still running. Try again when it is done.",
-            cause,
-          ),
-      }),
-      (release) =>
-        Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
-    ).pipe(
+    holdPluginChangeLock(stateDir).pipe(
+      Effect.provideService(Path.Path, path),
       Effect.andThen(settleInstalls()),
       Effect.andThen(change),
       Effect.scoped,
@@ -657,6 +776,10 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           : features.enableInstalled(pluginId);
         return;
       }
+      case "allowAccounts":
+        yield* requireEditable("provider");
+        yield* providers.allowAccounts(input);
+        return;
       case "disable": {
         const { kind, pluginId } = yield* requireInstalled(input.pluginId);
         if (revoke) yield* revoke;
@@ -691,6 +814,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         yield* input.kind === "provider"
           ? providers.rollback()
           : features.manageCompanions({ action: "rollback" }, revoke);
+        return;
+      case "resetInvalidIntelligence":
+      case "setIntelligencePlugin":
+        yield* requireEditable("feature");
+        yield* features.selectIntelligence(input);
         return;
       case "setComposerEditor":
         yield* requireEditable("feature");

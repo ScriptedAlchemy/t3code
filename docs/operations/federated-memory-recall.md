@@ -1,10 +1,28 @@
-# Select a planner for automatic memory recall
+# Select memory and conversation summary planners
 
-The server uses its built-in planner unless the operator sets `T3CODE_PROJECT_MEMORY_PLAN` to the absolute path of a trusted local Module Federation Node container (`.cjs`). This runs code with the server's privileges. Keep the entire build in a directory controlled by the operator and outside project workspaces. The selection applies to all projects on that server. Each call handles one project's candidates.
+## Use an installed feature
 
-The [default recall planner](../../apps/server/src/project/knowledge/recallPlanner.ts) is part of the server. A custom planner can reorder or withhold matches. The server rejects a plan that promotes an ineligible candidate. If the plugin fails to load, T3 skips automatic recall for that turn. Unset `T3CODE_PROJECT_MEMORY_PLAN` and restart to use the bundled planner again.
+[Enable the paired release](federated-provider-pilot.md#install-a-paired-release) on the server that owns the projects. For TraceDecay, use the `tracedecay/workspace` feature. Confirm it is enabled with `t3 plugins feature status`. In **Settings → Plugins**, open the installed feature. Under **Project intelligence**, turn on **Memory recall and curation**, **Summary planning and search**, or both. Restart the server or desktop app. These choices do not start background generation.
 
-## Build the TraceDecay planner
+An operator can set the following variables instead. They override the saved choices and lock the corresponding switches. Either legacy memory container variable also overrides the saved memory choice. An explicit memory plugin variable takes precedence over both containers.
+
+```sh
+export T3CODE_PROJECT_MEMORY_PLUGIN=tracedecay/workspace
+export T3CODE_CONVERSATION_SUMMARY_PLUGIN=tracedecay/workspace
+```
+
+These selections apply to every project on this server. They use the installed Node services directly. They need no separate planner build or TraceDecay MCP server. Each request is scoped to a project or thread. The planner receives statistics and positions. Fact bodies, messages, summaries and citations stay in T3.
+
+- Memory selects the version 1 `t3/project-memory-plan` service for both automatic recall and scheduled curation. It takes precedence over both local container settings below. It does not enable curation.
+- Summaries use the version 1 `t3/conversation-summary-plan` service for grouping sources and condensing existing summaries, and `t3/conversation-summary-retrieval` for scoring matches, budgeting source expansion and selecting groups for handoff. T3 still verifies access and evidence, runs generation when enabled and stores the results. Leave the plugin's separate summary workflow off when T3 is scheduling summaries.
+
+Check a known query, expand its cited sources and repeat after restarting the host. The selected service must be available and return a valid plan. A stopped or incompatible release cannot switch a request to the built-in planner. To roll back, remove any environment override, turn off the corresponding switch and restart. Disabling a plugin keeps its saved choices. Removing it or replacing it from a different source clears them. These choices leave historical records in place and require no [offline export](fork-adoption.md).
+
+## Use a local container for memory
+
+Without an installed planner selection, the server uses its [default recall planner](../../apps/server/src/project/knowledge/recallPlanner.ts) unless the operator sets `T3CODE_PROJECT_MEMORY_PLAN` to the absolute path of a trusted local Module Federation Node container (`.cjs`). This runs code with the server's privileges. Keep the entire build in a directory controlled by the operator and outside project workspaces.
+
+### Build the TraceDecay planner
 
 Set `TRACEDECAY_ROOT` to an absolute path to a trusted TraceDecay checkout. From the T3 Code root after `vp i`, run the following to build a separate container. The web workspace supplies Rspack. The build reads only the planner module from TraceDecay and needs no feature runtime or artifact server.
 
@@ -54,7 +72,7 @@ If the selected planner cannot load, fails, times out, or returns an invalid pla
 
 ## Plan scheduled curation with TraceDecay
 
-To let TraceDecay prioritize or withhold facts during scheduled curation, build the TraceDecay container above and set this variable before starting the server.
+For a local container, build the TraceDecay planner above and set this variable before starting the server.
 
 ```sh
 export T3CODE_PROJECT_MEMORY_CURATION_PLAN="$RECALL_DIR/remoteEntry.cjs"

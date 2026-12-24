@@ -33,7 +33,7 @@
     }
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "rs test run -c ../../rstack.config.ts"
   },
   "dependencies": {
     "@noble/hashes": "catalog:",
@@ -45,10 +45,10 @@
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
-    "@effect/vitest": "catalog:",
+    "@rstest/core": "catalog:",
     "@t3tools/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
-    "vite-plus": "catalog:"
+    "effect-rstest": "catalog:"
   }
 }

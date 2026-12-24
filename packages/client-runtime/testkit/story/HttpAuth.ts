@@ -1,4 +1,4 @@
-import { expect } from "@effect/vitest";
+import { expect } from "effect-rstest";
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,

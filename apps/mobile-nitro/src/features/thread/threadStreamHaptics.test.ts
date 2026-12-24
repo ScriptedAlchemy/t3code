@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { shouldTickStreamHaptic } from "./threadStreamHaptics.logic.ts";
 

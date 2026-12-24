@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { DiffFileLoadingBoundary } from "./DiffFileLoadingBoundary";
@@ -19,19 +19,19 @@ function stubIntersectionObserver() {
     unobserve() {}
     disconnect() {}
   }
-  vi.stubGlobal("IntersectionObserver", InRangeIntersectionObserver);
+  rs.stubGlobal("IntersectionObserver", InRangeIntersectionObserver);
   return {
     get observeCount() {
       return observeCount;
     },
-    [Symbol.dispose]: () => vi.unstubAllGlobals(),
+    [Symbol.dispose]: () => rs.unstubAllGlobals(),
   };
 }
 
 describe("DiffFileLoadingBoundary", () => {
   it("observes once and loads once while its parent re-renders with a new load", async () => {
     using observer = stubIntersectionObserver();
-    const load = vi.fn();
+    const load = rs.fn();
     // DiffPanel hands over a new loadNextFiles whenever any file patch changes.
     await using screen = await render(<DiffFileLoadingBoundary load={() => load()} count={8} />, {
       router: false, // the boundary does not touch routing
@@ -40,7 +40,7 @@ describe("DiffFileLoadingBoundary", () => {
     await screen.rerender(<DiffFileLoadingBoundary load={() => load()} count={8} />);
     await screen.rerender(<DiffFileLoadingBoundary load={() => load()} count={8} />);
 
-    await expect.element(screen.getByRole("status", { name: "Loading diff…" })).toBeInTheDocument();
+    await expect.element(screen.getByRole("status", { name: "Loading diff…" })).toBeAttached();
     expect(observer.observeCount).toBe(1);
     expect(load).toHaveBeenCalledTimes(1);
 

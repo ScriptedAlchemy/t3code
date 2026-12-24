@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it, vi } from "@effect/vitest";
+import { assert, it, rs } from "effect-rstest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -192,7 +192,7 @@ it.effect.each(["raw", "captured"] as const)(
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const commit = sink.commitCommand;
-        const spy = vi.spyOn(sink, "commitCommand").mockImplementation((input) => {
+        const spy = rs.spyOn(sink, "commitCommand").mockImplementation((input) => {
           if (!pause || input.approvalProposal === undefined) return commit(input);
           captured.set(input.threadId, input);
           const index = ids.indexOf(input.threadId);
@@ -796,7 +796,7 @@ it.effect.each(["presentation-change", "semantic-change", "expiry", "stop"] as c
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const commit = sink.commitCommand;
-        const spy = vi
+        const spy = rs
           .spyOn(sink, "commitCommand")
           .mockImplementation((input) =>
             input.approvalResolution?.status === "approved"

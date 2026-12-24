@@ -6,10 +6,11 @@ import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import {
   lanDiscoveryProofMessage,
   SERVER_EXIT_CODE_PORT_IN_USE,
+  SERVER_EXIT_CODE_RESTART_REQUESTED,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
 } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -26,10 +27,12 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopLifecycle from "../app/DesktopLifecycle.ts";
+import * as DesktopShutdown from "../app/DesktopShutdown.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -38,6 +41,7 @@ import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublish
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
@@ -46,7 +50,7 @@ import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
 
 // These backends use synthetic PIDs; never spawn the native recovery worker against them.
-vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({
+rs.mock("./DesktopBackendRecoveryProcess.ts", () => ({
   make: () => ({ track: async () => undefined }),
 }));
 
@@ -144,6 +148,8 @@ function layerPool(
     readonly httpClient?: HttpClient.HttpClient;
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
+    readonly state?: DesktopState.DesktopState["Service"];
+    readonly relaunch?: DesktopLifecycle.DesktopLifecycle["Service"]["relaunch"];
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
     readonly configuredPort?: string;
     readonly serverExposure?: Partial<DesktopServerExposure.DesktopServerExposure["Service"]>;
@@ -232,7 +238,14 @@ function layerPool(
         DesktopAppSettings.layerTest(),
         DesktopManagedPolicy.layerTest(),
         NodeCryptoServices.layer,
-        DesktopState.layer,
+        options.state
+          ? Layer.succeed(DesktopState.DesktopState, options.state)
+          : DesktopState.layer,
+        DesktopShutdown.layer,
+        Layer.mock(ElectronTheme.ElectronTheme, {}),
+        Layer.mock(DesktopLifecycle.DesktopLifecycle, {
+          relaunch: options.relaunch ?? (() => Effect.die("unexpected relaunch")),
+        }),
         DesktopWslEnvironment.layerTest(),
         Layer.succeed(ElectronDialog.ElectronDialog, {
           pickFolder: () => Effect.die("unexpected folder picker"),
@@ -258,6 +271,7 @@ function layerPool(
           dispatchMenuAction: () => Effect.die("unexpected menu action"),
           dispatchSnapShotEvent: () => Effect.void,
           zoomMain: () => Effect.die("unexpected zoom"),
+          saveForRelaunch: Effect.void,
           allowThreadPopout: () => Effect.void,
           revealThreadPopout: () => Effect.void,
           threadPopout: () => Effect.succeedNone,
@@ -755,6 +769,134 @@ describe("DesktopBackendPool", () => {
         ),
       );
     }),
+  );
+
+  it.effect.each([
+    { name: "relaunches the app for a requested restart", pinned: true, code: 79, next: "app" },
+    {
+      name: "keeps the pinned plugins after another exit",
+      pinned: true,
+      code: 130,
+      next: "backend",
+    },
+    {
+      name: "restarts a backend that reads its own plugins",
+      pinned: false,
+      code: 79,
+      next: "backend",
+    },
+  ])("$name", ({ pinned, code, next }) =>
+    Effect.gen(function* () {
+      assert.equal(SERVER_EXIT_CODE_RESTART_REQUESTED, 79);
+      const starts = yield* Queue.unbounded<"app" | "backend">();
+      const exit = ChildProcessSpawner.ExitCode(code);
+      yield* Effect.gen(function* () {
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        assert.equal(yield* Queue.take(starts), "backend");
+        const second = yield* Queue.take(starts).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.equal(yield* Fiber.join(second), next);
+        if (next === "app") {
+          assert.isFalse((yield* primary.snapshot).restartScheduled);
+        }
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("Local"), {
+            config: {
+              ...runningConfig,
+              bootstrap: {
+                ...runningConfig.bootstrap,
+                ...(pinned ? { featureActivation: "none", providerActivation: "none" } : {}),
+              },
+            },
+            httpClient: HttpClient.make(() => Effect.never),
+            relaunch: () => Queue.offer(starts, "app").pipe(Effect.asVoid),
+            spawner: ChildProcessSpawner.make(() =>
+              Queue.offer(starts, "backend").pipe(
+                Effect.as(
+                  ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(123),
+                    stdout: Stream.empty,
+                    stderr: Stream.empty,
+                    all: Stream.empty,
+                    exitCode: Effect.succeed(exit),
+                    exitStatus: Effect.succeed({ _tag: "Exited", code: exit }),
+                    isRunning: Effect.succeed(false),
+                    kill: () => Effect.void,
+                    stdin: Sink.drain,
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                    unref: Effect.succeed(Effect.void),
+                  }),
+                ),
+              ),
+            ),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("remembers which plugins a server left out when that server is gone", () =>
+    Effect.gen(function* () {
+      const exits = yield* Queue.unbounded<ChildProcessSpawner.ExitCode>();
+      const started = yield* Queue.unbounded<ReadonlyArray<string>>();
+      const reports = [["example/provider"], [], []];
+      const state = yield* DesktopState.DesktopState;
+      const seen = Effect.map(Ref.get(state.heldProviderPlugins), (held) => [...held]);
+      yield* Effect.gen(function* () {
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        assert.deepEqual(yield* Queue.take(started), []);
+        for (const code of [1, 130]) {
+          yield* primary.waitForReady(Duration.minutes(1));
+          yield* Queue.offer(exits, ChildProcessSpawner.ExitCode(code));
+          const next = yield* Queue.take(started).pipe(Effect.forkChild);
+          yield* TestClock.adjust(Duration.seconds(10));
+          assert.deepEqual(yield* Fiber.join(next), ["example/provider"]);
+        }
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("Local"), {
+            state,
+            resolvePrimary: Effect.succeed({
+              ...runningConfig,
+              bootstrap: {
+                ...runningConfig.bootstrap,
+                featureActivation: "none",
+                providerActivation: "none",
+                desktopTelemetryControlFd: 5,
+              },
+            }),
+            spawner: ChildProcessSpawner.make(() =>
+              Effect.gen(function* () {
+                yield* Queue.offer(started, yield* seen);
+                return ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(123),
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Queue.take(exits),
+                  exitStatus: Effect.map(Queue.take(exits), (code) => ({ _tag: "Exited", code })),
+                  isRunning: Effect.succeed(true),
+                  kill: () => Effect.void,
+                  stdin: Sink.drain,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () =>
+                    Stream.make(
+                      new TextEncoder().encode(
+                        `{"version":1,"type":"serverReady","heldProviderPlugins":${JSON.stringify(reports.shift() ?? [])}}\n`,
+                      ),
+                    ).pipe(Stream.concat(Stream.never)),
+                  unref: Effect.succeed(Effect.void),
+                });
+              }),
+            ),
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(DesktopState.layer)),
   );
 
   it.effect("unregister stops the registered instance", () =>

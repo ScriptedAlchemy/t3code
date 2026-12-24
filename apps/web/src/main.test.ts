@@ -1,17 +1,18 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
+import * as tanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
 
-vi.mock("./routeTree.gen", async () => ({
-  routeTree: (await import("@tanstack/react-router")).createRootRoute(),
+rs.mock("./routeTree.gen", () => ({
+  routeTree: tanstackReactRouter.createRootRoute(),
 }));
-vi.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} }) }));
-vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
-vi.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
-vi.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render: () => {} }) } }));
+rs.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} }) }));
+rs.mock("./AppRoot", () => ({ AppRoot: () => null }));
+rs.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
+rs.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render: () => {} }) } }));
 
 // Boots the entry in a fresh page that shares the tab's sessionStorage, as a reload does.
 async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
-  vi.resetModules();
-  const reload = vi.fn().mockName("location.reload");
+  rs.resetModules();
+  const reload = rs.fn().mockName("location.reload");
   const page = Object.assign(new EventTarget(), {
     sessionStorage: {
       getItem: (key: string) => sessionStorage.get(key) ?? null,
@@ -23,8 +24,8 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
   const { createMemoryHistory } = await import("@tanstack/react-router");
   const { getRouter } = await import("./router");
   const router = getRouter(createMemoryHistory());
-  vi.stubGlobal("window", page);
-  vi.stubGlobal("document", { getElementById: () => ({}) });
+  rs.stubGlobal("window", page);
+  rs.stubGlobal("document", { getElementById: () => ({}) });
   try {
     const { boot } = await import("./bootstrap");
     await boot;
@@ -34,7 +35,7 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
     );
     return reload;
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 }
 

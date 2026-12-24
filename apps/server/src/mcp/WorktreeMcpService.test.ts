@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it, rs } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -97,26 +97,26 @@ interface HarnessOptions {
 
 const makeHarness = (options: HarnessOptions = {}) => {
   const thread = options.thread ?? {};
-  const dispatch = vi.fn(
+  const dispatch = rs.fn(
     (
       command: Parameters<
         ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
       >[0],
     ) => command,
   );
-  const listLocalBranchNames = vi.fn((_: string) =>
+  const listLocalBranchNames = rs.fn((_: string) =>
     Effect.succeed(
       options.existingBranchWorktreePath === undefined ? ["dev"] : ["dev", "feature/taken"],
     ),
   );
-  const removeWorktree = vi.fn((_: unknown) => Effect.void);
-  const deleteLocalBranch = vi.fn((_: unknown) => Effect.void);
-  const fetchWorktreeBaseCommit = vi.fn((_: unknown) =>
+  const removeWorktree = rs.fn((_: unknown) => Effect.void);
+  const deleteLocalBranch = rs.fn((_: unknown) => Effect.void);
+  const fetchWorktreeBaseCommit = rs.fn((_: unknown) =>
     options.worktreeBaseMissing
       ? Effect.succeed(null)
       : Effect.succeed({ commitSha: "abc123", remoteRefName: "origin/dev" }),
   );
-  const createWorktree = vi.fn(
+  const createWorktree = rs.fn(
     (input: { readonly newRefName?: string | undefined; readonly path: string | null }) =>
       Effect.succeed({
         worktree: {
@@ -125,7 +125,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         },
       }),
   );
-  const listRefs = vi.fn((input: { readonly cwd: string; readonly query?: string | undefined }) =>
+  const listRefs = rs.fn((input: { readonly cwd: string; readonly query?: string | undefined }) =>
     Effect.succeed({
       refs:
         options.existingBranchWorktreePath === undefined
@@ -144,7 +144,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
       totalCount: options.existingBranchWorktreePath === undefined ? 0 : 1,
     }),
   );
-  const localStatus = vi.fn((_: unknown) =>
+  const localStatus = rs.fn((_: unknown) =>
     Effect.succeed({
       isRepo: true,
       hasPrimaryRemote: true,
@@ -154,8 +154,8 @@ const makeHarness = (options: HarnessOptions = {}) => {
       workingTree: { files: [], insertions: 0, deletions: 0 },
     }),
   );
-  const refreshAfterCheckout = vi.fn((_: string) => Effect.void);
-  const runForThread = vi.fn((input: { readonly worktreePath: string }) =>
+  const refreshAfterCheckout = rs.fn((_: string) => Effect.void);
+  const runForThread = rs.fn((input: { readonly worktreePath: string }) =>
     Effect.succeed({
       status: "started",
       async: false,

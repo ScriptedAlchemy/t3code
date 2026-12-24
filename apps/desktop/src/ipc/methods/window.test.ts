@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyLimits } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -9,14 +9,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 import type * as Electron from "electron";
 
-const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
-  focusedWebContents: vi.fn(),
-  ownerWindow: vi.fn(),
+const { focusedWebContents, ownerWindow } = rs.hoisted(() => ({
+  focusedWebContents: rs.fn(),
+  ownerWindow: rs.fn(),
 }));
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
@@ -381,7 +381,7 @@ describe("readMedia", () => {
   it.effect("reads http(s) media only for the main window", () =>
     Effect.gen(function* () {
       const mib = new Uint8Array(1024 * 1024);
-      const fetch = vi.fn(async (url: string) => {
+      const fetch = rs.fn(async (url: string) => {
         if (url.endsWith("/missing.png")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/small.png")) return new Response(new Uint8Array([1, 2]));
         let sent = 0;
@@ -436,7 +436,7 @@ describe("readMedia", () => {
           cancelled = true;
         },
       });
-      const fetch = vi.fn(
+      const fetch = rs.fn(
         async () =>
           new Response(body, { headers: { "content-length": String(1024 * 1024 * 1024) } }),
       );
@@ -471,7 +471,7 @@ describe("syncHtmlFullscreen", () => {
       for (const listener of leaveListeners) listener();
     };
     // Like macOS, an animated exit keeps reporting fullscreen and queues requests until it ends.
-    const setFullScreen = vi.fn((next: boolean) => {
+    const setFullScreen = rs.fn((next: boolean) => {
       if (exiting) queued.push(next);
       else if (next) current = true;
       else if (!current) return;

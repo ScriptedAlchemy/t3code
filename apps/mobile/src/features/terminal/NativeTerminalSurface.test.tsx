@@ -6,16 +6,16 @@ import {
 import { act, useImperativeHandle, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { NativeSyntheticEvent } from "react-native";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import type { NativeTerminalSurfaceProps } from "./nativeTerminalModule";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   revision: null as number | null,
   initialBuffers: [] as string[],
-  mounts: vi.fn(),
-  unmounts: vi.fn(),
-  write: vi.fn(async (_data: string, _reset: boolean) => {}),
+  mounts: rs.fn(),
+  unmounts: rs.fn(),
+  write: rs.fn(async (_data: string, _reset: boolean) => {}),
   paste: (_text: string) => {},
 }));
 
@@ -46,18 +46,18 @@ function RawView({ ref: nativeRef, initialBuffer, onResize, onPaste }: NativeTer
   return null;
 }
 
-vi.mock("expo", () => ({
+rs.mock("expo", () => ({
   requireNativeView: () => RawView,
   requireOptionalNativeModule: () =>
     mocks.revision === null ? {} : { outputRevision: mocks.revision },
 }));
-vi.mock("react-native", () => ({ View: ({ children }: { children: ReactNode }) => children }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
-vi.mock("../../lib/typography", () => ({ MOBILE_TYPOGRAPHY: { label: { fontSize: 10 } } }));
-vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("react-native", () => ({ View: ({ children }: { children: ReactNode }) => children }));
+rs.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
+rs.mock("../../lib/typography", () => ({ MOBILE_TYPOGRAPHY: { label: { fontSize: 10 } } }));
+rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark", themeId: "default" }),
 }));
-vi.mock("./terminalTheme", () => ({
+rs.mock("./terminalTheme", () => ({
   buildGhosttyThemeConfig: () => "theme",
   getMobileTerminalTheme: () => ({}),
 }));
@@ -81,10 +81,10 @@ function setup(revision: number | null) {
     addEventListener() {},
     removeEventListener() {},
   };
-  vi.stubGlobal("document", document);
-  vi.stubGlobal("window", { document, HTMLIFrameElement: EventTarget });
-  vi.stubGlobal("expo", { getViewConfig: () => ({}) });
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("document", document);
+  rs.stubGlobal("window", { document, HTMLIFrameElement: EventTarget });
+  rs.stubGlobal("expo", { getViewConfig: () => ({}) });
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(container as unknown as HTMLElement);
   return {
     async render(
@@ -118,7 +118,7 @@ function setup(revision: number | null) {
     },
     async [Symbol.asyncDispose]() {
       await act(async () => root.unmount());
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     },
   };
 }

@@ -1,3 +1,4 @@
+import * as atomRegistry from "./atom-registry" with { rstest: "importActual" };
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
@@ -5,12 +6,13 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 
-const harness = vi.hoisted(() => ({ lastAtom: null as Atom.Atom<unknown> | null }));
-vi.mock("react", () => ({ useMemo: <A>(factory: () => A) => factory() }));
-vi.mock("@effect/atom-react", async () => {
-  const { appAtomRegistry } = await import("./atom-registry");
+const harness = rs.hoisted(() => ({ lastAtom: null as Atom.Atom<unknown> | null }));
+rs.mock("./atom-registry", () => atomRegistry);
+rs.mock("react", () => ({ useMemo: <A>(factory: () => A) => factory() }));
+rs.mock("@effect/atom-react", () => {
+  const { appAtomRegistry } = atomRegistry;
   return {
     useAtomValue: <A, B>(atom: Atom.Atom<A>, select?: (value: A) => B) => {
       harness.lastAtom = atom;
@@ -19,8 +21,8 @@ vi.mock("@effect/atom-react", async () => {
     },
   };
 });
-vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("@t3tools/client-runtime/state/session", () => ({
+rs.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+rs.mock("@t3tools/client-runtime/state/session", () => ({
   createEnvironmentSessionAtoms: () => ({
     sessionStateAtom: Atom.family((_id: EnvironmentId) =>
       Atom.make(AsyncResult.initial<AuthSessionState, Error>()).pipe(Atom.keepAlive),

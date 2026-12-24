@@ -1,4 +1,4 @@
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, it } from "@rstest/core";
 
 import { T3_PIERRE_ICONS } from "./pierre-icons";
 

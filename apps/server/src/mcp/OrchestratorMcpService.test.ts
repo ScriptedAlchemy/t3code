@@ -3,7 +3,7 @@ import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts"
 import { parseModelsFile, resolveRoles } from "../pstack/pstackModels.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
@@ -2159,9 +2159,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           (yield* service.requestSecret(browserScope, {
             ...input,
             url: "https://unrelated.example.test",
+            clientRequestId: "field",
           })).status,
           "declined",
         );
+        // The first card's answer is for its own field. Another field must not even be bound to it.
+        for (const browserUseId of ["another-field", undefined]) {
+          const reused = yield* service
+            .requestSecret(browserScope, { ...input, browserUseId, clientRequestId: "field" })
+            .pipe(Effect.flip);
+          assert.include(reused.message, "already used for a different request");
+        }
         assert.equal(card?.turnItemId, boundCard);
         assert.deepEqual(card?.browserUse, binding);
         assert.equal(card?.url, binding.origin);

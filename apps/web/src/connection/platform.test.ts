@@ -5,10 +5,10 @@ import {
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { afterEach, vi } from "vite-plus/test";
+import { afterEach, rs } from "@rstest/core";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
@@ -50,8 +50,8 @@ function pendingSetup() {
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  rs.unstubAllGlobals();
+  rs.restoreAllMocks();
 });
 
 function makeBridge(
@@ -148,7 +148,7 @@ describe("desktop SSH pairing", () => {
         const calls: string[] = [];
         const bridge = makeBridge(calls);
         const reached = Promise.withResolvers<void>();
-        vi.spyOn(bridge, operation).mockImplementation(() => {
+        rs.spyOn(bridge, operation).mockImplementation(() => {
           reached.resolve();
           return new Promise<never>(() => {});
         });
@@ -165,8 +165,8 @@ describe("desktop SSH pairing", () => {
     Effect.gen(function* () {
       const bridge = makeBridge([]);
       const setup = pendingSetup();
-      const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValue(setup.promise);
-      const exchange = vi.spyOn(bridge, "bootstrapSshBearerSession");
+      const ensure = rs.spyOn(bridge, "ensureSshEnvironment").mockReturnValue(setup.promise);
+      const exchange = rs.spyOn(bridge, "bootstrapSshBearerSession");
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const interrupted = yield* Effect.forkChild(
           provisionDesktopSshEnvironment(bridge, TARGET),
@@ -195,8 +195,8 @@ describe("desktop SSH pairing", () => {
       for (const outcome of ["success", "failure"]) {
         const bridge = makeBridge([]);
         const setup = pendingSetup();
-        const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
-        const exchange = vi.spyOn(bridge, "bootstrapSshBearerSession");
+        const ensure = rs.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
+        const exchange = rs.spyOn(bridge, "bootstrapSshBearerSession");
         const interrupted = yield* Effect.forkChild(
           provisionDesktopSshEnvironment(bridge, TARGET),
           { startImmediately: true },
@@ -226,11 +226,11 @@ describe("desktop SSH pairing", () => {
   const failPairing = (serverVersion: string, message: string) => {
     const bridge = makeBridge([]);
     const fetchDescriptor = bridge.fetchSshEnvironmentDescriptor;
-    vi.spyOn(bridge, "fetchSshEnvironmentDescriptor").mockImplementation(async (url) => ({
+    rs.spyOn(bridge, "fetchSshEnvironmentDescriptor").mockImplementation(async (url) => ({
       ...(await fetchDescriptor(url)),
       serverVersion,
     }));
-    vi.spyOn(bridge, "bootstrapSshBearerSession").mockRejectedValue(new Error(message));
+    rs.spyOn(bridge, "bootstrapSshBearerSession").mockRejectedValue(new Error(message));
     return provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
   };
   const PAIRING_500 =
@@ -263,7 +263,7 @@ describe("desktop SSH pairing", () => {
       const calls: string[] = [];
 
       const bridge = makeBridge(calls);
-      const ensure = vi.spyOn(bridge, "ensureSshEnvironment");
+      const ensure = rs.spyOn(bridge, "ensureSshEnvironment");
       const prepared = yield* prepareDesktopSshEnvironment(bridge, {
         target: TARGET,
         expectedEnvironmentId: EnvironmentId.make("environment-ssh"),

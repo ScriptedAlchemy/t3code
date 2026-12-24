@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as TestClock from "effect/testing/TestClock";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
+  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
@@ -59,12 +60,7 @@ import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import { FeatureProjectWorkers } from "./FeatureProjectWorkers.ts";
-import {
-  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
-  FeatureRuntime,
-  FeatureSelectionCheck,
-  layerFromSelection,
-} from "./FeatureRuntime.ts";
+import { FeatureRuntime, FeatureSelectionCheck, layerFromSelection } from "./FeatureRuntime.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import {

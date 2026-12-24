@@ -1,12 +1,12 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { DraftId } from "../../composerDraftStore";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 
 function setup(prompt: string, composerRichTextEnabled: boolean) {
-  const applyPromptReplacement = vi.fn(() => true);
-  const submitComposer = vi.fn();
+  const applyPromptReplacement = rs.fn(() => true);
+  const submitComposer = rs.fn();
   const input: Parameters<typeof composerCommandKeyHandler>[0] = {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     getShortcutContext: () => ({
@@ -35,15 +35,15 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     promptRef: { current: prompt },
     composerEditorRef: {
       current: {
-        focus: vi.fn(),
-        focusAt: vi.fn(),
-        focusAtEnd: vi.fn(),
+        focus: rs.fn(),
+        focusAt: rs.fn(),
+        focusAtEnd: rs.fn(),
         pasteAtCodeBlockEnd: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
         captureAttachmentInsertion: () => undefined,
         waitForComposition: () => undefined,
-        requestSelectionRange: vi.fn(),
-        requestCitationComment: vi.fn(),
+        requestSelectionRange: rs.fn(),
+        requestCitationComment: rs.fn(),
         readSnapshot: () => ({
           value: prompt,
           cursor: prompt.length,
@@ -55,22 +55,22 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     },
     composerMenuItemsRef: { current: [] },
     activeComposerMenuItemRef: { current: null },
-    setComposerDraftPrompt: vi.fn(),
-    toggleInteractionMode: vi.fn(),
-    setComposerDraftThreadContexts: vi.fn(),
-    setComposerDraftEnvironmentContexts: vi.fn(),
-    setComposerCursor: vi.fn(),
-    setComposerTrigger: vi.fn(),
-    setComposerHighlightedItemId: vi.fn(),
-    dismissComposerTrigger: vi.fn(),
-    nudgeComposerMenuHighlight: vi.fn(),
-    onSelectComposerItem: vi.fn(),
+    setComposerDraftPrompt: rs.fn(),
+    toggleInteractionMode: rs.fn(),
+    setComposerDraftThreadContexts: rs.fn(),
+    setComposerDraftEnvironmentContexts: rs.fn(),
+    setComposerCursor: rs.fn(),
+    setComposerTrigger: rs.fn(),
+    setComposerHighlightedItemId: rs.fn(),
+    dismissComposerTrigger: rs.fn(),
+    nudgeComposerMenuHighlight: rs.fn(),
+    onSelectComposerItem: rs.fn(),
     resolveActiveComposerTrigger: () => ({ trigger: null }),
     readComposerSnapshot: () => ({ value: prompt }),
     applyPromptReplacement,
     submitComposer,
     promptSuggestion: null,
-    dismissPromptSuggestion: vi.fn(),
+    dismissPromptSuggestion: rs.fn(),
   };
   return {
     input,
@@ -141,7 +141,7 @@ describe.each([false, true])("composer list keys (rich text: %s)", (richText) =>
 describe("composer menu arrows", () => {
   function setupOpenMenu(overrides: Partial<Parameters<typeof composerCommandKeyHandler>[0]> = {}) {
     const { input, submitComposer } = setup("/\nSecond paragraph", true);
-    const nudgeComposerMenuHighlight = vi.fn();
+    const nudgeComposerMenuHighlight = rs.fn();
     const onKey = composerCommandKeyHandler({
       ...input,
       ...overrides,

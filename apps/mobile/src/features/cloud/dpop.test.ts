@@ -2,16 +2,17 @@
 
 import * as NodeCrypto from "node:crypto";
 
-import { vi } from "vite-plus/test";
-import { describe, expect, it } from "@effect/vitest";
+import { rs } from "@rstest/core";
+import { describe, expect, it } from "effect-rstest";
 import { DpopProof } from "@t3tools/client-runtime/relay";
 import { verifyDpopProof } from "@t3tools/shared/dpop";
 import * as Effect from "effect/Effect";
 
 import { loadOrCreateDpopProofKeyPair, loadOrCreateProofKey } from "./dpop";
 import * as Dpop from "./dpop";
+import * as dpopTesting from "./dpop.testing" with { rstest: "importActual" };
 
-vi.mock("expo-crypto", () => ({
+rs.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: {
     SHA1: "SHA-1",
     SHA256: "SHA-256",
@@ -32,7 +33,7 @@ vi.mock("expo-crypto", () => ({
 }));
 
 const secureStore = new Map<string, string>();
-vi.mock("expo-secure-store", () => ({
+rs.mock("expo-secure-store", () => ({
   getItemAsync: (key: string) => Promise.resolve(secureStore.get(key) ?? null),
   setItemAsync: (key: string, value: string) => {
     secureStore.set(key, value);
@@ -40,8 +41,8 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 
-vi.mock("expo", async () => {
-  const { createNodeDpopKeysModule } = await import("./dpop.testing");
+rs.mock("expo", () => {
+  const { createNodeDpopKeysModule } = dpopTesting;
   const dpopKeys = createNodeDpopKeysModule();
   return { requireNativeModule: () => dpopKeys };
 });

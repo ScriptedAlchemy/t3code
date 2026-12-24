@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { prepareOffice } from "./officeArchive";
 

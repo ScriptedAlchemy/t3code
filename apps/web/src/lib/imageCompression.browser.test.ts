@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
 
 async function makeImage(
@@ -42,8 +42,8 @@ describe("prepareImageForAttachment encoding", () => {
   // Main-thread canvas encodes are idle tasks and Blob reads wait behind busy frames.
   it("decodes, resizes and encodes off the main thread", async () => {
     const source = await makeImage("srgb", "#ff0000", "image/png");
-    const convertToBlob = vi.spyOn(OffscreenCanvas.prototype, "convertToBlob");
-    const decode = vi.spyOn(window, "createImageBitmap");
+    const convertToBlob = rs.spyOn(OffscreenCanvas.prototype, "convertToBlob");
+    const decode = rs.spyOn(window, "createImageBitmap");
     try {
       const [result, thumbnail] = await Promise.all([
         prepareImageForAttachment(source, 20 * 1024 * 1024),

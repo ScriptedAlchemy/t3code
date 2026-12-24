@@ -2,7 +2,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CheckpointId,
   CheckpointRef,
@@ -51,7 +51,7 @@ import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -643,7 +643,7 @@ describe("EventSinkV2 batching and isolation", () => {
         const originalPostMessage = NodeWorkerThreads.Worker.prototype.postMessage;
         yield* Effect.acquireRelease(
           Effect.sync(() =>
-            vi
+            rs
               .spyOn(NodeWorkerThreads.Worker.prototype, "postMessage")
               .mockImplementation(function (this: NodeWorkerThreads.Worker, ...args) {
                 const [message] = args as [
@@ -1178,7 +1178,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       assert.isBelow(Buffer.byteLength(yield* encodeJson(replay)), 4_000);
 
       const stringify = yield* Effect.acquireRelease(
-        Effect.sync(() => vi.spyOn(JSON, "stringify")),
+        Effect.sync(() => rs.spyOn(JSON, "stringify")),
         (spy) => Effect.sync(() => spy.mockRestore()),
       );
       const [completed] = yield* sink.write({
@@ -1641,11 +1641,20 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
             ],
           })
           .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(sourceChecked);
+        // Bounded in real time, so a check that never runs before the lane fails instead of hanging.
+        const checkedBeforeLane = yield* Deferred.await(sourceChecked).pipe(
+          Effect.timeoutOption("3 seconds"),
+          TestClock.withLive,
+        );
         if (unload) current = false;
         yield* Deferred.succeed(releaseLane, undefined);
         yield* Fiber.join(holder);
         const result = yield* Fiber.join(transition);
+        // Asserted only after the lane is free: the paused holder cannot be interrupted.
+        assert.isTrue(
+          Option.isSome(checkedBeforeLane),
+          "the source check must run before the lane wait",
+        );
         return {
           result,
           status: (yield* projections.getThreadProjection(threadId)).runs[0]?.status,

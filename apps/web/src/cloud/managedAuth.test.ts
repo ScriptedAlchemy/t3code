@@ -1,6 +1,6 @@
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import * as Effect from "effect/Effect";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
@@ -8,17 +8,17 @@ import {
   deactivateManagedRelayAuthentication,
 } from "./managedAuth";
 
-vi.mock("@clerk/react", () => ({
-  useClerk: vi.fn(),
+rs.mock("@clerk/react", () => ({
+  useClerk: rs.fn(),
 }));
 
-vi.mock("../lib/runtime", () => ({
+rs.mock("../lib/runtime", () => ({
   runtime: {
-    runPromiseExit: vi.fn(),
+    runPromiseExit: rs.fn(),
   },
 }));
 
-vi.mock("../connection/catalog", () => ({
+rs.mock("../connection/catalog", () => ({
   environmentCatalog: {
     removeRelayEnvironments: {},
   },

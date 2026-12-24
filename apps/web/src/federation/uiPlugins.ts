@@ -32,8 +32,8 @@ const loadRemoteUi: RemoteLoader = (release) =>
 // Registration is shared across owners. Only the mounted contribution depends on this session.
 function requireWebServices(pluginId: string, Component: ElementType) {
   return function ServiceContribution(props: { readonly Original?: ComponentType }) {
-    const withheld = use(WebServiceAdmission);
-    if (withheld === null || withheld.has(pluginId))
+    const blocked = use(WebServiceAdmission);
+    if (blocked === null || blocked.has(pluginId))
       return props.Original ? createElement(props.Original) : null;
     return createElement(Component, props);
   };

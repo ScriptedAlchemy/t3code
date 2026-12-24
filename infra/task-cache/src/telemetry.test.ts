@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { summarize } from "./telemetry.ts";
 
 const success = { infra_error: null, tracking_incomplete: false, upload_error: null };

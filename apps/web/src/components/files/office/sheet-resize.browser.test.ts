@@ -1,9 +1,11 @@
 import { createElement } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import JSZip from "jszip";
 import "~/index.css";
 import { act, render } from "../../../../test/render";
 import Spreadsheet from "./Spreadsheet";
+import { accessibleName } from "../../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 it("only a plain click inside the cells follows a hyperlink", async () => {
   const archive = new JSZip();
@@ -31,23 +33,25 @@ it("only a plain click inside the cells follows a hyperlink", async () => {
     createElement(Spreadsheet, {
       bytes,
       view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
-      onDetails: vi.fn(),
-      onError: vi.fn(),
+      onDetails: rs.fn(),
+      onError: rs.fn(),
     }),
     { container },
   );
   const summary = screen.getByRole("grid", { name: "Summary" });
   await expect.element(summary).toBeVisible();
-  const root = summary.element();
+  const root = within(screen.container).getByRole("grid", {
+    name: accessibleName("Summary", false),
+  });
   const canvas = root.querySelector("canvas")!;
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data[0]).toBeGreaterThan(0);
     expect(canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data[0]).toBeLessThan(255);
   });
   // Synthetic pointer events have no browser pointer to capture.
-  using _capture = vi.spyOn(root, "setPointerCapture").mockImplementation(() => {});
-  using _release = vi.spyOn(root, "releasePointerCapture").mockImplementation(() => {});
-  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  using _capture = rs.spyOn(root, "setPointerCapture").mockImplementation(() => {});
+  using _release = rs.spyOn(root, "releasePointerCapture").mockImplementation(() => {});
+  using open = rs.spyOn(window, "open").mockReturnValue(null);
   const rect = canvas.getBoundingClientRect();
   const click = (clientX: number, clientY: number, shiftKey = false) =>
     act(() => {

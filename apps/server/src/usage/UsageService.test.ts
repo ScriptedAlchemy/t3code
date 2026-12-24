@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -52,6 +52,8 @@ import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsag
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import { ClaudeDriver } from "../provider/Drivers/ClaudeDriver.ts";
+import { claudeUsageFormat, claudeUsageReader } from "../provider/Drivers/claudeUsage.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -431,6 +433,89 @@ const seedCodexHistory = (input: {
       })}`;
     }
   });
+
+const CLAUDE_OUTPUT_RATES = {
+  "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
+};
+
+interface TestReader {
+  /** Omitted for the host's own reader. */
+  readonly releaseId?: string;
+  readonly pluginId?: string;
+  readonly hostApiVersion?: string;
+  readonly driverKind?: ProviderDriverKind;
+  /** Multiplies output tokens, to tell which reader counted a transcript. */
+  readonly factor: number;
+  readonly fails?: boolean;
+}
+
+/** Starts a server with these Claude readers and reads once. Each release has its own parser state. */
+const readClaudeUsage = (...readers: readonly TestReader[]) => {
+  let parsedLines = 0;
+  const drivers = readers.map(({ releaseId, driverKind, factor, fails }) => {
+    const convert = (records: readonly UsageRecord[]) => {
+      parsedLines += 1;
+      if (fails) throw new Error("unreadable");
+      return records.map((record) => ({
+        ...record,
+        totals: { ...record.totals, outputTokens: record.totals.outputTokens * factor },
+      }));
+    };
+    const stateTag = `${driverKind} ${releaseId}`;
+    return {
+      ...ClaudeDriver,
+      driverKind: driverKind ?? ClaudeDriver.driverKind,
+      usage: {
+        ...claudeUsageReader,
+        format: {
+          ...claudeUsageFormat,
+          parseLine: (line: string) => convert(claudeUsageFormat.parseLine(line, undefined)),
+          parseProjected: (projected: unknown) =>
+            convert(claudeUsageFormat.parseProjected(projected, undefined)),
+          ...(releaseId === undefined
+            ? {}
+            : {
+                state: {
+                  initial: () => ({ stateTag }),
+                  schema: Schema.Struct({ stateTag: Schema.Literal(stateTag) }),
+                },
+              }),
+        },
+      },
+    };
+  });
+  return Effect.gen(function* () {
+    const service = yield* UsageService.make;
+    const summary = yield* service.readSummary(WINDOW);
+    yield* service.awaitPersisted;
+    return {
+      tokens: totalOutputTokens(summary),
+      cost: summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
+      sessions: summary.sources.reduce((sum, source) => sum + source.distinctSessions, 0),
+      parsedLines,
+    };
+  }).pipe(
+    Effect.scoped,
+    Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+      drivers: [],
+      usageDrivers: drivers,
+      providerPlugins: readers.flatMap(
+        ({ releaseId, pluginId, hostApiVersion, driverKind = ClaudeDriver.driverKind }) =>
+          releaseId === undefined
+            ? []
+            : [
+                {
+                  pluginId: pluginId ?? "example/claude",
+                  releaseId,
+                  hostApiVersion: hostApiVersion ?? "1",
+                  driverKinds: [driverKind],
+                  available: true,
+                },
+              ],
+      ),
+    }),
+  );
+};
 
 describe("Codex usage history", () => {
   const historyLayer = CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
@@ -2924,6 +3009,163 @@ describe("UsageService", () => {
       assert.isUndefined(
         orphanedAt,
         `interruption left the next matching request pending at scheduler check ${orphanedAt}`,
+      );
+    }),
+  );
+
+  it.effect(
+    "recounts live transcripts for a new plugin reader and keeps deleted ones through rollback",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const deletedBy = (release: string) =>
+          NodePath.join(NodePath.dirname(transcript), `deleted-${release}.jsonl`);
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await NodeFSP.writeFile(deletedBy("v1"), claudeLine(2, 100, undefined, "session-2"));
+        });
+        const v1 = { releaseId: "v1", factor: 1 };
+        const v2 = { releaseId: "v2", factor: 2 };
+        const host = { factor: 1 };
+        const otherDriver = ProviderDriverKind.make("altA");
+        const result = (tokens: number, sessions: number, parsedLines: number) => ({
+          tokens,
+          cost: tokens,
+          sessions,
+          parsedLines,
+        });
+
+        yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* readClaudeUsage(v1), result(105, 2, 2));
+          assert.deepStrictEqual(yield* readClaudeUsage(v1), result(105, 2, 0));
+
+          yield* Effect.promise(() => NodeFSP.rm(deletedBy("v1")));
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(deletedBy("v2"), claudeLine(3, 1000, undefined, "session-3")),
+          );
+          // The unchanged transcript is recounted; the deleted one keeps what v1 counted.
+          assert.deepStrictEqual(yield* readClaudeUsage(v2), result(10 + 100 + 2000, 3, 2));
+          yield* Effect.promise(() => NodeFSP.rm(deletedBy("v2")));
+          assert.deepStrictEqual(yield* readClaudeUsage(v2), result(10 + 100 + 2000, 3, 0));
+          assert.deepStrictEqual(yield* readClaudeUsage(v1), result(5 + 100 + 2000, 3, 1));
+
+          // Until the new reader manages to read a file, the old count stands.
+          assert.deepStrictEqual(
+            yield* readClaudeUsage({ ...v2, fails: true }),
+            result(5 + 100 + 2000, 3, 1),
+          );
+          assert.deepStrictEqual(yield* readClaudeUsage(v2), result(10 + 100 + 2000, 3, 1));
+
+          // The same release ID from another plugin or for another host API is another reader.
+          assert.deepStrictEqual(
+            yield* readClaudeUsage({ ...v2, pluginId: "example/other", factor: 3 }),
+            result(15 + 100 + 2000, 3, 1),
+          );
+          assert.deepStrictEqual(
+            yield* readClaudeUsage({
+              ...v2,
+              pluginId: "example/other",
+              hostApiVersion: "2",
+              factor: 4,
+            }),
+            result(20 + 100 + 2000, 3, 1),
+          );
+
+          // So is another driver of the same plugin release, now pointed at the same home.
+          assert.deepStrictEqual(
+            yield* readClaudeUsage({
+              ...v2,
+              pluginId: "example/other",
+              hostApiVersion: "2",
+              driverKind: otherDriver,
+              factor: 5,
+            }),
+            result(25 + 100 + 2000, 3, 1),
+          );
+
+          // Without the plugin the host reads the file. It also grew, and is read whole instead of
+          // resuming after the plugin's counts.
+          yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(4, 3)));
+          assert.deepStrictEqual(yield* readClaudeUsage(host), result(8 + 100 + 2000, 3, 2));
+          assert.deepStrictEqual(yield* readClaudeUsage(host), result(8 + 100 + 2000, 3, 0));
+          assert.deepStrictEqual(yield* readClaudeUsage(v2), result(16 + 100 + 2000, 3, 2));
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-reader-release",
+              home,
+              settings: {
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("altA")]: {
+                    driver: otherDriver,
+                    config: { homePath: NodePath.join(home, "claude") },
+                  },
+                },
+              },
+              ratesDocument: CLAUDE_OUTPUT_RATES,
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("keeps each reader's own counts when several read one provider", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      // One plugin's two drivers and the host's reader, each with its own home.
+      const first = { driverKind: ProviderDriverKind.make("altA"), releaseId: "v1", factor: 1 };
+      const second = { ...first, driverKind: ProviderDriverKind.make("altB") };
+      const host = { factor: 1 };
+      const kinds = [first.driverKind, second.driverKind, ClaudeDriver.driverKind];
+      const file = (kind: string, name: string) =>
+        NodePath.join(home, kind, "projects", "proj", `${name}.jsonl`);
+      yield* Effect.promise(async () => {
+        for (const [index, kind] of kinds.entries()) {
+          const tokens = 10 ** (index * 2);
+          const line = (name: number, count: number) =>
+            claudeLine(index * 10 + name, count, undefined, `session-${kind}-${name}`);
+          await NodeFSP.mkdir(NodePath.dirname(file(kind, "live")), { recursive: true });
+          await NodeFSP.writeFile(file(kind, "live"), line(1, tokens));
+          await NodeFSP.writeFile(file(kind, "deleted"), line(2, tokens * 10));
+        }
+      });
+      yield* Effect.gen(function* () {
+        assert.include(yield* readClaudeUsage(first, second, host), { tokens: 111_111 });
+        yield* Effect.promise(async () => {
+          for (const kind of kinds) await NodeFSP.rm(file(kind, "deleted"));
+        });
+        // Restarts keep every deleted transcript, whichever reader comes last.
+        const kept = { tokens: 111_111, sessions: 6, parsedLines: 0 };
+        assert.include(yield* readClaudeUsage(first, second, host), kept);
+        assert.include(yield* readClaudeUsage(host, second, first), kept);
+
+        // Only the upgraded reader's file is read again, and whole although it also grew.
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(file("altA", "live"), claudeLine(99, 2, undefined, "session-altA-1")),
+        );
+        const upgraded = { ...first, releaseId: "v2", factor: 2 };
+        assert.include(yield* readClaudeUsage(upgraded, second, host), {
+          tokens: 111_110 + 6,
+          sessions: 6,
+          parsedLines: 2,
+        });
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-shared-provider",
+            home,
+            settings: {
+              providerInstances: Object.fromEntries(
+                kinds.map((kind) => [
+                  ProviderInstanceId.make(kind),
+                  { driver: kind, config: { homePath: NodePath.join(home, kind) } },
+                ]),
+              ),
+            },
+            ratesDocument: CLAUDE_OUTPUT_RATES,
+          }),
+        ),
       );
     }),
   );

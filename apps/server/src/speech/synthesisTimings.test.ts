@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { alignedWords, mp3Duration, speechLevels } from "./synthesisTimings.ts";
 
 it("counts MP3 playing time across split chunks and after an ID3 tag", () => {

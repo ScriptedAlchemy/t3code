@@ -146,14 +146,17 @@ export class SecretRequests extends Context.Service<
       { readonly file: string } | { readonly files: { readonly [name: string]: string } },
       SecretRequestError
     >;
-    /** Writes a secret the user pasted in chat to an owner-only file and returns its path. */
+    /**
+     * Writes a secret the user pasted in chat to an owner-only file and returns its path. None when
+     * the key's file already holds another value, which must not pass for this one.
+     */
     readonly savePasted: (input: {
       readonly threadId: ThreadId;
       /** The provider session's namespace, so two sessions' keys never share a file. */
       readonly requestNamespace: string;
       readonly requestKey: string;
       readonly value: string;
-    }) => Effect.Effect<string, SecretRequestError>;
+    }) => Effect.Effect<Option.Option<string>, SecretRequestError>;
   }
 >()("t3/secrets/SecretRequests") {}
 
@@ -721,9 +724,19 @@ const make = Effect.gen(function* () {
     // A retry with the same clientRequestId gets the file the first call wrote, unchanged, so a
     // command already holding that path never reads another value.
     return yield* Effect.gen(function* () {
-      if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) return file;
+      if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
+        const kept = yield* fileSystem
+          .readFile(file)
+          .pipe(
+            Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+          );
+        // As bytes: decoding drops a byte-order mark, and encoding replaces broken Unicode.
+        return Mac.timingSafeEqual(kept, new TextEncoder().encode(input.value))
+          ? Option.some(file)
+          : Option.none();
+      }
       yield* writeSecretFile(filesDir, file, input.value);
-      return file;
+      return Option.some(file);
     }).pipe(consumeLock.withPermits(1));
   });
 

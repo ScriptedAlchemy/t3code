@@ -1,14 +1,16 @@
 import { startSpeechSynthesis } from "@t3tools/client-runtime/voice-input";
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import * as Speech from "expo-speech";
 import { AppState, Platform } from "react-native";
 import { createAudioPlayer, setAudioModeAsync, type AudioStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { acquireAudioSession, releaseAudioSession } from "../../lib/audioSession";
 import { readAloudController } from "./playback";
+import * as effectOption from "effect/Option" with { rstest: "importActual" };
+import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   AppState: {
     get currentState() {
       return "active";
@@ -21,48 +23,48 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-vi.mock("expo-speech", () => ({
-  getAvailableVoicesAsync: vi.fn(async () => []),
-  speak: vi.fn(),
-  resume: vi.fn(async () => {}),
-  pause: vi.fn(async () => {}),
-  stop: vi.fn(async () => {}),
+rs.mock("expo-speech", () => ({
+  getAvailableVoicesAsync: rs.fn(async () => []),
+  speak: rs.fn(),
+  resume: rs.fn(async () => {}),
+  pause: rs.fn(async () => {}),
+  stop: rs.fn(async () => {}),
 }));
-vi.mock("expo-audio", () => ({
-  AudioModule: { setAudioSessionOwner: vi.fn() },
-  setAudioModeAsync: vi.fn(async () => {}),
-  setIsAudioActiveAsync: vi.fn(async () => {}),
-  createAudioPlayer: vi.fn(),
+rs.mock("expo-audio", () => ({
+  AudioModule: { setAudioSessionOwner: rs.fn() },
+  setAudioModeAsync: rs.fn(async () => {}),
+  setIsAudioActiveAsync: rs.fn(async () => {}),
+  createAudioPlayer: rs.fn(),
 }));
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Paths: { cache: "file:///cache" },
-  File: Object.assign(vi.fn(), {
-    downloadFileAsync: vi.fn(async () => ({
+  File: Object.assign(rs.fn(), {
+    downloadFileAsync: rs.fn(async () => ({
       uri: "file:///cache/speech.mp3",
       exists: true,
-      delete: vi.fn(),
+      delete: rs.fn(),
     })),
   }),
 }));
-vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
-vi.mock("../../state/atom-registry", async () => {
-  const Option = await import("effect/Option");
+rs.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
+rs.mock("../../state/atom-registry", () => {
+  const Option = effectOption;
   return { appAtomRegistry: { get: () => Option.some({ environmentId: "host" }) } };
 });
-vi.mock("../../state/preferences", () => ({ mobilePreferencesAtom: {} }));
-vi.mock("../../state/session", () => ({
+rs.mock("../../state/preferences", () => ({ mobilePreferencesAtom: {} }));
+rs.mock("../../state/session", () => ({
   environmentSession: { preparedConnectionValueAtom: () => null },
 }));
-vi.mock("@t3tools/client-runtime/voice-input", () => ({
-  startSpeechSynthesis: vi.fn(() => ({ kind: "audio" })),
-  getSpeechSynthesisTimings: vi.fn(() => ({ kind: "timings" })),
-  getSpeechSynthesisModels: vi.fn((_prepared: unknown, provider: string) => ({
+rs.mock("@t3tools/client-runtime/voice-input", () => ({
+  startSpeechSynthesis: rs.fn(() => ({ kind: "audio" })),
+  getSpeechSynthesisTimings: rs.fn(() => ({ kind: "timings" })),
+  getSpeechSynthesisModels: rs.fn((_prepared: unknown, provider: string) => ({
     kind: "catalog",
     provider,
   })),
 }));
-vi.mock("../voice-input/voiceDestination", async () => {
-  const { EMPTY_SPEECH_SYNTHESIS_CATALOG } = await import("@t3tools/contracts");
+rs.mock("../voice-input/voiceDestination", () => {
+  const { EMPTY_SPEECH_SYNTHESIS_CATALOG } = t3toolsContracts;
   return {
     runSpeech: async (operation: { kind: string; provider?: string }) =>
       operation.kind === "catalog"
@@ -78,8 +80,8 @@ vi.mock("../voice-input/voiceDestination", async () => {
 });
 
 it("falls back from a removed system voice and completes playback", async () => {
-  vi.mocked(Speech.getAvailableVoicesAsync).mockResolvedValue([]);
-  vi.mocked(Speech.speak).mockImplementation((_text, options) => options?.onDone?.());
+  rs.mocked(Speech.getAvailableVoicesAsync).mockResolvedValue([]);
+  rs.mocked(Speech.speak).mockImplementation((_text, options) => options?.onDone?.());
   try {
     await readAloudController.start("system", "reply", {
       ...DEFAULT_READ_ALOUD_SETTINGS,
@@ -97,8 +99,8 @@ it("falls back from a removed system voice and completes playback", async () => 
 });
 
 it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) => {
-  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue(os);
-  vi.mocked(File.downloadFileAsync).mockClear();
+  using _os = rs.spyOn(Platform, "OS", "get").mockReturnValue(os);
+  rs.mocked(File.downloadFileAsync).mockClear();
   const started = Promise.withResolvers<void>();
   const playing = Promise.withResolvers<void>();
   const unsubscribe = readAloudController.subscribe(() => {
@@ -110,15 +112,15 @@ it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) =
     unsubscribe();
   });
   const player = {
-    play: vi.fn(() => started.resolve()),
-    pause: vi.fn(),
-    release: vi.fn(),
-    setPlaybackRate: vi.fn(),
-    setActiveForLockScreen: vi.fn(),
+    play: rs.fn(() => started.resolve()),
+    pause: rs.fn(),
+    release: rs.fn(),
+    setPlaybackRate: rs.fn(),
+    setActiveForLockScreen: rs.fn(),
     addListener:
-      vi.fn<(_event: string, listener: (status: Partial<AudioStatus>) => void) => void>(),
+      rs.fn<(_event: string, listener: (status: Partial<AudioStatus>) => void) => void>(),
   };
-  vi.mocked(createAudioPlayer).mockReturnValue(
+  rs.mocked(createAudioPlayer).mockReturnValue(
     player as unknown as ReturnType<typeof createAudioPlayer>,
   );
   const run = readAloudController.start("cloud", "reply", {
@@ -201,22 +203,22 @@ it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) =
 
 it("keeps a reply resumable when recording takes focus while playback activates", async () => {
   // Android changes the rate of a stream; an iOS stream reads again instead.
-  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
+  using _os = rs.spyOn(Platform, "OS", "get").mockReturnValue("android");
   const activating = Promise.withResolvers<void>();
   const activated = Promise.withResolvers<void>();
-  vi.mocked(setAudioModeAsync).mockImplementationOnce(async () => {
+  rs.mocked(setAudioModeAsync).mockImplementationOnce(async () => {
     activating.resolve();
     await activated.promise;
   });
   const player = {
-    play: vi.fn(),
-    pause: vi.fn(),
-    release: vi.fn(),
-    setPlaybackRate: vi.fn(),
-    setActiveForLockScreen: vi.fn(),
-    addListener: vi.fn(),
+    play: rs.fn(),
+    pause: rs.fn(),
+    release: rs.fn(),
+    setPlaybackRate: rs.fn(),
+    setActiveForLockScreen: rs.fn(),
+    addListener: rs.fn(),
   };
-  vi.mocked(createAudioPlayer).mockReturnValue(
+  rs.mocked(createAudioPlayer).mockReturnValue(
     player as unknown as ReturnType<typeof createAudioPlayer>,
   );
   const settled = Promise.withResolvers<string>();
@@ -249,15 +251,15 @@ it("keeps a reply resumable when recording takes focus while playback activates"
 });
 
 it("cancels Android default speech while the native engine initializes", async () => {
-  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
+  using _os = rs.spyOn(Platform, "OS", "get").mockReturnValue("android");
   const loading = Promise.withResolvers<void>();
   const initialized = Promise.withResolvers<Speech.Voice[]>();
-  vi.mocked(Speech.getAvailableVoicesAsync).mockClear();
-  vi.mocked(Speech.getAvailableVoicesAsync).mockImplementationOnce(() => {
+  rs.mocked(Speech.getAvailableVoicesAsync).mockClear();
+  rs.mocked(Speech.getAvailableVoicesAsync).mockImplementationOnce(() => {
     loading.resolve();
     return initialized.promise;
   });
-  vi.mocked(Speech.speak).mockClear();
+  rs.mocked(Speech.speak).mockClear();
   const run = readAloudController.start("android", "reply", {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
@@ -274,23 +276,23 @@ it("cancels Android default speech while the native engine initializes", async (
 it.each(["system", "xai"] as const)(
   "keeps %s silent when backgrounded during activation",
   async (provider) => {
-    using state = vi.spyOn(AppState, "currentState", "get").mockReturnValue("active");
+    using state = rs.spyOn(AppState, "currentState", "get").mockReturnValue("active");
     const activating = Promise.withResolvers<void>();
     const activated = Promise.withResolvers<void>();
-    vi.mocked(setAudioModeAsync).mockImplementationOnce(async () => {
+    rs.mocked(setAudioModeAsync).mockImplementationOnce(async () => {
       activating.resolve();
       await activated.promise;
     });
-    const play = vi.fn();
-    vi.mocked(Speech.speak).mockClear();
+    const play = rs.fn();
+    rs.mocked(Speech.speak).mockClear();
     const player = {
       play,
-      pause: vi.fn(),
-      release: vi.fn(),
-      addListener: vi.fn(),
-      setActiveForLockScreen: vi.fn(),
+      pause: rs.fn(),
+      release: rs.fn(),
+      addListener: rs.fn(),
+      setActiveForLockScreen: rs.fn(),
     };
-    vi.mocked(createAudioPlayer).mockReturnValue(
+    rs.mocked(createAudioPlayer).mockReturnValue(
       player as unknown as ReturnType<typeof createAudioPlayer>,
     );
     const paused = Promise.withResolvers<void>();
@@ -321,14 +323,14 @@ it.each(["system", "xai"] as const)(
 
 it("reads an iOS stream again from the current word at a new speed", async () => {
   const player = {
-    play: vi.fn(),
-    pause: vi.fn(),
-    release: vi.fn(),
-    setPlaybackRate: vi.fn(),
-    setActiveForLockScreen: vi.fn(),
-    addListener: vi.fn(),
+    play: rs.fn(),
+    pause: rs.fn(),
+    release: rs.fn(),
+    setPlaybackRate: rs.fn(),
+    setActiveForLockScreen: rs.fn(),
+    addListener: rs.fn(),
   };
-  vi.mocked(createAudioPlayer).mockReturnValue(
+  rs.mocked(createAudioPlayer).mockReturnValue(
     player as unknown as ReturnType<typeof createAudioPlayer>,
   );
   const playing = Promise.withResolvers<void>();
@@ -344,7 +346,7 @@ it("reads an iOS stream again from the current word at a new speed", async () =>
       environmentId: EnvironmentId.make("host"),
     });
     await playing.promise;
-    vi.mocked(startSpeechSynthesis).mockImplementationOnce((_prepared, _provider, request) => {
+    rs.mocked(startSpeechSynthesis).mockImplementationOnce((_prepared, _provider, request) => {
       restarted.resolve(request);
       return { kind: "audio" } as unknown as ReturnType<typeof startSpeechSynthesis>;
     });

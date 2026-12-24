@@ -5,7 +5,7 @@ import * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it } from "effect-rstest";
 
 import * as HttpResponseErrorGuard from "./httpResponseErrorGuard.ts";
 

@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,6 +14,7 @@ import {
   parseThreadSegmentFromAttachmentId,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
@@ -102,6 +103,30 @@ describe("AttachmentClaims", () => {
         expect(claimed.claimedPaths).toHaveLength(2);
         expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("ії 49 € näme");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("marks an agent request as written when it claims a pending upload", () =>
+    Effect.gen(function* () {
+      const pending = yield* stagePendingUpload({
+        name: "screenshot.png",
+        bytes: new Uint8Array([1, 2, 3, 4]),
+        mimeType: "image/png",
+      });
+      const wrote = { value: false };
+      yield* claimPendingAttachments({
+        threadId: "thread-claims-3",
+        attachments: [pending],
+      }).pipe(
+        Effect.provideService(AgentRequest.Current, {
+          tool: "t3_thread_send",
+          restart: false,
+          wrote,
+          release: Effect.void,
+          commit: () => Effect.void,
+        }),
+      );
+      expect(wrote.value).toBe(true);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("rejects a size mismatch and cleans up earlier claims from the batch", () =>

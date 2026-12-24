@@ -6,7 +6,7 @@ import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugi
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as Schema from "effect/Schema";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { initializeFederatedProviderClients } from "../src/federation/providerClients";
 import { createTestFederationHost } from "./federationHost";
@@ -18,7 +18,7 @@ const FixtureSettings = Schema.Struct({
 });
 
 it("retains provider settings through an upgrade and rollback", async () => {
-  // Vitest has no Rsbuild compilation to install the host share scope.
+  // The test build does not install the host share scope.
   createTestFederationHost();
   const original = providerClients;
   const plugins = getProviderPluginClients();

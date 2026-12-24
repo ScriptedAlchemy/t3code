@@ -25,6 +25,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as AgentRequests from "./AgentRequests.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
   assertFullAccessNamingLink,
@@ -59,6 +60,7 @@ let declare: <P, A, E, R>(
   remote: RemoteCheck<P> | undefined,
   remoteHandle?: (params: P) => Effect.Effect<A, E, R>,
   forwarded?: Forwarded<P, A, E, R>,
+  replayed?: Replayed<P>,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
 /**
@@ -81,6 +83,13 @@ let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
 
+type Replayed<P, R = never> = (
+  params: P,
+  environmentId: EnvironmentId,
+  ids: NonNullable<AgentRequests.ReplayInfo["ids"]>,
+) => Effect.Effect<void, never, R>;
+let replayedOf: <Handler>(declaration: Declaration<Handler>) => Replayed<never, never> | undefined;
+
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
 interface CheckedHandler extends Struct.Lambda {
@@ -99,32 +108,37 @@ export class Declaration<out Handler> {
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #remoteHandle: Handler | undefined;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #replayed: Replayed<never, never> | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     remoteHandle?: Handler,
     forwarded?: Forwarded<never, unknown, unknown, unknown>,
+    replayed?: Replayed<never, never>,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#remoteHandle = remoteHandle;
     this.#forwarded = forwarded;
+    this.#replayed = replayed;
   }
   static {
-    declare = (handle, remote, remoteHandle, forwarded) =>
+    declare = (handle, remote, remoteHandle, forwarded, replayed) =>
       new Declaration(
         builtHere,
         handle,
         remote,
         remoteHandle,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        replayed as unknown as Replayed<never, never> | undefined,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     remoteHandlerOf = (declaration) => declaration.#remoteHandle;
     forwardedOf = (declaration) => declaration.#forwarded;
+    replayedOf = (declaration) => declaration.#replayed;
   }
 }
 
@@ -374,15 +388,17 @@ export const either = <P, A, E, R, A2, E2, R2>(
   );
 };
 
-export const afterForwarding = <P, A, E, R, E2, R2>(
+export const afterForwarding = <P, A, E, R, E2, R2, R3 = never>(
   declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
   forwarded: Forwarded<P, A, E2, R2>,
+  replayed?: Replayed<P, R3>,
 ) =>
   declare(
     checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
     remoteHandlerOf(declaration),
     forwarded,
+    replayed as unknown as Replayed<P, never> | undefined,
   );
 
 export const withinProject = <P, A, E, R>(
@@ -521,6 +537,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   checked: Toolkit.HandlersFrom<Tools>,
 ) {
   // Optional so toolkits that never leave this environment build without it.
+  const requests = Option.getOrUndefined(yield* Effect.serviceOption(AgentRequests.AgentRequests));
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
@@ -538,6 +555,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const forwarded = forwardedOf(declaration) as
       | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
       | undefined;
+    const replayed = replayedOf(declaration) as Replayed<object, never> | undefined;
     if (remote === undefined)
       return yield* Effect.die(
         `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
@@ -556,6 +574,15 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
           );
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
+        const earlier = yield* AgentRequests.Replay;
+        if (earlier?.ids) {
+          // After checking access, return only the original IDs. A peer may not
+          // understand keys, and its earlier status is no longer authoritative.
+          earlier.onlyIds = true;
+          if (replayed !== undefined)
+            yield* replayed(params, target, earlier.ids).pipe(Effect.ignoreCause({ log: true }));
+          return yield* unavailable();
+        }
         const remoteHandle = remoteHandlerOf(declaration) as typeof here | undefined;
         if (remoteHandle !== undefined) {
           const result = yield* remoteHandle({ ...params, environmentId: target });
@@ -575,6 +602,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
         params,
       ).pipe(
+        (execute) => (requests ? requests.run(name, params, execute) : execute),
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;

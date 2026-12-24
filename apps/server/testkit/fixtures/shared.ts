@@ -1,4 +1,4 @@
-import { assert } from "@effect/vitest";
+import { assert } from "effect-rstest";
 import {
   type ChatAttachment,
   CommandId,

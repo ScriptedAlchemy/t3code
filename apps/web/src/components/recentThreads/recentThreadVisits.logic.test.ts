@@ -1,4 +1,4 @@
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, it } from "@rstest/core";
 
 import { RECENT_THREAD_LIMIT, recentThreadList } from "./recentThreadVisits.logic";
 

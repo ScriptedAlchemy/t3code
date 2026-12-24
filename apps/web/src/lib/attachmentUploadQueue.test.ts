@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -11,16 +11,16 @@ import {
   type ComposerImageAttachment,
 } from "../composerDraftStore";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   checkHttpOrigin: Symbol("check-http-origin"),
-  connectionStateAtom: vi.fn(),
-  createAssetUrl: vi.fn(),
+  connectionStateAtom: rs.fn(),
+  createAssetUrl: rs.fn(),
   createUploadUrl: Symbol("create-upload-url"),
-  executeAtomQuery: vi.fn(),
+  executeAtomQuery: rs.fn(),
   removeUpload: Symbol("remove-upload"),
-  runAtomCommand: vi.fn(),
-  readEnvironmentScope: vi.fn(),
-  readPreparedConnection: vi.fn(),
+  runAtomCommand: rs.fn(),
+  readEnvironmentScope: rs.fn(),
+  readPreparedConnection: rs.fn(),
   // Verification and minting run as Effects; tests steer them with the settled results above.
   settledEffect: (
     Effect: typeof import("effect/Effect"),
@@ -37,8 +37,8 @@ const mocks = vi.hoisted(() => ({
     ),
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", async () => {
-  const Effect = await import("effect/Effect");
+rs.mock("@t3tools/client-runtime/state/runtime", () => {
+  const Effect = effectEffect;
   return {
     awaitAtomResult: (...args: ReadonlyArray<unknown>) =>
       mocks.settledEffect(Effect, () => mocks.executeAtomQuery(...args)),
@@ -47,24 +47,24 @@ vi.mock("@t3tools/client-runtime/state/runtime", async () => {
   };
 });
 
-vi.mock("../rpc/atomRegistry", async () => {
-  const { AtomRegistry } = await import("effect/reactivity");
+rs.mock("../rpc/atomRegistry", () => {
+  const { AtomRegistry } = effectReactivity;
   return { appAtomRegistry: AtomRegistry.make() };
 });
 
-vi.mock("../connection/catalog", () => ({
+rs.mock("../connection/catalog", () => ({
   environmentCatalog: {
     stateAtom: mocks.connectionStateAtom,
     checkHttpOrigin: mocks.checkHttpOrigin,
   },
 }));
 
-vi.mock("../state/assets", () => ({
+rs.mock("../state/assets", () => ({
   assetEnvironment: { createUrl: mocks.createAssetUrl },
 }));
 
-vi.mock("../state/attachments", async () => {
-  const Effect = await import("effect/Effect");
+rs.mock("../state/attachments", () => {
+  const Effect = effectEffect;
   return {
     attachmentEnvironment: {
       createUploadUrl: {
@@ -78,7 +78,7 @@ vi.mock("../state/attachments", async () => {
   };
 });
 
-vi.mock("../state/session", () => ({
+rs.mock("../state/session", () => ({
   readEnvironmentScope: mocks.readEnvironmentScope,
   readPreparedConnection: mocks.readPreparedConnection,
 }));
@@ -94,6 +94,8 @@ import {
   startAttachmentUpload,
   useAttachmentUploadStore,
 } from "./attachmentUploadQueue";
+import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 type ProgressListener = (event: {
   readonly lengthComputable: boolean;
@@ -233,14 +235,14 @@ describe("attachmentUploadQueue", () => {
         return { _tag: "Success", value: undefined };
       },
     );
-    vi.stubGlobal("XMLHttpRequest", TestXmlHttpRequest);
+    rs.stubGlobal("XMLHttpRequest", TestXmlHttpRequest);
   });
 
   afterEach(() => {
     for (const imageId of Object.keys(useAttachmentUploadStore.getState().uploadsByImageId)) {
       releaseAttachmentUpload(imageId);
     }
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it("reuploads an expired image while retaining other ready images", async () => {
@@ -273,7 +275,7 @@ describe("attachmentUploadQueue", () => {
           : { _tag: "Success", value: {} },
     );
     const refreshing = refreshExpiredAttachmentUploads({ environmentId: firstEnvironment, images });
-    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
+    await rs.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
     TestXmlHttpRequest.requests[2]!.complete();
     await refreshing;
     expect(
@@ -559,7 +561,7 @@ describe("attachmentUploadQueue", () => {
     mocks.readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://renamed.test/" });
     setConnected(firstEnvironment, false);
     setConnected(firstEnvironment, true);
-    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
+    await rs.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
     expect(TestXmlHttpRequest.requests[2]!.url).toContain("https://renamed.test/");
     const retriedSettled = awaitAttachmentUploads([image.id]);
     TestXmlHttpRequest.requests[2]!.complete();

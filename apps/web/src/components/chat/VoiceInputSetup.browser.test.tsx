@@ -1,5 +1,5 @@
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { act, render } from "../../../test/render";
@@ -47,7 +47,7 @@ it.each([
 
     const pending = Promise.withResolvers<MediaDeviceInfo[]>();
     const mediaDevices = navigator.mediaDevices;
-    using enumeration = vi
+    using enumeration = rs
       .spyOn(mediaDevices, "enumerateDevices")
       .mockReturnValueOnce(pending.promise);
 
@@ -56,8 +56,8 @@ it.each([
     const unplugged = page.getByText("That microphone is unplugged. Pick another one.");
 
     await expect.element(picker).toBeDisabled();
-    await expect.element(picker).toHaveTextContent(pendingLabel);
-    await expect.element(unplugged).not.toBeInTheDocument();
+    await expect.element(picker).toContainText(pendingLabel);
+    await expect.element(unplugged).not.toBeAttached();
 
     await act(async () => {
       pending.resolve([
@@ -65,16 +65,16 @@ it.each([
       ]);
     });
     await expect.element(picker).toBeEnabled();
-    await expect.element(picker).toHaveTextContent(pendingLabel);
-    await expect.element(unplugged).not.toBeInTheDocument();
+    await expect.element(picker).toContainText(pendingLabel);
+    await expect.element(unplugged).not.toBeAttached();
 
     await picker.click();
     const savedOption = page.getByRole("option", { name: pendingLabel, exact: true });
     await expect.element(savedOption).toBeVisible();
     await expect.element(savedOption).toHaveAttribute("aria-selected", "true");
     await savedOption.click();
-    await expect.element(savedOption).not.toBeInTheDocument();
-    await expect.element(picker).toHaveTextContent(pendingLabel);
+    await expect.element(savedOption).not.toBeAttached();
+    await expect.element(picker).toContainText(pendingLabel);
 
     enumeration.mockResolvedValueOnce([
       {
@@ -87,8 +87,8 @@ it.each([
     await act(async () => {
       mediaDevices.dispatchEvent(new Event("devicechange"));
     });
-    await expect.element(picker).toHaveTextContent("USB Mic (Live)");
-    await expect.element(unplugged).not.toBeInTheDocument();
+    await expect.element(picker).toContainText("USB Mic (Live)");
+    await expect.element(unplugged).not.toBeAttached();
 
     enumeration.mockResolvedValueOnce([
       {
@@ -101,7 +101,7 @@ it.each([
     await act(async () => {
       mediaDevices.dispatchEvent(new Event("devicechange"));
     });
-    await expect.element(picker).toHaveTextContent("System default");
-    await expect.element(unplugged).not.toBeInTheDocument();
+    await expect.element(picker).toContainText("System default");
+    await expect.element(unplugged).not.toBeAttached();
   },
 );

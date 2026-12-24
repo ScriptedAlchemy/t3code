@@ -1,13 +1,12 @@
-// oxlint-disable effecttsgo/node-builtin-import -- a Vite plugin runs outside Effect and serves plain files.
+// oxlint-disable effecttsgo/node-builtin-import -- the Rstest dev server serves emitted fixture files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
-import { createRsbuild } from "@rsbuild/core";
+import { createRsbuild, type RsbuildPlugin } from "@rsbuild/core";
 import { uiClientShareKeys, uiShareConfig } from "@t3tools/plugin-api/ui-sharing";
 import { UI_PLUGIN_API_VERSION } from "@t3tools/plugin-api/ui-release";
-import type { Plugin } from "vite-plus";
 
 import { installedEntry } from "./pluginHostEntries.ts";
 
@@ -78,28 +77,32 @@ export async function emitPluginHostFixture(output: string) {
 }
 
 /** Serves the emitted plugins from the page's own origin, as the server and desktop app do. */
-export function pluginHostFixture(): Plugin {
+export function pluginHostFixture(): RsbuildPlugin {
+  let output: string | undefined;
   return {
     name: "t3code:plugin-host-fixture",
-    async configureServer(server) {
-      const output = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-plugin-host-"));
-      await emitPluginHostFixture(output);
-      server.httpServer?.once("close", () => {
-        void NodeFSP.rm(output, { recursive: true, force: true });
+    setup(api) {
+      api.onBeforeStartDevServer(async ({ server }) => {
+        output = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-plugin-host-"));
+        await emitPluginHostFixture(output);
+        const installed = NodePath.join(output, "federation/installed");
+        server.middlewares.use("/federation/installed", (request, response, next) => {
+          const pathname = new URL(request.url ?? "/", "http://fixture").pathname;
+          const file = NodePath.join(installed, pathname);
+          void NodeFSP.readFile(file).then(
+            (body) => {
+              response.setHeader(
+                "content-type",
+                file.endsWith(".json") ? "application/json" : "text/javascript; charset=utf-8",
+              );
+              response.end(body);
+            },
+            () => next(),
+          );
+        });
       });
-      server.middlewares.use("/federation/installed", (request, response, next) => {
-        const pathname = new URL(request.url ?? "/", "http://fixture").pathname;
-        const file = NodePath.join(output, "federation/installed", pathname);
-        NodeFSP.readFile(file).then(
-          (body) => {
-            response.setHeader(
-              "content-type",
-              file.endsWith(".json") ? "application/json" : "text/javascript",
-            );
-            response.end(body);
-          },
-          () => next(),
-        );
+      api.onCloseDevServer(async () => {
+        if (output) await NodeFSP.rm(output, { recursive: true, force: true });
       });
     },
   };

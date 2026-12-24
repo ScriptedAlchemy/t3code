@@ -1,5 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -9,7 +8,7 @@ import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 function withoutAsyncClipboard() {
   const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
-  const execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
+  const execCommand = rs.spyOn(document, "execCommand").mockReturnValue(true);
   return {
     execCommand,
     [Symbol.dispose]() {
@@ -39,8 +38,8 @@ describe("markdown copy without the async clipboard", () => {
     );
     using clipboard = withoutAsyncClipboard();
 
-    await userEvent.click(screen.getByRole("button", { name: "Copy code" }));
-    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    await screen.getByRole("button", { name: "Copy code" }).click();
+    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeAttached();
     expect(clipboard.execCommand).toHaveBeenCalledWith("copy");
   });
 });

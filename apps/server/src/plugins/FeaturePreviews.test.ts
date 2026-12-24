@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   AuthNativeInputScope,
   AuthOrchestrationReadScope,
@@ -960,6 +960,33 @@ describe("shared feature preview sessions", () => {
       });
       expect((yield* Effect.flip(foreign.observe(f.handle))).code).toBe("invalid-scope");
       expect((yield* Effect.flip(foreign.open("screen", target))).code).toBe("unavailable");
+      const siblingId = ThreadId.make("sibling");
+      for (const owner of [
+        { pluginId: "other" },
+        { scope: { ...scope, threadId: siblingId } },
+        { scope: { ...scope, projectId: ProjectId.make("other") } },
+        { scope: { ...scope, environmentId: EnvironmentId.make("other") } },
+      ]) {
+        const other = yield* f.registry.bind({
+          pluginId: "fixture",
+          generation: "generation",
+          scope,
+          operationId: "other-owner",
+          ...owner,
+        });
+        expect((yield* Effect.flip(other.observe(f.handle))).code).toBe("invalid-scope");
+        expect((yield* Effect.flip(other.end(f.handle))).code).toBe("invalid-scope");
+      }
+      expect(
+        (yield* Effect.flip(f.bound.observe({ ...f.handle, incarnation: "stale" }))).code,
+      ).toBe("invalid-scope");
+      const sibling = yield* f.registry.bind({
+        pluginId: "fixture",
+        generation: "generation",
+        scope: { ...scope, threadId: siblingId },
+        operationId: "sibling",
+      });
+      expect((yield* sibling.open("screen", target)).sessionId).not.toBe(f.handle.sessionId);
       const otherHost = yield* f.bound.open("screen", {
         ...target,
         executionHostId: "different-host",
@@ -980,7 +1007,7 @@ describe("shared feature preview sessions", () => {
       expect((yield* reordered.observe(f.handle)).observation.purpose).toBe("agent");
       yield* f.registry.stop(f.input, operator);
       expect((yield* Effect.flip(f.registry.frame(f.input, reader))).code).toBe("ended");
-    }).pipe(Effect.provide(layer()), Effect.scoped),
+    }).pipe(Effect.provide(layer((id) => ({ ...thread, id }))), Effect.scoped),
   );
 
   it.effect("fences in-flight images and late opens after Stop, and permits a new invocation", () =>
@@ -1042,34 +1069,66 @@ describe("shared feature preview sessions", () => {
         }
       }).pipe(Effect.provide(layer()), Effect.scoped),
   );
-  it.effect("counts pending tool and viewer images until their delivery scope closes", () =>
+  it.effect("at the session limit evicts ended sessions and never an active one", () =>
     Effect.gen(function* () {
-      const bytes = new Uint8Array(PLUGIN_PREVIEW_MAX_FRAME_BYTES);
-      bytes.set(png);
-      const f = yield* start(() => Effect.succeed({ ...captured, bytes }));
-      const lifetime = yield* Scope.fork(yield* Effect.scope);
-      const delivery = yield* f.registry.bindDelivery().pipe(Scope.provide(lifetime));
-      const bound = yield* f.registry.bind({
-        pluginId: "fixture",
-        generation: "generation",
-        scope,
-        operationId: "budget",
-        delivery,
-      });
-      for (let index = 0; index < 8; index++) {
-        const handle =
-          index === 0
-            ? f.handle
-            : yield* f.bound.open("screen", { ...target, targetId: `screen-${index}` });
-        yield* bound.observe(handle);
-        yield* TestClock.adjust(1_001);
-        yield* f.registry.frame({ ...f.input, ...handle }, reader);
-      }
-      const next = yield* f.bound.open("screen", { ...target, targetId: "next" });
-      expect((yield* Effect.flip(f.bound.observe(next))).code).toBe("limit");
-      yield* Scope.close(lifetime, Exit.void);
-      expect((yield* f.bound.observe(next)).observation.purpose).toBe("agent");
+      const f = yield* start();
+      const ending = yield* f.bound.open("screen", { ...target, targetId: "ending" });
+      for (let index = 2; index < 128; index++)
+        yield* f.bound.open("screen", { ...target, targetId: `screen-${index}` });
+      const extra = f.bound.open("screen", { ...target, targetId: "extra" });
+      expect((yield* Effect.flip(extra)).code).toBe("limit");
+      yield* f.bound.end(ending);
+      yield* extra;
+      expect((yield* f.bound.observe(f.handle)).observation.purpose).toBe("agent");
+      expect((yield* Effect.flip(f.bound.observe(ending))).code).toBe("invalid-scope");
     }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+  it.effect.each(["delivery close", "end", "stop"] as const)(
+    "counts pending tool and viewer images until %s",
+    (release) =>
+      Effect.gen(function* () {
+        const bytes = new Uint8Array(PLUGIN_PREVIEW_MAX_FRAME_BYTES);
+        bytes.set(png);
+        const f = yield* start(() => Effect.succeed({ ...captured, bytes }));
+        const lifetime = yield* Scope.fork(yield* Effect.scope);
+        const delivery = yield* f.registry.bindDelivery().pipe(Scope.provide(lifetime));
+        const bound = yield* f.registry.bind({
+          pluginId: "fixture",
+          generation: "generation",
+          scope,
+          operationId: "budget",
+          delivery,
+        });
+        for (let index = 0; index < 8; index++) {
+          const handle =
+            index === 0
+              ? f.handle
+              : yield* f.bound.open("screen", { ...target, targetId: `screen-${index}` });
+          yield* bound.observe(handle);
+          yield* bound.observe(handle);
+          yield* TestClock.adjust(1_001);
+          yield* f.registry.frame({ ...f.input, ...handle }, reader);
+        }
+        const next = yield* f.bound.open("screen", { ...target, targetId: "next" });
+        expect((yield* Effect.flip(f.bound.observe(next))).code).toBe("limit");
+        if (release === "delivery close") yield* Scope.close(lifetime, Exit.void);
+        if (release === "end") yield* f.bound.end(f.handle);
+        if (release === "stop") yield* f.registry.stopThread(threadId);
+        const fresh = yield* f.registry.bind({
+          pluginId: "fixture",
+          generation: "generation",
+          scope,
+          operationId: "fresh",
+        });
+        const refill = (index: number) =>
+          fresh
+            .open("screen", { ...target, targetId: `refill-${index}` })
+            .pipe(Effect.flatMap(fresh.observe));
+        // Exactly the released buffers fit again, so a partly released capture fails.
+        const released = { "delivery close": 8, end: 2, stop: 16 }[release];
+        for (let index = 0; index < released; index++) yield* refill(index);
+        expect((yield* Effect.flip(refill(released))).code).toBe("limit");
+      }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
   it.effect(

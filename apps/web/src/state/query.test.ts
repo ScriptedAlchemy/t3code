@@ -1,5 +1,5 @@
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { environmentQueryDataAtom } from "./query";
 
@@ -19,7 +19,7 @@ describe("environmentQueryDataAtom", () => {
     expect(environmentQueryDataAtom(query)).toBe(data);
 
     const registry = AtomRegistry.make();
-    const heard = vi.fn<(value: Metadata | null) => void>();
+    const heard = rs.fn<(value: Metadata | null) => void>();
     const unsubscribe = registry.subscribe(data, heard);
     const first = registry.get(data);
     expect(first).toEqual({ kind: "file", byteLength: 12 });

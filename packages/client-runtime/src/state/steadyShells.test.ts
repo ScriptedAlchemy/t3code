@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -458,12 +458,12 @@ describe("stepSteadyShells", () => {
 
 describe("createSteadyShellAtoms", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(10_000);
+    rs.useFakeTimers();
+    rs.setSystemTime(10_000);
   });
   afterEach(() => {
-    vi.clearAllTimers();
-    vi.useRealTimers();
+    rs.clearAllTimers();
+    rs.useRealTimers();
   });
 
   const entry = (environmentId: EnvironmentId) => ({
@@ -539,7 +539,7 @@ describe("createSteadyShellAtoms", () => {
     expect(registry.get(steady.snapshotAtom(A))).toBe(cached.get(A));
     expect(registry.get(steady.holdingAtom)).toBe(true);
 
-    vi.advanceTimersByTime(WINDOW);
+    rs.advanceTimersByTime(WINDOW);
     expect(registry.get(steady.snapshotAtom(A))).toBe(liveA);
     release();
   });
@@ -594,12 +594,12 @@ describe("createSteadyShellAtoms", () => {
     registry.set(foreground, 1);
     registry.set(snapshots(A), freshA);
     registry.set(connections(A), confirmed);
-    vi.advanceTimersByTime(WINDOW);
+    rs.advanceTimersByTime(WINDOW);
     expect(registry.get(steady.snapshotAtom(A))).toBe(freshA);
     registry.set(snapshots(B), freshB);
     expect(registry.get(steady.snapshotAtom(B))).toBe(oldB);
 
-    vi.advanceTimersByTime(TRAILING);
+    rs.advanceTimersByTime(TRAILING);
     expect(registry.get(steady.snapshotAtom(B))).toBe(freshB);
     release();
   });
@@ -658,7 +658,7 @@ describe("createSteadyShellAtoms", () => {
 
     // A cold start shows the device cache while the first connection checks in.
     expect(shown()).toEqual([[], []]);
-    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    rs.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
     expect(shown()).toEqual([
       [A, B],
       [A, B],
@@ -688,7 +688,7 @@ describe("createSteadyShellAtoms", () => {
     expect(registry.get(steady.unconfirmedAtom(A))).toBe(true);
     expect(registry.get(steady.unconfirmedAtom(B))).toBe(false);
     expect(shown()).toEqual([[], []]);
-    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    rs.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
     expect(shown()).toEqual([[A], [A]]);
 
     // A's probe times out, as traced on a device: a first attempt, a backoff, then a second
@@ -713,7 +713,7 @@ describe("createSteadyShellAtoms", () => {
         confirmedResumes: 2,
       }),
     );
-    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    rs.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
     expect(shown()).toEqual([[A], []]);
 
     // Fresh rows from the new socket end the doubt.
@@ -723,10 +723,10 @@ describe("createSteadyShellAtoms", () => {
     // A sleeping laptop keeps its stale row, but B has caught up.
     registry.set(configs(A), { environment: { alwaysOn: false } } as ServerConfig);
     setA({ phase: "connecting", stage: "preparing", attempt: 1 });
-    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    rs.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
     expect(shown()).toEqual([[A], []]);
     setA({ phase: "connected" }, "synchronizing");
-    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    rs.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
     expect(shown()).toEqual([[A], [A]]);
     releaseRows();
     releaseHeader();

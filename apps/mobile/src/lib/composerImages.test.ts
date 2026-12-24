@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ComposerAttachmentUploadState } from "./composerAttachmentUploadQueue";
 
 const files = new Map<
@@ -6,19 +6,19 @@ const files = new Map<
   { base64: string; deleted: boolean; text?: string; mimeType?: string }
 >();
 
-const manipulator = vi.hoisted(() => {
+const manipulator = rs.hoisted(() => {
   const state = { sourceSize: { width: 0, height: 0 }, renderedBase64: "cmVuZGVyZWQ=" };
-  const manipulate = vi.fn((source: string | { width: number; height: number }) => {
+  const manipulate = rs.fn((source: string | { width: number; height: number }) => {
     let size = typeof source === "string" ? state.sourceSize : source;
     const context = {
-      resize: vi.fn((next: { width: number; height: number }) => {
+      resize: rs.fn((next: { width: number; height: number }) => {
         size = next;
         return context;
       }),
-      renderAsync: vi.fn(async () => ({
+      renderAsync: rs.fn(async () => ({
         ...size,
-        release: vi.fn(),
-        saveAsync: vi.fn(async (options: { format: string }) => {
+        release: rs.fn(),
+        saveAsync: rs.fn(async (options: { format: string }) => {
           const uri = `file:///cache/rendered.${options.format}`;
           files.set(uri, { base64: state.renderedBase64, deleted: false });
           return { uri, base64: state.renderedBase64 };
@@ -30,12 +30,12 @@ const manipulator = vi.hoisted(() => {
   return { state, manipulate };
 });
 
-vi.mock("expo-image-manipulator", () => ({
+rs.mock("expo-image-manipulator", () => ({
   ImageManipulator: { manipulate: manipulator.manipulate },
   SaveFormat: { JPEG: "jpeg", PNG: "png" },
 }));
 
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   File: class {
     readonly uri: string;
     readonly name: string;
@@ -112,12 +112,12 @@ vi.mock("expo-file-system", () => ({
   Paths: { document: "file:///documents" },
 }));
 
-vi.mock("expo-crypto", () => ({
+rs.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: { SHA256: "SHA-256" },
   digestStringAsync: async (_algorithm: string, data: string) => `sha256:${data}`,
 }));
 
-vi.mock("./uuid", () => ({
+rs.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
@@ -240,7 +240,7 @@ describe("native pasted image cleanup", () => {
     expect(attachments).toHaveLength(1);
     expect(manipulator.manipulate).toHaveBeenCalledTimes(1);
     const context = manipulator.manipulate.mock.results[0]?.value as {
-      resize: ReturnType<typeof vi.fn>;
+      resize: ReturnType<typeof rs.fn>;
     };
     expect(context.resize).not.toHaveBeenCalled();
   });

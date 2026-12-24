@@ -4,7 +4,7 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { createRef, useState, type ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -20,40 +20,42 @@ import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { HiddenThreadContext } from "./backgroundThread";
 import { GlobalVoiceInputIndicator } from "./GlobalVoiceInputIndicator";
 
-const mocks = vi.hoisted(() => ({
-  observeSource: vi.fn(),
-  dispose: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  observeSource: rs.fn(),
+  dispose: rs.fn(),
   transcribeCalls: 0,
   transcript: null as Promise<string> | null,
 }));
-const environment = vi.hoisted(() => ({
+const environment = rs.hoisted(() => ({
   environmentId: "environment",
   serverConfig: {
     environment: { capabilities: { voiceTranscription: true, cloudVoiceTranscription: false } },
   },
 }));
-const preparedConnection = vi.hoisted(() => ({
+const preparedConnection = rs.hoisted(() => ({
   environmentId: "environment",
   label: "environment",
 }));
-vi.mock(import("../../state/session"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/session"), () => ({
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   useEnvironmentScope: () => true,
   usePreparedConnection: ((environmentId: string | null) =>
     environmentId === preparedConnection.environmentId
       ? Option.some(preparedConnection)
       : Option.none()) as never,
 }));
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: ((environmentId: string | null) =>
     environmentId === environment.environmentId ? environment : null) as never,
 }));
-vi.mock(import("../../speech/runEnvironmentSpeech"), () => ({
+rs.mock(import("../../speech/runEnvironmentSpeech"), () => ({
   runEnvironmentSpeech: Effect.runPromise as never,
 }));
-vi.mock(import("@t3tools/client-runtime/voice-input"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("@t3tools/client-runtime/voice-input"), () => ({
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/voice-input")>(
+    "@t3tools/client-runtime/voice-input",
+  ),
   getEnvironmentSpeechStatus: (() =>
     Effect.succeed({
       supported: true,
@@ -69,8 +71,8 @@ vi.mock(import("@t3tools/client-runtime/voice-input"), async (importOriginal) =>
       gpuDevices: [],
     })) as never,
 }));
-vi.mock(import("../../speech/browserVoiceInput"), () => ({
-  createAppleSpeechVoiceInputPlatform: vi.fn() as never,
+rs.mock(import("../../speech/browserVoiceInput"), () => ({
+  createAppleSpeechVoiceInputPlatform: rs.fn() as never,
   createBrowserVoiceInputPlatform: (() => ({
     recorder: {
       uri: "blob:recording",
@@ -91,13 +93,13 @@ vi.mock(import("../../speech/browserVoiceInput"), () => ({
     deleteRecording() {},
   })) as never,
 }));
-vi.mock(import("./AssistantCitationSource"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("./AssistantCitationSource"), () => ({
+  ...rs.requireActual<typeof import("./AssistantCitationSource")>("./AssistantCitationSource"),
   observeAssistantCitationCommentSource: mocks.observeSource,
 }));
-vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useNavigate: () => vi.fn(),
+rs.mock(import("@tanstack/react-router"), () => ({
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
+  useNavigate: () => rs.fn(),
   Link: (({ children }: { children: ReactNode }) => <a>{children}</a>) as never,
 }));
 
@@ -181,7 +183,7 @@ async function clickButton(label: string) {
 describe("citation comment source disappearance", () => {
   it("keeps a draft open and unsaved when the cited row unmounts mid-typing", async () => {
     using source = setup();
-    const onSave = vi.fn(() => true);
+    const onSave = rs.fn(() => true);
     await using _screen = await mount(source.sourceAnchor, onSave);
     await typeComment("if it's a good bug rep");
     await removeSource();
@@ -198,7 +200,7 @@ describe("citation comment source disappearance", () => {
 describe("citation comment Enter shortcuts", () => {
   it("does not save on Alt+Enter or Ctrl+Alt+Enter", async () => {
     using source = setup();
-    const onSave = vi.fn(() => true);
+    const onSave = rs.fn(() => true);
     await using _screen = await mount(source.sourceAnchor, onSave);
     await typeComment("draft");
 
@@ -227,7 +229,7 @@ describe("citation comment discard confirmation", () => {
 
   it("asks before Escape or Cancel discards a typed comment", async () => {
     using source = setup();
-    const onSave = vi.fn(() => true);
+    const onSave = rs.fn(() => true);
     await using _screen = await mount(source.sourceAnchor, onSave);
     await typeComment("Check the second source");
     textarea()!.focus();
@@ -282,7 +284,7 @@ describe("citation comment voice persistence across thread switches", () => {
     );
     expect(start).not.toBeNull();
     await act(async () => start!.click());
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(document.querySelector('button[aria-label="Stop voice input"]')).not.toBeNull(),
     );
   }
@@ -390,10 +392,10 @@ describe("citation comment voice persistence across thread switches", () => {
       />,
     );
     expect(textarea()).toBeNull();
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Thread A"));
+    await rs.waitFor(() => expect(document.body.textContent).toContain("Thread A"));
 
     await finishTranscript("dictated comment");
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(storedPrompts["thread-a"]).toBe(
         `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "Prefix dictated comment"))} `,
       ),
@@ -445,7 +447,7 @@ describe("citation comment voice persistence across thread switches", () => {
     );
     expect(textarea()).toBeNull();
     await finishFirst("saved in background");
-    await vi.waitFor(() => expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved));
+    await rs.waitFor(() => expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved));
 
     // Clicking Cancel while transcribing cancels instead of committing in the background.
     const finishCancelled = deferTranscript();

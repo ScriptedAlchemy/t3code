@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Duration from "effect/Duration";
 
 import { makeTraceSpanSummary } from "./trace.ts";

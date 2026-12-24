@@ -175,6 +175,7 @@ function PluginList({
   return (
     <>
       <PluginNotices
+        actions={actions}
         catalog={catalog}
         canChange={api.canChange}
         environmentId={environmentId}

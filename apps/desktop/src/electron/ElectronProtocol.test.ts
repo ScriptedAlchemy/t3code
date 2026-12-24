@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Act as the Rsbuild middleware with a real ML-DSA key.
 import * as NodeCrypto from "node:crypto";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
@@ -14,15 +14,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
-const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
-  handleMock: vi.fn(),
-  netFetchMock: vi.fn(),
-  unhandleMock: vi.fn(),
+const { handleMock, netFetchMock, unhandleMock } = rs.hoisted(() => ({
+  handleMock: rs.fn(),
+  netFetchMock: rs.fn(),
+  unhandleMock: rs.fn(),
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   net: { fetch: netFetchMock },
   protocol: { handle: handleMock, unhandle: unhandleMock },
 }));
@@ -109,6 +109,7 @@ describe("ElectronProtocol", () => {
       const featureEntry = `/federation/installed/${"b".repeat(64)}/web/remoteEntry.js`;
       const code = "export default 1;";
       const selection = { format: 1 as const, plugins: [] };
+      let installed = true;
       let handler: (request: Request) => Promise<Response>;
       handleMock.mockImplementation((_scheme, nextHandler) => {
         handler = nextHandler;
@@ -118,11 +119,15 @@ describe("ElectronProtocol", () => {
         scheme: "t3code",
         custom: () => undefined,
         assetDirectory: directory,
-        providers: { selection, webFiles: new Map([[entry, new TextEncoder().encode(code)]]) },
-        features: {
-          selection,
-          webFiles: new Map([[featureEntry, new TextEncoder().encode("feature")]]),
-        },
+        plugins: Effect.sync(() => ({
+          providers: installed
+            ? { selection, webFiles: new Map([[entry, new TextEncoder().encode(code)]]) }
+            : undefined,
+          features: {
+            selection,
+            webFiles: new Map([[featureEntry, new TextEncoder().encode("feature")]]),
+          },
+        })),
         clerkFrontendApiHostname: undefined,
       });
       const request = (path: string, init?: RequestInit) =>
@@ -145,6 +150,12 @@ describe("ElectronProtocol", () => {
         (yield* request(`${root}/web/unknown`, { headers: { accept: "text/html" } })).status,
         404,
       );
+      // An open page keeps what it loaded. Its next load gets nothing of an uninstalled plugin.
+      installed = false;
+      assert.equal((yield* request(entry)).status, 200);
+      assert.equal((yield* request("/", { headers: { accept: "text/html" } })).status, 200);
+      assert.equal((yield* request(entry)).status, 404);
+      assert.equal((yield* request("/federation/provider-plugins.json")).status, 204);
       assert.equal(netFetchMock.mock.calls.length, 0);
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
   );
@@ -197,7 +208,7 @@ describe("ElectronProtocol", () => {
         scheme: "t3code",
         custom: () => custom,
         assetDirectory: directory,
-        providers: { selection, webFiles: new Map() },
+        plugins: Effect.succeed({ providers: { selection, webFiles: new Map() } }),
         clerkFrontendApiHostname: undefined,
       });
       const request = (path: string) =>

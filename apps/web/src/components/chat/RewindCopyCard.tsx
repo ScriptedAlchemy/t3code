@@ -1,6 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 
 import {
   removeRewindCopy,
@@ -20,15 +20,18 @@ import {
 import { Button } from "../ui/button";
 import { HeldMessage } from "./HeldMessage";
 
-/** A message a rewind took out of its thread and no draft has: to put back, or to discard. */
-export function RewindCopyCard(props: {
-  readonly copy: RewindCopy;
-  /** Absent where there is no composer to put it back in. Returns the error to show, if any. */
-  readonly onPutBack?: (copy: RewindCopy) => Promise<string | null>;
+/** Text that is in no composer: to use, or to discard after a question. */
+export function KeptMessageCard(props: {
+  readonly title: string;
+  readonly note: string;
+  readonly message: ComponentProps<typeof HeldMessage>["message"];
+  readonly useLabel: string;
+  /** Absent where there is no composer. Both return the error to show, if any. */
+  readonly onUse?: (() => Promise<string | null>) | undefined;
+  readonly onDiscard: () => Promise<string | null>;
+  readonly question: string;
 }) {
-  const { copy, onPutBack } = props;
-  const gt = useGT();
-  const title = gt`Message from a rewind`;
+  const { title, onUse, onDiscard } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -38,29 +41,14 @@ export function RewindCopyCard(props: {
     setError(await action());
     setBusy(false);
   };
-  const discard = () =>
-    run(() =>
-      removeRewindCopy(copy.commandId).then(
-        () => null,
-        () => gt`The message could not be discarded. Try again.`,
-      ),
-    );
   return (
     <section
       aria-label={title}
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4"
     >
       <h3 className="text-sm font-medium text-foreground">{title}</h3>
-      <p className="text-xs text-muted-foreground">
-        <T>
-          This message did not return to the composer. The rewind may still finish, so this copy
-          stays until you put it back or discard it.
-        </T>
-      </p>
-      <HeldMessage
-        message={{ createdBy: "user", ...copy.message }}
-        className="max-h-[min(18rem,22vh)]"
-      />
+      <p className="text-xs text-muted-foreground">{props.note}</p>
+      <HeldMessage message={props.message} className="max-h-[min(18rem,22vh)]" />
       <div className="flex flex-wrap items-center justify-end gap-2">
         {error !== null ? (
           <p
@@ -79,15 +67,15 @@ export function RewindCopyCard(props: {
         >
           <T>Discard</T>
         </Button>
-        {onPutBack ? (
+        {onUse ? (
           <Button
             type="button"
             size="sm"
             variant="outline"
             disabled={busy}
-            onClick={() => void run(() => onPutBack(copy))}
+            onClick={() => void run(onUse)}
           >
-            <T>Put back in composer</T>
+            {props.useLabel}
           </Button>
         ) : null}
       </div>
@@ -97,9 +85,7 @@ export function RewindCopyCard(props: {
             <AlertDialogTitle>
               <T>Discard this message?</T>
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              <T>This may be the only copy, and the rewind may still finish.</T>
-            </AlertDialogDescription>
+            <AlertDialogDescription>{props.question}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>
@@ -109,7 +95,7 @@ export function RewindCopyCard(props: {
               variant="destructive"
               onClick={() => {
                 setConfirming(false);
-                void discard();
+                void run(onDiscard);
               }}
             >
               <T>Discard</T>
@@ -118,6 +104,31 @@ export function RewindCopyCard(props: {
         </AlertDialogPopup>
       </AlertDialog>
     </section>
+  );
+}
+
+/** A message a rewind took out of its thread and no draft has: to put back, or to discard. */
+export function RewindCopyCard(props: {
+  readonly copy: RewindCopy;
+  readonly onPutBack?: (copy: RewindCopy) => Promise<string | null>;
+}) {
+  const { copy, onPutBack } = props;
+  const gt = useGT();
+  return (
+    <KeptMessageCard
+      title={gt`Message from a rewind`}
+      note={gt`This message did not return to the composer. The rewind may still finish, so this copy stays until you put it back or discard it.`}
+      message={{ createdBy: "user", ...copy.message }}
+      useLabel={gt`Put back in composer`}
+      onUse={onPutBack && (() => onPutBack(copy))}
+      onDiscard={() =>
+        removeRewindCopy(copy.commandId).then(
+          () => null,
+          () => gt`The message could not be discarded. Try again.`,
+        )
+      }
+      question={gt`This may be the only copy, and the rewind may still finish.`}
+    />
   );
 }
 

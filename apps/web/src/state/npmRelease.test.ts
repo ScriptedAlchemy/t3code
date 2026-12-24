@@ -2,27 +2,28 @@ import * as Cause from "effect/Cause";
 import * as NodeAssert from "node:assert/strict";
 
 import { EnvironmentId, ServerConfig } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { npmReleaseAtom, npmReleaseFailureMessage } from "./npmRelease";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
-vi.mock("./server", () => ({
-  serverEnvironment: { npmRelease: vi.fn(), configValueAtom: vi.fn() },
+rs.mock("./server", () => ({
+  serverEnvironment: { npmRelease: rs.fn(), configValueAtom: rs.fn() },
 }));
-vi.mock("./presentation", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./presentation", () => {
+  const { Atom } = effectReactivity;
   return {
     environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
   };
 });
-vi.mock("./primaryEnvironment", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./primaryEnvironment", () => {
+  const { Atom } = effectReactivity;
   return {
     primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
   };
@@ -67,10 +68,10 @@ const configFor = (environmentId: EnvironmentId | null, supported = true) =>
   });
 
 function setup(supported = true) {
-  vi.mocked(serverEnvironment.configValueAtom)
+  rs.mocked(serverEnvironment.configValueAtom)
     .mockReset()
     .mockImplementation((environmentId) => Atom.make(configFor(environmentId, supported)));
-  return vi.mocked(serverEnvironment.npmRelease).mockReset();
+  return rs.mocked(serverEnvironment.npmRelease).mockReset();
 }
 
 it.effect(
@@ -117,7 +118,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const query = setup(false);
-      using fetch = vi
+      using fetch = rs
         .spyOn(globalThis, "fetch")
         .mockRejectedValue(new Error("Unexpected browser fetch"));
       const registry = AtomRegistry.make();

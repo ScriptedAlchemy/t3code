@@ -8,8 +8,8 @@ import {
 import { setLocale, GTProvider } from "gt-react";
 import { act as reactAct, createContext, use, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { vi } from "vite-plus/test";
-import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
+import { rs } from "@rstest/core";
+import { page, type Locator, type FrameLocator } from "@rstest/browser";
 
 import { DEFAULT_LOCALE } from "../src/i18n/locales";
 
@@ -46,7 +46,7 @@ export interface RenderOptions {
 }
 
 /** Queries are scoped to the container; use `page` for portals such as menus and dialogs. */
-export interface Screen extends LocatorSelectors, AsyncDisposable {
+export interface Screen extends Omit<FrameLocator, "locator">, AsyncDisposable {
   readonly container: HTMLElement;
   readonly locator: Locator;
   readonly router: AnyRouter | undefined;
@@ -102,10 +102,18 @@ export async function render(
     mounted = false;
     await act(() => root.unmount());
   };
+  const locator = page.elementLocator(container);
   const screen: Screen = {
-    ...utils.getElementLocatorSelectors(container),
+    frameLocator: locator.frameLocator.bind(locator),
+    getByRole: locator.getByRole.bind(locator),
+    getByText: locator.getByText.bind(locator),
+    getByLabel: locator.getByLabel.bind(locator),
+    getByPlaceholder: locator.getByPlaceholder.bind(locator),
+    getByAltText: locator.getByAltText.bind(locator),
+    getByTitle: locator.getByTitle.bind(locator),
+    getByTestId: locator.getByTestId.bind(locator),
     container,
-    locator: page.elementLocator(container),
+    locator,
     router,
     rerender: (next) => act(() => root.render(wrap(next))),
     unmount,
@@ -128,9 +136,9 @@ export async function render(
 }
 
 /** Fake timers for one test: `using _timers = fakeTimers()`. */
-export function fakeTimers(config?: Parameters<typeof vi.useFakeTimers>[0]): Disposable {
-  vi.useFakeTimers(config);
-  return { [Symbol.dispose]: () => void vi.useRealTimers() };
+export function fakeTimers(config?: Parameters<typeof rs.useFakeTimers>[0]): Disposable {
+  rs.useFakeTimers(config);
+  return { [Symbol.dispose]: () => void rs.useRealTimers() };
 }
 
 /** Replaces one global for one test and restores exactly that global on dispose. */

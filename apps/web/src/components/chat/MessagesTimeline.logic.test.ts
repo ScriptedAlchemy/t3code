@@ -29,7 +29,7 @@ import {
   withStreamedText,
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
   computeStableMessagesTimelineRows,
@@ -3839,7 +3839,7 @@ it.each([
   ["hideAll", ["pending", "declined", "ordinary"]],
   ["zen", ["pending"]],
 ] as const)(
-  "shows a pending policy approval without expanding anything under %s",
+  "shows delivery warnings, errors and pending policy approvals without expansion under %s",
   (toolCallVisibility, expected) => {
     const threadId = ThreadId.make("policy-approval");
     const runId = RunId.make("policy-approval-run");
@@ -3897,6 +3897,32 @@ it.each([
       approval("declined", 3),
       { ...base("ordinary", 4), runId: null, type: "system_notice", message: "Ordinary notice" },
       command("after", 5),
+      {
+        ...base("steer", 6),
+        runId,
+        type: "system_notice",
+        title: "Steer delivery not confirmed",
+        message: "Check the steer.",
+      },
+      {
+        ...base("prompt", 7),
+        runId,
+        type: "system_notice",
+        title: "Message delivery not confirmed",
+        message: "Check the prompt.",
+      },
+      {
+        ...base("failed-prompt", 8),
+        runId,
+        type: "error",
+        status: "failed",
+        failure: {
+          class: "transport_error",
+          code: null,
+          retryable: false,
+          message: "Delivery uncertain.",
+        },
+      },
     ];
     const rows = deriveMessagesTimelineRows({
       timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
@@ -3919,11 +3945,11 @@ it.each([
       rows.flatMap((row) =>
         row.kind === "work" && !row.isExpandedToolGroup
           ? row.groupedEntries.flatMap((entry) =>
-              entry.itemType === "system_notice" ? [entry.id] : [],
+              entry.itemType === "system_notice" || entry.itemType === "error" ? [entry.id] : [],
             )
           : [],
       ),
-    ).toEqual(expected);
+    ).toEqual([...expected, "steer", "prompt", "failed-prompt"]);
   },
 );
 

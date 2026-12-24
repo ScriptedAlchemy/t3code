@@ -1,5 +1,5 @@
 import type { McpServerConfig } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
 
@@ -90,7 +90,7 @@ describe("MCP server form", () => {
   });
 
   it("validates URLs in browsers without URL.canParse", () => {
-    const canParse = vi.spyOn(URL, "canParse").mockImplementation(() => {
+    const canParse = rs.spyOn(URL, "canParse").mockImplementation(() => {
       throw new TypeError("URL.canParse is not a function");
     });
     try {

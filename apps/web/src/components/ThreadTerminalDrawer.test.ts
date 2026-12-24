@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import {
   applyTerminalAttachStreamEvent,
   combineTerminalSessionState,
@@ -11,11 +11,11 @@ import { synchronizeTerminalOutput } from "./ThreadTerminalDrawer";
 
 it("retains visible output and selection until a replacement subscription receives its snapshot", () => {
   const terminal = {
-    resetAndWrite: vi.fn(),
-    write: vi.fn(),
-    getSelection: vi.fn(() => "selected"),
-    getSelectionCellCount: vi.fn(() => 8),
-    clearSelection: vi.fn(),
+    resetAndWrite: rs.fn(),
+    write: rs.fn(),
+    getSelection: rs.fn(() => "selected"),
+    getSelectionCellCount: rs.fn(() => 8),
+    clearSelection: rs.fn(),
   };
   const snapshot = {
     threadId: "thread",

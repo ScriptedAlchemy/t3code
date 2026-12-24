@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadKindImplementation } from "@t3tools/plugin-api/feature-thread-policy";
@@ -692,6 +692,86 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
           subagents.map((task) => task.runId),
           [runId],
         );
+      }),
+    ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "a run retried after Stop reached a later run accepts policy work; the later run does not",
+  () =>
+    withProvider("retried-policy-later", undefined, () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-retried-later-" });
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* activate(
+          (input) =>
+            input.command.text === "create"
+              ? route(input, undefined, "initial")
+              : { type: "augment", plan: plan(1, []) },
+          undefined,
+          21,
+        );
+        yield* createProject(workspaceRoot);
+        const { initialMessage: _, ...parent } = create("retried-later");
+        const { threadId } = parent;
+        yield* orchestrator.dispatch(parent);
+        yield* orchestrator.dispatch({
+          ...send(threadId, "retried-later:source", "work in the project"),
+          // A worktree that still needs setting up would hold the later message.
+          dispatchMode: { type: "defer_start", workspaceStrategy: { type: "root" } },
+        });
+        const { id: runId } = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const stop = (id: string) =>
+          orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make(`retried-later:stop:${id}`),
+            threadId,
+          });
+        const held = sql<{ readonly fence: number; readonly exempt: string }>`
+        SELECT fence.stopped_run_ordinal AS fence, (
+          SELECT json_group_array(run_ordinal) FROM plugin_thread_policy_stop_exceptions
+          WHERE thread_id = fence.thread_id
+        ) AS exempt
+        FROM plugin_thread_policy_stop_fences AS fence WHERE fence.thread_id = ${threadId}
+      `;
+        yield* orchestrator.dispatch({
+          type: "prepared-run.fail",
+          commandId: CommandId.make("retried-later:fail"),
+          threadId,
+          runId,
+          failure: { class: "validation_error", message: "no setup", code: null, retryable: true },
+        });
+        yield* orchestrator.dispatch({
+          ...send(threadId, "retried-later:later", "later"),
+          dispatchMode: { type: "start_immediately" },
+        });
+        const later = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        yield* worker.drain();
+        yield* awaitProviderTurn(threadId, later.id);
+        yield* stop("later");
+        yield* worker.drain();
+        yield* awaitRunStatus(threadId, later.id, "interrupted", 0);
+        for (const type of ["prepared-run.retry", "prepared-run.release"] as const)
+          yield* orchestrator.dispatch({
+            type,
+            commandId: CommandId.make(`retried-later:${type}`),
+            threadId,
+            runId,
+          });
+        yield* worker.drain();
+        yield* awaitProviderTurn(threadId, runId);
+        assert.deepEqual(yield* held, [{ fence: later.ordinal, exempt: "[1]" }]);
+        yield* orchestrator.dispatch(steer(threadId, "retried-later:steer", "create", runId));
+        const { subagents } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          subagents.map((task) => task.runId),
+          [runId],
+        );
+        yield* stop("retried");
+        assert.deepEqual(yield* held, [{ fence: later.ordinal, exempt: "[]" }]);
       }),
     ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

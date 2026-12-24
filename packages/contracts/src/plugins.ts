@@ -12,6 +12,10 @@ const Identifier = Schema.String.check(
 export const PLUGIN_OPERATION_MAX_BYTES = 65_536;
 export const PLUGIN_OPERATION_MAX_DEADLINE_MS = 30_000;
 export const PLUGIN_OPERATION_DEFAULT_DEADLINE_MS = 10_000;
+/** How long a host waits for one plugin to start, without its dependencies, before it goes on without it. */
+export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
+/** How long that same attempt may go on in the background, counted from its start, before it is stopped. */
+export const FEATURE_PLUGIN_START_LIMIT_MS = 120_000;
 
 export const fitsPluginOperation = (value: Schema.Json) =>
   new TextEncoder().encode(JSON.stringify(value)).byteLength <= PLUGIN_OPERATION_MAX_BYTES;
@@ -292,6 +296,8 @@ export const ServerFeaturePlugin = Schema.Struct({
   title: Schema.optionalKey(Schema.NonEmptyString),
   releaseId: Identifier,
   hostApiVersion: Identifier,
+  /** This release requires per-folder decisions for project data. */
+  projectFolder: Schema.optionalKey(Schema.Literal(true)),
   /** An active project worker can supply canonical owners of pending requests. */
   projectExecutionEvidence: Schema.optionalKey(Schema.Struct({ includeArchived: Schema.Boolean })),
   available: Schema.Boolean,

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { observeSelectionActions } from "./selectionActions";
 
 describe("observeSelectionActions", () => {
@@ -10,7 +10,7 @@ describe("observeSelectionActions", () => {
     );
     const element = pane.appendChild(document.createElement("div"));
     let actionElement: HTMLElement | null = document.createElement("button");
-    const onDismiss = vi.fn(() => {
+    const onDismiss = rs.fn(() => {
       actionElement = null;
     });
     const actions = observeSelectionActions({

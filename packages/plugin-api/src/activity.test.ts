@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   createActivityController,
@@ -38,7 +38,7 @@ describe("activity controller", () => {
   it("keeps scope and subscription lifetime while retaining immutable observations", () => {
     const source = snapshot();
     const owner = createActivityController(source);
-    const listener = vi.fn();
+    const listener = rs.fn();
     const unsubscribe = owner.controller.subscribe(listener);
     const captured = owner.controller.getSnapshot();
     expect(captured).not.toBe(source);
@@ -86,7 +86,7 @@ describe("activity controller", () => {
     const initial = snapshot();
     const owner = createActivityController(initial);
     const captured = owner.controller.getSnapshot();
-    const listener = vi.fn();
+    const listener = rs.fn();
     owner.controller.subscribe(listener);
     expect(owner.publish({ ...initial, sequence: 100 })).toBe(true);
     expect(owner.controller.getSnapshot()).toBe(captured);

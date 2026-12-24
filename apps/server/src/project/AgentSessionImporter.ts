@@ -407,6 +407,7 @@ const make = Effect.gen(function* () {
               strength: "strong",
             },
             nativeConversationHeadRef: null,
+            nativeHistory: null,
             status: "idle",
             firstRunOrdinal: null,
             lastRunOrdinal: null,

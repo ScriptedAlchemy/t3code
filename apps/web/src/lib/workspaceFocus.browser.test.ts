@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { createWorkspaceFocusController } from "./workspaceFocus";
 
 function setup() {
@@ -119,7 +119,7 @@ describe("workspace area focus", () => {
     if (change === "disabled") control.disabled = true;
     else control.remove();
     const expected = destination === "composer" ? composer.button : area.button;
-    await vi.waitFor(() => expect(document.activeElement).toBe(expected));
+    await rs.waitFor(() => expect(document.activeElement).toBe(expected));
   });
 
   it.each([
@@ -147,7 +147,7 @@ describe("workspace area focus", () => {
     control.focus();
     if (change === "disabled") control.disabled = true;
     else control.remove();
-    await vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button));
+    await rs.waitFor(() => expect(document.activeElement).toBe(own.composer.button));
   });
 
   it("falls back to the main content when the whole area disappears", async () => {
@@ -156,7 +156,7 @@ describe("workspace area focus", () => {
     const details = fixture.area("details", 3);
     details.button.focus();
     details.element.hidden = true;
-    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
+    await rs.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
   it("focuses a side chat's message input when the panel opens on it", () => {
@@ -217,6 +217,6 @@ describe("workspace area focus", () => {
     fixture.area("composer", 2);
     fixture.controller.request({ area: "pull-requests" });
     const list = fixture.area("pull-requests", 1);
-    await vi.waitFor(() => expect(document.activeElement).toBe(list.button));
+    await rs.waitFor(() => expect(document.activeElement).toBe(list.button));
   });
 });

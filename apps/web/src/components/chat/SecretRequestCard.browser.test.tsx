@@ -1,7 +1,7 @@
 import type { SecretRequestItem } from "@t3tools/client-runtime/secret-request";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { render } from "../../../test/render";
 
@@ -46,7 +46,7 @@ it.each([
     await using screen = await render(
       <SecretRequestCard environmentId={environmentId} item={savedCard(end)} visibility="local" />,
     );
-    await expect.element(screen.getByText(text, { exact: true })).toBeInTheDocument();
+    await expect.element(screen.getByText(text, { exact: true })).toBeAttached();
   },
 );
 
@@ -65,8 +65,8 @@ it("shows the website and field a browser fill would reach, not the agent's own 
   );
   await expect
     .element(screen.getByRole("definition").first())
-    .toHaveTextContent("https://account.example.test");
-  await expect.element(screen.getByRole("definition").nth(1)).toHaveTextContent("Password");
+    .toContainText("https://account.example.test");
+  await expect.element(screen.getByRole("definition").nth(1)).toContainText("Password");
   await expect.element(screen.getByRole("button", { name: "Approve fill" })).toBeVisible();
   await expect
     .element(screen.getByText(/the website and the agent can read the value/).last())

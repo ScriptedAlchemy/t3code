@@ -11,9 +11,9 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { act, createElement, isValidElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   scopes: new Set<string>(),
   baseDirectory: "",
   projects: [] as string[],
@@ -28,12 +28,12 @@ const state = vi.hoisted(() => ({
   createResult: null as Promise<unknown> | null,
   createNewResult: null as Promise<unknown> | null,
   startCloneResult: null as Promise<unknown> | null,
-  lookupRepository: vi.fn(),
+  lookupRepository: rs.fn(),
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
   newProjectsRoot: null as string | null,
-  waitForProject: vi.fn(),
-  dispatch: vi.fn(),
-  alert: vi.fn(),
+  waitForProject: rs.fn(),
+  dispatch: rs.fn(),
+  alert: rs.fn(),
   navigationState: undefined as NavigationState | undefined,
   environments: [{ environmentId: "environment", environmentLabel: "Environment" }],
 }));
@@ -49,22 +49,22 @@ function loadRouters() {
   };
 }
 
-vi.mock("../layout/workspace/useSelectWorkspaceDetail", async () => {
-  const { selectWorkspaceDetail } = await import("../layout/workspace/workspace-detail-selection");
+rs.mock("../layout/workspace/useSelectWorkspaceDetail", () => {
+  const { selectWorkspaceDetail } = layoutWorkspaceWorkspaceDetailSelection;
   return {
     useSelectWorkspaceDetail: () => (detail: Parameters<typeof selectWorkspaceDetail>[0]) =>
       state.dispatch(selectWorkspaceDetail(detail)),
   };
 });
-vi.mock("../../native/StackHeader", () => ({
+rs.mock("../../native/StackHeader", () => ({
   nativeHeaderScrollEdgeEffects: () => undefined,
 }));
-vi.mock("../../components/ui/NavigationRow", () => ({ NavigationRow: "NavigationRow" }));
-vi.mock("../../components/ui/Button", () => ({ Button: "Button" }));
-vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: "ScrollView" }));
-vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: "SettingsScreen" }));
-vi.mock("../../components/ui/ThemedSwitch", () => ({ ThemedSwitch: "Switch" }));
-vi.mock("react-native", () => ({
+rs.mock("../../components/ui/NavigationRow", () => ({ NavigationRow: "NavigationRow" }));
+rs.mock("../../components/ui/Button", () => ({ Button: "Button" }));
+rs.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: "ScrollView" }));
+rs.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: "SettingsScreen" }));
+rs.mock("../../components/ui/ThemedSwitch", () => ({ ThemedSwitch: "Switch" }));
+rs.mock("react-native", () => ({
   Platform: { OS: "ios" },
   ActivityIndicator: "ActivityIndicator",
   Alert: { alert: state.alert },
@@ -72,7 +72,7 @@ vi.mock("react-native", () => ({
   ScrollView: "ScrollView",
   View: "View",
 }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
     dispatch: state.dispatch,
@@ -93,22 +93,22 @@ vi.mock("@react-navigation/native", () => ({
     push: (name: string, params: unknown) => ({ type: "PUSH", payload: { name, params } }),
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({
+rs.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ bottom: 0 }),
 }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: "SymbolView" }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: "Text", AppTextInput: "TextInput" }));
-vi.mock("../../components/EnvironmentMachineSymbol", () => ({
+rs.mock("../../components/ui/AppSymbol", () => ({ SymbolView: "SymbolView" }));
+rs.mock("../../components/ui/AppText", () => ({ AppText: "Text", AppTextInput: "TextInput" }));
+rs.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: "EnvironmentMachineSymbol",
 }));
-vi.mock("../../components/ui/ErrorBanner", () => ({ ErrorBanner: "ErrorBanner" }));
-vi.mock("./SourceControlIcon", () => ({ SourceControlIcon: "SourceControlIcon" }));
-vi.mock("../../lib/uuid", () => ({ uuidv4: () => "project" }));
-vi.mock("../../state/session", () => ({
+rs.mock("../../components/ui/ErrorBanner", () => ({ ErrorBanner: "ErrorBanner" }));
+rs.mock("./SourceControlIcon", () => ({ SourceControlIcon: "SourceControlIcon" }));
+rs.mock("../../lib/uuid", () => ({ uuidv4: () => "project" }));
+rs.mock("../../state/session", () => ({
   useEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
   readEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
 }));
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   useProjects: () => state.existingProjects,
   waitForProject: state.waitForProject,
   useServerConfigs: () =>
@@ -123,7 +123,7 @@ vi.mock("../../state/entities", () => ({
       ],
     ]),
 }));
-vi.mock("../../state/use-remote-environment-registry", () => ({
+rs.mock("../../state/use-remote-environment-registry", () => ({
   useRemoteEnvironmentRuntime: () => ({ connectionState: "connected" }),
   useRemoteConnectionStatus: () => ({
     connectedEnvironments: state.environments.map((environment) => ({
@@ -137,12 +137,12 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
     ),
   }),
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
-vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
-vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
-vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
+rs.mock("../../state/projectClones", () => ({ waitForHandoffClone: rs.fn() }));
+rs.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: rs.fn() } }));
+rs.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
 // Only filesystem.browse of `~` answers, with the host's home as its parentPath.
-vi.mock("../../state/use-atom-query-runner", () => ({
+rs.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner:
     () =>
     ({ input }: { input?: { partialPath?: string; repository?: string } }) =>
@@ -154,12 +154,12 @@ vi.mock("../../state/use-atom-query-runner", () => ({
               : undefined,
           ),
 }));
-vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
-vi.mock("../../state/presentation", () => ({
+rs.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
+rs.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
-vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
-vi.mock("../../state/sourceControl", () => ({
+rs.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
+rs.mock("../../state/sourceControl", () => ({
   sourceControlEnvironment: {
     discovery: (input: unknown) => input,
     startProjectClone: async ({ input }: { input: { destinationPath: string } }) => {
@@ -170,7 +170,7 @@ vi.mock("../../state/sourceControl", () => ({
     },
   },
 }));
-vi.mock("../../state/projects", () => ({
+rs.mock("../../state/projects", () => ({
   projectEnvironment: {
     createNew: () => state.createNewResult,
     create: ({ input }: { input: { workspaceRoot: string } }) => {
@@ -185,7 +185,7 @@ vi.mock("../../state/projects", () => ({
   },
 }));
 
-vi.mock("../../state/use-composer-drafts", () => ({
+rs.mock("../../state/use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   createNewTaskDraft: () => "prompt-draft",
   setComposerDraftText: () => {},
@@ -196,6 +196,9 @@ import {
   AddProjectLocalFolderScreen,
   AddProjectSourceScreen,
 } from "./AddProjectScreen";
+import * as layoutWorkspaceWorkspaceDetailSelection from "../layout/workspace/workspace-detail-selection" with {
+  rstest: "importActual",
+};
 
 function findAction(
   node: ReactNode,

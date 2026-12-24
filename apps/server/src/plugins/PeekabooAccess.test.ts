@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { EnvironmentId } from "@t3tools/contracts";
 import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import * as Deferred from "effect/Deferred";

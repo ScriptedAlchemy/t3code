@@ -9,7 +9,8 @@ import {
   type Ref,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
+import * as iosComposerEditor from "../native/T3ComposerEditor.ios";
 
 interface NativeEvent {
   readonly value: string;
@@ -25,7 +26,7 @@ interface NativeProps {
 }
 
 // Mirrors the iOS editor's revision and reset bookkeeping (T3ComposerEditorView.setControlledDocumentJson).
-const native = vi.hoisted(() => ({
+const native = rs.hoisted(() => ({
   text: "",
   eventCount: 0,
   resetGeneration: 0,
@@ -99,11 +100,11 @@ function emit(value: string, resetGeneration = native.resetGeneration) {
   });
 }
 
-vi.mock("expo", () => ({ requireNativeView: () => NativeView }));
+rs.mock("expo", () => ({ requireNativeView: () => NativeView }));
 // Vite resolves the platform-neutral module; the race lives in the iOS editor.
-vi.mock("../native/T3ComposerEditor", () => import("../native/T3ComposerEditor.ios"));
-vi.mock("react-native", () => ({ StyleSheet: { flatten: (style: unknown) => style } }));
-vi.mock("expo-file-system", () => ({
+rs.mock("../native/T3ComposerEditor", () => iosComposerEditor);
+rs.mock("react-native", () => ({ StyleSheet: { flatten: (style: unknown) => style } }));
+rs.mock("expo-file-system", () => ({
   Directory: class {
     create() {}
   },
@@ -113,19 +114,19 @@ vi.mock("expo-file-system", () => ({
   },
   Paths: { document: { uri: "file:///documents" } },
 }));
-vi.mock("./ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("./ui/AppText", () => ({ AppText: ({ children }: { children?: ReactNode }) => children }));
-vi.mock("./ComposerContextSheet", () => ({ ComposerContextSheet: () => null }));
-vi.mock("./AssistantCitationSheet", () => ({ AssistantCitationSheet: () => null }));
-vi.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () => vi.fn() }));
-vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => [] }));
-vi.mock("../state/model-mentions", () => ({ useModelMentions: () => [] }));
-vi.mock("../state/preferences", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./ui/Dialog", () => ({ alert: rs.fn() }));
+rs.mock("./ui/AppText", () => ({ AppText: ({ children }: { children?: ReactNode }) => children }));
+rs.mock("./ComposerContextSheet", () => ({ ComposerContextSheet: () => null }));
+rs.mock("./AssistantCitationSheet", () => ({ AssistantCitationSheet: () => null }));
+rs.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () => rs.fn() }));
+rs.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => [] }));
+rs.mock("../state/model-mentions", () => ({ useModelMentions: () => [] }));
+rs.mock("../state/preferences", () => {
+  const { Atom } = effectReactivity;
   return { mobilePreferencesAtom: Atom.make({ _tag: "Initial" }) };
 });
-vi.mock("../lib/composerContextClipboard", () => ({ importComposerContextClipboard: vi.fn() }));
-vi.mock("../lib/useUniwindTheme", () => ({
+rs.mock("../lib/composerContextClipboard", () => ({ importComposerContextClipboard: rs.fn() }));
+rs.mock("../lib/useUniwindTheme", () => ({
   useUniwindTheme: () => ({
     "--color-screen": "#ffffff",
     "--color-user-bubble": "#ffffff",
@@ -133,22 +134,22 @@ vi.mock("../lib/useUniwindTheme", () => ({
     "--color-composer-surface": "#ffffff",
   }),
 }));
-vi.mock("../lib/nativeComposerTheme", () => ({ createNativeComposerTheme: () => ({}) }));
-vi.mock("../lib/contextChipIconSource", () => ({ contextChipIconUri: () => "" }));
-vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("../lib/nativeComposerTheme", () => ({ createNativeComposerTheme: () => ({}) }));
+rs.mock("../lib/contextChipIconSource", () => ({ contextChipIconUri: () => "" }));
+rs.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ fontFamilies: { regular: "System" } }),
 }));
-vi.mock("../features/settings/appearance/useScaledTextRole", () => ({
+rs.mock("../features/settings/appearance/useScaledTextRole", () => ({
   useComposerTextRole: () => ({ fontSize: 16, lineHeight: 22 }),
 }));
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
-vi.mock("../state/assets", () => ({ assetEnvironment: {} }));
-vi.mock("../state/attachments", () => ({ attachmentEnvironment: {} }));
-vi.mock("../state/session", () => ({ environmentSession: {} }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+rs.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
+rs.mock("../state/assets", () => ({ assetEnvironment: {} }));
+rs.mock("../state/attachments", () => ({ attachmentEnvironment: {} }));
+rs.mock("../state/session", () => ({ environmentSession: {} }));
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => Symbol("rpc-command"),
-  settlePromise: vi.fn(),
-  squashAtomCommandFailure: vi.fn(),
+  settlePromise: rs.fn(),
+  squashAtomCommandFailure: rs.fn(),
 }));
 import { appAtomRegistry } from "../state/atom-registry";
 import {
@@ -159,6 +160,7 @@ import {
 } from "../state/use-composer-drafts";
 import { ComposerEditor } from "./ComposerEditor";
 import type { ComposerEditorHandle } from "../native/T3ComposerEditor.types";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 const DRAFT_KEY = "environment:thread";
 

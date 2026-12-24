@@ -21,13 +21,13 @@
     }
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "rs test run -c ../../rstack.config.ts"
   },
   "dependencies": {
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
-    "vite-plus": "catalog:"
+    "@rstest/core": "catalog:",
+    "effect-rstest": "catalog:"
   }
 }

@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -40,7 +40,7 @@ it.live("reports a failed app launch and removes its temporary home", () =>
 );
 
 it.live(
-  "isolates the launch from the user's keychain and home unless CI or a flag says not to",
+  "isolates local and macOS CI launches from the user's keychain and home unless explicitly disabled",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -55,7 +55,7 @@ it.live(
       yield* fs.writeFileString(
         app,
         `import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args: process.argv.slice(2), home: process.env.HOME }));`,
+writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args: process.argv.slice(2), home: process.env.HOME, fixedHome: process.env.CFFIXED_USER_HOME }));`,
       );
       const launch = Effect.fnUntraced(function* (ci: string, flags: ReadonlyArray<string>) {
         const child = yield* spawner.spawn(
@@ -72,7 +72,14 @@ writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args: process.argv.sli
               ...flags,
             ],
             {
-              env: { CI: ci, HOME: userHome, TMPDIR: root, TMP: root, TEMP: root },
+              env: {
+                CI: ci,
+                HOME: userHome,
+                CFFIXED_USER_HOME: userHome,
+                TMPDIR: root,
+                TMP: root,
+                TEMP: root,
+              },
               extendEnv: true,
               stdout: "ignore",
               stderr: "ignore",
@@ -82,6 +89,7 @@ writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args: process.argv.sli
         assert.equal(yield* child.exitCode, 1);
         const launched = JSON.parse(yield* fs.readFileString(record));
         yield* fs.remove(record);
+        assert.equal(launched.fixedHome, launched.home);
         return {
           mockKeychain: launched.args.includes("--use-mock-keychain"),
           userHome: launched.home === userHome,
@@ -90,7 +98,8 @@ writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args: process.argv.sli
       const isolated = { mockKeychain: true, userHome: false };
       const real = { mockKeychain: false, userHome: true };
       assert.deepEqual(yield* launch("", []), isolated);
-      assert.deepEqual(yield* launch("true", []), real);
+      const platform = yield* HostProcess.Platform;
+      assert.deepEqual(yield* launch("true", []), platform === "darwin" ? isolated : real);
       assert.deepEqual(yield* launch("true", ["--isolated"]), isolated);
       assert.deepEqual(yield* launch("", ["--no-isolated"]), real);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

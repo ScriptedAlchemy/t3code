@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- verifies native task caching in isolated subprocesses.
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -51,18 +51,23 @@ describe("cachedTestTasks", () => {
         NodePath.join(directory, "node_modules/vite-plus"),
         "dir",
       );
+      for (const dependency of ["rstack", "@rstest/core"]) {
+        const link = NodePath.join(directory, "node_modules", dependency);
+        await NodeFSP.mkdir(NodePath.dirname(link), { recursive: true });
+        await NodeFSP.symlink(NodePath.join(root, "node_modules", dependency), link, "dir");
+      }
       await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
       await NodeFSP.writeFile(
         NodePath.join(directory, "vite.config.ts"),
-        `import {cachedTestInclude, cachedTestTasks} from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts/lib/cached-tests.ts")).href)}; export default {run:{tasks:cachedTestTasks(process.env.T3_CACHED_TESTS, import.meta.dirname)},test:{include:(await cachedTestInclude()) ?? ["**/*.test.ts"]}};`,
+        `import {cachedTestTasks} from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts/lib/cached-tests.ts")).href)}; export default {run:{tasks:cachedTestTasks(process.env.T3_CACHED_TESTS, import.meta.dirname)}};`,
       );
       await NodeFSP.writeFile(
         NodePath.join(directory, "a.test.ts"),
-        'import {test,expect} from "vite-plus/test"; import {readFileSync} from "node:fs"; test("fixture",()=>expect(readFileSync("fixture.txt","utf8")).toMatch(/^hello/));',
+        'import {test,expect} from "@rstest/core"; import {readFileSync} from "node:fs"; test("fixture",()=>expect(readFileSync("fixture.txt","utf8")).toMatch(/^hello/));',
       );
       await NodeFSP.writeFile(
         NodePath.join(directory, "b.test.ts"),
-        'import {test,expect} from "vite-plus/test"; test("independent",()=>expect(1).toBe(1));',
+        'import {test,expect} from "@rstest/core"; test("independent",()=>expect(1).toBe(1));',
       );
       await NodeFSP.writeFile(NodePath.join(directory, "fixture.txt"), "hello");
       await NodeFSP.mkdir(NodePath.join(directory, "other"));
@@ -86,7 +91,7 @@ describe("cachedTestTasks", () => {
       await NodeFSP.writeFile(NodePath.join(directory, "fixture.txt"), "hello again");
       await NodeFSP.writeFile(
         NodePath.join(directory, "b.test.ts"),
-        'import {test} from "vite-plus/test";import {writeFileSync} from "node:fs";test("report",()=>writeFileSync("report.json","{}"));',
+        'import {test} from "@rstest/core";import {writeFileSync} from "node:fs";test("report",()=>writeFileSync("report.json","{}"));',
       );
       expect(await run(undefined, ["b.test.ts"])).toBe(0);
       await NodeFSP.unlink(NodePath.join(directory, "report.json"));

@@ -1,9 +1,12 @@
+import type { SDKControlGetUsageResponse } from "@anthropic-ai/claude-agent-sdk";
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   HttpQuotaResponse,
+  ProviderConsumeResetCreditResult,
+  TrimmedNonEmptyString,
+  UsageLimitSourceAccount,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
-  type ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
   type ServerSettings,
   UsageLimitSourceConfig,
@@ -11,8 +14,18 @@ import {
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import type {
+  UsageLimitSourceHost,
+  UsageLimitSourceReader,
+} from "@t3tools/plugin-api/usage-limit-source";
+import {
+  makeUnavailableUsageLimits,
+  makeUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { cliproxyUsageLimitSource } from "@t3tools/usage-source-cliproxy/server";
 import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -32,7 +45,10 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
+import { codexPlanLabel } from "../provider/CodexProvider.ts";
+import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
+import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -60,6 +76,77 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
   );
   return yield* decodeHttpQuotaJson(text);
 });
+
+/** Lets a hub reader show the same bars as the provider's own probe. */
+export const usageLimitSourceHost: UsageLimitSourceHost = {
+  usageLimits: makeUsageLimits,
+  unreadableUsageLimits: ({ checkedAt, message }) =>
+    makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message }),
+  codexPlanLabel,
+  codexLimits: ({ checkedAt, planType, primary, secondary }) =>
+    codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: { planType: planType ?? null, primary, secondary },
+    }),
+  claudeLimits: ({ checkedAt, rateLimits }) =>
+    claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: rateLimits as NonNullable<SDKControlGetUsageResponse["rate_limits"]>,
+      },
+    }).limits,
+};
+
+const decodeReading = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    accounts: Schema.Array(UsageLimitSourceAccount),
+    unreadProviders: Schema.Array(TrimmedNonEmptyString),
+  }),
+);
+const decodeConsumeResult = Schema.decodeUnknownEffect(ProviderConsumeResetCreditResult);
+const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
+
+function mentionsSecret(secret: string, value: unknown): boolean {
+  if (secret.length === 0) return false;
+  const text = JSON.stringify(value) ?? "";
+  return text.includes(secret) || text.includes(JSON.stringify(secret).slice(1, -1));
+}
+
+/**
+ * Hub readers can be installed plugin code, so the host owns their deadline, checks what they
+ * return and keeps the management key out of anything clients see.
+ */
+const guardReader = <A>(
+  run: () => Effect.Effect<unknown, UsageLimitSourceError>,
+  decode: (value: unknown) => Effect.Effect<A, Schema.SchemaError>,
+  input: { readonly managementKey: string; readonly deadline: Duration.Input },
+): Effect.Effect<A, UsageLimitSourceError> =>
+  Effect.suspend(run).pipe(
+    Effect.timeout(input.deadline),
+    Effect.flatMap(decode),
+    Effect.filterOrFail(
+      (value) => !mentionsSecret(input.managementKey, value),
+      () =>
+        new UsageLimitSourceError({
+          detail: "The hub reader returned the management key, so its result was withheld.",
+        }),
+    ),
+    Effect.catchCause((cause) => {
+      if (Cause.hasInterrupts(cause)) return Effect.interrupt;
+      const error = Cause.squash(cause);
+      const detail = Cause.isTimeoutError(error)
+        ? "The hub did not answer in time."
+        : isUsageLimitSourceError(error) && !mentionsSecret(input.managementKey, error.detail)
+          ? error.detail
+          : "The hub reader failed.";
+      return Effect.fail(new UsageLimitSourceError({ detail }));
+    }),
+  );
+
+// Whole reads span one management call per account, each with its own shorter deadline.
+const READ_DEADLINE = "2 minutes";
+const CONSUME_DEADLINE = "1 minute";
 
 export class UsageLimitSources extends Context.Service<
   UsageLimitSources,
@@ -170,10 +257,47 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
 // Each hub read makes management calls for every account, so minute-long health checks read it less often.
 const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
 
+const unavailableReader = (detail: string): UsageLimitSourceReader => {
+  const error = new UsageLimitSourceError({ detail });
+  return { read: () => Effect.fail(error), consumeResetCredit: () => Effect.fail(error) };
+};
+
 /** @public */
 export const make = Effect.gen(function* () {
-  const api = yield* makeCliproxyApi;
   const http = yield* HttpClient.HttpClient;
+  // Redirects could carry the management key to another host, whichever reader runs.
+  const hubHttp = HttpClient.transform(http, (effect) =>
+    effect.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" })),
+  );
+  const claim = (yield* ProviderDriverCatalog.ProviderDriverCatalog).usageLimitSources?.get(
+    "cliproxy",
+  );
+  // A selected plugin owns hub reads even while it cannot load; nothing falls back silently.
+  const unavailable = unavailableReader(
+    claim
+      ? (claim.heldReason ??
+          `The selected hub reader plugin '${claim.pluginId}' is unavailable on this device.`)
+      : "The hub reader could not start.",
+  );
+  const implementation = claim ? claim.implementation : cliproxyUsageLimitSource;
+  const hubReader = implementation
+    ? yield* Effect.suspend(() => implementation.make(usageLimitSourceHost)).pipe(
+        Effect.provideService(HttpClient.HttpClient, hubHttp),
+        Effect.timeout("10 seconds"),
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Hub reader is unavailable", { cause }).pipe(
+                Effect.as(unavailable),
+              ),
+        ),
+      )
+    : unavailable;
+  const readHub = (hub: { readonly url: string; readonly managementKey: string }) =>
+    guardReader(() => hubReader.read(hub), decodeReading, {
+      managementKey: hub.managementKey,
+      deadline: READ_DEADLINE,
+    });
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
@@ -247,9 +371,7 @@ export const make = Effect.gen(function* () {
     if (managementKey.length === 0) {
       return { ...base, accounts: [], error: missingManagementKey(config) };
     }
-    const accounts = yield* api
-      .readAccounts({ url: config.url, managementKey })
-      .pipe(Effect.result);
+    const accounts = yield* readHub({ url: config.url, managementKey }).pipe(Effect.result);
     if (accounts._tag === "Failure") {
       yield* Effect.logDebug("usage limit source read failed", { id, cause: accounts.failure });
       return { ...base, accounts: [], error: accounts.failure.detail };
@@ -322,10 +444,16 @@ export const make = Effect.gen(function* () {
     if (managementKey.length === 0) {
       return yield* new UsageLimitSourceError({ detail: missingManagementKey(config) });
     }
-    const result = yield* api.consume(
-      { url: config.url, managementKey },
-      input.accountId,
-      input.creditId,
+    const consume = hubReader.consumeResetCredit;
+    if (!consume) {
+      return yield* new UsageLimitSourceError({
+        detail: "This hub reader cannot redeem reset credits.",
+      });
+    }
+    const result = yield* guardReader(
+      () => consume({ url: config.url, managementKey }, input.accountId, input.creditId),
+      decodeConsumeResult,
+      { managementKey, deadline: CONSUME_DEADLINE },
     );
     // A redemption changes the reading, so a refused re-read must not bring back the one before it.
     const snapshot = yield* readSource(input.sourceId, config);

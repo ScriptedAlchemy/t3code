@@ -1,4 +1,4 @@
-import { expect } from "@effect/vitest";
+import { expect } from "effect-rstest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";

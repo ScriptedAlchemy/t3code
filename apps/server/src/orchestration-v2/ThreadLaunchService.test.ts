@@ -12,7 +12,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorktreeBranches from "./WorktreeBranches.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
@@ -378,6 +378,80 @@ it.live("bounds concurrent first launches to one thread per command and replays 
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+// A client repeats the ids of a launch whose answer it lost, and moves to the next command id only
+// when the server says that it rejected one.
+it.live(
+  "a repeated launch goes on where the first one stopped, with one worktree and one setup",
+  () =>
+    withGitRepo("launch-repeated-", ({ repo }) => {
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () => Effect.succeed({ status: "no-script" as const }),
+      });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const emptyThread = (thread: string) =>
+          launches.launch(launchInput({ command: `${thread}:create`, thread }));
+        const request = (thread: string, command: string) => ({
+          ...launchInput({
+            command,
+            thread,
+            message: "Start here",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+          reuseExistingThread: true,
+        });
+        const startedOnce = Effect.fn(function* (threadId: ThreadId, setups: number) {
+          const settled = yield* preparationSettled(threadId);
+          assert.equal(settled.runs.length, 1);
+          assert.equal(settled.runs[0]?.status, "starting");
+          assert.equal(settled.messages.length, 1);
+          assert.equal(fixture.setupCalls.length, setups);
+          assert.equal(new Set(fixture.setupCalls.map((call) => call.worktreePath)).size, setups);
+        });
+
+        // The server claimed the thread, then stopped before the message.
+        const claimed = yield* emptyThread("thread:claimed");
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:claimed"),
+          threadId: claimed.threadId,
+          expectedEmpty: true,
+        });
+        yield* launches.launch(request("thread:claimed", "command:claimed"));
+        yield* startedOnce(claimed.threadId, 1);
+        // The answer was lost after all of it was done.
+        const repeated = yield* launches.launch(request("thread:claimed", "command:claimed"));
+        assert.isTrue(repeated.resumed);
+        yield* startedOnce(claimed.threadId, 1);
+
+        // The server rejected the message's own command. Its next id starts the same thread.
+        const rejected = yield* emptyThread("thread:rejected");
+        yield* threads
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:rejected:initial-message"),
+            threadId: claimed.threadId,
+            expectedEmpty: true,
+          })
+          .pipe(Effect.flip);
+        const again = yield* launches
+          .launch(request("thread:rejected", "command:rejected"))
+          .pipe(Effect.flip);
+        assert.equal(again._tag, "ThreadLaunchError");
+        const answer = again._tag === "ThreadLaunchError" ? again.cause : undefined;
+        assert.equal(
+          answer instanceof Error && answer.name,
+          "OrchestratorCommandPreviouslyRejectedError",
+        );
+        assert.equal(fixture.setupCalls.length, 1);
+        yield* launches.launch(request("thread:rejected", "command:rejected~1"));
+        yield* startedOnce(rejected.threadId, 2);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
 );
 
 it.live(

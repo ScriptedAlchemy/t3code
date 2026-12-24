@@ -1,5 +1,5 @@
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import {
   PREVIEW_PAGE_ROWS,
@@ -14,7 +14,7 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   let pageIndex = 0;
   let complete = false;
   const loaded = Promise.withResolvers<void>();
-  vi.stubGlobal(
+  rs.stubGlobal(
     "self",
     Object.assign(worker, {
       postMessage: (result: TextPreviewResult) => {
@@ -30,7 +30,7 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
       },
     }),
   );
-  vi.resetModules();
+  rs.resetModules();
   await import("./largeText.worker");
   worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", ...input } }));
   await loaded.promise;
@@ -52,7 +52,7 @@ it.each([["without a file BOM", `${"a\tb\n".repeat(PREVIEW_PAGE_ROWS)}\uFEFF"kep
       expect(await page(0)).toEqual(expected.slice(0, PREVIEW_PAGE_ROWS));
       expect(await page(1)).toEqual([['\uFEFF"kept"', "last"]]);
     } finally {
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   },
 );
@@ -72,7 +72,7 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
       controller.close();
     },
   });
-  vi.stubGlobal("fetch", async () => new Response(body));
+  rs.stubGlobal("fetch", async () => new Response(body));
   try {
     const page = await openWorker({ src: "/people.csv", delimiter: "," });
     expect(await page(0)).toEqual([
@@ -83,7 +83,7 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
       [""],
     ]);
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });
 
@@ -94,7 +94,7 @@ it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
     0xb8, 0x20, 0x4f, 0x50, 0x0a, 0x31, 0x30, 0x32, 0x34, 0x31, 0x30, 0x2c, 0x37, 0x35, 0x2e, 0x36,
     0x36, 0x34, 0x38, 0x0a,
   ]);
-  vi.stubGlobal("fetch", async () => new Response(new Blob([cp949])));
+  rs.stubGlobal("fetch", async () => new Response(new Blob([cp949])));
   try {
     const page = await openWorker({ src: "/cp949.csv", delimiter: "," });
     expect(await page(0)).toEqual([
@@ -102,7 +102,7 @@ it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
       ["102410", "75.6648"],
     ]);
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });
 
@@ -114,20 +114,20 @@ it("pages plain text with a BOM, lone CRs and control bytes the same way as spli
     expect(await page(0)).toEqual(expected.slice(0, PREVIEW_PAGE_ROWS));
     expect(await page(1)).toEqual(expected.slice(PREVIEW_PAGE_ROWS, PREVIEW_PAGE_ROWS * 2));
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });
 
 it("cancels the body of a rejected download", async () => {
-  const cancel = vi.fn();
+  const cancel = rs.fn();
   const body = new ReadableStream({ cancel });
-  vi.stubGlobal("fetch", async () => new Response(body, { status: 500 }));
+  rs.stubGlobal("fetch", async () => new Response(body, { status: 500 }));
   try {
     await expect(openWorker({ src: "/missing.txt", delimiter: null })).rejects.toThrow(
       "document-unavailable",
     );
     expect(cancel).toHaveBeenCalled();
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });

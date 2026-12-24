@@ -9,7 +9,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it, vi } from "@effect/vitest";
+import { assert, it, rs } from "effect-rstest";
 import {
   CheckpointId,
   CommandId,
@@ -1148,7 +1148,7 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         let planned: OrchestrationV2Run["delegatedCompletion"];
         yield* Effect.acquireUseRelease(
           Effect.sync(() =>
-            vi.spyOn(sink, "commitCommand").mockImplementation((input) =>
+            rs.spyOn(sink, "commitCommand").mockImplementation((input) =>
               Effect.gen(function* () {
                 if (!settled && input.commandType === commandType) {
                   settled = true;
@@ -2020,7 +2020,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const committedParentRuns: Array<OrchestrationV2Run> = [];
         yield* Effect.acquireUseRelease(
           Effect.sync(() =>
-            vi.spyOn(sink, "writeWithEffects").mockImplementation((input) =>
+            rs.spyOn(sink, "writeWithEffects").mockImplementation((input) =>
               Effect.gen(function* () {
                 if (
                   !captured &&
@@ -2276,7 +2276,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           if (delivery !== "live") {
             const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
             if (delivery === "checkpoint-offer-retry") {
-              using offer = vi
+              using offer = rs
                 .spyOn(requests, "offer")
                 .mockImplementationOnce(() => Effect.die("wake offer failed"));
               const first = yield* Effect.exit(

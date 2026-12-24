@@ -1,15 +1,15 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-const { startDrag, getFileIcon } = vi.hoisted(() => ({
-  startDrag: vi.fn(),
-  getFileIcon: vi.fn(async () => "file-icon"),
+const { startDrag, getFileIcon } = rs.hoisted(() => ({
+  startDrag: rs.fn(),
+  getFileIcon: rs.fn(async () => "file-icon"),
 }));
-vi.mock("electron", () => ({ app: { getFileIcon } }));
+rs.mock("electron", () => ({ app: { getFileIcon } }));
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";

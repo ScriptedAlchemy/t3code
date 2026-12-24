@@ -1,15 +1,17 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createRef, useRef, useState, type RefObject } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import { act, render } from "../../test/render";
 import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
+import { accessibleName, pressKeys } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
-const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
-vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
+const settings = rs.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
+rs.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
 
 type ShortcutInput = Parameters<typeof useDictationShortcut>[0];
 
@@ -55,14 +57,14 @@ const press = (repeat = false) =>
 
 function actions(available: boolean, mode: typeof settings.mode = "hold") {
   settings.mode = mode;
-  const stop = vi.fn(async () => {});
+  const stop = rs.fn(async () => {});
   return {
     available,
     state: { phase: "idle" as const, error: null, errorAction: null },
-    start: vi.fn(async () => {}),
+    start: rs.fn(async () => {}),
     stop,
     bindRecording: () => ({ stop, cancel: () => {} }),
-    cancel: vi.fn(),
+    cancel: rs.fn(),
   };
 }
 
@@ -82,7 +84,7 @@ it("stops on a new press when the OS omitted keyup, but ignores autorepeat", asy
 
 it("stops the draft that started a hold when the chord is released after its editor unmounts", async () => {
   const speech = actions(true);
-  const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  const bound = { stop: rs.fn(async () => {}), cancel: rs.fn() };
   speech.bindRecording = () => bound;
   await using screen = await render(<Probe speech={speech} />);
   press();
@@ -95,7 +97,7 @@ it("stops the draft that started a hold when the chord is released after its edi
 
 it("cancels the draft that started a hold on Escape after another editor replaced it", async () => {
   const speech = actions(true);
-  const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  const bound = { stop: rs.fn(async () => {}), cancel: rs.fn() };
   speech.bindRecording = () => bound;
   await using screen = await render(<Probe key="first" speech={speech} />);
   press();
@@ -133,9 +135,9 @@ it.each([
   "ends a $mode press held $heldMs ms when a chord modifier is released without the letter keyup",
   async ({ mode, heldMs, stops }) => {
     const speech = actions(true, mode);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     await using _screen = await render(<Probe speech={speech} />);
-    using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    using clock = rs.spyOn(performance, "now").mockReturnValue(0);
     press();
     clock.mockReturnValue(heldMs);
     window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", code: "AltLeft" }));
@@ -174,8 +176,8 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     </>,
   );
   for (const control of [
-    screen.getByRole("textbox", { name: "Search" }).element(),
-    screen.getByRole("button", { name: "Submit" }).element(),
+    within(screen.container).getByRole("textbox", { name: accessibleName("Search", false) }),
+    within(screen.container).getByRole("button", { name: accessibleName("Submit", false) }),
   ]) {
     if (!(control instanceof HTMLElement)) throw new Error("expected a focusable control");
     control.focus();
@@ -217,15 +219,15 @@ it.each([
   async (role, name) => {
     const speech = recording();
     await using screen = await render(<StashComposer speech={speech} />);
-    const control = screen.getByRole(role, { name }).element() as HTMLElement;
+    const control = within(screen.container).getByRole(role, {
+      name: accessibleName(name, false),
+    }) as HTMLElement;
     await act(async () => control.focus());
-    await userEvent.keyboard("{Escape}");
-    await expect
-      .element(screen.getByRole("list", { name: "Stashed prompts" }))
-      .not.toBeInTheDocument();
+    await pressKeys("{Escape}");
+    await expect.element(screen.getByRole("list", { name: "Stashed prompts" })).not.toBeAttached();
     expect(speech.cancel).not.toHaveBeenCalled();
     await act(async () => control.focus());
-    await userEvent.keyboard("{Escape}");
+    await pressKeys("{Escape}");
     expect(speech.cancel).toHaveBeenCalledOnce();
   },
 );
@@ -233,11 +235,13 @@ it.each([
 it("cancels dictation on Escape from a control the open stash drawer does not serve", async () => {
   const speech = recording();
   await using screen = await render(<StashComposer speech={speech} />);
-  const row = screen.getByRole("button", { name: "Thread row" }).element() as HTMLElement;
+  const row = within(screen.container).getByRole("button", {
+    name: accessibleName("Thread row", false),
+  }) as HTMLElement;
   await act(async () => row.focus());
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(speech.cancel).toHaveBeenCalledOnce();
-  await expect.element(screen.getByRole("list", { name: "Stashed prompts" })).toBeInTheDocument();
+  await expect.element(screen.getByRole("list", { name: "Stashed prompts" })).toBeAttached();
 });
 
 it("leaves Escape to an open find bar unless the terminal has focus outside it", async () => {
@@ -262,7 +266,7 @@ it("leaves Escape to an open find bar unless the terminal has focus outside it",
     ["Terminal", 1],
     ["Find in terminal", 1],
   ] as const) {
-    const control = screen.getByLabelText(name).element() as HTMLElement;
+    const control = within(screen.container).getByLabelText(name) as HTMLElement;
     control.focus();
     control.dispatchEvent(escape());
     expect(speech.cancel).toHaveBeenCalledTimes(cancels);
@@ -273,7 +277,7 @@ it("routes pop-out Escape to dictation and leaves Enter to the focused editor", 
   const view = window.open("about:blank", "", "popup,width=480,height=320");
   if (!view) throw new Error("expected a pop-out window");
   using _popout = { [Symbol.dispose]: () => view.close() };
-  const submit = vi.fn();
+  const submit = rs.fn();
   const speech = recording();
   await using _screen = await render(
     <OwnerWindowContext value={view}>

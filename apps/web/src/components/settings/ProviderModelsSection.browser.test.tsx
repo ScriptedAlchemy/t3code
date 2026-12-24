@@ -1,13 +1,14 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { type ComponentProps } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
 import { ProviderModelsSection } from "./ProviderModelsSection";
+import { asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
 
-vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+rs.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
   return (
@@ -41,46 +42,46 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   const input = screen.getByRole("textbox");
   const add = screen.getByRole("button", { name: "Add", exact: true });
 
-  await userEvent.click(addCustomModel);
-  await userEvent.type(input, "my-model{Enter}");
+  await asLocator(addCustomModel).click();
+  await typeKeys(input, "my-model{Enter}");
   await expect.element(add).toBeDisabled();
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   expect(saves).toHaveLength(1);
   await act(() => saves[0]!(false));
   await expect.element(add).toBeEnabled();
   await expect.element(input).toHaveValue("my-model");
 
-  await userEvent.click(add);
+  await asLocator(add).click();
   await act(() => saves[1]!(true));
-  await expect.element(input).not.toBeInTheDocument();
+  await expect.element(input).not.toBeAttached();
 
   // A save the user cancelled must not close the draft opened after it.
-  await userEvent.click(addCustomModel);
-  await userEvent.type(input, "other-model{Enter}");
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  await userEvent.click(addCustomModel);
+  await asLocator(addCustomModel).click();
+  await typeKeys(input, "other-model{Enter}");
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await asLocator(addCustomModel).click();
   await act(() => saves[2]!(true));
   await expect.element(add).toBeEnabled();
 
-  await userEvent.click(screen.getByRole("button", { name: "Edit kept-model", exact: true }));
+  await screen.getByRole("button", { name: "Edit kept-model", exact: true }).click();
   const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
-  await userEvent.fill(displayName, "Renamed");
-  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  await asLocator(displayName).fill("Renamed");
+  await screen.getByRole("button", { name: "Save", exact: true }).click();
   await act(() => saves[3]!(false));
   await expect.element(displayName).toHaveValue("Renamed");
-  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  await screen.getByRole("button", { name: "Save", exact: true }).click();
   await act(() => saves[4]!(true));
-  await expect.element(displayName).not.toBeInTheDocument();
+  await expect.element(displayName).not.toBeAttached();
 });
 
 it("names the custom model field and links its error for screen readers", async () => {
   await using screen = await render(section({}));
-  await userEvent.click(screen.getByRole("button", { name: "Add custom model" }));
+  await screen.getByRole("button", { name: "Add custom model" }).click();
   const input = screen.getByRole("textbox", { name: "Model ID" });
   await expect.element(input).not.toHaveAttribute("aria-invalid", "true");
 
-  await userEvent.type(input, "{Enter}");
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a model slug.");
+  await typeKeys(input, "{Enter}");
+  await expect.element(screen.getByRole("alert")).toContainText("Enter a model slug.");
   await expect.element(input).toHaveAttribute("aria-invalid", "true");
   await expect.element(input).toHaveAccessibleDescription("Enter a model slug.");
 });

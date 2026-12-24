@@ -17,6 +17,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -40,11 +41,21 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
-import { makeThread, threadCreatedEvent } from "../testkit/PersistenceFixtures.ts";
+import {
+  makeMessage,
+  makeRun,
+  makeThread,
+  messageUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
+import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ContextCoordinator from "../src/plugins/ContextCoordinator.ts";
 import * as ContextDeliveryStore from "../src/plugins/ContextDeliveryStore.ts";
@@ -52,6 +63,7 @@ import * as ContextRegistry from "../src/plugins/ContextRegistry.ts";
 import * as DomainCommit from "../src/plugins/DomainCommit.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
+import * as FeatureEvidenceHost from "../src/plugins/FeatureEvidenceHost.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
@@ -127,7 +139,9 @@ function host(
   const selection = { format: 1, plugins: releases.map((release) => ({ enabled: true, release })) };
   return Layer.fresh(
     FeatureRuntime.layerFromSelection(selection, loader).pipe(
-      Layer.provideMerge(Layer.merge(ContextCoordinator.layer, DomainCommit.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(ContextCoordinator.layer, DomainCommit.layer, FeatureEvidenceHost.layer),
+      ),
       Layer.provideMerge(
         Layer.mergeAll(
           RuntimeLayer.layerEventSink,
@@ -138,6 +152,7 @@ function host(
           ContextRegistry.layer,
           ProjectStore.layer,
           ProjectionStore.layer,
+          OrchestrationEventStore.layer,
         ),
       ),
       Layer.provideMerge(DomainStore.layer),
@@ -152,6 +167,129 @@ function host(
     ),
   );
 }
+
+// The emitted notes plugin proposes a fresh session, and the host must stop trusting the proposal
+// as soon as either the covered history or the note it was built from moves.
+const transitionProof = Effect.fn("ContextProof.transition")(function* (
+  filename: string,
+  releases: ReadonlyArray<FeaturePluginRelease>,
+) {
+  yield* Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const contexts = yield* ContextRegistry.ContextRegistry;
+    const coordinator = yield* ContextCoordinator.ContextCoordinator;
+    const commits = yield* DomainCommit.DomainCommit;
+    const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+    const past = makeRun(scope.threadId, RunId.make("past-run"), now);
+    const prompt = makeMessage(scope.threadId, past.userMessageId, now, {
+      role: "user",
+      runId: past.id,
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent(
+          "transition-created",
+          makeThread(scope.threadId, now, { projectId: scope.projectId }),
+        ),
+        runEvent("transition-past-run", "run.created", past),
+        messageUpdatedEvent("transition-past-prompt", prompt),
+      ],
+    });
+    const history = yield* sink.write({
+      events: [
+        turnItemUpdatedEvent("transition-past-item", {
+          id: TurnItemId.make("past-item"),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          threadId: scope.threadId,
+          runId: past.id,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          messageId: prompt.id,
+          text: prompt.text,
+          attachments: [],
+          inputIntent: "turn_start",
+        }),
+      ],
+    });
+    const turn = { ...delivery("transition").turn, nativeThreadId: "native-before" };
+    yield* projectContextTurn({ ...turn, scope });
+
+    NodeAssert.equal(yield* coordinator.hasSessionTransitions, true);
+    const range = { fromRunOrdinal: 1, throughRunOrdinal: 1 };
+    const prepare = coordinator.prepareSessionTransition({
+      turn,
+      budgetBytes: 4096,
+      coverage: Effect.succeed(range),
+    });
+    const proposal = Option.getOrThrow(yield* prepare);
+    NodeAssert.equal(proposal.pluginId, notes.identity.pluginId);
+    NodeAssert.equal(proposal.releaseId, notes.identity.releaseId);
+    NodeAssert.equal(proposal.contributorId, notes.declaration.localId);
+    NodeAssert.equal(
+      proposal.summary,
+      "Project note: Prefer small changes that keep existing behavior.",
+    );
+    NodeAssert.deepEqual(proposal.coverage, {
+      ...range,
+      revision: OrchestrationEventStore.evidenceRevision(history.at(-1)!.sequence, "thread"),
+    });
+    NodeAssert.equal(yield* proposal.isCurrent(), true);
+
+    // The host may advance past its own write, so the coverage revision goes stale without it.
+    const [written] = yield* sink.write({
+      events: [runEvent("transition-past-touched", "run.updated", past)],
+    });
+    NodeAssert.equal(yield* proposal.isCurrent(), false);
+    NodeAssert.equal(yield* proposal.isCurrent(written!.sequence), true);
+
+    const changeNote = (id: string, text: string | null) =>
+      commits.execute(
+        {
+          ...notes.identity,
+          domainId: notes.domain.localId,
+          generation: contexts.get(notes.identity.pluginId, notes.declaration.localId)!.generation,
+          scope,
+          commandName: setSource.localId,
+          commandVersion: setSource.version,
+          commandId: CommandId.make(id),
+          requestId: id,
+          input: { text },
+        },
+        {
+          sessionId: "fixture-session",
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        },
+      );
+    const refreshed = Option.getOrThrow(yield* prepare);
+    NodeAssert.equal(yield* refreshed.isCurrent(), true);
+    // A domain commit leaves the thread's own events alone, so only the note's fence can move here.
+    yield* changeNote("replace-note", "Rewrite freely.");
+    NodeAssert.equal(yield* refreshed.isCurrent(), false);
+    NodeAssert.equal(yield* refreshed.isCurrent(written!.sequence), false);
+    const replaced = Option.getOrThrow(yield* prepare);
+    NodeAssert.equal(replaced.summary, "Project note: Rewrite freely.");
+    NodeAssert.deepEqual(replaced.coverage, refreshed.coverage);
+    NodeAssert.equal(yield* replaced.isCurrent(), true);
+
+    yield* changeNote("remove-note", null);
+    NodeAssert.equal(yield* replaced.isCurrent(), false);
+    NodeAssert.ok(Option.isNone(yield* prepare));
+  }).pipe(Effect.provide(host(filename, scope.environmentId, releases)), Effect.scoped);
+  yield* Console.log(
+    "Verified an emitted session transition: its proposal, coverage revision and domain source fence.",
+  );
+});
 
 const proof = Effect.gen(function* () {
   const first = yield* acquireThreadContextArtifacts(0, "context-notes-node");
@@ -363,6 +501,7 @@ const proof = Effect.gen(function* () {
     Effect.provide(host(path.join(directory, "other.sqlite"), other, releases)),
     Effect.scoped,
   );
+  yield* transitionProof(path.join(directory, "transition.sqlite"), releases);
   yield* Console.log(
     "Verified both Node containers, shared host services, budgets, source changes, steering, private receipts, SQLite replay protection and environment isolation.",
   );

@@ -46,16 +46,18 @@ const orchestrationRequired = new OrchestratorMcpFailure({
   message: "Feature tools require orchestration access.",
 });
 
+const callerRequired = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message: "Feature tools require an authenticated MCP caller.",
+});
+
 const requireFeatureCaller = Effect.fn("FeatureMcpTool.requireCaller")(function* () {
   const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
     Effect.mapError(() => orchestrationRequired),
   );
   const sessionId = invocation.client?.sessionId ?? invocation.thread?.providerSessionId;
   if (!sessionId || (invocation.isSessionCurrent && !(yield* invocation.isSessionCurrent)))
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: "Feature tools require an authenticated MCP caller.",
-    });
+    return yield* callerRequired;
   return { invocation, sessionId };
 });
 
@@ -139,7 +141,7 @@ export const describeFeatureTools = (
               input: Schema.toEncoded(binding.input),
               commandId: CommandId.annotate({
                 description:
-                  "Choose a unique ID for this mutation. Reuse the same ID and input when retrying; use a new ID for a new mutation.",
+                  "Choose a unique ID for this mutation. Reuse the same ID and input when retrying, even after a restart; use a new ID for a new mutation.",
               }),
               expectedRevision: PluginCommandInput.fields.expectedRevision,
             })
@@ -452,7 +454,7 @@ export const make = (
               code: "unavailable",
               retryable: false,
             });
-          return yield* dispatch
+          const answer = yield* dispatch
             .invokeCommandTool(
               {
                 name: tool.name,
@@ -465,9 +467,20 @@ export const make = (
                   ? {}
                   : { expectedRevision: input.expectedRevision }),
               },
-              { sessionId, scopes: [AuthOrchestrationOperateScope] },
+              {
+                sessionId,
+                ...(invocation.thread &&
+                  !invocation.client && { callerThreadId: invocation.thread.threadId }),
+                scopes: [AuthOrchestrationOperateScope],
+              },
             )
-            .pipe(Effect.provideService(DomainCommit.DomainCommit, commits));
+            .pipe(Effect.provideService(DomainCommit.DomainCommit, commits), Effect.result);
+          // Revoking a session is how its permission ends. The command may be saved. The same command
+          // ID returns its answer to a T3 thread's next session, but an outside client that signs in
+          // again is a new caller, so the ID runs the command again.
+          if (invocation.isSessionCurrent && !(yield* invocation.isSessionCurrent))
+            return yield* callerRequired;
+          return yield* Effect.fromResult(answer);
         }
         const bound = linked ? undefined : yield* bindPeerReads(binding, threadId, peerTargets);
         const peer = linked ? ({ mode: "incoming" } as const) : bound?.peer;

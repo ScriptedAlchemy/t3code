@@ -1,17 +1,17 @@
 import { RegistryContext } from "@effect/atom-react";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 type ButtonProps = { label: string; loading?: boolean; onPress: () => void };
-const mocks = vi.hoisted(() => {
+const mocks = rs.hoisted(() => {
   let markLoaded!: () => void;
   const loaded = new Promise<void>((resolve) => (markLoaded = resolve));
   let ids = 0;
   return {
-    write: vi.fn<(file: unknown, contents: string) => Promise<void>>(),
-    goBack: vi.fn(),
-    isFocused: vi.fn(() => true),
+    write: rs.fn<(file: unknown, contents: string) => Promise<void>>(),
+    goBack: rs.fn(),
+    isFocused: rs.fn(() => true),
     button: null as ButtonProps | null,
     saving: Promise.resolve() as Promise<unknown>,
     changeText: (_text: string) => {},
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => {
     markLoaded,
   };
 });
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Directory: class {
     create() {}
   },
@@ -33,10 +33,10 @@ vi.mock("expo-file-system", () => ({
   },
   Paths: { document: {} },
 }));
-vi.mock("../../lib/atomic-file", () => ({ writeFileAtomically: mocks.write }));
-vi.mock("../../lib/uuid", () => ({ uuidv4: mocks.uuid }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
-  const runtime = await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>();
+rs.mock("../../lib/atomic-file", () => ({ writeFileAtomically: mocks.write }));
+rs.mock("../../lib/uuid", () => ({ uuidv4: mocks.uuid }));
+rs.mock("@t3tools/client-runtime/state/runtime", () => {
+  const runtime = actualT3toolsClientRuntimeStateRuntime;
   return {
     ...runtime,
     // Save gives the press handler no promise, so the test awaits the one save awaits.
@@ -44,29 +44,29 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
       (mocks.saving = runtime.settlePromise(execute)),
   };
 });
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   AppState: { addEventListener: () => ({ remove() {} }) },
   View: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ goBack: mocks.goBack, isFocused: mocks.isFocused }),
   useFocusEffect: () => {},
 }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   AppTextInput: (props: { onChangeText: (text: string) => void }) => {
     mocks.changeText = props.onChangeText;
     return null;
   },
 }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/Button", () => ({
   Button: (props: ButtonProps) => {
     mocks.button = props;
     return null;
   },
 }));
-vi.mock("./PullRequestSheetContent", () => ({
+rs.mock("./PullRequestSheetContent", () => ({
   PullRequestSheetContent: (props: { children: ReactNode; footer: ReactNode }) => (
     <>
       {props.children}
@@ -74,8 +74,8 @@ vi.mock("./PullRequestSheetContent", () => ({
     </>
   ),
 }));
-vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { detail: () => null } }));
-vi.mock("../../state/query", () => ({
+rs.mock("../../state/pull-requests", () => ({ composerPullRequests: { detail: () => null } }));
+rs.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: { headSha: "head", capabilities: null },
     isPending: false,
@@ -83,17 +83,20 @@ vi.mock("../../state/query", () => ({
     refresh: () => {},
   }),
 }));
-vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => null }));
-vi.mock("./usePullRequestPermissions", () => ({
+rs.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => null }));
+rs.mock("./usePullRequestPermissions", () => ({
   usePullRequestPermissions: () => ({ canInlineComment: true }),
 }));
-vi.mock("./PullRequestCompletionSuggestions", () => ({
+rs.mock("./PullRequestCompletionSuggestions", () => ({
   PullRequestCompletionSuggestions: () => null,
 }));
-vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () => ({}) }));
+rs.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () => ({}) }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
+import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
+  rstest: "importActual",
+};
 
 function renderScreen() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

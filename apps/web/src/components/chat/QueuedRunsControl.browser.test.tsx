@@ -4,23 +4,25 @@ import { RunId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("@t3tools/client-runtime/state/thread-workflows"), () => ({
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/thread-workflows")>(
+    "@t3tools/client-runtime/state/thread-workflows",
+  ),
   deriveThreadQueueWorkflowState: (() => state.workflow) as never,
 }));
 
-vi.mock(import("../../state/entities"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/entities"), () => ({
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   // The linked environment is connected, but its thread is not in the loaded shell.
   useQuietThreadShell: ((target: { readonly environmentId: string } | null) =>
     target === null || target.environmentId === "environment:linked"
@@ -28,26 +30,29 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
       : { title: "Release lead" }) as never,
 }));
 
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: ((environmentId: string | null) =>
     environmentId === "environment:linked" ? { environmentId } : null) as never,
 }));
 
-vi.mock(import("../../state/query"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/query"), () => ({
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: (() => ({
     data: { tasks: [{ id: "task:webhook", title: "PR dispatcher" }] },
   })) as never,
 }));
 
 // The thread detail atoms are real, fed by one state atom the test writes.
-vi.mock(import("../../state/threads"), async (importOriginal) => {
-  const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } =
-    await import("@t3tools/client-runtime/state/threads");
-  const { AsyncResult, Atom } = await import("effect/reactivity");
-  const Option = await import("effect/Option");
-  const { makeThreadProjectionFixture } = await import("../../test-fixtures");
+rs.mock(import("../../state/threads"), () => {
+  const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } = rs.requireActual<
+    typeof import("@t3tools/client-runtime/state/threads")
+  >("@t3tools/client-runtime/state/threads");
+  const { AsyncResult, Atom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const Option = rs.requireActual<typeof import("effect/Option")>("effect/Option");
+  const { makeThreadProjectionFixture } =
+    rs.requireActual<typeof import("../../test-fixtures")>("../../test-fixtures");
   state.threadState = Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState>>(
     AsyncResult.success({
       ...EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -55,21 +60,23 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
     }),
   ).pipe(Atom.keepAlive);
   return {
-    ...(await importOriginal()),
+    ...rs.requireActual<typeof import("../../state/threads")>("../../state/threads"),
     environmentThreadDetails: createEnvironmentThreadDetailAtoms(() => state.threadState),
   };
 });
 
-vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => async () => {
     state.commandCalls += 1;
     return state.commandResult;
   }) as never,
 }));
 
-vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../assets/assetUrls"), () => ({
+  ...rs.requireActual<typeof import("../../assets/assetUrls")>("../../assets/assetUrls"),
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
     resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
 }));
@@ -80,6 +87,8 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/th
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
+
+import { within } from "@testing-library/dom";
 
 function setup() {
   state.workflow = null;
@@ -201,7 +210,7 @@ it("keeps the send shortcut without sending while editing the first queued messa
   const moveDown = page.getByRole("button", { name: "Move down" });
   await expect.element(moveDown).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
-  await expect.element(moveDown).not.toBeInTheDocument();
+  await expect.element(moveDown).not.toBeAttached();
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {
@@ -223,5 +232,7 @@ it("shows a queued code fragment with its first line's indentation", async () =>
 
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
-  expect(bubble.element().textContent).toBe(fragment);
+  expect(within(document.body).getByText("retries: 3", { exact: false }).textContent).toBe(
+    fragment,
+  );
 });

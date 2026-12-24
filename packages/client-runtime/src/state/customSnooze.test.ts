@@ -1,10 +1,12 @@
 // oxlint-disable effecttsgo/global-date -- Tests exercise local calendar and elapsed-time snooze input.
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { resolveCustomSnooze } from "./threadSettled.ts";
 
 const now = new Date(2026, 8, 14, 14, 30);
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  rs.unstubAllEnvs();
+});
 
 describe("custom snooze", () => {
   it.each([["2026-09-14", "14:30"]])(
@@ -29,7 +31,7 @@ describe("custom snooze", () => {
   });
 
   it("rejects nonexistent local times at the spring DST transition", () => {
-    vi.stubEnv("TZ", "America/Los_Angeles");
+    rs.stubEnv("TZ", "America/Los_Angeles");
     expect(
       resolveCustomSnooze(
         { mode: "date", date: "2027-03-14", time: "02:30" },
@@ -39,7 +41,7 @@ describe("custom snooze", () => {
   });
 
   it("treats duration days as 24 hours across DST", () => {
-    vi.stubEnv("TZ", "America/Los_Angeles");
+    rs.stubEnv("TZ", "America/Los_Angeles");
     const before = new Date(2027, 2, 13, 12);
     const wake = resolveCustomSnooze({ mode: "duration", amount: "1", unit: "days" }, before);
     expect(wake).toBe(new Date(2027, 2, 14, 13).toISOString());

@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Writes optional benchmark reports and JSON artifacts in Node.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { describe, expect, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import {
   CheckpointId,
   CheckpointRef,
@@ -733,11 +733,11 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
     Effect.gen(function* () {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          vi.useFakeTimers({ now: Date.UTC(2026, 5, 20, 0, 0, 0) });
+          rs.useFakeTimers({ now: Date.UTC(2026, 5, 20, 0, 0, 0) });
         }),
         () =>
           Effect.sync(() => {
-            vi.useRealTimers();
+            rs.useRealTimers();
           }),
       );
       const threadId = ThreadId.make("thread-wire-efficiency-visits");
@@ -781,10 +781,10 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
         const initialVisit = yield* Queue.take(visitQueue);
         expect(initialVisit.opened).toBe(true);
         expect(initialVisit.visitedAt).toBe(atSeconds(0));
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(0));
 
         for (let seconds = 5; seconds <= 60; seconds += 5) {
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(5_000));
           const latestRecorded = dispatches.at(-1)?.visitedAt ?? null;
           expect(latestRecorded).not.toBeNull();
           registry.set(shellAtom, {
@@ -794,7 +794,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
             lastVisitedAt: latestRecorded,
             latestRun: { completedAt: null },
           });
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+          yield* Effect.promise(() => rs.advanceTimersByTimeAsync(0));
         }
 
         const remainingVisits = yield* Queue.takeAll(visitQueue);

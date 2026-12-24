@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import { AUDIO_CPP_ESPEAK_DATA, AUDIO_CPP_VERSION, audioCppRuntime } from "@t3tools/audio-cpp";
 import { WORD_TIMING_MODEL_ID } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -10,7 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 import * as ServerConfig from "../config.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -92,7 +92,7 @@ it.effect("counts only the files an install still needs in its download size", (
 it.effect("links a model file already on this machine instead of downloading it", () =>
   Effect.gen(function* () {
     let linked = false;
-    const download = vi.fn(() => Effect.succeed("/unused"));
+    const download = rs.fn(() => Effect.succeed("/unused"));
     yield* withService(
       {
         download,
@@ -147,7 +147,7 @@ it.effect("joins a second download of the same model instead of starting another
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
-    const download = vi.fn(() =>
+    const download = rs.fn(() =>
       Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Deferred.await(release)),
         Effect.as("/unused"),
@@ -171,8 +171,8 @@ it.effect("refuses a download or link while a removal deletes the shared runtime
   Effect.gen(function* () {
     const removing = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
-    const download = vi.fn(() => Effect.succeed("/unused"));
-    const linked = vi.fn();
+    const download = rs.fn(() => Effect.succeed("/unused"));
+    const linked = rs.fn();
     const link = () => Effect.sync(() => (linked(), []));
     yield* withService(
       {

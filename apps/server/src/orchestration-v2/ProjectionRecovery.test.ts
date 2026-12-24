@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   CommandId,
   ContextTransferId,
@@ -158,6 +158,20 @@ it.effect.each(["startup", "shutdown"] as const)(
           userMessageId: messageId,
           startedAt: null,
           queuePosition: 1,
+        });
+        // Held work needs its creation event as evidence that it never ran.
+        const [queued] = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+        yield* (yield* EventStore.EventStoreV2).append({
+          events: [
+            {
+              id: EventId.make(`event:${runId}:created`),
+              type: "run.created",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: queued!,
+            },
+          ],
         });
         yield* createRun(threadId, "completed", { ordinal: 2 });
         yield* projections.apply({

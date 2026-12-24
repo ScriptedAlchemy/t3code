@@ -1,8 +1,9 @@
-import { userEvent } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
+import { asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
+import { page } from "@rstest/browser";
 
 const savedSecret = {
   name: "FAKE_API_KEY",
@@ -13,50 +14,48 @@ const savedSecret = {
 
 describe("ProviderEnvironmentSection saved secrets", () => {
   it("requires a replacement before renaming or unlocking a stored secret", async () => {
-    const onChange = vi.fn();
+    const onChange = rs.fn();
     await using screen = await render(
       <ProviderEnvironmentSection environment={[savedSecret]} onChange={onChange} />,
     );
     const name = screen.getByRole("textbox", { name: "Environment variable name 1" });
-    const value = screen.getByLabelText("Environment variable value 1");
+    const value = screen.getByLabel("Environment variable value 1");
     const lock = screen.getByRole("button", {
       name: "Mark environment variable FAKE_API_KEY as sensitive",
     });
 
     await expect.element(name).toBeDisabled();
     await expect.element(lock).toBeDisabled();
-    await userEvent.fill(value, "unused-draft");
-    await userEvent.clear(value);
-    await userEvent.tab();
+    await asLocator(value).fill("unused-draft");
+    await asLocator(value).clear();
+    await page.keyboard.tab();
     expect(onChange).not.toHaveBeenCalled();
     await expect.element(name).toBeDisabled();
     await expect.element(lock).toBeDisabled();
 
-    await userEvent.fill(value, "fake-replacement");
-    await userEvent.tab();
+    await asLocator(value).fill("fake-replacement");
+    await page.keyboard.tab();
     expect(onChange).toHaveBeenLastCalledWith([
       { ...savedSecret, value: "fake-replacement", valueRedacted: false },
     ]);
     await expect.element(name).toBeEnabled();
     await expect.element(lock).toBeEnabled();
-    await userEvent.fill(name, "RENAMED_KEY");
-    await userEvent.tab();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Mark environment variable RENAMED_KEY as sensitive" }),
-    );
+    await asLocator(name).fill("RENAMED_KEY");
+    await page.keyboard.tab();
+    await screen
+      .getByRole("button", { name: "Mark environment variable RENAMED_KEY as sensitive" })
+      .click();
     expect(onChange).toHaveBeenLastCalledWith([
       { name: "RENAMED_KEY", value: "fake-replacement", sensitive: false, valueRedacted: false },
     ]);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Remove environment variable RENAMED_KEY" }),
-    );
+    await screen.getByRole("button", { name: "Remove environment variable RENAMED_KEY" }).click();
     expect(onChange).toHaveBeenLastCalledWith([]);
   });
 });
 
 describe("ProviderEnvironmentSection external settings writes", () => {
   it("keeps dedicated settings out of generic environment writes", async () => {
-    const onChange = vi.fn();
+    const onChange = rs.fn();
     await using screen = await render(
       <ProviderEnvironmentSection
         environment={[{ name: "CUSTOM", value: "saved", sensitive: false }]}
@@ -65,36 +64,33 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       />,
     );
     const name = screen.getByRole("textbox", { name: "Environment variable name 1" });
-    await userEvent.fill(name, "T3CODE_PROVIDER_PREPARATION");
-    await userEvent.tab();
+    await asLocator(name).fill("T3CODE_PROVIDER_PREPARATION");
+    await page.keyboard.tab();
     await expect.element(name).toHaveAttribute("aria-invalid", "true");
     expect(onChange).not.toHaveBeenCalled();
-    await userEvent.fill(name, "RENAMED");
-    await userEvent.tab();
+    await asLocator(name).fill("RENAMED");
+    await page.keyboard.tab();
     expect(onChange).toHaveBeenLastCalledWith([
       { name: "RENAMED", value: "saved", sensitive: false },
     ]);
   });
 
   it("does not duplicate a redacted published row on the sibling reseed", async () => {
-    const onChange = vi.fn();
+    const onChange = rs.fn();
     await using screen = await render(
       <ProviderEnvironmentSection environment={[]} onChange={onChange} />,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Add variable" }));
-    await userEvent.fill(
-      screen.getByRole("textbox", { name: "Environment variable name 1" }),
-      "STORE_ME",
-    );
-    await userEvent.fill(screen.getByLabelText("Environment variable value 1"), "fake-secret");
-    await userEvent.tab();
+    await screen.getByRole("button", { name: "Add variable" }).click();
+    await screen.getByRole("textbox", { name: "Environment variable name 1" }).fill("STORE_ME");
+    await screen.getByLabel("Environment variable value 1").fill("fake-secret");
+    await page.keyboard.tab();
     expect(onChange).toHaveBeenLastCalledWith([
       { name: "STORE_ME", value: "fake-secret", sensitive: true, valueRedacted: false },
     ]);
 
-    await userEvent.click(screen.getByRole("button", { name: "Add variable" }));
-    await userEvent.type(
+    await screen.getByRole("button", { name: "Add variable" }).click();
+    await typeKeys(
       screen.getByRole("textbox", { name: "Environment variable name 2" }),
       "UNPUBLISHED_ONE",
     );
@@ -116,7 +112,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
   });
 
   it("keeps a half-typed value in its row when a variable above it is removed elsewhere", async () => {
-    const onChange = vi.fn();
+    const onChange = rs.fn();
     const environment = [
       { name: "ALPHA", value: "1", sensitive: false },
       { name: "BETA", value: "2", sensitive: false },
@@ -126,15 +122,15 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       <ProviderEnvironmentSection environment={environment} onChange={onChange} />,
     );
 
-    await userEvent.type(screen.getByLabelText("Environment variable value 2"), "X");
+    await typeKeys(screen.getByLabel("Environment variable value 2"), "X");
     await screen.rerender(
       <ProviderEnvironmentSection environment={environment.slice(1)} onChange={onChange} />,
     );
 
-    const beta = screen.getByLabelText("Environment variable value 1");
+    const beta = screen.getByLabel("Environment variable value 1");
     await expect.element(beta).toHaveValue("2X");
-    await expect.element(beta).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
+    await expect.element(beta).toBeFocused();
+    await pressKeys("{Enter}");
     expect(onChange).toHaveBeenLastCalledWith([
       { name: "BETA", value: "2X", sensitive: false, valueRedacted: false },
       { name: "GAMMA", value: "3", sensitive: false },
@@ -142,7 +138,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
   });
 
   it("does not hand a half-typed value to a variable another tab renamed to its old name", async () => {
-    const onChange = vi.fn();
+    const onChange = rs.fn();
     await using screen = await render(
       <ProviderEnvironmentSection
         environment={[
@@ -153,12 +149,9 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       />,
     );
 
-    await userEvent.fill(
-      screen.getByRole("textbox", { name: "Environment variable name 1" }),
-      "GAMMA",
-    );
-    await userEvent.tab();
-    await userEvent.type(screen.getByLabelText("Environment variable value 1"), "X");
+    await screen.getByRole("textbox", { name: "Environment variable name 1" }).fill("GAMMA");
+    await page.keyboard.tab();
+    await typeKeys(screen.getByLabel("Environment variable value 1"), "X");
     await screen.rerender(
       <ProviderEnvironmentSection
         environment={[
@@ -169,12 +162,12 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       />,
     );
 
-    await expect.element(screen.getByLabelText("Environment variable value 1")).toHaveValue("1X");
-    await expect.element(screen.getByLabelText("Environment variable value 2")).toHaveValue("2");
+    await expect.element(screen.getByLabel("Environment variable value 1")).toHaveValue("1X");
+    await expect.element(screen.getByLabel("Environment variable value 2")).toHaveValue("2");
   });
 
   it("keeps a half-typed value on its own duplicate when another tab edits the first", async () => {
-    const onChange = vi.fn();
+    const onChange = rs.fn();
     await using screen = await render(
       <ProviderEnvironmentSection
         environment={[
@@ -185,7 +178,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       />,
     );
 
-    await userEvent.type(screen.getByLabelText("Environment variable value 2"), "X");
+    await typeKeys(screen.getByLabel("Environment variable value 2"), "X");
     await screen.rerender(
       <ProviderEnvironmentSection
         environment={[
@@ -196,7 +189,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       />,
     );
 
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     expect(onChange).toHaveBeenLastCalledWith([
       { name: "DUP", value: "2", sensitive: false },
       { name: "DUP", value: "2X", sensitive: false, valueRedacted: false },

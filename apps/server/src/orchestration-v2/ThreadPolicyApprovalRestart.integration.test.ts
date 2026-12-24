@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -180,6 +180,9 @@ const notices = (threadId: ThreadId) =>
       ),
     ),
   );
+/** What clients are told each run waits for while it stays queued. */
+const waitReasons = (threadId: ThreadId) =>
+  read(threadId).pipe(Effect.map(({ runs }) => runs.map((run) => run.queueWaitReason)));
 const onlyRun = Effect.fnUntraced(function* (threadId: ThreadId) {
   const [run] = (yield* read(threadId)).runs;
   if (run === undefined) return yield* Effect.die("The run is missing.");
@@ -217,8 +220,11 @@ it.effect.each(["parent first", "child first", "both at once"] as const)(
             else if (order === "child first") {
               yield* resume(child);
               yield* drain;
-              // It waits where the user can see it, and nothing has run.
+              // It waits where the user can see it, says why, and nothing has run.
               assert.deepEqual([yield* states(parent), yield* states(child)], [held, waiting]);
+              assert.deepEqual(yield* waitReasons(child), ["request-queued"]);
+              // The request itself is an ordinary queued item with nothing to wait for.
+              assert.deepEqual(yield* waitReasons(parent), [undefined]);
               assert.deepEqual([count(parent), count(child)], [0, 0]);
               assert.isEmpty(yield* notices(child));
               yield* resume(parent);
@@ -231,6 +237,10 @@ it.effect.each(["parent first", "child first", "both at once"] as const)(
             }
             yield* drain;
             assert.deepEqual([yield* states(parent), yield* states(child)], [running, running]);
+            assert.deepEqual(
+              [yield* waitReasons(parent), yield* waitReasons(child)],
+              [[undefined], [undefined]],
+            );
             assert.deepEqual([count(parent), count(child)], [1, 1]);
             assert.isEmpty(yield* notices(child));
           }),
@@ -358,10 +368,14 @@ it.effect("says the work itself was stopped when the user stops it while it wait
           yield* startup;
           yield* resume(child);
           assert.deepEqual(yield* states(child), waiting);
+          assert.deepEqual(yield* waitReasons(child), ["request-queued"]);
           yield* dispatch("thread.stop", child);
+          assert.strictEqual((yield* onlyRun(child)).status, "cancelled");
+          assert.deepEqual(yield* notices(child), [
+            "This work did not run because it was stopped first.",
+          ]);
           yield* resume(parent);
           yield* drain;
-          yield* awaitCancelled(child);
           assert.deepEqual(yield* notices(child), [
             "This work did not run because it was stopped first.",
           ]);
@@ -413,11 +427,14 @@ it.effect("a second restart while work waits holds it again and still runs it on
         Effect.gen(function* () {
           yield* startup;
           assert.deepEqual([yield* states(parent), yield* states(child)], [held, held]);
+          // Its request is still queued, so the restart keeps the reason it waits.
+          assert.deepEqual(yield* waitReasons(child), ["request-queued"]);
           assert.isEmpty(yield* notices(child));
           yield* resume(child);
           yield* resume(parent);
           yield* drain;
           assert.deepEqual([yield* states(parent), yield* states(child)], [running, running]);
+          assert.deepEqual(yield* waitReasons(child), [undefined]);
           assert.deepEqual([count(parent), count(child)], [1, 1]);
         }),
       );

@@ -1,22 +1,29 @@
+import { useAtomValue } from "@effect/atom-react";
+import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
 import type {
   EnvironmentId,
   PluginCatalog,
   PluginCatalogEntry,
   PluginKind,
+  ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { BotIcon, InfoIcon, PuzzleIcon, TriangleAlertIcon } from "lucide-react";
+import { BotIcon, InfoIcon, PuzzleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 
-import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { leftoverPlugins } from "./pluginCatalog.logic";
 import { PluginRestartNotice } from "./PluginRestartNotice";
-import { waitWhile } from "./usePluginActions";
+import { waitWhile, type PluginActions } from "./usePluginActions";
 
 /** What holds for every plugin on the environment, or for one kind on a details page. */
 export function PluginNotices({
   catalog,
   canChange,
+  actions,
   environmentId,
   environmentLabel,
   busy,
@@ -24,24 +31,46 @@ export function PluginNotices({
 }: {
   readonly catalog: PluginCatalog;
   readonly canChange: boolean;
+  readonly actions: Pick<PluginActions, "run">;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly busy: boolean;
   readonly kind?: PluginKind;
 }) {
+  const gt = useGT();
   const overridden = [
     ...(catalog.overridden.provider && kind !== "feature" ? ["T3CODE_PROVIDER_PLUGINS"] : []),
     ...(catalog.overridden.feature && kind !== "provider" ? ["T3CODE_FEATURE_PLUGINS"] : []),
   ];
   return (
     <>
+      {catalog.intelligenceProblem && kind !== "provider" ? (
+        <Alert variant="warning">
+          <TriangleAlertIcon />
+          <AlertTitle>{gt`Project intelligence`}</AlertTitle>
+          <AlertDescription>{catalog.intelligenceProblem.message}</AlertDescription>
+          {canChange && catalog.intelligenceProblem.canReset ? (
+            <AlertAction>
+              <Button
+                size="xs"
+                variant="outline"
+                {...waitWhile(busy, () => void actions.run({ action: "resetInvalidIntelligence" }))}
+              >
+                <T>Reset</T>
+              </Button>
+            </AlertAction>
+          ) : null}
+        </Alert>
+      ) : null}
       {catalog.restartRequired ? (
         <PluginRestartNotice
           environmentId={environmentId}
           environmentLabel={environmentLabel}
           busy={busy}
         />
-      ) : null}
+      ) : (
+        <LeftoverPluginsNotice environmentId={environmentId} />
+      )}
       {overridden.map((variable) => (
         <Alert key={variable} variant="warning">
           <TriangleAlertIcon />
@@ -80,6 +109,36 @@ export function PluginNotices({
   );
 }
 
+const NO_PLUGINS: ReadonlyArray<ServerProviderPlugin> = [];
+
+/** This window loaded a plugin's code, which stays until the next load even when the plugin is gone. */
+function LeftoverPluginsNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const servesThisPage = usePrimaryEnvironmentId() === environmentId;
+  const running = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    // A server without provider plugins sends no list.
+    (config) => config && (config.providerPlugins ?? NO_PLUGINS),
+  );
+  if (!servesThisPage || leftoverPlugins(running, getProviderPluginClients()).length === 0)
+    return null;
+  return (
+    <Alert variant="info">
+      <RotateCwIcon />
+      <AlertTitle>
+        <T>Reload to finish</T>
+      </AlertTitle>
+      <AlertDescription>
+        <T>This window still runs the code of a plugin that was removed or is not allowed.</T>
+      </AlertDescription>
+      <AlertAction>
+        <Button size="xs" variant="outline" onClick={() => window.location.reload()}>
+          <T>Reload</T>
+        </Button>
+      </AlertAction>
+    </Alert>
+  );
+}
+
 /** Releases carry no icon, so this shows where the plugin works: with providers or in the app. */
 export function PluginIcon({ kind }: { readonly kind: PluginKind }) {
   const Glyph = kind === "provider" ? BotIcon : PuzzleIcon;
@@ -92,6 +151,7 @@ export function PluginStateBadge({ plugin }: { readonly plugin: PluginCatalogEnt
   if (plugin.installed.unavailable) return <Badge variant="error">{gt`Unavailable`}</Badge>;
   return (
     <>
+      {plugin.accountRequest ? <Badge variant="warning">{gt`Needs confirmation`}</Badge> : null}
       {!plugin.installed.enabled ? <Badge variant="outline">{gt`Disabled`}</Badge> : null}
       {plugin.update === "digest-changed" ? (
         <Badge variant="warning">{gt`Files changed`}</Badge>

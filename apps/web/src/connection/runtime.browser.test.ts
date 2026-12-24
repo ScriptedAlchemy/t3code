@@ -1,6 +1,6 @@
 import * as Cause from "effect/Cause";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { connectionAtomRuntime } from "./runtime";
 
@@ -15,10 +15,10 @@ function visit(path: string): Disposable {
 describe("connectionAtomRuntime", () => {
   it("connects to no environment on the guest page", async () => {
     using _page = visit("/guest?share=share-1");
-    using socket = vi.spyOn(window, "WebSocket");
+    using socket = rs.spyOn(window, "WebSocket");
     const registry = AtomRegistry.make();
     using _mounted = { [Symbol.dispose]: registry.mount(connectionAtomRuntime) };
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       const result = registry.get(connectionAtomRuntime);
       expect(AsyncResult.isFailure(result) && String(Cause.squash(result.cause))).toContain(
         "The guest page has no environment connection.",

@@ -4,13 +4,13 @@ import {
   SourceControlProviderKind,
   type PullRequestDetailView,
 } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const linkState = vi.hoisted(() => ({
-  openLink: vi.fn(async () => {}),
-  useOpenLink: vi.fn(),
+const linkState = rs.hoisted(() => ({
+  openLink: rs.fn(async () => {}),
+  useOpenLink: rs.fn(),
 }));
-vi.mock(import("~/browser/useOpenLink"), () => ({
+rs.mock(import("~/browser/useOpenLink"), () => ({
   useOpenLink: (threadRef: unknown) => {
     linkState.useOpenLink(threadRef);
     return linkState.openLink;
@@ -150,7 +150,7 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
               },
             ],
     };
-    const settled = vi.fn();
+    const settled = rs.fn();
     await using screen = await render(
       <div style={{ height: 600 }}>
         <PullRequestTimelineTab
@@ -167,7 +167,7 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
       </div>,
     );
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
-    await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+    await rs.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
     const target = screen.container.querySelector("[data-pr-link-target=true]");
     expect(target?.textContent).toContain("Linked reply");
     expect(document.activeElement).toBe(target);
@@ -210,13 +210,13 @@ it("comes back at the scroll position it left when remounted, as after a thread 
     await expect.element(screen.getByText("Commit number 0")).toBeVisible();
     scroller!.scrollTop = 4000;
     scroller!.dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => expect(scroller!.scrollTop).toBe(4000));
+    await rs.waitFor(() => expect(scroller!.scrollTop).toBe(4000));
   }
 
   let remounted: HTMLElement | null = null;
   await using screen = await render(timeline((node) => (remounted = node ?? remounted)));
   await expect.element(screen.getByText(/Commit number/).first()).toBeVisible();
-  await vi.waitFor(() => expect(remounted!.scrollTop).toBe(4000));
+  await rs.waitFor(() => expect(remounted!.scrollTop).toBe(4000));
 });
 
 it("comes back with an opened conversation still open when remounted, as after a thread switch", async () => {
@@ -249,16 +249,16 @@ it("comes back with an opened conversation still open when remounted, as after a
     let scroller: HTMLElement | null = null;
     await using screen = await render(timeline((node) => (scroller = node ?? scroller)));
     await screen.getByText("15 comments", { exact: true }).click();
-    await expect.element(screen.getByText("Note 14", { exact: true })).toBeInTheDocument();
+    await expect.element(screen.getByText("Note 14", { exact: true })).toBeAttached();
     // The list measures the opened group after it renders.
-    await vi.waitFor(() => expect(scroller!.scrollHeight).toBeGreaterThan(600));
+    await rs.waitFor(() => expect(scroller!.scrollHeight).toBeGreaterThan(600));
     scroller!.scrollTop = 122;
     scroller!.dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => expect(scroller!.scrollTop).toBe(122));
+    await rs.waitFor(() => expect(scroller!.scrollTop).toBe(122));
   }
 
   let remounted: HTMLElement | null = null;
   await using screen = await render(timeline((node) => (remounted = node ?? remounted)));
-  await expect.element(screen.getByText("Note 14", { exact: true })).toBeInTheDocument();
-  await vi.waitFor(() => expect(remounted!.scrollTop).toBe(122));
+  await expect.element(screen.getByText("Note 14", { exact: true })).toBeAttached();
+  await rs.waitFor(() => expect(remounted!.scrollTop).toBe(122));
 });

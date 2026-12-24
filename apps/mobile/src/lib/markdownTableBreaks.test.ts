@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { markdownWithTableBreaks } from "./markdownDocument";
 
 const table = "| Company | Fit |\n|---|---|\n| Acme | A |";

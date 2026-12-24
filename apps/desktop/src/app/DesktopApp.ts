@@ -3,12 +3,16 @@ import {
   readProviderInstallation,
   readFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
+import { heldProviderPlugins, withoutProviderPlugins } from "@t3tools/plugin-api/provider-sources";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -167,19 +171,35 @@ const startLocalBackend = Effect.gen(function* () {
   const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
   const { T3CODE_PROVIDER_PLUGINS: pilot, T3CODE_FEATURE_PLUGINS: featurePilot } =
     yield* HostProcess.Environment;
-  const providers =
+  const files = yield* Effect.context<FileSystem.FileSystem | Path.Path | Digest.Digest>();
+  const readProviders =
     environment.isDevelopment || pilot !== undefined
-      ? undefined
-      : yield* environment.providerActivation.pipe(
+      ? Effect.undefined
+      : environment.providerActivation.pipe(
           Effect.flatMap((pin) =>
-            readProviderInstallation(environment.stateDir, pin, environment.packagedPluginDefaults),
-          ),
-          Effect.map(
-            (installed) =>
-              installed && {
-                selection: installed.selection,
-                webFiles: installed.webFiles,
-              },
+            Effect.gen(function* () {
+              const { stateDir, packagedPluginDefaults } = environment;
+              const installed = yield* readProviderInstallation(
+                stateDir,
+                pin,
+                packagedPluginDefaults,
+              );
+              if (!installed) return undefined;
+              // This window runs plugin code too, so it leaves out what the server holds back.
+              const held =
+                pin === "none"
+                  ? new Set<string>()
+                  : yield* heldProviderPlugins(
+                      stateDir,
+                      {
+                        pointer: typeof pin === "string" ? undefined : pin,
+                        plugins: installed.selection.plugins,
+                      },
+                      yield* Ref.get(state.heldProviderPlugins),
+                    );
+              const { selection, webFiles } = withoutProviderPlugins(installed, held);
+              return { selection, webFiles };
+            }),
           ),
           Effect.catch((error) =>
             logBootstrapWarning("Cannot read the provider plugin selection.", {
@@ -187,10 +207,10 @@ const startLocalBackend = Effect.gen(function* () {
             }).pipe(Effect.as(undefined)),
           ),
         );
-  const features =
+  const readFeatures =
     environment.isDevelopment || featurePilot !== undefined
-      ? undefined
-      : yield* environment.featureActivation.pipe(
+      ? Effect.undefined
+      : environment.featureActivation.pipe(
           Effect.flatMap((pin) =>
             readFeatureInstallation(environment.stateDir, pin, environment.packagedPluginDefaults),
           ),
@@ -212,7 +232,12 @@ const startLocalBackend = Effect.gen(function* () {
     scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
     ...(environment.isDevelopment
       ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }
-      : { assetDirectory: environment.clientAssetsDir, providers, features }),
+      : {
+          assetDirectory: environment.clientAssetsDir,
+          plugins: Effect.all({ providers: readProviders, features: readFeatures }).pipe(
+            Effect.provide(files),
+          ),
+        }),
     clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
   });
   yield* installDesktopIpcHandlers();

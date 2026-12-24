@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import type { GitCommandError } from "@t3tools/contracts";
 
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

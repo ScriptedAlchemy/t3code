@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   ChatAttachmentId,
   EnvironmentId,
@@ -35,6 +35,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import { FeatureProjectRepositoryError } from "./FeatureProjectRepositories.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("evidence-environment"),
@@ -630,6 +631,58 @@ describe("scope-bound canonical feature evidence", () => {
         const canonicalThread = yield* decodeThread(threadRecord.json);
         expect(canonicalThread.linkedPullRequest).toEqual(thread().linkedPullRequest);
         expect(canonicalThread.lineage).toEqual(thread().lineage);
+        const withheld = host.bind({
+          scope,
+          version: "3",
+          isCurrent: Effect.succeed(true),
+          workspaceAccess: () =>
+            Effect.fail(new FeatureProjectRepositoryError({ reason: "unavailable" })),
+        });
+        let checks = 0;
+        const changed = host.bind({
+          scope,
+          version: "3",
+          isCurrent: Effect.succeed(true),
+          workspaceAccess: () =>
+            Effect.succeed({
+              checkout: undefined,
+              verify: Effect.suspend(() => {
+                checks++;
+                return Effect.fail(new FeatureProjectRepositoryError({ reason: "unavailable" }));
+              }),
+            }),
+        });
+        expect((yield* Effect.flip(changed.readWorkspace)).reason).toBe("unavailable");
+        expect((yield* Effect.flip(changed.query({ kind: "thread", limit: 1 }))).reason).toBe(
+          "unavailable",
+        );
+        expect(
+          (yield* Effect.flip(
+            changed.readRecord({
+              kind: "thread",
+              id: scope.threadId,
+              revision: threadPage.revision,
+              offset: 0,
+              limit: 8192,
+            }),
+          )).reason,
+        ).toBe("unavailable");
+        expect(checks).toBe(3);
+        const history = yield* withheld.query({ kind: "message", limit: 1 });
+        expect(history.items).toHaveLength(1);
+        expect(yield* Effect.isFailure(withheld.readWorkspace)).toBe(true);
+        expect(yield* Effect.isFailure(withheld.query({ kind: "thread", limit: 1 }))).toBe(true);
+        expect(
+          yield* Effect.isFailure(
+            withheld.readRecord({
+              kind: "thread",
+              id: scope.threadId,
+              revision: history.revision,
+              offset: 0,
+              limit: 8192,
+            }),
+          ),
+        ).toBe(true);
         expect(
           (yield* host
             .bind({ scope, version: "1", isCurrent: Effect.succeed(true) })

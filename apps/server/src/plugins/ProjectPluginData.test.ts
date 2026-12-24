@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { CommandId, EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { FeatureProjectCollectionImplementation } from "@t3tools/plugin-api/feature-project-storage";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
@@ -197,6 +197,7 @@ const keptTables = [
   "plugin_feature_state_migrations",
   "plugin_finalization_definitions",
   "plugin_thread_policy_continuation_definitions",
+  "plugin_thread_policy_stop_exceptions",
   "plugin_thread_policy_stop_fences",
 ];
 
@@ -808,6 +809,7 @@ it.effect("a plugin that keeps writing cannot bring a deleted project's data bac
             commandId: "command",
             projectId: gone.projectId,
             isCurrent: Effect.succeed(true),
+            claimCommit: () => () => {},
           }),
           Effect.provideService(FeatureServiceInvocation, {
             scope: { type: "project", environmentId, projectId: gone.projectId },

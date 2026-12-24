@@ -10,12 +10,12 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect } from "@rstest/core";
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,

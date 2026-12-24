@@ -1,11 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -25,6 +26,7 @@ import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { FeatureFinalizationInput } from "@t3tools/plugin-api/feature-finalization";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -71,7 +73,10 @@ import {
   seed,
 } from "./testing/FinalizationDuplicateEvents.fixture.ts";
 
-const makeLayer = (events: typeof FeatureHostLayers.layerEvents) =>
+const makeLayer = (
+  events: typeof FeatureHostLayers.layerEvents,
+  providerAnswer?: Effect.Effect<unknown>,
+) =>
   EffectWorker.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -89,9 +94,10 @@ const makeLayer = (events: typeof FeatureHostLayers.layerEvents) =>
                 generate: ({ beforeDispatch = Effect.void }) =>
                   beforeDispatch.pipe(
                     Effect.andThen(
-                      Effect.fail(
-                        new FeatureGenerationError({ code: "unavailable", retryable: false }),
-                      ),
+                      providerAnswer ??
+                        Effect.fail(
+                          new FeatureGenerationError({ code: "unavailable", retryable: false }),
+                        ),
                     ),
                   ),
                 listDispatches: () => Effect.succeed([]),
@@ -110,7 +116,15 @@ const makeLayer = (events: typeof FeatureHostLayers.layerEvents) =>
     Layer.provideMerge(events),
     Layer.provide(PeekabooAccess.layerTest(undefined)),
     Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
-    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(
+      ServerSettings.layerTest(
+        providerAnswer
+          ? {
+              pluginGeneration: { [release.pluginId]: { enabled: true } },
+            }
+          : {},
+      ),
+    ),
     Layer.provide(VcsProcess.layer),
     Layer.provide(NodeServices.layer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -151,7 +165,7 @@ const request = {
   text: "test",
 } as const;
 const prepare = Effect.fn("test.prepareFinalization")(function* (
-  generating?: "revoked" | "handles-refusal" | "maps-refusal" | "hangs-after-refusal",
+  generating?: "revoked" | "answered" | "handles-refusal" | "maps-refusal" | "hangs-after-refusal",
   duringRevalidation = Effect.void,
   taskIntents: FeatureDomainPlan["intents"] = [],
 ) {
@@ -234,22 +248,39 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
                   assert.deepEqual(models, []);
                   if (generating !== undefined) {
                     if (generating === "revoked") yield* revoke;
-                    const error = yield* generation.provider
-                      .generate({
-                        modelSelection: {
-                          instanceId: ProviderInstanceId.make("synthetic"),
-                          model: "fixture",
-                          revision: "fixture-1",
-                        },
-                        prompt: "Synthetic input",
-                        output: Schema.Struct({ score: Schema.Int }),
-                      })
-                      .pipe(Effect.flip, Effect.orDie);
-                    calls.push(error.code);
-                    yield* Deferred.succeed(refused, undefined);
-                    if (generating === "hangs-after-refusal" && calls.length === 2)
-                      return yield* Effect.never;
-                    if (generating === "maps-refusal") return yield* Effect.fail("plugin-error");
+                    const generate = generation.provider.generate({
+                      modelSelection: {
+                        instanceId: ProviderInstanceId.make("synthetic"),
+                        model: "fixture",
+                        revision: "fixture-1",
+                      },
+                      prompt: "Synthetic input",
+                      output: Schema.Struct({ score: Schema.Int }),
+                    });
+                    if (generating === "answered") {
+                      const answer = yield* generate.pipe(Effect.result);
+                      if (Result.isSuccess(answer)) {
+                        const score = answer.success.score;
+                        calls.push(String(score));
+                        return {
+                          state: score,
+                          events: [{ localId: "scored", version: 1, payload: score }],
+                          intents: taskIntents,
+                          jobs: [],
+                          result: score,
+                        };
+                      }
+                      calls.push(answer.failure.code);
+                      if (answer.failure.code !== "invalid-output")
+                        return yield* Effect.fail("not-delivered");
+                    } else {
+                      const error = yield* generate.pipe(Effect.flip, Effect.orDie);
+                      calls.push(error.code);
+                      yield* Deferred.succeed(refused, undefined);
+                      if (generating === "hangs-after-refusal" && calls.length === 2)
+                        return yield* Effect.never;
+                      if (generating === "maps-refusal") return yield* Effect.fail("plugin-error");
+                    }
                   }
                   return {
                     state: 1,
@@ -409,6 +440,67 @@ it.effect.each([
     assert.equal((yield* receipts)[0]?.status, scenario.status);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
+
+it.effect.each([
+  { during: "a reply starts", outcome: "2" },
+  { during: "the project moves", outcome: "stale" },
+  { during: "a reply starts and the model output is invalid", outcome: "invalid-output" },
+] as const)("a paid answer is delivered only if still valid when $during", ({ outcome }) => {
+  const dispatched = Deferred.makeUnsafe<void>();
+  const answered = Deferred.makeUnsafe<void>();
+  const providerAnswer = Deferred.succeed(dispatched, undefined).pipe(
+    Effect.andThen(Deferred.await(answered)),
+    Effect.as({ score: outcome === "invalid-output" ? "invalid" : 2 }),
+  );
+  return Effect.gen(function* () {
+    const { calls } = yield* prepare("answered");
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const running = yield* Effect.forkChild(worker.runOnce({ lane: "housekeeping" }));
+    yield* Deferred.await(dispatched);
+    const sink = yield* EventSink.EventSinkV2;
+    if (outcome !== "stale") {
+      yield* sink.write({
+        events: [runEvent("reply-started", run("run:reply", "running", null, 2), "run.created")],
+      });
+    } else {
+      const commandId = CommandId.make("move:finalization-project");
+      const { projectId } = request.scope;
+      yield* sink.commitProjectCommand({
+        commandId,
+        projectId,
+        commandType: "project.meta.update",
+        acceptedAt: DateTime.makeUnsafe("2026-11-30T00:00:01.000Z"),
+        event: {
+          eventId: EventId.make("moved:finalization-project"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          commandId,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          occurredAt: "2026-11-30T00:00:01.000Z",
+          type: "project.meta-updated",
+          payload: {
+            projectId,
+            workspaceRoot: "/fixture/moved",
+            updatedAt: "2026-11-30T00:00:01.000Z",
+          },
+        },
+      });
+    }
+    yield* Deferred.succeed(answered, undefined);
+    assert.isTrue(yield* Fiber.join(running));
+    const sql = yield* SqlClient.SqlClient;
+    assert.deepEqual(calls, ["terminal", outcome]);
+    if (outcome === "2") {
+      assert.equal((yield* receipts)[0]?.status, "succeeded");
+      assert.lengthOf(yield* sql`SELECT * FROM plugin_domain_events`, 1);
+    } else {
+      assert.notEqual((yield* receipts)[0]?.status, "succeeded");
+      assert.isEmpty(yield* sql`SELECT * FROM plugin_domain_events`);
+    }
+  }).pipe(Effect.scoped, Effect.provide(makeLayer(FeatureHostLayers.layerEvents, providerAnswer)));
+});
 
 it.effect("refuses an erasure planned by a background task", () =>
   Effect.gen(function* () {

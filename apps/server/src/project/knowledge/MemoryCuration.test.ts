@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   CommandId,
   EnvironmentId,
@@ -7,6 +7,7 @@ import {
   ProjectFactId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   TextGenerationError,
   ThreadId,
   type KnowledgeFactSource,
@@ -34,6 +35,8 @@ import Migration0068 from "../../persistence/Migrations/068_ProjectKnowledge.ts"
 import Migration0070 from "../../persistence/Migrations/070_ProjectKnowledgeHistory.ts";
 import Migration0121 from "../../persistence/Migrations/121_ProjectMemoryCuration.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as FeaturePlanners from "../../plugins/FeaturePlanners.ts";
+import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import * as HolographicMemory from "./HolographicMemory.ts";
@@ -191,6 +194,113 @@ it.effect("curation planning can withhold facts but cannot promote protected con
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("a saved memory plugin can withhold curation without seeing the fact text", () => {
+  const projectId = ProjectId.make("curation-withheld");
+  const requests: Array<unknown> = [];
+  return Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createFact(projectId, "deployment", "Keep preview deployments in a private namespace.");
+    yield* (yield* MemoryCuration.MemoryCuration).drainDue;
+    assert.equal((yield* readState(projectId)).reason, "nothing_to_review");
+    assert.lengthOf(requests, 1);
+    assert.deepInclude(requests[0], {
+      pluginId: "example/memory",
+      id: "t3/project-memory-plan",
+      projectId,
+    });
+    assert.notInclude(JSON.stringify(requests), "namespace");
+  }).pipe(
+    Effect.provide(makeLayer(() => Effect.die("A withheld fact cannot trigger generation"))),
+    Effect.provideService(FeaturePlanners.FeaturePlanners, {
+      publish: () => Effect.void,
+      invoke: (request) =>
+        Effect.sync(() => {
+          requests.push(request);
+          return [{ index: 0, eligible: false }];
+        }),
+    }),
+    Effect.provideService(IntelligencePlugins.AtStartup, { memory: "example/memory" }),
+    Effect.provideService(HostProcess.Environment, {}),
+  );
+});
+
+it.effect("counts shared curation evidence against each citation's own run", () => {
+  const projectId = ProjectId.make("curation-shared-evidence");
+  const requests: Array<unknown> = [];
+  const packets: Array<Parameters<Generate>[0]> = [];
+  return Effect.gen(function* () {
+    yield* createProject(projectId);
+    const source = yield* createMessage(projectId, "Keep preview deployments isolated.");
+    yield* createFact(projectId, "a-current", "Preview deployments stay isolated.", false, [
+      source,
+    ]);
+    yield* createFact(projectId, "b-stale", "Preview deployments once shared a namespace.", false, [
+      source,
+    ]);
+    const stale = { ...source, runId: RunId.make("different-run") };
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE project_knowledge_facts SET sources_json = ${JSON.stringify([stale])}
+      WHERE id = 'b-stale'`;
+
+    yield* (yield* MemoryCuration.MemoryCuration).drainDue;
+
+    assert.deepEqual(requests, [
+      {
+        operation: "curation",
+        candidates: [
+          {
+            protected: false,
+            verifiedSources: 1,
+            citedSources: 1,
+            helpful: 0,
+            unhelpful: 0,
+            irrelevant: 0,
+          },
+          {
+            protected: false,
+            verifiedSources: 0,
+            citedSources: 1,
+            helpful: 0,
+            unhelpful: 0,
+            irrelevant: 0,
+          },
+        ],
+      },
+    ]);
+    assert.deepEqual(
+      packets[0]?.facts.map(({ id, protected: isProtected, sources }) => [
+        id,
+        isProtected,
+        sources,
+      ]),
+      [
+        ["a-current", false, ["user: Keep preview deployments isolated."]],
+        ["b-stale", true, []],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      makeLayer((packet) => {
+        packets.push(packet);
+        return Effect.succeed({ decisions: [] });
+      }),
+    ),
+    Effect.provideService(FeaturePlanners.FeaturePlanners, {
+      publish: () => Effect.void,
+      invoke: ({ input }) =>
+        Effect.sync(() => {
+          requests.push(input);
+          return [
+            { index: 0, eligible: true },
+            { index: 1, eligible: false },
+          ];
+        }),
+    }),
+    Effect.provideService(IntelligencePlugins.AtStartup, { memory: "example/memory" }),
+    Effect.provideService(HostProcess.Environment, {}),
+  );
+});
 
 it.effect("curates only the selected project's automatic facts and protects user choices", () => {
   const calls: Array<Parameters<Generate>[0]> = [];

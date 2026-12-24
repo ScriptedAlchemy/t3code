@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { fakeTimers } from "../../../test/render";
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
@@ -31,10 +31,10 @@ describe("forwardWheelToTimeline", () => {
     forwardWheelToTimeline(wheel(100, -120), timeline);
     forwardWheelToTimeline(wheel(100, -120), timeline);
     expect(timeline.scrollTop).toBe(0);
-    vi.advanceTimersByTime(75);
+    rs.advanceTimersByTime(75);
     expect(timeline.scrollTop).toBeGreaterThan(0);
     expect(timeline.scrollTop).toBeLessThan(200);
-    vi.advanceTimersByTime(100);
+    rs.advanceTimersByTime(100);
     expect(timeline.scrollTop).toBe(200);
   });
 });

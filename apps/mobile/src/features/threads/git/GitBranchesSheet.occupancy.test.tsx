@@ -1,30 +1,30 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const checkout = vi.hoisted(() => ({
+const checkout = rs.hoisted(() => ({
   projectRoot: "",
   worktreePath: null as string | null,
   branches: [] as Array<{ name: string; worktreePath: string | null; current?: boolean }>,
 }));
 
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
   useNavigation: () => ({}),
 }));
-vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
-vi.mock("../../../components/ui/FitSheet", () => ({
+rs.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+rs.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
-vi.mock("../../../components/ui/FormSection", () => ({
+rs.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+rs.mock("../../../components/ui/FormSection", () => ({
   FormSection: () => null,
   FormField: () => null,
 }));
-vi.mock("../../../components/ui/ListSection", () => ({
+rs.mock("../../../components/ui/ListSection", () => ({
   ListSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("../../../components/ui/ListChoiceRow", () => ({
+rs.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: { label: string; description: string; disabled: boolean }) => (
     <button disabled={props.disabled}>
       <span>{props.label}</span>
@@ -32,32 +32,32 @@ vi.mock("../../../components/ui/ListChoiceRow", () => ({
     </button>
   ),
 }));
-vi.mock("./gitSheetComponents", () => ({ SheetActionButton: () => null }));
-vi.mock("../../../state/entities", () => ({}));
-vi.mock("../../../state/threads", () => ({}));
-vi.mock("../../../state/use-thread-selection", () => ({
+rs.mock("./gitSheetComponents", () => ({ SheetActionButton: () => null }));
+rs.mock("../../../state/entities", () => ({}));
+rs.mock("../../../state/threads", () => ({}));
+rs.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: { environmentId: "environment-1", worktreePath: checkout.worktreePath },
     selectedThreadProject: { workspaceRoot: checkout.projectRoot },
   }),
 }));
-vi.mock("../../../state/use-thread-detail", () => ({
+rs.mock("../../../state/use-thread-detail", () => ({
   useSelectedThreadWorktreePath: () => checkout.worktreePath,
 }));
-vi.mock("../../../state/use-selected-thread-git-state", () => ({
+rs.mock("../../../state/use-selected-thread-git-state", () => ({
   useSelectedThreadGitState: () => ({
     selectedThreadBranches: checkout.branches,
     gitOperationLabel: null,
   }),
 }));
-vi.mock("../../../state/queries", () => ({
+rs.mock("../../../state/queries", () => ({
   usePaginatedBranches: () => ({ data: null, refs: [], isPending: false }),
 }));
-vi.mock("../../../state/use-selected-thread-git-actions", () => ({
+rs.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({ canChangeThreadBranch: true }),
 }));
-vi.mock("../../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
-vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { branch: () => null } }));
+rs.mock("../../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
+rs.mock("../../../state/vcs", () => ({ vcsEnvironment: { branch: () => null } }));
 
 import { GitBranchesSheet } from "./GitBranchesSheet";
 

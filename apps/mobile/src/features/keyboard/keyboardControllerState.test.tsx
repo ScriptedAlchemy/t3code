@@ -1,12 +1,12 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { KeyboardEventData } from "react-native-keyboard-controller";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const listeners = vi.hoisted(() => new Map<string, Set<(event: KeyboardEventData) => void>>());
+const listeners = rs.hoisted(() => new Map<string, Set<(event: KeyboardEventData) => void>>());
 
 // Exercises the patched library source with only its native bindings replaced.
-vi.mock("react-native-keyboard-controller/src/bindings", () => ({
+rs.mock("react-native-keyboard-controller/src/bindings", () => ({
   KeyboardEvents: {
     addListener: (name: string, listener: (event: KeyboardEventData) => void) => {
       const named = listeners.get(name) ?? new Set();

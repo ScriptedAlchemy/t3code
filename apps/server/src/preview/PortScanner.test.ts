@@ -1,6 +1,6 @@
 import * as NodeNet from "node:net";
 
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -12,7 +12,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 import { FetchHttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -36,7 +36,7 @@ const makeBackgroundPolicy = (shouldRunOpportunisticWork: Effect.Effect<boolean>
   );
 
 const makeMissingSignal = () =>
-  vi.fn((_pgid: number, _signal: "SIGTERM" | "SIGKILL") => {
+  rs.fn((_pgid: number, _signal: "SIGTERM" | "SIGKILL") => {
     throw Object.assign(new Error("No such process"), { code: "ESRCH" });
   });
 

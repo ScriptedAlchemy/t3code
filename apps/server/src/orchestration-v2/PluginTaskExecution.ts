@@ -25,6 +25,7 @@ import type * as Scope from "effect/Scope";
 import type * as DomainCommit from "../plugins/DomainCommit.ts";
 import {
   ProjectStorageTask,
+  trackCommits,
   unavailableProjectStorage,
 } from "../plugins/FeatureProjectStorageStore.ts";
 import type { FinalizationContributions } from "../plugins/FinalizationContributions.ts";
@@ -185,6 +186,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               ),
             );
             let generationRefused = false;
+            let answerDelivered = false;
             const endRefused = Effect.gen(function* () {
               yield* Effect.logWarning("Plugin task ended: its model call was refused", {
                 effectId: effect.id,
@@ -193,6 +195,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
             });
             const execution = Effect.gen(function* () {
               let closed = false;
+              const storageCommits = trackCommits();
               const active = Effect.suspend(() =>
                 closed || !registered.isCurrent()
                   ? Effect.succeed(false)
@@ -261,6 +264,9 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                       ),
                     })
                   : yield* generationPort.forTask({
+                      ...(registered.domain.workspaceAccess && {
+                        workspaceAccess: registered.domain.workspaceAccess,
+                      }),
                       claim,
                       isCurrent: () => !closed && registered.isCurrent(),
                       admitted: active.pipe(
@@ -276,6 +282,9 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                           ),
                           Effect.orElseSucceed(() => false),
                         ),
+                      onDelivered: () => {
+                        answerDelivered = true;
+                      },
                       onRefused: () => {
                         generationRefused = true;
                       },
@@ -345,6 +354,8 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                         )
                       : Effect.succeed(false),
                   ),
+                  claimCommit: () =>
+                    !closed && registered.isCurrent() ? storageCommits.claim() : undefined,
                 }),
                 Effect.provideService(FeatureResources, {
                   run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
@@ -398,7 +409,18 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 Effect.ensuring(
                   Effect.sync(() => {
                     closed = true;
-                  }),
+                  }).pipe(
+                    // No new COMMIT can be claimed now. Turning the plugin off waits for this one.
+                    Effect.andThen(
+                      storageCommits.settledOrStuck(
+                        registered.domain.scope,
+                        Effect.logWarning("Plugin task ended before its commit settled", {
+                          pluginId: claim.pluginId,
+                          taskId: claim.taskId,
+                        }),
+                      ),
+                    ),
+                  ),
                 ),
                 Effect.asSome,
                 // Plugins map the refusal to their own errors, so the failure itself cannot show it.
@@ -417,12 +439,20 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     "A task that refreshed its thread evidence cannot request host actions or jobs.",
                 });
               }
-              const completed = yield* commits.completeTask({ claim, plan, ...settlement }).pipe(
-                Effect.catchIf(
-                  (error) => error.operation === "task-sources" && error.reason === "stale",
-                  () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
-                ),
-              );
+              const completed = yield* commits
+                .completeTask({
+                  claim,
+                  plan,
+                  ...settlement,
+                  // An explicit revalidation pins the evidence the plugin chose to reread.
+                  allowThreadAdvance: answerDelivered && !used,
+                })
+                .pipe(
+                  Effect.catchIf(
+                    (error) => error.operation === "task-sources" && error.reason === "stale",
+                    () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
+                  ),
+                );
               if (!completed && (yield* outbox.isClaimCurrent(fence))) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,

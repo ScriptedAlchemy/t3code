@@ -1,5 +1,5 @@
 import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { projectBrowserFeatures } from "./browserSelection.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
@@ -61,6 +61,9 @@ const intent = (): ComposerIntent => ({
     canSubmit: true,
     disabledReason: null,
     isRunning: false,
+    interactionMode: "default",
+    modelSelection: null,
+    availableModels: [],
   },
 });
 
@@ -151,7 +154,9 @@ describe("composer UI composition registry", () => {
       const Component = expect.any(Function);
       expect(before).toMatchObject({
         editor: { id: "example/editor/view", Component },
-        pullRequestCodeViews: [{ id: "example/review/view", label: "Diff", Component }],
+        pullRequestCodeViews: [
+          { id: "example/review/view", pluginId: "example/review", label: "Diff", Component },
+        ],
         settingsPages: [{ id: "example/settings/view", title: "Options", Component }],
         browserPanels: [{ id: "example/browser/view", Component }],
         diagnostics: [],
@@ -534,6 +539,8 @@ describe("retained composer controller", () => {
         text = next;
       },
       requestSubmit: () => true,
+      requestInteractionMode: () => true,
+      requestModelSelection: () => true,
     });
     const firstSnapshot = owner.controller.getSnapshot();
     let changes = 0;

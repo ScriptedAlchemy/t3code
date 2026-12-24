@@ -657,7 +657,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
-  /** With `steered`: whether the provider has read the message yet. */
+  /** With `steered`: whether the provider has confirmed reading the message. False means unknown. */
   read: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
@@ -1240,5 +1240,6 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "delegation_denied",
     ]),
     message: Schema.String,
+    nothingWritten: Schema.optional(Schema.Boolean),
   },
 ) {}

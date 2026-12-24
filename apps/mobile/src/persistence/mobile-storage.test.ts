@@ -1,25 +1,25 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
-const { values, getItemAsync, setItemAsync, uuidv4 } = vi.hoisted(() => {
+const { values, getItemAsync, setItemAsync, uuidv4 } = rs.hoisted(() => {
   const values = new Map<string, string>();
   return {
     values,
-    getItemAsync: vi.fn(async (key: string) => {
+    getItemAsync: rs.fn(async (key: string) => {
       const value = values.get(key) ?? null;
       await Promise.resolve();
       return value;
     }),
-    setItemAsync: vi.fn(async (key: string, value: string) => {
+    setItemAsync: rs.fn(async (key: string, value: string) => {
       values.set(key, value);
     }),
-    uuidv4: vi.fn(),
+    uuidv4: rs.fn(),
   };
 });
 
-vi.mock("expo-secure-store", () => ({ getItemAsync, setItemAsync }));
-vi.mock("expo-crypto", () => ({ randomUUID: uuidv4 }));
+rs.mock("expo-secure-store", () => ({ getItemAsync, setItemAsync }));
+rs.mock("expo-crypto", () => ({ randomUUID: uuidv4 }));
 
 import "../lib/uuid";
 

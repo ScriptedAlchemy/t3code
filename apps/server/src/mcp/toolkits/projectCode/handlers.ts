@@ -57,7 +57,7 @@ const handlers = (
     },
     (input) =>
       Effect.gen(function* () {
-        const { scope } = yield* readCaller();
+        const { scope, caller } = yield* readCaller();
         if (
           scope.thread !== undefined &&
           input.threadId !== undefined &&
@@ -70,7 +70,17 @@ const handlers = (
         }
         const code = yield* CodeIntelligence.CodeIntelligence;
         let readThread;
-        if (reader && input.threadId !== undefined) {
+        if (reader && (input.threadId !== undefined || reader.includeProject)) {
+          if (
+            input.threadId === undefined &&
+            caller !== undefined &&
+            (caller.projectId !== input.projectId || caller.archivedAt !== null)
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "A thread session can only query its own active project.",
+            });
+          }
           const sessionId = scope.client?.sessionId ?? scope.thread?.providerSessionId;
           if (!sessionId || scope.client?.linked) {
             return yield* new OrchestratorMcpFailure({
@@ -78,7 +88,7 @@ const handlers = (
               message: "A plugin code query requires a directly authenticated caller.",
             });
           }
-          readThread = reader(
+          readThread = reader.bind(
             scope.environmentId,
             {
               sessionId,

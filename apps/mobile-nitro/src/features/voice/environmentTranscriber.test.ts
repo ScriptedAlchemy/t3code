@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import type { SpeechPcm } from "@t3tools/shared/speech";
 
 import { createEnvironmentTranscriber } from "./environmentTranscriber.ts";

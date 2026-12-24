@@ -5,7 +5,7 @@ import {
   PullRequestOperationError,
   type PullRequestRef,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { SshConnectionProfile } from "../src/connection/catalog.ts";
 import * as Story from "../testkit/story/Story.ts";

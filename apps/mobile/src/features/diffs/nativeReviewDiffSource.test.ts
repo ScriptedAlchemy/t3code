@@ -1,8 +1,8 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { createNativeReviewDiffSourceLoader } from "./nativeReviewDiffSource";
 
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Paths: { document: "test-documents" },
   File: class {
     create() {}
@@ -13,7 +13,7 @@ vi.mock("expo-file-system", () => ({
 it("evicts source text by aggregate size and returns an over-budget response uncached", async () => {
   const source = { oldContents: "", newContents: "x".repeat(4_500_000) };
   const huge = { oldContents: "", newContents: "x".repeat(9_000_000) };
-  const fetch = vi.fn(async (id: string) => (id === "huge" ? huge : source));
+  const fetch = rs.fn(async (id: string) => (id === "huge" ? huge : source));
   const load = createNativeReviewDiffSourceLoader(fetch);
   expect(await load("first")).toBe(source);
   expect(await load("second")).toBe(source);

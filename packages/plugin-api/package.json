@@ -42,6 +42,10 @@
       "types": "./src/providerPreparation.ts",
       "import": "./src/providerPreparation.ts"
     },
+    "./usage-limit-source": {
+      "types": "./src/usageLimitSource.ts",
+      "import": "./src/usageLimitSource.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"
@@ -61,6 +65,10 @@
     "./registry": {
       "types": "./src/registry.ts",
       "import": "./src/registry.ts"
+    },
+    "./provider-sources": {
+      "types": "./src/providerSources.ts",
+      "import": "./src/providerSources.ts"
     },
     "./installation": {
       "types": "./src/installation.ts",
@@ -120,7 +128,8 @@
     },
     "./feature-services": {
       "types": "./src/featureServices.ts",
-      "import": "./src/featureServices.ts"
+      "import": "./src/featureServices.ts",
+      "default": "./src/featureServices.ts"
     },
     "./feature-dependency-plan": {
       "types": "./src/featureDependencyPlan.ts",
@@ -181,7 +190,7 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "rs test run -c ../../rstack.config.ts"
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
@@ -194,8 +203,8 @@
   },
   "devDependencies": {
     "@module-federation/runtime": "2.9.4",
+    "@rstest/core": "catalog:",
     "@types/node": "catalog:",
-    "@types/react": "catalog:",
-    "vite-plus": "catalog:"
+    "@types/react": "catalog:"
   }
 }

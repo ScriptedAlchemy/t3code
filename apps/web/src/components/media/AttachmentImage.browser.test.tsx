@@ -1,18 +1,18 @@
 import { act, render, type Screen } from "../../../test/render";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { AttachmentImage } from "./AttachmentImage";
 import { decodeImagePreview } from "../files/decodeImagePreview";
 
-vi.mock("../files/decodeImagePreview", () => ({
-  decodeImagePreview: vi.fn(),
+rs.mock("../files/decodeImagePreview", () => ({
+  decodeImagePreview: rs.fn(),
 }));
 
-const revokeUrl = vi.fn();
+const revokeUrl = rs.fn();
 const bitmap = new Blob(["png"], { type: "image/png" });
 
 function setup() {
   revokeUrl.mockReset();
-  vi.mocked(decodeImagePreview).mockReset().mockResolvedValue(bitmap);
+  rs.mocked(decodeImagePreview).mockReset().mockResolvedValue(bitmap);
 }
 
 function image(screen: Screen) {
@@ -27,7 +27,6 @@ async function failDecode(screen: Screen) {
   await act(() => {
     img.dispatchEvent(new Event("error"));
   });
-  await act(() => vi.dynamicImportSettled());
   return img;
 }
 
@@ -38,14 +37,14 @@ it.each([
   "converts $name after native decoding fails and releases its preview",
   async ({ name, mimeType, heif }) => {
     setup();
-    using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:jpeg");
-    using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
+    using _createUrl = rs.spyOn(URL, "createObjectURL").mockReturnValue("blob:jpeg");
+    using _revokeUrl = rs.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
     await using screen = await render(
       <AttachmentImage src="https://environment.test/photo" name={name} mimeType={mimeType} />,
     );
     expect(decodeImagePreview).not.toHaveBeenCalled();
     await failDecode(screen);
-    expect(image(screen).getAttribute("src")).toBe("blob:jpeg");
+    await rs.waitFor(() => expect(image(screen).getAttribute("src")).toBe("blob:jpeg"));
     expect(decodeImagePreview).toHaveBeenCalledWith(
       "https://environment.test/photo",
       heif,
