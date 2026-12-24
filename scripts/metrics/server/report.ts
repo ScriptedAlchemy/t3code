@@ -164,7 +164,52 @@ export const RetainerGrowth = Schema.Struct({
 });
 export type RetainerGrowth = typeof RetainerGrowth.Type;
 
+const ProcessMemory = Schema.Struct({
+  pid: Schema.Number,
+  /** With the pid, identifies one process across samples; null when it was gone after the read. */
+  startTicks: Schema.NullOr(Schema.Number),
+  /** The thread an agent process and its children serve; null when the process carries none. */
+  threadId: Schema.NullOr(Schema.String),
+  /** The sample's cgroup counters cover the server's path and every group below it. */
+  cgroupPath: Schema.NullOr(Schema.String),
+  name: Schema.NullOr(Schema.String),
+  rssBytes: Schema.NullOr(Schema.Number),
+  pssBytes: Schema.NullOr(Schema.Number),
+  peakRssBytes: Schema.NullOr(Schema.Number),
+});
+const MemorySample = Schema.Struct({
+  phase: Schema.String,
+  elapsedMs: Schema.Number,
+  server: ProcessMemory,
+  children: Schema.NullOr(Schema.Array(ProcessMemory)),
+  cgroup: Schema.NullOr(
+    Schema.Struct({
+      currentBytes: Schema.NullOr(Schema.Number),
+      peakBytes: Schema.NullOr(Schema.Number),
+      anonBytes: Schema.NullOr(Schema.Number),
+      fileBytes: Schema.NullOr(Schema.Number),
+    }),
+  ),
+});
+export type MemorySample = typeof MemorySample.Type;
+
+/** Which processes ended between a `soak.beforeRetire` sample and the next `soak.retired`. */
+const SoakRetirement = Schema.Struct({
+  threadId: Schema.String,
+  /** `elapsedMs` of the two samples. */
+  beforeMs: Schema.Number,
+  afterMs: Schema.Number,
+  /** The thread's own processes before it retired; empty when none could be attributed to it. */
+  retiring: Schema.Array(
+    Schema.Struct({ pid: Schema.Number, startTicks: Schema.Number, exited: Schema.Boolean }),
+  ),
+  unrelatedExits: Schema.Array(Schema.Struct({ pid: Schema.Number, startTicks: Schema.Number })),
+});
+export type SoakRetirement = typeof SoakRetirement.Type;
+
 export const ServerMetrics = Schema.Struct({
+  memorySamples: Schema.optional(Schema.Array(MemorySample)),
+  soakRetirements: Schema.optional(Schema.Array(SoakRetirement)),
   meta: Schema.Record(
     Schema.String,
     Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null]),

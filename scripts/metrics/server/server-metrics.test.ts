@@ -1,5 +1,17 @@
-import { describe, expect, it } from "@rstest/core";
-import { compareMetrics, heapRetainers, retainerGrowth, ServerMetrics } from "./report.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect } from "@rstest/core";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { it } from "effect-rstest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import { cgroupMemory, linuxMemory, processMemory, retirementExits } from "./linuxMemory.ts";
+import {
+  compareMetrics,
+  heapRetainers,
+  type MemorySample,
+  retainerGrowth,
+  ServerMetrics,
+} from "./report.ts";
 
 type Quiet = {
   cpuPct: number;
@@ -168,5 +180,114 @@ describe("retainerGrowth", () => {
       at({ 3: 5_000_000, 5: 4_900_000, 7: 3_500_000 }),
     ]);
     expect(growth).toEqual([{ path: "node 5", MB: 4, retainedMB: 4.9 }]);
+  });
+});
+
+describe("Linux process and service memory", () => {
+  it.effect("reads the current process from procfs on Linux", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) !== "linux") return;
+      const sample = yield* linuxMemory(yield* HostProcess.ProcessId);
+      expect(sample.server.rssBytes).toBeGreaterThan(0);
+      expect(sample.children).not.toBeNull();
+      if (sample.server.pssBytes !== null) {
+        expect(sample.server.pssBytes).toBeGreaterThan(0);
+        expect(sample.server.pssBytes).toBeLessThanOrEqual(sample.server.rssBytes!);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("drops counters read from a process that reused a child's pid", () => {
+    const stat = (pid: number, parent: number, start: number) =>
+      `${pid} (node) S ${parent} ${"0 ".repeat(17)}${start} 0`;
+    let childReads = 0;
+    return Effect.gen(function* () {
+      const { server, children } = yield* linuxMemory(10);
+      expect(server).toMatchObject({ startTicks: 50, threadId: "thread-a", rssBytes: 4096 });
+      expect(children).toEqual([
+        {
+          pid: 11,
+          startTicks: null,
+          threadId: null,
+          cgroupPath: null,
+          name: null,
+          rssBytes: null,
+          pssBytes: null,
+          peakRssBytes: null,
+        },
+      ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(
+        FileSystem.layerNoop({
+          readDirectory: () => Effect.succeed(["10", "11"]),
+          readFileString: (file) =>
+            Effect.sync(() => {
+              if (file === "/proc/10/stat") return stat(10, 1, 50);
+              if (file === "/proc/11/stat") return stat(11, 10, childReads++ === 0 ? 100 : 200);
+              if (file.endsWith("/environ")) return "HOME=/bench\0T3CODE_THREAD_ID=thread-a\0";
+              return file.endsWith("/status") ? "Name:\tnode\nVmRSS: 4 kB\n" : "";
+            }),
+        }),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
+  });
+
+  it("separates a retired thread's processes from unrelated exits", () => {
+    const child = (pid: number, startTicks: number, threadId: string | null) => ({
+      pid,
+      startTicks,
+      threadId,
+      cgroupPath: null,
+      ...processMemory("", ""),
+    });
+    const sample = (elapsedMs: number, children: MemorySample["children"]): MemorySample => ({
+      phase: "soak",
+      elapsedMs,
+      server: child(1, 1, null),
+      children,
+      cgroup: null,
+    });
+    const before = sample(10, [
+      child(11, 100, "old"),
+      child(12, 100, "old"),
+      child(13, 100, "other"),
+      child(14, 100, "other"),
+    ]);
+    // Pid 13 now belongs to a later process, so the one sampled before has exited.
+    const after = sample(20, [
+      child(12, 100, "old"),
+      child(13, 200, "other"),
+      child(14, 100, "other"),
+    ]);
+    expect(retirementExits("old", before, after)).toEqual({
+      threadId: "old",
+      beforeMs: 10,
+      afterMs: 20,
+      retiring: [
+        { pid: 11, startTicks: 100, exited: true },
+        { pid: 12, startTicks: 100, exited: false },
+      ],
+      unrelatedExits: [{ pid: 13, startTicks: 100 }],
+    });
+  });
+
+  it("distinguishes shared pages, file cache and inaccessible counters", () => {
+    const status = "Name:\tclaude\nVmHWM:   4500 kB\nVmRSS: 4000 kB\n";
+    expect(processMemory(status, "Rss: 4100 kB\nPss: 3500 kB\nPss_Anon: 1700 kB\n")).toEqual({
+      name: "claude",
+      rssBytes: 4100 * 1024,
+      pssBytes: 3500 * 1024,
+      peakRssBytes: 4500 * 1024,
+    });
+    expect(processMemory(status, "")).toMatchObject({ rssBytes: 4000 * 1024, pssBytes: null });
+    expect(processMemory("", "")).toMatchObject({ rssBytes: null, pssBytes: null });
+    expect(cgroupMemory("inactive_file 42\nfile 123\nanon 0\n", "150\n", "")).toEqual({
+      currentBytes: 150,
+      peakBytes: null,
+      fileBytes: 123,
+      anonBytes: 0,
+    });
   });
 });
