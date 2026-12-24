@@ -25,6 +25,8 @@ on:
       - apps/server/package.json
       - apps/server/tsconfig.json
       - apps/server/vite.config.ts
+      - scripts/check-project-index-search.ts
+      - scripts/mobile-behavior/environment.ts
       - apps/server/scripts/check-live-vault.ts
       - apps/server/scripts/check-feature-services-runtime.ts
       - apps/server/scripts/check-feature-project-reads-runtime.ts
@@ -127,6 +129,8 @@ on:
       - apps/web/src/main*
       - apps/web/src/federation/**
       - apps/web/src/components/ChatView.tsx
+      - apps/web/src/components/CommandPalette*
+      - apps/web/src/routes/extensions.$.tsx
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ComposerExtension*
@@ -455,6 +459,10 @@ jobs:
 
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Search two projects indexed from their source files in a paired browser
+        timeout-minutes: 5
+        run: node scripts/check-project-index-search.ts
 
       - name: Fill one approved browser field without submitting or replaying it
         timeout-minutes: 3

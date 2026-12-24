@@ -7,6 +7,10 @@
       "types": "./src/contextSources.ts",
       "import": "./src/contextSources.ts"
     },
+    "./project-search-metadata": {
+      "types": "./src/projectSearchMetadata.ts",
+      "import": "./src/projectSearchMetadata.ts"
+    },
     "./index-metadata": {
       "types": "./src/indexMetadata.ts",
       "import": "./src/indexMetadata.ts"
