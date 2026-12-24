@@ -183,6 +183,8 @@ export function reduceDesktopUpdateStateOnDownloadProgress(
   state: DesktopUpdateState,
   percent: number,
 ): DesktopUpdateState {
+  // A late event must not restart an ended download: "downloading" blocks every later check.
+  if (state.status !== "downloading") return state;
   return {
     ...withoutTrackMismatch(state),
     status: "downloading",
