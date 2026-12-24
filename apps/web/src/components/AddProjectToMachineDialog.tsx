@@ -22,10 +22,10 @@ import {
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
-import { useMessages, T, useGT, Var, plural, part } from "gt-react";
+import { useMessages, msg, T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
-import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { canMoveDraftToProject, type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
@@ -36,6 +36,7 @@ import {
   isDefaultCopiedFile,
 } from "../lib/addProjectToMachine";
 import { formatBytes } from "../lib/formatBytes";
+import { reportRefusedDraftMove } from "../lib/reportRefusedDraftMove";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newProjectId } from "../lib/utils";
 import { readProject, subscribeProject, useProject } from "../state/entities";
@@ -204,7 +205,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
 
   // Lands the user on the new machine right away; its composer shows the clone
   // and holds sends until it finishes. A draft open on the source project moves
-  // over with whatever was typed in it.
+  // over with whatever was typed in it, unless its plugin context has to stay.
   const openClonedProject = (targetRef: ScopedProjectRef) => {
     const drafts = useComposerDraftStore.getState();
     const draftId = routeDraftId as DraftId | undefined;
@@ -216,6 +217,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       draft.environmentId === request.projectRef.environmentId &&
       draft.projectId === request.projectRef.projectId
     ) {
+      if (!canMoveDraftToProject(drafts, draftId, targetRef)) {
+        reportRefusedDraftMove(m(msg("Could not switch machine")), m);
+        void handleNewThread(targetRef);
+        return;
+      }
       drafts.setDraftThreadContext(draftId, {
         projectRef: targetRef,
         environmentSelection: "manual",

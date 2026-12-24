@@ -26,11 +26,13 @@ import {
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { expect, it, rs } from "@rstest/core";
 
+import { attachBlockedPluginContext } from "../../../test/blockedPluginContext";
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { toastManager } from "../ui/toast";
 
 const resources = rs.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -339,6 +341,7 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
         </button>
       ))}
       <span>{draft?.environmentId}</span>
+      {routing.balancedMoveRefused && <span>move refused</span>}
       <button onClick={routing.onAutoEnvironmentStable}>Auto balance</button>
       <button
         disabled={routing.isEnvironmentChanging}
@@ -696,3 +699,74 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     branch: "origin/release/next",
   });
 });
+
+it.each(["manual", "automatic", "send"] as const)(
+  "changes nothing on a refused %s move and moves once the plugin context is removed",
+  async (kind) => {
+    const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup();
+    const codex = ProviderInstanceId.make("codex");
+    resources.projects = resources.projects.map((project) =>
+      project.environmentId === b
+        ? { ...project, defaultModelSelection: createModelSelection(codex, "luna") }
+        : project,
+    );
+    store.setModelSelection(draftId, createModelSelection(codex, "sol"));
+    if (kind !== "manual") {
+      store.setDraftThreadContext(draftId, {
+        environmentSelection: "auto",
+        loadBalancedEnvironmentId: kind === "send" ? a : null,
+      });
+    }
+    attachBlockedPluginContext(draftId, {
+      environmentId: a,
+      projectId: input.draftThread!.projectId,
+    });
+    const session = store.getDraftSession(draftId);
+    const draft = store.getComposerDraft(draftId);
+    using toast = rs.spyOn(toastManager, "add");
+    const onPrepared = rs.fn<(ready: boolean | null) => void>();
+    const harness = () => (
+      <Harness
+        input={{
+          ...input,
+          automaticEnvironment: kind !== "manual",
+          loadBalancingSettings: { loadBalancingWeights: { [a]: 1, [b]: 100 } },
+          draftThread: store.getDraftSession(draftId),
+        }}
+        onPrepared={onPrepared}
+      />
+    );
+    await using screen = await render(harness());
+
+    if (kind === "manual") {
+      await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+    } else if (kind === "send") {
+      await screen.getByRole("button", { name: "Send" }).click();
+      await rs.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(false));
+    } else {
+      await expect.element(screen.getByText("move refused")).toBeAttached();
+    }
+    if (kind !== "automatic") {
+      expect(toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ title: "Could not switch machine" }),
+      );
+    }
+    expect(store.getDraftSession(draftId)).toBe(session);
+    expect(store.getComposerDraft(draftId)).toBe(draft);
+    expect(appAtomRegistry.get(selectionsOn(b))).toBeNull();
+
+    // An automatic move retries by itself, so the next send is not held for a machine.
+    await act(() => store.setPrompt(draftId, "Review"));
+    if (kind === "manual") {
+      await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+    } else if (kind === "send") {
+      await screen.getByRole("button", { name: "Send" }).click();
+      await rs.waitFor(() => expect(onPrepared).toHaveBeenLastCalledWith(true));
+    }
+    await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
+    await screen.rerender(harness());
+    await expect.element(screen.getByText("move refused")).not.toBeAttached();
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Review");
+    expect(appAtomRegistry.get(selectionsOn(b))).toEqual(models("gpt-6.1-sol", "gpt-6.1-luna"));
+  },
+);
