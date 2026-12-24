@@ -1586,7 +1586,7 @@ const make = Effect.gen(function* () {
         const ranked =
           planRecall === undefined
             ? rankRecallCandidates(input.query, active, stats)
-            : yield* planRecall(input.query, active, stats);
+            : yield* planRecall(input.projectId, input.query, active, stats);
         const top = ranked.slice(0, 5).map((match) => ({ factId: match.fact.id }));
         const selections = [];
         const sourcesByKey = new Map<string, ProjectKnowledgeSource>();

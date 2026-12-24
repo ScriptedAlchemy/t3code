@@ -242,17 +242,20 @@ const make = Effect.gen(function* () {
         remaining -= fact.content.length;
       }
       const facts = [...candidates, ...context];
-      const cited = new Map<string, KnowledgeMessageRef>();
+      const cited = new Map<string, Array<KnowledgeMessageRef>>();
       for (const fact of facts) {
         for (const source of fact.sources
           .filter((source) => source.kind === "message")
           .slice(0, 2)) {
-          if (cited.size === MAX_SOURCE_MESSAGES) break;
-          cited.set(sourceKey(source), source);
+          const key = sourceKey(source);
+          const references = cited.get(key);
+          if (references !== undefined) references.push(source);
+          else if (cited.size < MAX_SOURCE_MESSAGES) cited.set(key, [source]);
         }
       }
       const sourceGroups = new Map<KnowledgeMessageRef["threadId"], Array<KnowledgeMessageRef>>();
-      for (const source of cited.values()) {
+      for (const references of cited.values()) {
+        const source = references[0]!;
         const group = sourceGroups.get(source.threadId) ?? [];
         group.push(source);
         sourceGroups.set(source.threadId, group);
@@ -273,10 +276,10 @@ const make = Effect.gen(function* () {
         for (const source of resolved) {
           if (source.state !== "available") continue;
           const key = sourceKey(source.source);
-          const requested = cited.get(key);
           if (
-            requested === undefined ||
-            (requested.runId !== undefined && requested.runId !== source.source.runId)
+            !cited
+              .get(key)
+              ?.some((ref) => ref.runId === undefined || ref.runId === source.source.runId)
           )
             continue;
           const prefix =
@@ -324,8 +327,14 @@ const make = Effect.gen(function* () {
         feedback: feedbackById.get(fact.id) ?? { helpful: 0, unhelpful: 0, irrelevant: 0 },
         protected: !candidateIds.has(fact.id),
         sources: fact.sources.flatMap((source) => {
-          const evidence = source.kind === "message" ? verified.get(sourceKey(source)) : undefined;
-          if (evidence === undefined || evidence.excerpt.length > packetSourceBudget) return [];
+          if (source.kind !== "message") return [];
+          const evidence = verified.get(sourceKey(source));
+          if (
+            evidence === undefined ||
+            (source.runId !== undefined && source.runId !== evidence.source.runId) ||
+            evidence.excerpt.length > packetSourceBudget
+          )
+            return [];
           packetSourceBudget -= evidence.excerpt.length;
           reviewedSources.set(sourceKey(evidence.source), evidence.source);
           return [evidence.excerpt];
@@ -340,6 +349,7 @@ const make = Effect.gen(function* () {
           ...row.feedback,
         }));
         const decisions = yield* plan(
+          projectId,
           { operation: "curation", candidates: statistics },
           (index) => !rows[index]!.protected,
         ).pipe(Effect.timeout("5 seconds"));

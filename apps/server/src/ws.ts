@@ -1408,7 +1408,7 @@ export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.Authenticate
     Effect.gen(function* () {
       const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
       const reader = yield* selectedThreadCodeReader;
-      const readThread = reader?.(
+      const readThread = reader?.bind(
         yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId,
         currentSession,
       );

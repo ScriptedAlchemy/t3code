@@ -9,6 +9,7 @@ import {
 } from "@t3tools/plugin-api/feature-installation";
 import {
   FeatureInstallPointer,
+  type PluginChangeInput,
   type FeatureCompanionManagementInput,
   type FeatureCompanionManagementResult,
   canonicalizeJson,
@@ -58,6 +59,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { forgetPluginPermissions, PluginSettingsLock } from "./pluginPermissions.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
@@ -253,6 +255,9 @@ export class FeaturePluginInstaller extends Context.Service<
       input: FeatureSelectionInput,
       revokePeekaboo?: Effect.Effect<void, ProviderInstallationError>,
     ) => Effect.Effect<FeatureCompanionManagementResult, ProviderInstallationError>;
+    readonly selectIntelligence: (
+      input: Extract<PluginChangeInput, { action: "setIntelligencePlugin" }>,
+    ) => Effect.Effect<void, ProviderInstallationError>;
     readonly selectEditor: (
       id: string | undefined,
     ) => Effect.Effect<Status, ProviderInstallationError>;
@@ -467,6 +472,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       .union(yield* replacedBySource(current, next, changesSource));
     if (changed.size > 0) {
       yield* forgetCompanionPins(changed);
+      yield* IntelligencePlugins.forget(root, changed);
       yield* (yield* PluginSettingsLock)(
         forgetPluginPermissions(path.join(stateDir, "settings.json"), changed),
       ).pipe(
@@ -980,6 +986,41 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
+  const selectIntelligence: FeaturePluginInstaller["Service"]["selectIntelligence"] = Effect.fn(
+    "FeaturePluginInstaller.selectIntelligence",
+  )(function* ({ pluginId, capability, selected }) {
+    if (overridden || IntelligencePlugins.resolve(environment)[capability].overridden) {
+      return yield* new ProviderInstallationError({
+        problem: "An environment variable controls this choice.",
+      });
+    }
+    yield* exclusive(
+      "select intelligence for",
+      Effect.gen(function* () {
+        const saved = yield* IntelligencePlugins.read(root);
+        const next = { ...saved };
+        if (selected) {
+          const current = yield* status("active", { checkCompanions: false });
+          const plugin = current?.plugins.find(({ release }) => release.pluginId === pluginId);
+          if (!plugin?.enabled || !IntelligencePlugins.supports(plugin.release, capability)) {
+            return yield* new ProviderInstallationError({
+              problem: "Enable a compatible plugin before selecting it.",
+            });
+          }
+          next[capability] = pluginId;
+        } else {
+          if (saved[capability] !== pluginId) {
+            return yield* new ProviderInstallationError({
+              problem: "The selected plugin has changed. Refresh the list and try again.",
+            });
+          }
+          delete next[capability];
+        }
+        yield* IntelligencePlugins.write(root, next);
+      }),
+    );
+  }, Effect.provide(context));
+
   const selectEditor = Effect.fn("FeaturePluginInstaller.selectEditor")(function* (
     id: string | undefined,
   ) {
@@ -1117,6 +1158,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     uninstall: Effect.fn("FeaturePluginInstaller.uninstallSelection")((pluginId) =>
       uninstall({ pluginId }),
     ),
+    selectIntelligence,
     selectEditor,
     rollback: Effect.fn("FeaturePluginInstaller.rollbackSelection")(() => rollback(undefined)),
     manageCompanions,
