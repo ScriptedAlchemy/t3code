@@ -63,6 +63,7 @@ import {
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
+  publishFakeThread,
   publishFeaturePlugins,
   threadWithHistory,
   type FakeThread,
@@ -421,6 +422,7 @@ async function openResult(scenario: string) {
     router,
     presented,
     panelled,
+    owner,
     scope,
     destination,
   };
@@ -551,6 +553,42 @@ it("checks the cited line and revision, then returns focus to the invoking selec
   expect(document.activeElement).toBe(invoker);
   expect(router.history.location.href).toBe(path);
   await expect.element(selection).toHaveAttribute("aria-pressed", "true");
+});
+
+it("returns to the project without focusing another approval if the selected one resolves", async () => {
+  const { app, heading, path, router, presented, destination, owner } =
+    await openResult("resolved");
+  await using _app = app;
+  const focused: string[] = [];
+  const recordFocus = (event: FocusEvent) => {
+    if (!(event.target instanceof HTMLElement)) return;
+    const id = event.target
+      .closest("[data-runtime-request-id]")
+      ?.getAttribute("data-runtime-request-id");
+    if (id) focused.push(id);
+  };
+  document.addEventListener("focusin", recordFocus);
+  app.defer(() => document.removeEventListener("focusin", recordFocus));
+  let reachedOwner = false;
+  app.defer(
+    router.subscribe("onBeforeLoad", ({ toLocation }) => {
+      if (toLocation.pathname !== `/${ENVIRONMENT_ID}/${owner.id}`) return;
+      reachedOwner = true;
+      publishFakeThread({
+        ...owner,
+        runtimeRequests: owner.runtimeRequests.map((request) =>
+          request.id === destination.requestId ? { ...request, status: "resolved" } : request,
+        ),
+      });
+    }),
+  );
+  const open = presented.mock.lastCall![0].actions!.openRuntimeRequest;
+  await expect(open(destination)).resolves.toEqual({ status: "refused", reason: "unavailable" });
+  expect(reachedOwner).toBe(true);
+  await expect.element(heading).toBeVisible();
+  expect(router.history.location.href).toBe(path);
+  expect(focused).toEqual([]);
+  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
 });
 
 it("focuses only the exact owner across windows and returns to the same search result", async () => {

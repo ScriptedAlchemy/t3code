@@ -148,6 +148,7 @@ on:
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
       - apps/web/test/HostWorkspacePanel*
+      - apps/web/test/plugin-navigation*
       - apps/web/test/browser-toolbar*
       - apps/web/src/components/preview/BrowserExtensionSurface.tsx
       - apps/web/src/components/preview/PreviewChromeRow.tsx
