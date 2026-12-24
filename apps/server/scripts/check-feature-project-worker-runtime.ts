@@ -27,6 +27,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -41,6 +42,7 @@ import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as FeatureHostLayers from "../src/plugins/FeatureHostLayers.ts";
+import * as FeatureProjectWorkers from "../src/plugins/FeatureProjectWorkers.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
@@ -194,6 +196,12 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       ),
     );
     if (initialize) yield* createProject(projectId, workspace).pipe(Effect.provide(stores));
+    return stores;
+  });
+  // The plugin gets its own scope, so it can unload while the host services above stay open.
+  const loadPlugin = Effect.fn("ProjectWorkerProof.loadPlugin")(function* (
+    stores: Effect.Success<ReturnType<typeof openHost>>,
+  ) {
     const context = yield* Layer.build(FeatureRuntime.layerFromSelection(selection, loader)).pipe(
       Effect.provide(stores),
     );
@@ -233,45 +241,119 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       );
       return { revision: page.revision, index: yield* decodeIndex(record.value) };
     });
-    return { stores, take, read };
+    return { take, read };
   });
+  const replaceSource = Effect.fn("ProjectWorkerProof.replaceSource")(function* (text: string) {
+    yield* fs.writeFileString(path.join(workspace, "source.next"), text);
+    yield* fs.rename(path.join(workspace, "source.next"), path.join(workspace, "source.txt"));
+  });
+  const assertExited = (stage: string, pid: number) =>
+    assert(stage, () => NodeAssert.throws(() => process.kill(pid, 0), { code: "ESRCH" }));
 
   const before = yield* Effect.gen(function* () {
-    const host = yield* openHost(true);
-    const initial = yield* host.take();
-    yield* assert("existing-project-startup", () => {
-      NodeAssert.equal(initial.kind, "indexed");
-      NodeAssert.equal(initial.projectId, projectId);
-      NodeAssert.equal(initial.text, "first index");
-      NodeAssert.equal(initial.restored, false);
-      NodeAssert.equal(initial.cursorVersion, null);
-      NodeAssert.equal(initial.replayed, false);
-      NodeAssert.equal(initial.revision, 1);
+    const stores = yield* openHost(true);
+    const workers = Context.get(stores, FeatureProjectWorkers.FeatureProjectWorkers);
+    const projects = Context.get(stores, ProjectStore.ProjectStoreV2);
+    const unloaded = yield* Effect.gen(function* () {
+      const plugin = yield* loadPlugin(stores);
+      const initial = yield* plugin.take();
+      yield* assert("existing-project-startup", () => {
+        NodeAssert.equal(initial.kind, "indexed");
+        NodeAssert.equal(initial.projectId, projectId);
+        NodeAssert.equal(initial.text, "first index");
+        NodeAssert.equal(initial.restored, false);
+        NodeAssert.equal(initial.cursorVersion, null);
+        NodeAssert.equal(initial.replayed, false);
+        NodeAssert.equal(initial.revision, 1);
+      });
+      yield* replaceSource("updated index");
+      const updated = yield* plugin.take();
+      const persisted = yield* plugin.read();
+      yield* assert("watch-and-project-storage", () => {
+        NodeAssert.equal(updated.text, "updated index");
+        NodeAssert.equal(updated.version, 2);
+        NodeAssert.equal(updated.replayed, false);
+        NodeAssert.equal(updated.revision, 2);
+        NodeAssert.equal(updated.pid, initial.pid);
+        NodeAssert.equal(persisted.index.text, "updated index");
+        NodeAssert.equal(persisted.index.model, "project-worker-fixture-v1\n");
+        NodeAssert.equal(persisted.revision, updated.revision);
+      });
+
+      yield* assert("crash-worker", () => {
+        process.kill(updated.pid, "SIGKILL");
+      });
+      const crashed = yield* plugin.take();
+      const recovered = yield* plugin.take();
+      yield* assert("worker-crash-recovery", () => {
+        NodeAssert.equal(crashed.kind, "stopped");
+        NodeAssert.equal(crashed.pid, updated.pid);
+        NodeAssert.equal(recovered.kind, "indexed");
+        NodeAssert.notEqual(recovered.pid, updated.pid);
+        NodeAssert.notEqual(recovered.generation, updated.generation);
+        NodeAssert.equal(recovered.cacheDirectory, updated.cacheDirectory);
+        NodeAssert.equal(recovered.restored, true);
+        NodeAssert.equal(recovered.cursorVersion, updated.version);
+        NodeAssert.equal(recovered.version, updated.version);
+        NodeAssert.equal(recovered.replayed, true);
+        NodeAssert.equal(recovered.revision, updated.revision);
+        const statuses = workers.statuses();
+        NodeAssert.equal(statuses.length, 1);
+        NodeAssert.equal(statuses[0]?.status, "running");
+        NodeAssert.equal(statuses[0]?.attempt, 1);
+        NodeAssert.equal(statuses[0]?.generation, recovered.generation);
+      });
+      yield* assertExited("crashed-process-cleanup", updated.pid);
+      yield* replaceSource("index after crash");
+      const resumed = yield* plugin.take();
+      yield* assert("watch-after-crash", () => {
+        NodeAssert.equal(resumed.kind, "indexed");
+        NodeAssert.equal(resumed.pid, recovered.pid);
+        NodeAssert.equal(resumed.text, "index after crash");
+        NodeAssert.equal(resumed.version, updated.version + 1);
+        NodeAssert.equal(resumed.replayed, false);
+        NodeAssert.equal(resumed.revision, updated.revision + 1);
+      });
+      return { resumed, take: plugin.take };
+    }).pipe(Effect.scoped);
+
+    const { resumed } = unloaded;
+    const stopped = yield* unloaded.take();
+    yield* assertExited("unload-process-cleanup", resumed.pid);
+    const project = yield* projects.get(projectId);
+    yield* assert("host-survives-unload", () => {
+      NodeAssert.equal(stopped.kind, "stopped");
+      NodeAssert.equal(stopped.pid, resumed.pid);
+      NodeAssert.deepEqual(workers.statuses(), []);
+      NodeAssert.equal(Option.isSome(project), true);
     });
-    yield* fs.writeFileString(path.join(workspace, "source.next"), "updated index");
-    yield* fs.rename(path.join(workspace, "source.next"), path.join(workspace, "source.txt"));
-    const updated = yield* host.take();
-    const persisted = yield* host.read();
-    yield* assert("watch-and-project-storage", () => {
-      NodeAssert.equal(updated.text, "updated index");
-      NodeAssert.equal(updated.version, 2);
-      NodeAssert.equal(updated.replayed, false);
-      NodeAssert.equal(updated.revision, 2);
-      NodeAssert.equal(updated.pid, initial.pid);
-      NodeAssert.equal(persisted.index.text, "updated index");
-      NodeAssert.equal(persisted.index.model, "project-worker-fixture-v1\n");
-      NodeAssert.equal(persisted.revision, updated.revision);
+
+    yield* replaceSource("index while unloaded");
+    const reloaded = yield* loadPlugin(stores);
+    const caughtUp = yield* reloaded.take();
+    const persisted = yield* reloaded.read();
+    yield* assert("reload-on-running-host", () => {
+      NodeAssert.equal(caughtUp.kind, "indexed");
+      NodeAssert.notEqual(caughtUp.pid, resumed.pid);
+      NodeAssert.notEqual(caughtUp.generation, resumed.generation);
+      NodeAssert.equal(caughtUp.restored, true);
+      NodeAssert.equal(caughtUp.cursorVersion, resumed.version);
+      NodeAssert.equal(caughtUp.text, "index while unloaded");
+      NodeAssert.equal(caughtUp.version, resumed.version + 1);
+      NodeAssert.equal(caughtUp.replayed, false);
+      NodeAssert.equal(caughtUp.revision, resumed.revision + 1);
+      NodeAssert.equal(persisted.revision, caughtUp.revision);
+      NodeAssert.equal(persisted.index.text, caughtUp.text);
     });
-    return updated;
+    return caughtUp;
   }).pipe(Effect.scoped);
-  yield* assert("unload-process-cleanup", () =>
-    NodeAssert.throws(() => process.kill(before.pid, 0), { code: "ESRCH" }),
-  );
+  yield* assertExited("host-close-process-cleanup", before.pid);
 
   const after = yield* Effect.gen(function* () {
-    const host = yield* openHost(false);
-    const restored = yield* host.take();
-    const persisted = yield* host.read();
+    const stores = yield* openHost(false);
+    const plugin = yield* loadPlugin(stores);
+    const restored = yield* plugin.take();
+    const persisted = yield* plugin.read();
     yield* assert("database-and-cache-restart", () => {
       NodeAssert.equal(restored.restored, true);
       NodeAssert.equal(restored.cursorVersion, before.version);
@@ -281,10 +363,10 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       NodeAssert.equal(restored.version, before.version);
       NodeAssert.equal(restored.revision, before.revision);
       NodeAssert.equal(persisted.revision, before.revision);
-      NodeAssert.equal(persisted.index.text, "updated index");
+      NodeAssert.equal(persisted.index.text, before.text);
     });
-    yield* createProject(dynamicProjectId, neighbor).pipe(Effect.provide(host.stores));
-    const dynamic = yield* host.take();
+    yield* createProject(dynamicProjectId, neighbor).pipe(Effect.provide(stores));
+    const dynamic = yield* plugin.take();
     yield* assert("dynamic-project-start", () => {
       NodeAssert.equal(dynamic.projectId, dynamicProjectId);
       NodeAssert.notEqual(dynamic.cacheDirectory, restored.cacheDirectory);
@@ -295,8 +377,8 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       ...projectBase(dynamicProjectId, "delete:dynamic"),
       type: "project.deleted",
       payload: { projectId: dynamicProjectId, deletedAt: iso },
-    }).pipe(Effect.provide(host.stores));
-    const stopped = yield* host.take();
+    }).pipe(Effect.provide(stores));
+    const stopped = yield* plugin.take();
     yield* assert("dynamic-project-cleanup", () => {
       NodeAssert.equal(stopped.kind, "stopped");
       NodeAssert.equal(stopped.projectId, dynamicProjectId);
@@ -304,11 +386,9 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
     });
     return restored;
   }).pipe(Effect.scoped);
-  yield* assert("server-stop-process-cleanup", () =>
-    NodeAssert.throws(() => process.kill(after.pid, 0), { code: "ESRCH" }),
-  );
+  yield* assertExited("server-stop-process-cleanup", after.pid);
   yield* Console.log(
-    "Emitted project worker: existing and dynamic projects indexed; CAS cursor and cache survived SQLite reopen; unload, deletion and server stop terminated owned children.",
+    "Emitted project worker: existing and dynamic projects indexed; a killed worker resumed from its cursor; the plugin unloaded and reloaded while the host stayed open; CAS cursor and cache survived SQLite reopen; crash, unload, deletion and server stop left no worker processes.",
   );
 });
 
@@ -318,7 +398,7 @@ const command = Command.make(
   () => checkFeatureProjectWorkerRuntime,
 ).pipe(
   Command.withDescription(
-    "Verify emitted project workers, durable index caches and owned process cleanup.",
+    "Verify emitted project workers, crash recovery, unload on a running host, durable index caches and process cleanup.",
   ),
 );
 if (import.meta.main) {
