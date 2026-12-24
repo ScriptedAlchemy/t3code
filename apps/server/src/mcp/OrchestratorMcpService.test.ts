@@ -1,6 +1,6 @@
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts";
-import { parseModelsFile, resolveRoles } from "../pstack/pstackModels.ts";
+import { resolveModelRoles } from "../provider/modelRoles.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "effect-rstest";
@@ -98,6 +98,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { ThreadPolicyDelegationRefusal } from "../plugins/ThreadPolicyRegistry.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PstackFeatureHost from "../pstack/PstackFeatureHost.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
@@ -2964,6 +2965,118 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  it.effect("rechecks a missing role model against the caller's workspace", () =>
+    Effect.gen(function* () {
+      const model = "workspace-review-model";
+      const role = "acme/review/architect";
+      const worktreePath = "/work/role-workspace";
+      const modelSelection = { instanceId: codexInstanceId, model };
+      const provider = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+      });
+      const task = makeSubagent({ id: taskId, threadId: parentThreadId, childThreadId, model });
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      const scans: Array<{ cwd: string; fresh?: boolean }> = [];
+      const binding: PstackFeatureHost.PstackFeatureBinding = {
+        environmentId: scope.environmentId,
+        anyProject: Effect.succeed(projectId),
+        firstProject: Stream.empty,
+        runtime: {
+          catalog: [
+            {
+              pluginId: "acme/review",
+              releaseId: "test",
+              hostApiVersion: "test",
+              available: true,
+              operations: [],
+              modelRoles: [
+                {
+                  localId: "architect",
+                  title: "Architect",
+                  kind: "pool",
+                  defaults: [{ kind: "model", model }],
+                },
+              ],
+            },
+          ],
+          catalogChanges: Stream.empty,
+          invoke: () => Effect.die("No feature operations in this test"),
+        },
+      };
+      const layerHost = Layer.succeed(PstackFeatureHost.PstackFeatureHost, {
+        bound: Effect.succeed(binding),
+        current: () => binding,
+        bind: () => Effect.void,
+      });
+      const layerService = layerOrchestratorMcp({
+        providers: [provider],
+        adapterInstanceIds: [codexInstanceId],
+        wrapProviderRegistry: (real) =>
+          ProviderRegistry.ProviderRegistry.of({
+            ...real,
+            getProviders: Effect.sync(() => [
+              {
+                ...provider,
+                workspaceSnapshots: [
+                  {
+                    cwd: worktreePath,
+                    checkedAt: provider.checkedAt,
+                    slashCommands: [],
+                    skills: [],
+                    models: scans.some(({ fresh }) => fresh === true)
+                      ? [{ slug: model, name: model, isCustom: true, capabilities: null }]
+                      : provider.models,
+                  },
+                ],
+              },
+            ]),
+            refreshWorkspaceSnapshot: ({ cwd, fresh }) =>
+              Effect.sync(() => {
+                scans.push({ cwd, ...(fresh === undefined ? {} : { fresh }) });
+                return [provider];
+              }),
+          }),
+        wrapThreads: (real) =>
+          ThreadManagementService.ThreadManagementService.of({
+            ...real,
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.sync(() => {
+                if (threadId === childThreadId) {
+                  return {
+                    ...childProjection,
+                    thread: { ...childProjection.thread, modelSelection },
+                  };
+                }
+                const parent = parentProjection(commands.length === 0 ? [] : [task]);
+                return { ...parent, thread: { ...parent.thread, worktreePath } };
+              }),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+              }),
+          }),
+      }).pipe(Layer.provide(layerHost));
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* service.delegateTask(scope, {
+          task: "Review the change.",
+          target: { role },
+          mode: "async",
+        });
+        assert.deepEqual(scans, [{ cwd: worktreePath, fresh: true }]);
+        assert.deepInclude(commands[0], {
+          type: "delegated_task.request",
+          modelSelection,
+          modelRole: { id: role, seat: 1 },
+        });
+      }).pipe(Effect.provide(layerService));
+    }),
+  );
+
   it.effect("re-probes a signed-out provider before reporting it unable to run a child task", () =>
     Effect.gen(function* () {
       const piInstanceId = ProviderInstanceId.make("pi");
@@ -5039,28 +5152,31 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ],
           },
         ];
-        const resolved = resolveRoles({
-          settings: DEFAULT_SERVER_SETTINGS,
-          file:
-            driver === "codex"
-              ? parseModelsFile(
-                  "architect runners: claudeAgent/claude-opus-5-5 effort=xhigh, codex/gpt-6-astra reasoningEffort=high",
-                )
-              : undefined,
-          defaults: [
+        const [resolved] = resolveModelRoles(
+          [
             {
-              label: "architect runners",
-              kind: "panel",
-              defaults: [
-                { kind: "model", model: "claude-opus-5-5", effort: "xhigh" },
-                { kind: "model", model: "gpt-6-astra", effort: "high" },
+              pluginId: "t3/pstack",
+              available: true,
+              modelRoles: [
+                {
+                  localId: "architect-runners",
+                  title: "Architect runners",
+                  kind: "panel",
+                  defaults: [
+                    { kind: "model", model: "claude-opus-5-5", effort: "xhigh" },
+                    { kind: "model", model: "gpt-6-astra", effort: "high" },
+                  ],
+                },
               ],
             },
           ],
-          providers,
-          capableInstanceIds: new Set(providers.map((provider) => provider.instanceId)),
-        });
-        assert.deepEqual(resolved.diagnostics, []);
+          {
+            settings: DEFAULT_SERVER_SETTINGS,
+            providers,
+            capableInstanceIds: new Set(providers.map((provider) => provider.instanceId)),
+          },
+        );
+        assert.isDefined(resolved);
         const results: unknown[][] = [];
         for (const inherited of [
           {
@@ -5078,10 +5194,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           },
         ]) {
           const selections: unknown[] = [];
-          for (const seat of resolved.roles[0]!.seats) {
-            assert.equal(seat.kind, "target");
-            if (seat.kind !== "target") continue;
-            const target = seat.target;
+          for (const seat of resolved.seats) {
+            assert.equal(seat.kind, "model");
+            if (seat.kind !== "model") continue;
+            const target = {
+              providerInstanceId: seat.selection.instanceId,
+              model: seat.selection.model,
+              options: seat.selection.options,
+            };
             const commands: unknown[] = [];
             const task = makeSubagent({
               id: taskId,

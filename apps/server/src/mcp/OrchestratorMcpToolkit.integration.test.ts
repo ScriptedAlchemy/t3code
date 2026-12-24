@@ -68,6 +68,7 @@ const localChild = (childThreadId: ThreadId | null): ThreadId => {
 const parentThreadId = ThreadId.make("thread:mcp-orchestrator-parent");
 const projectId = ProjectId.make("project:mcp-orchestrator");
 const codexInstanceId = ProviderInstanceId.make("codex");
+const retiredInstanceId = ProviderInstanceId.make("retired-review-provider");
 const codexModel = "gpt-5.4";
 const pluginId = "acme/review";
 const reviewRoleId = pluginModelRoleId(pluginId, "architects");
@@ -161,7 +162,14 @@ describe("orchestrator MCP toolkit", () => {
       const layerConfig = ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-orchestrator-mcp-toolkit-",
       }).pipe(Layer.provide(NodeServices.layer));
-      const layerSettings = ServerSettings.layerTest();
+      const layerSettings = ServerSettings.layerTest({
+        pluginModelRoles: {
+          [reviewRoleId]: [
+            { kind: "inherit" },
+            { kind: "model", selection: { instanceId: retiredInstanceId, model: codexModel } },
+          ],
+        },
+      });
       const environmentId = EnvironmentId.make("environment:mcp-replay");
       const layerEnvironment = Layer.succeed(
         ServerEnvironment.ServerEnvironment,
@@ -232,41 +240,40 @@ describe("orchestrator MCP toolkit", () => {
       const layerAdapterRegistry = CodexOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(
         transcript,
       ).pipe(Layer.provide(McpProviderSessions.layer));
+      const binding: PstackFeatureHost.PstackFeatureBinding = {
+        environmentId,
+        anyProject: Effect.succeed(projectId),
+        firstProject: Stream.empty,
+        runtime: {
+          catalog: [
+            {
+              pluginId,
+              releaseId: "test",
+              hostApiVersion: "test",
+              available: true,
+              operations: [],
+              modelRoles: [
+                {
+                  localId: "architects",
+                  title: "Architects",
+                  kind: "panel",
+                  defaults: [{ kind: "inherit" }],
+                },
+              ],
+            },
+          ],
+          catalogChanges: Stream.empty,
+          invoke: () => Effect.die("No feature operations in this test"),
+        },
+      };
       const layerTest = McpHttpServer.layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(layerAdapterRegistry),
         Layer.provide(layerProviderRegistry),
         Layer.provide(
           Layer.succeed(PstackFeatureHost.PstackFeatureHost, {
-            current: () => ({
-              environmentId,
-              anyProject: Effect.succeed(projectId),
-              firstProject: Stream.empty,
-              runtime: {
-                catalog: [
-                  {
-                    pluginId,
-                    releaseId: "test",
-                    hostApiVersion: "test",
-                    available: true,
-                    operations: [],
-                    modelRoles: [
-                      {
-                        localId: "architects",
-                        title: "Architects",
-                        kind: "panel",
-                        defaults: [
-                          { kind: "model", model: codexModel },
-                          { kind: "model", model: "missing-model" },
-                        ],
-                      },
-                    ],
-                  },
-                ],
-                catalogChanges: Stream.empty,
-                invoke: () => Effect.die("No feature operations in this test"),
-              },
-            }),
+            bound: Effect.succeed(binding),
+            current: () => binding,
             bind: () => Effect.void,
           }),
         ),
@@ -343,6 +350,22 @@ describe("orchestrator MCP toolkit", () => {
             );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
+        const roleCapabilities = yield* invoke("orchestrator_capabilities", {});
+        expect(roleCapabilities.structuredContent).toMatchObject({
+          modelRoles: [
+            {
+              id: reviewRoleId,
+              seats: [
+                { inherit: true },
+                {
+                  providerInstanceId: codexInstanceId,
+                  model: codexModel,
+                  note: expect.stringContaining("Used the same model on codex."),
+                },
+              ],
+            },
+          ],
+        });
         const request = {
           task: delegatedPrompt,
           target: { role: reviewRoleId, seat: 2 },
@@ -358,7 +381,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(delegatedStart.modelRole).toEqual({
           id: reviewRoleId,
           seat: 2,
-          note: expect.stringContaining("Used the parent's model."),
+          note: expect.stringContaining("Used the same model on codex."),
         });
         const invalidUpdate = yield* invoke("t3_model_roles_update", {
           roles: {
@@ -379,6 +402,7 @@ describe("orchestrator MCP toolkit", () => {
         const updatedRole = yield* invoke("t3_model_roles_update", {
           roles: { [reviewRoleId]: [{ providerInstanceId: codexInstanceId, model: codexModel }] },
           preferences: { [pluginId]: "Use the review model." },
+          exclusions: { [pluginId]: ["retired-review-model"] },
         });
         expect(updatedRole.structuredContent).toMatchObject({
           modelRoles: [
@@ -389,6 +413,10 @@ describe("orchestrator MCP toolkit", () => {
             },
           ],
         });
+        const settings = yield* ServerSettings.ServerSettingsService;
+        expect((yield* settings.getSettings).pluginModelExclusions[pluginId]).toEqual([
+          "retired-review-model",
+        ]);
         const retry = yield* invoke("delegate_task", request);
         expect(retry.structuredContent).toMatchObject({
           taskId: delegatedStart.taskId,

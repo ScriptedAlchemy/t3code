@@ -346,7 +346,7 @@ function roleEnvironment(
   capableInstanceIds: ModelRoleEnvironment["capableInstanceIds"],
   settings: ServerSettingsValue,
   projectId: ProjectId | undefined,
-  preferredInstanceId: ModelRoleEnvironment["preferredInstanceId"],
+  parentSelection: ModelRoleEnvironment["parentSelection"],
 ): ModelRoleEnvironment {
   return {
     providers:
@@ -359,7 +359,7 @@ function roleEnvironment(
           ),
     capableInstanceIds,
     settings,
-    preferredInstanceId,
+    ...(parentSelection === undefined ? {} : { parentSelection }),
   };
 }
 
@@ -1914,11 +1914,11 @@ const make = Effect.gen(function* () {
       Effect.map(({ capableInstanceIds }) => capableInstanceIds),
     );
 
-  const resolveRoleTarget = Effect.fn("OrchestratorMcpService.resolveRoleTarget")(function* (
+  const pickRoleTarget = Effect.fn("OrchestratorMcpService.pickRoleTarget")(function* (
     roleId: string,
     seat: number | undefined,
     projectId: ProjectId,
-    preferredInstanceId: ServerProvider["instanceId"],
+    parentSelection: ModelSelection,
     providers: ReadonlyArray<ServerProvider>,
   ) {
     const [settings, capableInstanceIds] = yield* Effect.all([
@@ -1927,7 +1927,7 @@ const make = Effect.gen(function* () {
     ]);
     const roles = resolveModelRoles(
       pluginCatalog(),
-      roleEnvironment(providers, capableInstanceIds, settings, projectId, preferredInstanceId),
+      roleEnvironment(providers, capableInstanceIds, settings, projectId, parentSelection),
     );
     const role = roles.find(({ id }) => id === roleId);
     if (role === undefined) {
@@ -1938,10 +1938,69 @@ const make = Effect.gen(function* () {
     }
     const pick = pickModelRoleSeat(role, seat);
     if (pick.type === "refused") return yield* failure("invalid_request", pick.message);
+    return pick;
+  });
+
+  const refreshRoleProviders = Effect.fn("OrchestratorMcpService.refreshRoleProviders")(function* (
+    projectId: ProjectId,
+    cwd: string | undefined,
+  ) {
+    const providers = yield* providerRegistry.refresh();
+    if (cwd === undefined) return providers;
+    const settings = yield* loadRoleSettings;
+    const [first, ...rest] = providers.filter(
+      (provider) =>
+        provider.enabled &&
+        provider.installed &&
+        resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId),
+    );
+    if (first === undefined) return providers;
+    // One fresh scan drops the other cached workspace snapshots before they rescan.
+    yield* scanWorkspace(first.instanceId, cwd, true);
+    yield* Effect.forEach(rest, (provider) => scanWorkspace(provider.instanceId, cwd), {
+      concurrency: 4,
+      discard: true,
+    });
+    return yield* loadProviders;
+  });
+
+  const resolveRoleTarget = Effect.fn("OrchestratorMcpService.resolveRoleTarget")(function* (
+    roleId: string,
+    seat: number | undefined,
+    projectId: ProjectId,
+    parentSelection: ModelSelection,
+    cwd: string | undefined,
+    currentProviders: ReadonlyArray<ServerProvider>,
+  ) {
+    let providers = currentProviders;
+    let pick = yield* pickRoleTarget(
+      roleId,
+      seat,
+      projectId,
+      parentSelection,
+      withWorkspaceModels(providers, cwd),
+    );
+    if (
+      pick.note !== undefined ||
+      (pick.target.kind === "model" && pick.target.note !== undefined)
+    ) {
+      providers = yield* refreshRoleProviders(projectId, cwd);
+      pick = yield* pickRoleTarget(
+        roleId,
+        seat,
+        projectId,
+        parentSelection,
+        withWorkspaceModels(providers, cwd),
+      );
+    }
+    const seatNote = pick.target.kind === "model" ? pick.target.note : undefined;
+    const note = [pick.note, seatNote === pick.note ? undefined : seatNote]
+      .filter(Boolean)
+      .join(" ");
     const modelRole: OrchestratorMcpTaskModelRole = {
       id: roleId,
       seat: pick.seat,
-      ...(pick.note === undefined ? {} : { note: pick.note }),
+      ...(note.length === 0 ? {} : { note }),
     };
     const target: OrchestratorMcpTarget | undefined =
       pick.target.kind === "inherit"
@@ -1953,7 +2012,7 @@ const make = Effect.gen(function* () {
               ? { options: pick.target.selection.options }
               : {}),
           };
-    return { target, modelRole };
+    return { target, modelRole, providers };
   });
 
   /** Background agents miss foreground-only health probes; re-probe once before refusing. */
@@ -3460,13 +3519,15 @@ const make = Effect.gen(function* () {
           );
           roles[id] = selections;
         }
-        for (const id of Object.keys(input.preferences ?? {})) {
+        for (const id of Object.keys({ ...input.preferences, ...input.exclusions })) {
           if (!plugins.some(({ pluginId }) => pluginId === id)) {
             return yield* failure("invalid_request", `Unknown running plugin ${id}.`);
           }
         }
         const updated =
-          input.roles === undefined && input.preferences === undefined
+          input.roles === undefined &&
+          input.preferences === undefined &&
+          input.exclusions === undefined
             ? settings
             : yield* serverSettings
                 .updateSettings({
@@ -3474,6 +3535,9 @@ const make = Effect.gen(function* () {
                   ...(input.preferences === undefined
                     ? {}
                     : { setPluginModelPreferences: input.preferences }),
+                  ...(input.exclusions === undefined
+                    ? {}
+                    : { setPluginModelExclusions: input.exclusions }),
                 })
                 .pipe(
                   Effect.mapError(() =>
@@ -3488,7 +3552,7 @@ const make = Effect.gen(function* () {
               capableInstanceIds,
               updated,
               parent?.thread.projectId,
-              scope.thread?.providerInstanceId,
+              parent?.thread.modelSelection,
             ),
           ).map(modelRoleView),
         };
@@ -3611,7 +3675,7 @@ const make = Effect.gen(function* () {
                 orchestrationCapableInstanceIds,
                 settings,
                 parent?.thread.projectId,
-                scope.thread?.providerInstanceId,
+                parent?.thread.modelSelection,
               ),
             ).map(modelRoleView);
       const modelRolePreferences = Object.fromEntries(
@@ -3841,14 +3905,15 @@ const make = Effect.gen(function* () {
               roleId,
               requested?.seat,
               parent.thread.projectId,
-              scope.thread.providerInstanceId,
-              withWorkspaceModels(providers, cwd),
+              parent.thread.modelSelection,
+              cwd,
+              providers,
             );
       const resolvedRequest = roleTarget === undefined ? requested : roleTarget.target;
       const target = yield* resolveTargetRechecking({
         parent,
         target: resolvedRequest,
-        providers,
+        providers: roleTarget?.providers ?? providers,
         cwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,

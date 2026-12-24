@@ -25,6 +25,7 @@ export const ModelRolesUpdateInput = Schema.Struct({
     ),
   ),
   preferences: ServerSettingsPatch.fields.setPluginModelPreferences,
+  exclusions: ServerSettingsPatch.fields.setPluginModelExclusions,
 });
 export type ModelRolesUpdateInput = typeof ModelRolesUpdateInput.Type;
 
@@ -55,6 +56,7 @@ export function modelRoleView({
             providerInstanceId: seat.selection.instanceId,
             model: seat.selection.model,
             ...(seat.selection.options?.length ? { options: seat.selection.options } : {}),
+            ...(seat.note === undefined ? {} : { note: seat.note }),
           };
       }
     }),
