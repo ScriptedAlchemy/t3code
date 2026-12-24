@@ -37,27 +37,38 @@ const role = (kind: PluginModelRole["kind"], defaults: PluginModelRole["defaults
   available: true,
   modelRoles: [{ localId: "builders", title: "Builders", kind, defaults }],
 });
+const settings = (overrides: object) =>
+  ({
+    pluginModelRoles: {},
+    pluginModelExclusions: {},
+    providerModelPreferences: null,
+    favorites: null,
+    ...overrides,
+  }) as unknown as ModelRoleEnvironment["settings"];
+const saved = (seats: unknown) => settings({ pluginModelRoles: { "t3/demo/builders": seats } });
+const chosen = (instanceId: string, model: string, options?: unknown) => ({
+  kind: "model",
+  selection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+});
+const models = (role: ReturnType<typeof resolveModelRoles>[number] | undefined) =>
+  role?.seats.map((seat) =>
+    seat.kind === "model" ? `${seat.selection.instanceId}/${seat.selection.model}` : seat.kind,
+  );
 const environment = (
   providers: ServerProvider[],
   overrides: Partial<ModelRoleEnvironment> = {},
 ): ModelRoleEnvironment => ({
   providers,
   capableInstanceIds: new Set(providers.map(({ instanceId }) => instanceId)),
-  settings: { pluginModelRoles: {}, providerModelPreferences: null },
+  settings: settings({}),
   ...overrides,
 });
-const saved = (seats: unknown) =>
-  ({
-    pluginModelRoles: { "t3/demo/builders": seats },
-    providerModelPreferences: null,
-  }) as unknown as ModelRoleEnvironment["settings"];
-
 describe("model roles", () => {
   it("resolves a default on the caller's provider, at the nearest effort it offers", () => {
     const [resolved] = resolveModelRoles(
       [role("pool", [{ kind: "model", model: "opus", effort: "max" }])],
       environment([provider("a", ["opus"]), provider("b", ["vendor/opus", "opus"])], {
-        preferredInstanceId: "b" as never,
+        parentSelection: { instanceId: "b", model: "other" } as never,
       }),
     );
     expect(resolved?.seats).toEqual([
@@ -72,11 +83,11 @@ describe("model roles", () => {
   it("follows the user's choice, and tells what changed when it stops working", () => {
     const seats = [
       { kind: "model", selection: { instanceId: "a", model: "gone" } },
-      { kind: "model", selection: { instanceId: "off", model: "opus" } },
+      { kind: "model", selection: { instanceId: "off", model: "sonnet" } },
       { kind: "model", selection: { instanceId: "a", model: "opus" } },
     ];
     const live = environment(
-      [provider("a", ["opus"]), provider("off", ["opus"], { enabled: false })],
+      [provider("a", ["opus"]), provider("off", ["sonnet"], { enabled: false })],
       {
         settings: saved(seats),
       },
@@ -93,6 +104,66 @@ describe("model roles", () => {
     expect(pickModelRoleSeat(panel!, 9)).toMatchObject({ type: "refused" });
     const seat = pickModelRoleSeat(panel!, 1);
     expect(seat).toMatchObject({ type: "picked", seat: 1, target: { kind: "inherit" } });
+  });
+
+  it("picks automatic seats from the providers there are now, one per maker", () => {
+    const panel = role("panel", [
+      { kind: "auto", effort: "high" },
+      { kind: "auto" },
+      { kind: "auto" },
+    ]);
+    const parentSelection = { instanceId: "a", model: "claude-opus-9" } as never;
+    const a = provider("a", ["claude-sonnet-9", "claude-opus-9"]);
+    expect(models(resolveModelRoles([panel], environment([a], { parentSelection }))[0])).toEqual([
+      "a/claude-opus-9",
+    ]);
+    // New providers from other harnesses count at once, and a starred model beats a default.
+    const live = [a, provider("b", ["gpt-9", "gpt-9-mini"]), provider("c", ["x/brandnew-1"])];
+    const favorites = [{ provider: "b", model: "gpt-9-mini" }];
+    const now = environment(live, { parentSelection, settings: settings({ favorites }) });
+    expect(models(resolveModelRoles([panel], now)[0])).toEqual([
+      "a/claude-opus-9",
+      "b/gpt-9-mini",
+      "c/x/brandnew-1",
+    ]);
+    const without = environment(live, {
+      parentSelection,
+      settings: settings({ pluginModelExclusions: { "t3/demo": ["GPT-9"] } }),
+    });
+    expect(models(resolveModelRoles([panel], without)[0])).toEqual([
+      "a/claude-opus-9",
+      "c/x/brandnew-1",
+    ]);
+    expect(models(resolveModelRoles([panel], environment([]))[0])).toEqual(["inherit"]);
+  });
+
+  it("finds a chosen model on another provider when its own is gone, unless it is excluded", () => {
+    const options = [
+      { id: "effort", value: "high" },
+      { id: "gone", value: "x" },
+    ];
+    const seats = [chosen("removed", "opus", options)];
+    const pool = role("pool", [{ kind: "inherit" }]);
+    const live = [provider("a", ["vendor/opus"])];
+    const [moved] = resolveModelRoles([pool], environment(live, { settings: saved(seats) }));
+    expect(moved?.seats[0]).toMatchObject({
+      kind: "model",
+      selection: { instanceId: "a", options: [{ id: "effort", value: "high" }] },
+      note: expect.stringContaining("removed/opus"),
+    });
+    expect(pickModelRoleSeat(moved!, undefined)).toMatchObject({
+      note: expect.stringContaining("on a"),
+    });
+    const [excluded] = resolveModelRoles(
+      [pool],
+      environment(live, {
+        settings: {
+          ...saved([chosen("a", "vendor/opus")]),
+          pluginModelExclusions: { "t3/demo": ["opus"] },
+        },
+      }),
+    );
+    expect(models(excluded)).toEqual(["unavailable"]);
   });
 
   it("offers no roles of a plugin that is not running", () => {

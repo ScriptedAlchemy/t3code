@@ -1547,6 +1547,11 @@ const PluginModelPreferences = Schema.Record(
   Schema.String.check(Schema.isMaxLength(4096)),
 );
 
+const PluginModelExclusions = Schema.Record(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(Schema.isMaxLength(64)),
+);
+
 export const ServerSettings = Schema.Struct({
   extensionSettings: Schema.optionalKey(ExtensionSettings).pipe(
     Schema.decodeTo(
@@ -1671,6 +1676,8 @@ export const ServerSettings = Schema.Struct({
   pluginModelPreferences: PluginModelPreferences.pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  /** Models a plugin's roles never run on. Each entry matches part of `<instanceId>/<model>` or the model's name. */
+  pluginModelExclusions: PluginModelExclusions.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Off by default: summarizing older history costs text generation calls. */
   enableConversationSummaries: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2558,6 +2565,8 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   /** Changes only the plugins it names. */
   setPluginModelPreferences: Schema.optionalKey(PluginModelPreferences),
+  /** Replaces the lists of the plugins it names. */
+  setPluginModelExclusions: Schema.optionalKey(PluginModelExclusions),
   enableConversationSummaries: Schema.optionalKey(Schema.Boolean),
   contextRestartAboveTokens: Schema.optionalKey(Schema.NullOr(ContextRestartAboveTokens)),
   enableModelEvaluations: Schema.optionalKey(Schema.Boolean),

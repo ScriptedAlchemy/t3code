@@ -128,7 +128,7 @@ export function formatSkillPackBlock(input: {
       : [
           "Use each role ID as delegate_task target.role. For a panel, start one task per seat with its 1-based target.seat. For a pool, omit target.seat.",
           ...roles.flatMap(({ id, role, seats }) => [
-            `- ${role.title}: ${id} (${role.kind === "panel" ? `panel, ${seats.length} seats` : "pool"})`,
+            `- ${role.title}: ${id} (${role.kind === "panel" ? `panel, ${seats.length} ${seats.length === 1 ? "seat" : "seats"}` : "pool"})`,
             ...seats.flatMap((seat, index) =>
               seat.kind === "unavailable"
                 ? [`  Seat ${index + 1} (${seat.wanted}) is unavailable: ${seat.reason}`]

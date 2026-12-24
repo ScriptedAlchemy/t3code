@@ -3,12 +3,12 @@ import {
   type ModelSelection,
   type PluginModelRole,
   type PluginModelRoleDefault,
-  type PluginModelRoleSeat,
   type ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   type ServerFeaturePlugin,
   type ServerProvider,
+  type ServerProviderModel,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
@@ -20,7 +20,12 @@ import {
 
 export type ResolvedModelRoleSeat =
   | { readonly kind: "inherit" }
-  | { readonly kind: "model"; readonly selection: ModelSelection }
+  | {
+      readonly kind: "model";
+      readonly selection: ModelSelection;
+      /** Set when this is not where the user's choice said to run it. */
+      readonly note?: string;
+    }
   | { readonly kind: "unavailable"; readonly wanted: string; readonly reason: string };
 
 export interface ResolvedModelRole {
@@ -35,9 +40,12 @@ export interface ResolvedModelRole {
 export interface ModelRoleEnvironment {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly capableInstanceIds: ReadonlySet<ProviderInstanceId>;
-  readonly settings: Pick<ServerSettings, "pluginModelRoles" | "providerModelPreferences">;
-  /** Among instances that offer the same default model, the caller's own comes first. */
-  readonly preferredInstanceId?: ProviderInstanceId | undefined;
+  readonly settings: Pick<
+    ServerSettings,
+    "pluginModelRoles" | "pluginModelExclusions" | "providerModelPreferences" | "favorites"
+  >;
+  /** The caller's model. Its instance comes first among equals, and `auto` starts from it. */
+  readonly parentSelection?: Pick<ModelSelection, "instanceId" | "model"> | undefined;
 }
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -81,83 +89,201 @@ function effortOption(
   return value === undefined ? undefined : [{ id: descriptor.id, value }];
 }
 
-function resolveChosen(
-  selection: ModelSelection,
-  { providers, capableInstanceIds }: ModelRoleEnvironment,
-): ResolvedModelRoleSeat {
-  const unavailable = (reason: string) =>
-    ({
-      kind: "unavailable",
-      wanted: `${selection.instanceId}/${selection.model}`,
-      reason,
-    }) as const;
-  const provider = providers.find(({ instanceId }) => instanceId === selection.instanceId);
-  if (provider === undefined) return unavailable("Provider instance is not registered.");
-  const constraints = providerConstraints(provider, capableInstanceIds.has(provider.instanceId));
-  if (constraints.length > 0) return unavailable(constraints.join(" "));
-  const model = provider.models.find(({ slug }) => slug === selection.model);
-  if (model === undefined) return unavailable("The provider does not offer this model.");
+interface Offer {
+  readonly provider: ServerProvider;
+  readonly model: ServerProviderModel;
+}
+
+const DEFAULT_OFFER_LIMIT = 8;
+
+/** A gateway can prefix a maker's model ID with a path. */
+const sameModel = (slug: string, wanted: string) =>
+  slug === wanted ||
+  slug.slice(slug.lastIndexOf("/") + 1) === wanted.slice(wanted.lastIndexOf("/") + 1);
+
+/** The leading word of a model ID, such as `claude` or `gpt`. New makers need no list here. */
+const makerOf = (slug: string) =>
+  /^[a-z]+/.exec(slug.slice(slug.lastIndexOf("/") + 1).toLowerCase())?.[0] ?? slug.toLowerCase();
+
+/** What the plugin's roles can run on right now, across every provider the user has. */
+function liveOffers(pluginId: string, environment: ModelRoleEnvironment) {
+  const { providers, capableInstanceIds, settings } = environment;
+  const saved = settings.pluginModelExclusions;
+  const exclusions = (Object.hasOwn(saved, pluginId) ? (saved[pluginId] ?? []) : []).map((entry) =>
+    entry.toLowerCase(),
+  );
+  const exclusionOf = ({ provider, model }: Offer) =>
+    exclusions.find(
+      (entry) =>
+        `${provider.instanceId}/${model.slug}`.toLowerCase().includes(entry) ||
+        model.name.toLowerCase().includes(entry),
+    );
+  const runnable = providers.filter(
+    (provider) =>
+      providerConstraints(provider, capableInstanceIds.has(provider.instanceId)).length === 0,
+  );
+  const usable = runnable
+    .flatMap((provider) => provider.models.map((model): Offer => ({ provider, model })))
+    .filter((offer) => exclusionOf(offer) === undefined);
+  return { usable, exclusionOf };
+}
+type LiveOffers = ReturnType<typeof liveOffers>;
+
+const isVisible = ({ provider, model }: Offer, settings: ModelRoleEnvironment["settings"]) =>
+  isCapabilityModelVisible(model, settings.providerModelPreferences?.[provider.instanceId]);
+
+function select(
+  { provider, model }: Offer,
+  requested: ReadonlyArray<ProviderOptionSelection>,
+): { readonly selection: ModelSelection } | { readonly problems: ReadonlyArray<string> } {
   const { options, problems } = completeOptions(
-    selection.options ?? [],
+    requested,
     model.capabilities?.optionDescriptors ?? [],
   );
-  if (problems.length > 0) return unavailable(problems.join(" "));
+  return problems.length > 0
+    ? { problems }
+    : { selection: { instanceId: provider.instanceId, model: model.slug, options } };
+}
+
+const withEffort = (offer: Offer, effort: string | undefined) => {
+  const requested =
+    effort === undefined
+      ? []
+      : effortOption(effort, offer.model.capabilities?.optionDescriptors ?? []);
+  return requested === undefined
+    ? { problems: ["The model offers no reasoning level this low."] }
+    : select(offer, requested);
+};
+
+function resolveChosen(
+  chosen: ModelSelection,
+  { usable, exclusionOf }: LiveOffers,
+  { providers, capableInstanceIds }: ModelRoleEnvironment,
+): ResolvedModelRoleSeat {
+  const wanted = `${chosen.instanceId}/${chosen.model}`;
+  const provider = providers.find(({ instanceId }) => instanceId === chosen.instanceId);
+  const model = provider?.models.find(({ slug }) => slug === chosen.model);
+  const constraints = provider
+    ? providerConstraints(provider, capableInstanceIds.has(provider.instanceId))
+    : ["Its provider is gone."];
+  let reason =
+    constraints.length > 0
+      ? constraints.join(" ")
+      : model === undefined
+        ? "Its provider no longer offers this model."
+        : undefined;
+  if (reason === undefined && provider !== undefined && model !== undefined) {
+    const exclusion = exclusionOf({ provider, model });
+    // The user ruled this model out, so another provider's copy is no substitute.
+    if (exclusion !== undefined)
+      return { kind: "unavailable", wanted, reason: `You excluded "${exclusion}".` };
+    const result = select({ provider, model }, chosen.options ?? []);
+    if ("selection" in result) return { kind: "model", selection: result.selection };
+    reason = result.problems.join(" ");
+  }
+  const elsewhere = usable
+    .filter(
+      (offer) =>
+        offer.provider.instanceId !== chosen.instanceId &&
+        sameModel(offer.model.slug, chosen.model),
+    )
+    .toSorted(
+      (left, right) =>
+        Number(right.provider.driver === provider?.driver) -
+        Number(left.provider.driver === provider?.driver),
+    );
+  for (const offer of elsewhere) {
+    const descriptors = offer.model.capabilities?.optionDescriptors ?? [];
+    // Another provider can name its options differently, so keep only the choices it understands.
+    const kept = (chosen.options ?? []).filter(
+      (option) => invalidOptionSelections([option], descriptors).length === 0,
+    );
+    const result = select(offer, kept);
+    if ("selection" in result)
+      return {
+        kind: "model",
+        selection: result.selection,
+        note: `${wanted} is unavailable: ${reason} Used the same model on ${offer.provider.instanceId}.`,
+      };
+  }
+  return { kind: "unavailable", wanted, reason: reason ?? "It cannot run now." };
+}
+
+function resolveNamedDefault(
+  seat: Extract<PluginModelRoleDefault, { kind: "model" }>,
+  { usable }: LiveOffers,
+  { settings, parentSelection }: ModelRoleEnvironment,
+): ResolvedModelRoleSeat {
+  const matches = usable.filter(
+    (offer) => sameModel(offer.model.slug, seat.model) && isVisible(offer, settings),
+  );
+  const rank = ({ provider, model }: Offer) =>
+    Number(model.slug !== seat.model) * 2 +
+    Number(provider.instanceId !== parentSelection?.instanceId);
+  for (const offer of matches.toSorted((left, right) => rank(left) - rank(right))) {
+    const result = withEffort(offer, seat.effort);
+    if ("selection" in result) return { kind: "model", selection: result.selection };
+  }
   return {
-    kind: "model",
-    selection: { instanceId: provider.instanceId, model: model.slug, options },
+    kind: "unavailable",
+    wanted: seat.model,
+    reason: "None of your providers can run this model now.",
   };
 }
 
-function resolveDefault(
-  seat: Extract<PluginModelRoleDefault, { kind: "model" }>,
-  { providers, capableInstanceIds, settings, preferredInstanceId }: ModelRoleEnvironment,
-): ResolvedModelRoleSeat {
-  const unavailable = (reason: string) =>
-    ({ kind: "unavailable", wanted: seat.model, reason }) as const;
-  // A gateway can prefix a maker's model ID with a path.
-  const offers = providers.flatMap((provider) =>
-    provider.models
-      .filter(
-        ({ slug }) =>
-          slug === seat.model || (!seat.model.includes("/") && slug.endsWith(`/${seat.model}`)),
-      )
-      .map((model) => ({ provider, model })),
-  );
-  if (offers.length === 0) return unavailable("No provider offers this model.");
-  const usable = offers.filter(
-    ({ provider, model }) =>
-      providerConstraints(provider, capableInstanceIds.has(provider.instanceId)).length === 0 &&
-      isCapabilityModelVisible(model, settings.providerModelPreferences?.[provider.instanceId]),
-  );
-  const exact = usable.filter(({ model }) => model.slug === seat.model);
-  const candidates = exact.length > 0 ? exact : usable;
-  if (new Set(candidates.map(({ model }) => model.slug)).size > 1)
-    return unavailable("Several models match this name. Choose one in Settings.");
-  const rank = ({ provider }: (typeof candidates)[number]) =>
-    Number(provider.instanceId !== preferredInstanceId);
-  for (const { provider, model } of candidates.toSorted((a, b) => rank(a) - rank(b))) {
-    const descriptors = model.capabilities?.optionDescriptors ?? [];
-    const effort = seat.effort === undefined ? [] : effortOption(seat.effort, descriptors);
-    if (effort === undefined) continue;
-    const { options, problems } = completeOptions(effort, descriptors);
-    if (problems.length > 0) continue;
-    return {
-      kind: "model",
-      selection: { instanceId: provider.instanceId, model: model.slug, options },
-    };
-  }
-  return unavailable("No available provider can run this model as the plugin asks.");
+/**
+ * One offer per maker, best first: the caller's model, the user's starred models, then each
+ * provider's own default. Other models are not guessed at, since nothing says how good they are.
+ */
+function automaticOffers(
+  { usable }: LiveOffers,
+  { settings, parentSelection }: ModelRoleEnvironment,
+): ReadonlyArray<Offer> {
+  const rank = ({ provider, model }: Offer) => {
+    if (provider.instanceId === parentSelection?.instanceId && model.slug === parentSelection.model)
+      return 0;
+    const starred = settings.favorites?.some(
+      (favorite) => favorite.provider === provider.instanceId && favorite.model === model.slug,
+    );
+    if (starred) return 1;
+    return model.isDefault || provider.models[0] === model ? 2 : undefined;
+  };
+  const makers = new Set<string>();
+  return usable
+    .flatMap((offer) => {
+      const order = rank(offer);
+      return order === undefined ||
+        (order > 0 && (offer.model.isLegacy || !isVisible(offer, settings)))
+        ? []
+        : [{ offer, order }];
+    })
+    .toSorted((left, right) => left.order - right.order)
+    .flatMap(({ offer }) => {
+      const maker = makerOf(offer.model.slug);
+      if (makers.has(maker)) return [];
+      makers.add(maker);
+      return [offer];
+    })
+    .slice(0, DEFAULT_OFFER_LIMIT);
 }
 
-const resolveSeat = (
-  seat: PluginModelRoleSeat | PluginModelRoleDefault,
+function resolveDefaults(
+  defaults: ReadonlyArray<PluginModelRoleDefault>,
+  offers: LiveOffers,
   environment: ModelRoleEnvironment,
-): ResolvedModelRoleSeat =>
-  seat.kind === "inherit"
-    ? seat
-    : "selection" in seat
-      ? resolveChosen(seat.selection, environment)
-      : resolveDefault(seat, environment);
+): ReadonlyArray<ResolvedModelRoleSeat> {
+  const automatic = [...automaticOffers(offers, environment)];
+  const seats = defaults.flatMap((seat): ReadonlyArray<ResolvedModelRoleSeat> => {
+    if (seat.kind === "inherit") return [seat];
+    if (seat.kind === "model") return [resolveNamedDefault(seat, offers, environment)];
+    for (let offer = automatic.shift(); offer !== undefined; offer = automatic.shift()) {
+      const result = withEffort(offer, seat.effort);
+      if ("selection" in result) return [{ kind: "model", selection: result.selection }];
+    }
+    return [];
+  });
+  return seats.length > 0 ? seats : [{ kind: "inherit" }];
+}
 
 /** Reads live providers and settings, so it is never a snapshot an agent has to keep up to date. */
 export function resolveModelRoles(
@@ -166,20 +292,23 @@ export function resolveModelRoles(
 ): ReadonlyArray<ResolvedModelRole> {
   return plugins
     .filter(({ available }) => available)
-    .flatMap(({ pluginId, modelRoles = [] }) =>
-      modelRoles.map((role) => {
+    .flatMap(({ pluginId, modelRoles = [] }) => {
+      const offers = liveOffers(pluginId, environment);
+      const { pluginModelRoles } = environment.settings;
+      return modelRoles.map((role) => {
         const id = pluginModelRoleId(pluginId, role.localId);
-        const chosen = Object.hasOwn(environment.settings.pluginModelRoles, id)
-          ? environment.settings.pluginModelRoles[id]
-          : undefined;
+        const chosen = Object.hasOwn(pluginModelRoles, id) ? pluginModelRoles[id] : undefined;
         return {
           id,
           role,
           chosen: chosen !== undefined,
-          seats: (chosen ?? role.defaults).map((seat) => resolveSeat(seat, environment)),
+          seats:
+            chosen?.map((seat) =>
+              seat.kind === "inherit" ? seat : resolveChosen(seat.selection, offers, environment),
+            ) ?? resolveDefaults(role.defaults, offers, environment),
         };
-      }),
-    );
+      });
+    });
 }
 
 export type ModelRolePick =
@@ -211,7 +340,13 @@ export function pickModelRoleSeat(
     };
   const start = (requested ?? 1) - 1;
   const wanted = seats[start]!;
-  if (wanted.kind !== "unavailable") return { type: "picked", seat: start + 1, target: wanted };
+  if (wanted.kind !== "unavailable")
+    return {
+      type: "picked",
+      seat: start + 1,
+      target: wanted,
+      ...(wanted.kind === "model" && wanted.note !== undefined && { note: wanted.note }),
+    };
   const because = `Seat ${start + 1} of ${role.title} (${wanted.wanted}) is unavailable: ${wanted.reason}`;
   if (role.kind === "pool") {
     for (const [index, seat] of seats.entries())

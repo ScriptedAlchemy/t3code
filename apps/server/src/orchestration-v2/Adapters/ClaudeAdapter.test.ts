@@ -1230,9 +1230,20 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             }),
           ).pipe(
             Effect.provideService(PstackFeatureHost, {
+              bound: Effect.never,
               current: () =>
                 ({
-                  runtime: { catalog: [{ pluginId: PSTACK_PLUGIN_ID, available }] },
+                  runtime: {
+                    catalog: [
+                      {
+                        pluginId: PSTACK_PLUGIN_ID,
+                        available,
+                        generation: "test",
+                        skillPack: { prefix: "pstack", operationId: "pack" },
+                        operations: [{ localId: "pack", scope: "project" }],
+                      },
+                    ],
+                  },
                 }) as unknown as PstackFeatureBinding,
               bind: () => Effect.void,
             }),

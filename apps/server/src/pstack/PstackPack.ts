@@ -644,7 +644,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
                   resolveModelRoles([plugin], {
                     ...live,
                     settings: currentSettings,
-                    preferredInstanceId: input.parentModelSelection?.instanceId,
+                    parentSelection: input.parentModelSelection,
                     providers: live.providers.map((provider) => ({
                       ...provider,
                       enabled:

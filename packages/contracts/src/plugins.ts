@@ -290,9 +290,17 @@ const NavigationPageSearchTerms = Schema.Record(
   Schema.makeFilter((pages) => Object.keys(pages).every(isNavigationPageId)),
 );
 
-/** What a role runs on until the user chooses. An effort is a target: the host uses the nearest one a model offers. */
+/**
+ * What a role runs on until the user chooses. An effort is a target: the host uses the nearest one a
+ * model offers. `auto` names no model, so it follows the providers and models the user has now. Each
+ * further `auto` seat takes another maker, and is left out when there is none.
+ */
 export const PluginModelRoleDefault = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("inherit") }),
+  Schema.Struct({
+    kind: Schema.Literal("auto"),
+    effort: Schema.optionalKey(Schema.Literals(["low", "medium", "high", "xhigh", "max"])),
+  }),
   Schema.Struct({
     kind: Schema.Literal("model"),
     model: Schema.String.check(Schema.isNonEmpty(), Schema.isPattern(/^[^\s,#]+$/)),

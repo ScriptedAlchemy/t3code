@@ -247,7 +247,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
         return (yield* pack.expandComposer(architect, { createdBy: "user" })).text;
       }).pipe(Effect.provide(layers.provider));
       assert.include(first, `<pstack>: ${packDir}\n`);
-      assert.include(first, "- architect runners: t3/pstack/architect-runners (panel, 1 seats)");
+      assert.include(first, "- architect runners: t3/pstack/architect-runners (panel, 1 seat)");
       assert.include(first, "- feature, refactoring: t3/pstack/feature-refactoring (pool)");
       assert.notInclude(first, modelsPath);
       assert.notInclude(first, "providerInstanceId");

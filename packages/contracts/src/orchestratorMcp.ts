@@ -185,6 +185,7 @@ export const OrchestratorMcpModelRole = Schema.Struct({
         providerInstanceId: ProviderInstanceId,
         model: Schema.String,
         options: Schema.optional(Schema.Array(ProviderOptionSelection)),
+        note: Schema.optional(Schema.String),
       }),
       Schema.Struct({ unavailable: Schema.String, reason: Schema.String }),
     ]),

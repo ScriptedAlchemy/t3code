@@ -333,7 +333,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
           const mention = { ...input, text: "use pstack principles" };
           const located = (yield* pack.expandComposer(mention, { createdBy: "user" })).text;
           assert.include(located, `<pstack>: ${directory}`);
-          assert.notInclude(located, "Resolved roles");
+          assert.notInclude(located, "target.role");
           assert.strictEqual(yield* pack.expandComposer(mention, { createdBy: "agent" }), mention);
           // Codex stores a goal's text as its objective.
           const goal = { ...input, text: "/goal use pstack principles" };
@@ -529,7 +529,8 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         const route = ProviderInstanceId.make("claudeAgent_work");
         const fixture = yield* makeFixture(
           [
-            claudeProvider,
+            // Offering the same model here would let T3 use it instead.
+            { ...claudeProvider, enabled: scenario !== "disabled" },
             {
               ...claudeProvider,
               instanceId: route,
@@ -563,7 +564,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         }).pipe(Effect.provide(fixture.layer));
         assert.include(
           expansion.text,
-          "- architect runners: t3/pstack/architect-runners (panel, 1 seats)",
+          "- architect runners: t3/pstack/architect-runners (panel, 1 seat)",
         );
         if (scenario === "available") {
           assert.notInclude(expansion.text, "is unavailable");

@@ -615,7 +615,9 @@ it.effect.each([
       });
     }).pipe(Effect.provide(Layer.merge(layers, fixture.settingsLayer)));
     const locates = mode === "plain-name";
-    assert.equal(threadReads, shouldExpand || locates || mode === "local-peer" ? 1 : 0);
+    // The pack service knows which prefixes belong to plugins and whether pstack is on.
+    const asksPack = shouldExpand || locates || !enabled || mode === "no-mention";
+    assert.equal(threadReads, asksPack || mode === "local-peer" ? 1 : 0);
     assert.lengthOf(received, 1);
     assert.include(received[0]!, "native:review");
     if (mode === "local-peer" || mode === "linked-peer") {
@@ -633,14 +635,13 @@ it.effect.each([
       assert.include(received[0]!, "$pstack:architect");
       assert.notInclude(received[0]!, "<t3_pstack>");
     } else if (shouldExpand) {
-      if (mode === "project-disabled")
-        assert.include(received[0]!, "Fallback: architect runners seat 1");
-      else assert.notInclude(received[0]!, "Fallback:");
+      if (mode === "project-disabled") assert.include(received[0]!, "is unavailable:");
+      else assert.notInclude(received[0]!, "is unavailable:");
       assert.include(received[0]!, "<t3_pstack>");
       assert.notInclude(received[0]!, "$pstack:architect");
     } else if (locates) {
       assert.include(received[0]!, "T3 Code's pstack plugin supplies pstack.");
-      assert.notInclude(received[0]!, "Resolved roles");
+      assert.notInclude(received[0]!, "target.role");
     } else {
       assert.notInclude(received[0]!, "<t3_pstack>");
       if (mode !== "no-mention") assert.include(received[0]!, "pstack:architect");
