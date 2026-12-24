@@ -268,6 +268,38 @@ it("loads unlisted sibling and deep project requests into the host chat", async 
   await expect.element(openDeep).toBeFocused();
   await expect.element(fileTab).toBeVisible();
 
+  await openDeep.click();
+  await rs.waitFor(() => expect(document.activeElement).toBe(document.querySelector(deepSelector)));
+  await fileTab.click();
+  await expect.element(fileTab).toHaveAttribute("aria-pressed", "true");
+  const deepTab = screen.getByRole("button", { name: new RegExp(`^${deep.title}`) });
+  await deepTab.click();
+  await expect.element(deepTab).toHaveAttribute("aria-pressed", "true");
+  await closeDeep.click();
+  await expect.element(closeDeep).not.toBeAttached();
+  await expect.element(fileTab).toHaveAttribute("aria-pressed", "true");
+
+  await screen.getByRole("button", { name: "Requests", exact: true }).click();
+  await openDeep.click();
+  await rs.waitFor(() => expect(document.activeElement).toBe(document.querySelector(deepSelector)));
+  const closeRequests = screen.getByRole("button", { name: "Close Requests", exact: true });
+  await closeRequests.click();
+  await expect.element(closeRequests).not.toBeAttached();
+  await expect.element(deepTab).toHaveAttribute("aria-pressed", "true");
+  await closeDeep.click();
+  await expect.element(closeDeep).not.toBeAttached();
+  await expect.element(fileTab).toHaveAttribute("aria-pressed", "true");
+
+  await act(() =>
+    useRightPanelStore.getState().openFile(scopeThreadRef(ENVIRONMENT_ID, root.id), "src/other.ts"),
+  );
+  const closeOther = screen.getByRole("button", { name: "Close other.ts", exact: true });
+  await closeOther.click();
+  await expect.element(closeOther).not.toBeAttached();
+  await expect.element(fileTab).toHaveAttribute("aria-pressed", "true");
+  await act(() => openWorkspace(root));
+  await expect.element(openDeep).toBeVisible();
+
   const ref = scopeThreadRef(ENVIRONMENT_ID, sibling.id);
   const frame = document.createElement("iframe");
   document.body.appendChild(frame);

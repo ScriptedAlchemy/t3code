@@ -559,10 +559,10 @@ const erasable: FeatureDomainImplementation = {
     defineFeatureDomainCommand({
       localId: "erase",
       version: "1",
-      input: Schema.Struct({}),
+      input: Schema.Struct({ writesProject: Schema.Boolean }),
       output: Schema.Null,
       error: Schema.Never,
-      decide: () =>
+      decide: ({ command }) =>
         Result.succeed({
           state: {},
           events: [],
@@ -572,14 +572,16 @@ const erasable: FeatureDomainImplementation = {
           ],
           jobs: [],
           result: null,
-          projectWrites: [
-            {
-              collectionId: "facts",
-              mutationId: "erase",
-              expectedRevision: 1,
-              changes: [{ type: "delete", key: "fact" }],
-            },
-          ],
+          ...(command.writesProject && {
+            projectWrites: [
+              {
+                collectionId: "facts",
+                mutationId: "erase",
+                expectedRevision: 1,
+                changes: [{ type: "delete", key: "fact" }],
+              },
+            ] as const,
+          }),
         }),
     }),
   ],
@@ -593,12 +595,33 @@ const withoutJournal = Layer.effect(
 ).pipe(Layer.provideMerge(FeatureHostLayers.layerEvents));
 
 it.effect.each([
-  { journal: "available", events: FeatureHostLayers.layerEvents, refusal: undefined },
-  { journal: "missing", events: withoutJournal, refusal: "unavailable" },
-  { journal: "failing", events: FeatureHostLayers.layerEvents, refusal: "internal" },
+  {
+    journal: "available",
+    projectWrite: "present",
+    events: FeatureHostLayers.layerEvents,
+    refusal: undefined,
+  },
+  {
+    journal: "available",
+    projectWrite: "missing",
+    events: FeatureHostLayers.layerEvents,
+    refusal: "invalid-input",
+  },
+  {
+    journal: "missing",
+    projectWrite: "present",
+    events: withoutJournal,
+    refusal: "unavailable",
+  },
+  {
+    journal: "failing",
+    projectWrite: "present",
+    events: FeatureHostLayers.layerEvents,
+    refusal: "internal",
+  },
 ] as const)(
-  "erases a record, its receipt and its delivered context together ($journal journal)",
-  ({ journal, events, refusal }) =>
+  "erases a record, its receipt and its delivered context together ($journal journal, $projectWrite project write)",
+  ({ journal, projectWrite, events, refusal }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const commits = yield* DomainCommit.DomainCommit;
@@ -651,7 +674,7 @@ it.effect.each([
           scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
         });
       const save = command("save", { text: "private fact" });
-      const erase = command("erase", {});
+      const erase = command("erase", { writesProject: projectWrite === "present" });
       yield* execute(save);
       yield* projectContextTurn(request);
       yield* deliveries.begin(request, [
