@@ -70,7 +70,7 @@ interface RepositoryCheckout {
   readonly checkout: string;
 }
 
-interface ProjectInventory {
+export interface ProjectInventory {
   readonly verify: Effect.Effect<void, FeatureProjectRepositoryError>;
   readonly checkoutIds: ReadonlyArray<string>;
   readonly repositories: ReadonlyArray<Repository>;
