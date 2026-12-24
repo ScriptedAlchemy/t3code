@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { Tool } from "effect/ai";
 
 import { PreviewToolkit } from "./tools.ts";
@@ -29,6 +29,12 @@ it("exports provider-compatible object schemas", () => {
     expect(schema.oneOf, `${tool.name} must not export a root oneOf`).toBeUndefined();
     if (tool.name === "preview_navigate") {
       expect(schemaHasMultipleAllOfDescriptions(schema)).toBe(false);
+    }
+    if (tool.name === "preview_fill_credential") {
+      // The approved binding selects the tab. A caller cannot redirect a fill.
+      expect(schema.properties?.tabId).toBeUndefined();
+      expect(schema.properties?.useId).toBeDefined();
+      continue;
     }
     expect(
       schema.properties?.tabId,

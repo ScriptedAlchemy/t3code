@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { describe, expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { render } from "../../../test/render";
 import { AnchoredToastProvider, ToastProvider, toastManager } from "./toast";
@@ -26,8 +26,8 @@ describe("toastManager", () => {
 
     await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
 
-    await expect.element(page.getByText(clamped.trim())).toHaveClass("line-clamp-4");
-    await expect.element(page.getByText(whole.trim())).not.toHaveClass("line-clamp-4");
+    await expect.element(page.getByText(clamped.trim())).toContainClass("line-clamp-4");
+    await expect.element(page.getByText(whole.trim())).not.toContainClass("line-clamp-4");
   });
 
   it("keeps the empty anchored toast viewport out of the accessibility tree", async () => {

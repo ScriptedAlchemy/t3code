@@ -2,10 +2,11 @@ name: Agent Context Budget
 
 # Fails when a PR raises a value in agentContextBudget.json above main's. AgentContextBudget.test.ts
 # keeps that file equal to the measured context, so the context cannot grow by editing the file.
-# To accept growth on purpose, a maintainer adds the agent-context-increase label.
+# To accept growth on purpose, a maintainer adds the agent-context-increase label,
+# then removes and adds run-ci. Rerunning an old run keeps the labels it started with.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [labeled]
 
 permissions:
   contents: read
@@ -13,7 +14,9 @@ permissions:
 # No concurrency group: label events arrive in bursts, and a cancelled run reports as a failed check.
 jobs:
   budget:
-    name: Agent context budget
+    # A skipped job satisfies a required check, so an ignored label reports another name.
+    name: ${{ github.event.label.name == 'run-ci' && 'Agent context budget' || 'Agent context budget (label ignored)' }}
+    if: github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -52,5 +55,5 @@ jobs:
             echo "Accepted by the agent-context-increase label."
             exit 0
           fi
-          echo "::error file=$BUDGET::Agent context grew compared to main. Cut the added text and rerun the evals that cover it (evals/README.md), or ask a maintainer to add the agent-context-increase label."
+          echo "::error file=$BUDGET::Agent context grew compared to main. Cut the added text and rerun the evals that cover it (evals/README.md), or ask a maintainer to add the agent-context-increase label and then re-add run-ci."
           exit 1

@@ -7,7 +7,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -31,26 +31,33 @@ import {
 } from "./scopedSettings";
 import { resolveSettingsScope } from "./settingsScope";
 import { useUpdateScopedSettings } from "./useScopedSettings";
+import * as actual1UseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actual2Environments from "../../state/environments" with { rstest: "importActual" };
+import * as actual4Settingsscopecontext from "./SettingsScopeContext" with {
+  rstest: "importActual",
+};
 
-const hook = vi.hoisted(() => ({
+const hook = rs.hoisted(() => ({
   settings: null as ServerSettings | null,
   scope: null as unknown,
-  persistServer: vi.fn(),
+  persistServer: rs.fn(),
 }));
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock("../../state/use-atom-command", () => ({
+  ...actual1UseAtomCommand,
   useAtomCommand: (() => hook.persistServer) as never,
 }));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock("../../state/environments", () => ({
+  ...actual2Environments,
   readEnvironment: (() => ({ serverConfig: { settings: hook.settings } })) as never,
 }));
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
+rs.mock("../../state/session", () => ({
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   readEnvironmentScope: () => true,
 }));
-vi.mock(import("./SettingsScopeContext"), async (original) => ({
-  ...(await original()),
+rs.mock("./SettingsScopeContext", () => ({
+  ...actual4Settingsscopecontext,
   useSettingsScope: (() => ({
     scope: hook.scope,
     environments: [environment("Server", { settings: hook.settings! })],
@@ -67,6 +74,7 @@ function environment(
     projectOverrides?: boolean;
     assistedLearning?: boolean | undefined;
     memoryCuration?: boolean | undefined;
+    modelPlugin?: string;
   } = {},
 ) {
   return {
@@ -80,8 +88,21 @@ function environment(
         ? null
         : {
             settings: { ...DEFAULT_SERVER_SETTINGS, ...options.settings },
+            ...(options.modelPlugin !== undefined && {
+              featurePlugins: [
+                {
+                  pluginId: options.modelPlugin,
+                  releaseId: "1",
+                  hostApiVersion: "1",
+                  available: true,
+                  operations: [],
+                  usesModels: true,
+                },
+              ],
+            }),
             environment: {
               capabilities: {
+                ...(options.modelPlugin !== undefined && { pluginGenerationControls: true }),
                 projectSettingsOverrides: options.projectOverrides !== false,
                 projectKnowledge: true,
                 projectKnowledgeAssistedLearning: options.assistedLearning,
@@ -186,6 +207,26 @@ describe("scoped settings targets", () => {
 });
 
 describe("scoped settings writes", () => {
+  it("stores plugin model consent only where the plugin is installed", () => {
+    const targets = [
+      environment("Laptop", { modelPlugin: "example/installed" }),
+      environment("Server", { modelPlugin: "example/other" }),
+      environment("Older"),
+    ];
+    const writes = (patch: ServerSettingsPatch) =>
+      planScopedSettingsPatch(
+        resolveSettingsScope({}, [], targets),
+        targets,
+        patch,
+      ).serverWrites.map((write) => [write.label, write.patch]);
+    const consent = { pluginGeneration: { "example/installed": { enabled: true } } };
+    expect(writes(consent)).toEqual([["Laptop", consent]]);
+    const pause = { pausePluginGeneration: true };
+    expect(writes(pause)).toEqual([
+      ["Laptop", pause],
+      ["Server", pause],
+    ]);
+  });
   it("scopes curation overrides to the chosen checkout and refuses unsupported targets", () => {
     const older = environment("Laptop");
     const supported = environment("Server", { memoryCuration: true });
@@ -195,7 +236,10 @@ describe("scoped settings writes", () => {
       serverWrites: [
         {
           environmentId: supported.environmentId,
-          patch: { projectSettingsOverrides: { [projectId]: { enableMemoryCuration: false } } },
+          patch: {
+            projectSettingsOverrides: { [projectId]: { enableMemoryCuration: false } },
+            projectSettingsOverrideKeys: { [projectId]: ["enableMemoryCuration"] },
+          },
         },
       ],
       unavailableReason: null,
@@ -246,7 +290,10 @@ describe("scoped settings writes", () => {
       serverWrites: [
         {
           environmentId: supported.environmentId,
-          patch: { projectSettingsOverrides: { [projectId]: { enableAssistedLearning: true } } },
+          patch: {
+            projectSettingsOverrides: { [projectId]: { enableAssistedLearning: true } },
+            projectSettingsOverrideKeys: { [projectId]: ["enableAssistedLearning"] },
+          },
         },
       ],
       unavailableReason: null,
@@ -303,8 +350,8 @@ describe("scoped settings writes", () => {
   });
 
   it("writes an aggregate preference only to connected environments with loaded configuration", async () => {
-    const persistServer = vi.fn().mockResolvedValue({ _tag: "Success" });
-    const persistClient = vi.fn();
+    const persistServer = rs.fn().mockResolvedValue({ _tag: "Success" });
+    const persistClient = rs.fn();
     await persistScopedSettingsPatch(
       planScopedSettingsPatch(all, environments, { enableProviderUpdateChecks: false }),
       persistServer,
@@ -319,7 +366,7 @@ describe("scoped settings writes", () => {
 
   describe("an environment that saves but drops keys it does not know", () => {
     const upgradedLaptop = (saved: Partial<ServerSettings>) =>
-      vi.fn(async ({ environmentId }: { environmentId: EnvironmentId }) => ({
+      rs.fn(async ({ environmentId }: { environmentId: EnvironmentId }) => ({
         _tag: "Success" as const,
         value: {
           ...DEFAULT_SERVER_SETTINGS,
@@ -330,7 +377,7 @@ describe("scoped settings writes", () => {
       plan: ReturnType<typeof planScopedSettingsPatch>,
       persistServer: Parameters<typeof persistScopedSettingsPatch>[1],
     ) => {
-      const result = await persistScopedSettingsPatch(plan, persistServer, vi.fn());
+      const result = await persistScopedSettingsPatch(plan, persistServer, rs.fn());
       return {
         saved: result.savedEnvironments.map(({ label }) => label),
         failed: result.failedEnvironments.map(({ label, message }) => ({ label, message })),
@@ -380,8 +427,8 @@ describe("scoped settings writes", () => {
   });
 
   it("persists client keys locally at any scope alongside server keys", async () => {
-    const persistServer = vi.fn().mockResolvedValue({ _tag: "Success" });
-    const persistClient = vi.fn();
+    const persistServer = rs.fn().mockResolvedValue({ _tag: "Success" });
+    const persistClient = rs.fn();
     await persistScopedSettingsPatch(
       planScopedSettingsPatch(named, environments, {
         diffIgnoreWhitespace: false,
@@ -416,13 +463,17 @@ describe("scoped settings writes", () => {
           projectSettingsOverrides: {
             [projectId]: { enableAgentBrowserAccess: false, defaultAutoPull: true },
           },
+          projectSettingsOverrideKeys: { [projectId]: ["defaultAutoPull"] },
         },
       },
       {
         environmentId: laptop.environmentId,
         label: laptop.label,
         previous: expect.anything(),
-        patch: { projectSettingsOverrides: { [laptopProjectId]: { defaultAutoPull: true } } },
+        patch: {
+          projectSettingsOverrides: { [laptopProjectId]: { defaultAutoPull: true } },
+          projectSettingsOverrideKeys: { [laptopProjectId]: ["defaultAutoPull"] },
+        },
       },
     ]);
     expect(
@@ -507,6 +558,7 @@ describe("scoped settings writes", () => {
       planScopedSettingsClear(checkout, [customized], ["worktreeCleanup"]).serverWrites[0]?.patch,
     ).toEqual({
       projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
+      projectSettingsOverrideKeys: { [projectId]: ["worktreeCleanup"] },
     });
     expect(
       planScopedSettingsPatch(project, [machine, customized], {
@@ -563,7 +615,10 @@ describe("scoped settings writes", () => {
         environmentId: server.environmentId,
         label: server.label,
         previous: expect.anything(),
-        patch: { projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } } },
+        patch: {
+          projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } },
+          projectSettingsOverrideKeys: { [projectId]: ["defaultAutoPull"] },
+        },
       },
     ]);
     expect(
@@ -572,7 +627,10 @@ describe("scoped settings writes", () => {
         [laptop, withOverrides],
         ["defaultAutoPull", "enableAgentBrowserAccess"],
       ).serverWrites[0]?.patch,
-    ).toEqual({ projectSettingsOverrides: { [projectId]: null } });
+    ).toEqual({
+      projectSettingsOverrides: { [projectId]: null },
+      projectSettingsOverrideKeys: { [projectId]: ["defaultAutoPull", "enableAgentBrowserAccess"] },
+    });
   });
 
   it("resets one field of an object override and keeps the project's other fields", () => {
@@ -609,6 +667,7 @@ describe("scoped settings writes", () => {
           },
         },
       },
+      projectSettingsOverrideKeys: { [projectId]: ["sourceControlWritingStyle"] },
     });
     expect(
       listProjectOverrides(
@@ -660,6 +719,7 @@ describe("scoped settings writes", () => {
           },
         },
       },
+      projectSettingsOverrideKeys: { [projectId]: ["sourceControlWritingStyle"] },
     });
     expect(
       listProjectOverrides(
@@ -686,7 +746,7 @@ describe("scoped settings writes", () => {
     const fourth = environment("Fourth");
     const selected = [...environments, third, fourth];
     const scope = resolveSettingsScope({}, [], selected);
-    const persistServer = vi
+    const persistServer = rs
       .fn()
       .mockResolvedValueOnce({ _tag: "Success" })
       .mockResolvedValueOnce({
@@ -703,7 +763,7 @@ describe("scoped settings writes", () => {
     const result = await persistScopedSettingsPatch(
       planScopedSettingsPatch(scope, selected, { enableAgentBrowserAccess: false }),
       persistServer,
-      vi.fn(),
+      rs.fn(),
     );
     expect(result.savedEnvironmentCount).toBe(2);
     expect(result.savedEnvironments.map(({ label }) => label)).toEqual([
@@ -724,7 +784,7 @@ describe("scoped settings writes", () => {
   describe("rapid project saves on one environment", () => {
     const saving = (initial: ServerSettings) => {
       let stored = initial;
-      const persistServer = vi.fn(async ({ input }: { input: { patch: ServerSettingsPatch } }) => {
+      const persistServer = rs.fn(async ({ input }: { input: { patch: ServerSettingsPatch } }) => {
         stored = applyServerSettingsPatch(stored, input.patch);
         return { _tag: "Success" as const, value: stored };
       });
@@ -741,7 +801,7 @@ describe("scoped settings writes", () => {
       // No config push arrives, so the client's copy stays as it was before the first save.
       const write = createScopedSettingsWriter(() => copy);
       const save = (plan: Parameters<typeof write>[1]) =>
-        write([environment("Server", { settings: copy })], plan, host.persistServer, vi.fn());
+        write([environment("Server", { settings: copy })], plan, host.persistServer, rs.fn());
       await Promise.all([
         save((current) => planScopedSettingsPatch(checkout, current, { defaultAutoPull: true })),
         save((current) => planScopedSettingsClear(checkout, current, ["enableAgentBrowserAccess"])),
@@ -774,7 +834,7 @@ describe("scoped settings writes", () => {
           [environment("Server", { settings: copy })],
           (current) => planScopedSettingsPatch(checkout, current, patch),
           host.persistServer,
-          vi.fn(),
+          rs.fn(),
         );
         copy = host.stored();
       };
@@ -802,7 +862,7 @@ describe("scoped settings writes", () => {
           [environment("Server", { settings: copy })],
           (current) => planScopedSettingsPatch(checkout, current, patch),
           host.persistServer,
-          vi.fn(),
+          rs.fn(),
         );
       const responses = async () =>
         Promise.all(
@@ -835,7 +895,7 @@ describe("scoped settings writes", () => {
           [environment("Server", { settings: copy })],
           (current) => planScopedSettingsPatch(checkout, current, patch),
           host.persistServer,
-          vi.fn(),
+          rs.fn(),
         );
       host.persistServer.mockRejectedValueOnce(new Error("Disconnected"));
       expect((await edit({ defaultAutoPull: true })).failedEnvironments).toMatchObject([
@@ -897,7 +957,10 @@ describe("scoped settings writes", () => {
       expect(hook.persistServer).toHaveBeenLastCalledWith({
         environmentId: server.environmentId,
         input: {
-          patch: { projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } } },
+          patch: {
+            projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } },
+            projectSettingsOverrideKeys: { [projectId]: ["removeAgentCreditsOnMerge"] },
+          },
         },
       });
       expect(shown()).toEqual({ removeAgentCreditsOnMerge: true, enableAgentBrowserAccess: true });
@@ -965,6 +1028,7 @@ describe("partial object patches at project scope", () => {
           },
         },
       },
+      projectSettingsOverrideKeys: { [projectId]: ["sourceControlWritingStyle"] },
     });
   });
 });

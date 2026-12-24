@@ -29,6 +29,7 @@ import * as Schema from "effect/Schema";
 import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainCommit from "./DomainCommit.ts";
+import { featureToolName } from "./canonicalIdentity.ts";
 import { stableId } from "./DomainPlanner.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { FeaturePrincipal } from "./FeatureRuntime.ts";
@@ -61,11 +62,20 @@ export interface FeatureToolInput {
   readonly threadId: ThreadId;
   readonly requestId: string;
   readonly input: unknown;
+  readonly deadlineMs?: number;
 }
 
-interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer" | "projectId"> {
+interface FeatureCommandToolInput extends Omit<
+  FeatureToolInput,
+  "peer" | "projectId" | "deadlineMs"
+> {
   readonly commandId: CommandId;
   readonly expectedRevision?: number;
+}
+
+export interface FeatureCommandPrincipal extends FeaturePrincipal {
+  /** Set from a T3 thread's own MCP credential, never from tool input. */
+  readonly callerThreadId?: ThreadId;
 }
 
 /** A preview-observation tool carries the exact agent frame its handler observed. */
@@ -85,7 +95,7 @@ export interface ToolDispatch {
   ) => Effect.Effect<FeatureToolResult, PluginOperationError>;
   readonly invokeCommandTool: (
     input: FeatureCommandToolInput,
-    principal: FeaturePrincipal,
+    principal: FeatureCommandPrincipal,
   ) => Effect.Effect<PluginCommandResult, PluginCommandError, DomainCommit.DomainCommit>;
 }
 
@@ -105,11 +115,7 @@ export function compileFeatureTools(
   const names = new Set(registered.map(({ name }) => name));
   const tools: FeatureToolBinding[] = [];
   for (const declaration of release.tools ?? []) {
-    const key = stableId(release.pluginId, declaration.localId).slice(
-      "feature-".length,
-      "feature-".length + 16,
-    );
-    const name = `t3_plugin_${key}_${declaration.localId}`;
+    const name = featureToolName(release.pluginId, declaration.localId);
     if (names.has(name)) throw new Error("A feature tool name is already registered.");
     names.add(name);
     const definition =
@@ -216,6 +222,7 @@ export function makeToolDispatch(
         requestId,
         scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
         input: value,
+        ...(input.deadlineMs !== undefined && { deadlineMs: input.deadlineMs }),
       };
       if (media === undefined || previews === undefined)
         return yield* invoke(request, principal, input);
@@ -266,6 +273,16 @@ export function makeToolDispatch(
     if (!isCommandId(input.commandId) || !isRequestId(input.requestId))
       return yield* failure("invalid-input");
     const sessionId = principal.sessionId;
+    // Reissuing a thread's credential gives its agent a new MCP session, so the thread owns its
+    // retries and receipts. The key's first part keeps them apart from every client session.
+    const { effects } = tool.declaration;
+    const callerThreadId = principal.callerThreadId;
+    const callerKey =
+      callerThreadId === undefined ? ["mcp", sessionId] : ["mcp-thread", callerThreadId];
+    const caller =
+      callerThreadId === undefined
+        ? principal
+        : { ...principal, sessionId: `thread:${callerThreadId}` };
     const resolve = Effect.gen(function* () {
       const thread = yield* threads
         .findThread(input.threadId)
@@ -287,13 +304,15 @@ export function makeToolDispatch(
         project.value.deletedAt !== null
       )
         return yield* failure("invalid-scope");
-      if (!tool.isCurrent() || principal.sessionId !== sessionId)
-        return yield* failure("unavailable");
+      if (principal.sessionId !== sessionId) return yield* failure("unavailable");
       if (!principal.scopes.includes(AuthOrchestrationOperateScope))
         return yield* failure("forbidden");
       return { thread, project: project.value };
     });
     const { thread, project } = yield* resolve;
+    // Checked only before the command runs. A plugin that turns off afterwards may have saved it,
+    // and an agent told "unavailable" would do the work again under a new command ID.
+    if (!tool.isCurrent()) return yield* failure("unavailable");
     const request = yield* decodeCommandRequest({
       pluginId: tool.pluginId,
       releaseId: tool.releaseId,
@@ -302,16 +321,21 @@ export function makeToolDispatch(
       commandName: tool.declaration.commandId,
       commandVersion: tool.declaration.commandVersion,
       requestId,
-      commandId: CommandId.make(
-        stableId("mcp", sessionId, tool.name, tool.declaration.effects, commandId),
-      ),
+      commandId: CommandId.make(stableId(...callerKey, tool.name, effects, commandId)),
       scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
       input: input.input,
       ...(input.expectedRevision === undefined ? {} : { expectedRevision: input.expectedRevision }),
     }).pipe(Effect.mapError(() => failure("invalid-input")));
     const commits = yield* DomainCommit.DomainCommit;
     const outcome = yield* Effect.result(
-      commits.execute(request, principal, { effects: tool.declaration.effects }),
+      commits.execute(request, caller, {
+        effects,
+        derivedCommandId: true,
+        ...(callerThreadId !== undefined && {
+          legacyCommandId: (session: string) =>
+            stableId("mcp", session, tool.name, effects, commandId),
+        }),
+      }),
     );
     const latest = yield* resolve;
     if (

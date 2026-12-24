@@ -364,3 +364,32 @@ test("a release version bump rewrites only the version of each release manifest"
   );
   assert.throws(() => setReleaseVersion('{\n  "name": "x"\n}\n', "1.2.3"), /exactly one/);
 });
+
+test("PR validation starts only on a fresh run-ci label", () => {
+  for (const workflow of [
+    "agent-context-budget",
+    "ci",
+    "fork-ci",
+    "expo-federation-proof",
+    "federated-desktop-targets",
+    "federated-provider-pilot",
+    "federated-sea-release",
+    "mobile-dev-client",
+    "mobile-fingerprint-check",
+  ]) {
+    const file = `workflows/${workflow}.yml`;
+    const body = read(file);
+    const trigger = body.match(/^  pull_request:\n(?:^    .*\n)+/m)?.[0];
+    assert.match(trigger ?? "", /^    types: \[labeled\]$/m, file);
+    for (const [name, job] of Object.entries(jobs(file))) {
+      const header = job.split(/^    steps:/m)[0];
+      if (/^    needs:/m.test(header) && !/always\(|cancelled\(|failure\(/.test(header)) continue;
+      const guard = header.match(/^    if:.*(?:\n      .*)*/m)?.[0] ?? "";
+      assert.match(
+        guard,
+        /github\.event\.label\.name == 'run-ci'|needs\.changes\.result != 'skipped'/,
+        `${file} ${name}`,
+      );
+    }
+  }
+});

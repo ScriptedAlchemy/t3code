@@ -14,7 +14,7 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import type { PluginSettingField } from "@t3tools/plugin-api/ui";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import {
   acceptsPluginSetting,
@@ -202,12 +202,13 @@ describe("scoped Settings target for a plugin page", () => {
     ).toEqual({ machine: environmentId });
   });
 
-  it("emits a search only when it has a scope to carry", () => {
-    const link = { to: "/settings/extensions/$", params: { _splat: "example/page" } };
-    expect(pluginSettingsPageLink({ id: "example/page" })).toEqual(link);
-    expect(pluginSettingsPageLink({ id: "example/page" }, { machine: "env-a" })).toEqual({
+  it("opens a page's options on its plugin's details page, with a scope only when it has one", () => {
+    const link = { to: "/settings/plugins/$", params: { _splat: "example/plugin" } };
+    const page = { id: "example/plugin/options" };
+    expect(pluginSettingsPageLink(page)).toEqual({ ...link, search: { page: page.id } });
+    expect(pluginSettingsPageLink(page, { machine: "env-a" }, "hit")).toEqual({
       ...link,
-      search: { machine: "env-a" },
+      search: { page: page.id, machine: "env-a", resultKey: "hit" },
     });
   });
 });

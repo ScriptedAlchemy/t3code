@@ -21,8 +21,8 @@ import * as Schema from "effect/Schema";
 import { useState } from "react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -51,6 +51,8 @@ import {
 } from "./fakeEnvironment";
 import { act, render } from "./render";
 import { WorkspaceSourceActions } from "~/components/plugins/WorkspaceSourceActions";
+import { pressKeys, accessibleName } from "./browserActions";
+import { within } from "@testing-library/dom";
 
 it("withholds saved bytes outside the exact checkout, admitted registration and live filesystem grant", async () => {
   const declaration = {
@@ -75,8 +77,8 @@ it("withholds saved bytes outside the exact checkout, admitted registration and 
     format: 1,
     plugins: [admitted, unavailable].map((release) => ({ enabled: true, release })),
   });
-  const displayed = vi.fn(({ data }: UiViewProps<"file.preview.actions">) => <p>{data.text}</p>);
-  const withheld = vi.fn(() => <p>Unexpected view</p>);
+  const displayed = rs.fn(({ data }: UiViewProps<"file.preview.actions">) => <p>{data.text}</p>);
+  const withheld = rs.fn(() => <p>Unexpected view</p>);
   for (const [release, Component] of [
     [admitted, displayed],
     [unavailable, withheld],
@@ -161,9 +163,9 @@ it("withholds saved bytes outside the exact checkout, admitted registration and 
   expect(withheld).not.toHaveBeenCalled();
 
   await act(() => moveOwner(otherCheckout));
-  await expect.element(screen.getByText("Correct saved source")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Correct saved source")).not.toBeAttached();
   await screen.rerender(at(otherCheckout));
-  await expect.element(screen.getByText("Other checkout")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Other checkout")).not.toBeAttached();
   await act(() => moveOwner(null));
   await screen.rerender(at(checkout));
   await expect.element(screen.getByText("Correct saved source")).toBeVisible();
@@ -183,7 +185,7 @@ it("withholds saved bytes outside the exact checkout, admitted registration and 
       }),
     ),
   );
-  await expect.element(screen.getByText("Correct saved source")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Correct saved source")).not.toBeAttached();
 });
 
 it("composes admitted views at the real thread, settings and source entry points", async () => {
@@ -216,8 +218,8 @@ it("composes admitted views at the real thread, settings and source entry points
     }) as const;
   const admitted = release("example/admitted");
   const unavailable = release("example/unavailable");
-  const seen = vi.fn();
-  const onSidebarAction = vi.fn();
+  const seen = rs.fn();
+  const onSidebarAction = rs.fn();
   const read = defineFeatureOperation({
     localId: "read",
     scope: "thread",
@@ -342,7 +344,7 @@ it("composes admitted views at the real thread, settings and source entry points
     Effect.succeed({ relativeUrl: "/fixture-view-attachment", expiresAt: 0 }),
   );
   const realFetch = globalThis.fetch;
-  using _fetch = vi
+  using _fetch = rs
     .spyOn(globalThis, "fetch")
     .mockImplementation((input, init) =>
       String(input).endsWith("/fixture-view-attachment")
@@ -364,20 +366,25 @@ it("composes admitted views at the real thread, settings and source entry points
   // The app installs its own router, which is also how the sidebar and file panel navigate.
   await using app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(app.getByText("Answer 0 for view-owner.")).toBeVisible();
-  await expect.element(app.getByText("Extension timeline.message").first()).toBeInTheDocument();
+  await expect.element(app.getByText("Extension timeline.message").first()).toBeAttached();
   await app.getByRole("button", { name: "Inspect Thread other-owner" }).click();
   expect(onSidebarAction).toHaveBeenCalledTimes(1);
   expect(router.history.location.pathname).toBe(initialRoute);
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   expect(onSidebarAction).toHaveBeenCalledTimes(2);
   expect(router.history.location.pathname).toBe(initialRoute);
   const detailsToggle = app.getByRole("button", { name: "Toggle thread details panel" });
-  if (detailsToggle.element().getAttribute("aria-pressed") !== "true") await detailsToggle.click();
-  await expect.element(page.getByText("Extension thread.details")).toBeInTheDocument();
+  if (
+    within(app.container)
+      .getByRole("button", { name: accessibleName("Toggle thread details panel", false) })
+      .getAttribute("aria-pressed") !== "true"
+  )
+    await detailsToggle.click();
+  await expect.element(page.getByText("Extension thread.details")).toBeAttached();
   const threadRef = { environmentId: ENVIRONMENT_ID, threadId: owner.id };
   const scope = { ...threadRef, projectId };
   await act(() => useRightPanelStore.getState().open(threadRef, "pull-requests"));
-  await expect.element(app.getByText("Extension thread.linked-items")).toBeInTheDocument();
+  await expect.element(app.getByText("Extension thread.linked-items")).toBeAttached();
   await expect.element(app.getByRole("button", { name: "Link pull request" })).toBeVisible();
   const settings = (deviceOnly: boolean) => (
     <RegistryContext value={appAtomRegistry}>
@@ -393,13 +400,13 @@ it("composes admitted views at the real thread, settings and source entry points
     </RegistryContext>
   );
   await using settingsView = await render(settings(false));
-  await expect.element(settingsView.getByText("Settings decoration").first()).toBeInTheDocument();
+  await expect.element(settingsView.getByText("Settings decoration").first()).toBeAttached();
   await expect
     .element(settingsView.getByRole("button", { name: "Built-in settings control" }))
     .toBeEnabled();
   await settingsView.rerender(settings(true));
-  await expect.element(settingsView.getByText("Settings decoration")).not.toBeInTheDocument();
-  const observations = vi.fn();
+  await expect.element(settingsView.getByText("Settings decoration")).not.toBeAttached();
+  const observations = rs.fn();
   const host = {
     scope,
     connection: {},
@@ -435,7 +442,7 @@ it("composes admitted views at the real thread, settings and source entry points
   expect(calls.at(-1)?.scope).toEqual(scope);
   await workspace.rerender(file(false));
   expect(observations).toHaveBeenLastCalledWith(null);
-  await expect.element(workspace.getByText(`Replacement for ${path}`)).not.toBeInTheDocument();
+  await expect.element(workspace.getByText(`Replacement for ${path}`)).not.toBeAttached();
   await workspace.rerender(file(true));
   await expect.element(workspace.getByText(`Replacement for ${path}`)).toBeVisible();
 
@@ -449,7 +456,7 @@ it("composes admitted views at the real thread, settings and source entry points
   await expect
     .element(app.getByRole("button", { name: "Copy contents", exact: true }))
     .toBeEnabled();
-  await expect.element(app.getByText("Replacement for unowned.txt")).not.toBeInTheDocument();
+  await expect.element(app.getByText("Replacement for unowned.txt")).not.toBeAttached();
   await app.getByRole("button", { name: "Preview uploaded.txt", exact: true }).click();
   await expect.element(app.getByText("Replacement for uploaded.txt")).toBeVisible();
   await app.getByRole("button", { name: "Read scoped source" }).click();
@@ -462,14 +469,14 @@ it("composes admitted views at the real thread, settings and source entry points
     appAtomRegistry.ensureNode(session).setInitialValue(AsyncResult.success(next));
   using _restore = { [Symbol.dispose]: () => setSession(state) };
   await act(() => setSession({ ...state, permissions: [AuthOrchestrationReadScope] }));
-  await expect.element(workspace.getByText(`Replacement for ${path}`)).not.toBeInTheDocument();
+  await expect.element(workspace.getByText(`Replacement for ${path}`)).not.toBeAttached();
   await expect.element(app.getByText("Replacement for uploaded.txt")).toBeVisible();
   await act(() => setSession(state));
   await expect.element(workspace.getByText(`Replacement for ${path}`)).toBeVisible();
 
   await act(() => publishFeaturePlugins([{ ...runtime, releaseId: "different" }]));
-  await expect.element(app.getByText("Replacement for uploaded.txt")).not.toBeInTheDocument();
-  await expect.element(workspace.getByText(`Replacement for ${path}`)).not.toBeInTheDocument();
+  await expect.element(app.getByText("Replacement for uploaded.txt")).not.toBeAttached();
+  await expect.element(workspace.getByText(`Replacement for ${path}`)).not.toBeAttached();
   await act(() => publishFeaturePlugins([runtime]));
   await expect.element(app.getByText("Replacement for uploaded.txt")).toBeVisible();
 
@@ -483,7 +490,7 @@ it("composes admitted views at the real thread, settings and source entry points
   await act(() =>
     composition.registry.markUnavailable(admitted.pluginId, new Error("fixture unload")),
   );
-  await expect.element(workspace.getByText("File decoration")).not.toBeInTheDocument();
+  await expect.element(workspace.getByText("File decoration")).not.toBeAttached();
   await expect.element(workspace.getByText(source)).toBeVisible();
 
   for (const surface of [

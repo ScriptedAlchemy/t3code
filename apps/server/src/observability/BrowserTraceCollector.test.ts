@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import type { OtlpTraceRecord, TraceRecord, TraceSink } from "@t3tools/shared/observability";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Effect from "effect/Effect";

@@ -1,11 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import { type PreviewEvent, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
-import { expect } from "vite-plus/test";
+import { expect } from "@rstest/core";
 
 import * as ServerConfig from "../config.ts";
 import * as PreviewManager from "./Manager.ts";

@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 
-const navigateHistory = vi.hoisted(() => vi.fn());
-vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
+const navigateHistory = rs.hoisted(() => rs.fn());
+rs.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 
 function swipe(target: Element, deltaX: number) {
   for (const delta of [deltaX, 0]) {
@@ -42,7 +42,7 @@ describe("HistorySwipeNavigation", () => {
     ["swiping back over an open alert dialog keeps the thread", "alertdialog", 0, -130, false],
   ] as const)("%s", async (_name, scroller, scrollLeft, deltaX, navigates) => {
     navigateHistory.mockReset();
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     await using screen = await render(<HistorySwipeNavigation />);
     const panel = screen.container.appendChild(document.createElement("div"));
     const root = scroller.startsWith("shadow") ? panel.attachShadow({ mode: "open" }) : panel;
@@ -79,7 +79,7 @@ describe("HistorySwipeNavigation", () => {
 
   it("a horizontal mouse wheel tick off macOS keeps the thread", async () => {
     navigateHistory.mockReset();
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     await using screen = await render(<HistorySwipeNavigation />);
     const content = screen.container.appendChild(document.createElement("div"));
     content.style.cssText = "height: 20px; width: 100px";
@@ -107,7 +107,7 @@ describe("HistorySwipeNavigation", () => {
     ],
   ] as const)("%s", async (_name, events) => {
     navigateHistory.mockReset();
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     await using screen = await render(<HistorySwipeNavigation />);
     for (const [deltaX, shiftKey] of [...events, [0, false] as const]) {
       screen.container.dispatchEvent(new WheelEvent("wheel", { deltaX, shiftKey, bubbles: true }));
@@ -135,7 +135,7 @@ describe("HistorySwipeNavigation", () => {
     ["a single diagonal event past the trigger keeps the thread", [[-130, 100]], false],
   ] as const)("%s", async (_name, events, navigates) => {
     navigateHistory.mockReset();
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     await using screen = await render(<HistorySwipeNavigation />);
     const panel = screen.container.appendChild(document.createElement("div"));
     for (const [deltaX, deltaY] of [...events, [0, 0] as const]) {

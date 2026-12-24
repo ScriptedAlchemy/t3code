@@ -295,6 +295,14 @@ export interface ProviderSessionManagerV2Shape {
     }>
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /**
+   * The id this session's agent presents on its tool calls for the thread. MCP callers carry this
+   * id as their `providerSessionId`; it is never the orchestrator's own provider session id.
+   */
+  readonly mcpCredentialFor: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<string | undefined>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -1445,11 +1453,11 @@ export const layerWithOptions = (
                 driver: providerThread.driver,
                 providerInstanceId: providerThread.providerInstanceId,
                 occurredAt: now,
-                payload: {
+                payload: EventSink.withoutNativeHistory({
                   ...providerThread,
                   pendingBackgroundTasks: remaining,
                   updatedAt: now,
-                },
+                }),
               },
             ],
           });
@@ -4056,6 +4064,15 @@ export const layerWithOptions = (
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
+          ),
+        mcpCredentialFor: ({ providerSessionId, threadId }) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => {
+              const entry = current.get(sessionKey(providerSessionId));
+              return entry?.attachedThreadIds.has(threadId)
+                ? entry.mcpCredentialIdByThread.get(threadId)
+                : undefined;
+            }),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {

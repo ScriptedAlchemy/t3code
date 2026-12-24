@@ -2,23 +2,23 @@ import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { StackHeaderConfigProps } from "react-native-screens";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const bridge = vi.hoisted(() => ({ ios: undefined as StackHeaderConfigProps["ios"] }));
+const bridge = rs.hoisted(() => ({ ios: undefined as StackHeaderConfigProps["ios"] }));
 
-vi.mock("react-native", () => ({ StyleSheet: { flatten: (style: unknown) => style } }));
-vi.mock("react-native-keyboard-controller", () => ({
-  KeyboardController: { dismiss: vi.fn() },
+rs.mock("react-native", () => ({ StyleSheet: { flatten: (style: unknown) => style } }));
+rs.mock("react-native-keyboard-controller", () => ({
+  KeyboardController: { dismiss: rs.fn() },
   useKeyboardState: () => false,
 }));
-vi.mock("../lib/useMobileNavigationTheme", () => ({
+rs.mock("../lib/useMobileNavigationTheme", () => ({
   useMobileNavigationTheme: () => ({ colors: { card: "white" } }),
 }));
-vi.mock("./native-layout-metrics", () => ({
+rs.mock("./native-layout-metrics", () => ({
   useDeviceType: () => "phone",
   useNativeLayoutMetrics: () => null,
 }));
-vi.mock("react-native-screens", () => ({
+rs.mock("react-native-screens", () => ({
   Stack: {
     HeaderConfig: ({ ios }: StackHeaderConfigProps) => {
       bridge.ios = ios;
@@ -33,7 +33,7 @@ it.each(["leadingItems", "trailingItems", "toolbarItems"] as const)(
   "updates native enabled state after permissions change in %s",
   (placement) => {
     bridge.ios = undefined;
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const root = createRoot(document.createElement("div"));
     const onPress = () => {};
     try {
@@ -70,7 +70,7 @@ it.each(["leadingItems", "trailingItems", "toolbarItems"] as const)(
       }
     } finally {
       act(() => root.unmount());
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   },
 );

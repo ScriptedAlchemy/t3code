@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -13,22 +13,22 @@ describe(RULE, () => {
   rule.valid(
     "allows tests without overrides, conditional skips, and waitFor timeouts",
     `
-      import { describe, it, vi } from "vitest";
+      import { describe, it, rs } from "@rstest/core";
 
       describe.skipIf(process.env.CI)("suite", () => {
         it.runIf(true)("runs", async () => {
-          await vi.waitFor(() => {}, { timeout: 10_000 });
+          await rs.waitFor(() => {}, { timeout: 10_000 });
         });
         it.each([1, 2])("handles %s", (value) => {});
       });
-      vi.setConfig({ restoreMocks: true });
+      rs.setConfig({ restoreMocks: true });
     `,
   );
 
   rule.valid(
     "allows a skip with a quarantine issue or a GitHub issue URL",
     `
-      import { describe, it } from "vitest";
+      import { describe, it } from "@rstest/core";
 
       // quarantine: #1234 flakes on Windows until the pty fix lands
       it.skip("pending", () => {});
@@ -41,7 +41,7 @@ describe(RULE, () => {
   rule.invalid(
     "reports a numeric timeout on it.effect",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       it.effect("slow", () => Effect.void, 20_000);
@@ -52,7 +52,7 @@ describe(RULE, () => {
   rule.invalid(
     "reports a timeout through .each and .skipIf chains",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       it.live.skipIf(false)("slow", () => Effect.void, 5_000);
@@ -67,7 +67,7 @@ describe(RULE, () => {
   rule.invalid(
     "reports retry options, options-first timeouts, and hook timeouts",
     `
-      import { beforeAll, describe, it } from "vitest";
+      import { beforeAll, describe, it } from "@rstest/core";
 
       describe("suite", () => {
         beforeAll(() => {}, 60_000);
@@ -82,11 +82,11 @@ describe(RULE, () => {
   );
 
   rule.invalid(
-    "reports vi.setConfig timeouts",
+    "reports rs.setConfig timeouts",
     `
-      import { vi } from "vitest";
+      import { rs } from "@rstest/core";
 
-      vi.setConfig({ testTimeout: 30_000 });
+      rs.setConfig({ testTimeout: 30_000 });
     `,
     assertTimeoutMessage,
   );
@@ -94,7 +94,7 @@ describe(RULE, () => {
   rule.invalid(
     "reports a skip whose comment has no issue",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       // flaky, will fix later
@@ -106,7 +106,7 @@ describe(RULE, () => {
   rule.invalid(
     "reports todo, only, and the x/f aliases",
     `
-      import { describe, it, test } from "vitest";
+      import { describe, it, test } from "@rstest/core";
 
       test.todo("later");
       describe.only("focused", () => {});
@@ -122,7 +122,7 @@ describe(RULE, () => {
   rule.valid(
     "allows a computed skip option, which is a platform gate like skipIf",
     `
-      import { it } from "vitest";
+      import { it } from "@rstest/core";
       const windowsHost = process.platform === "win32";
       it.each([{ name: "a" }])("x $name", { skip: windowsHost }, () => {});
     `,
@@ -131,7 +131,7 @@ describe(RULE, () => {
   rule.invalid(
     "flags a skip option without a quarantine issue",
     `
-      import { test } from "vitest";
+      import { test } from "@rstest/core";
       test("later", { skip: true }, () => {});
     `,
     assertSkipMessage,
@@ -141,7 +141,7 @@ describe(RULE, () => {
 createOxlintRuleHarness(RULE, { filename: "Provider.live.test.ts" }).valid(
   "allows timeouts in opt-in live provider suites",
   `
-    import { it } from "@effect/vitest";
+    import { it } from "effect-rstest";
     import * as Effect from "effect/Effect";
 
     it.live("real turn", () => Effect.void, 360_000);

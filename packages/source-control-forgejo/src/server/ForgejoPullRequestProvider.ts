@@ -117,7 +117,6 @@ function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | un
     ...(mergeability === "unknown" ? {} : { mergeability }),
     additions: pr.additions ?? undefined,
     deletions: pr.deletions ?? undefined,
-    ...(pr.head.sha.trim() === "" ? {} : { headSha: pr.head.sha }),
   };
 }
 

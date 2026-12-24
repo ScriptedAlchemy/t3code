@@ -12,13 +12,18 @@ const Identifier = Schema.String.check(
 export const PLUGIN_OPERATION_MAX_BYTES = 65_536;
 export const PLUGIN_OPERATION_MAX_DEADLINE_MS = 30_000;
 export const PLUGIN_OPERATION_DEFAULT_DEADLINE_MS = 10_000;
+/** How long a host waits for one plugin to start, without its dependencies, before it goes on without it. */
+export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
+/** How long that same attempt may go on in the background, counted from its start, before it is stopped. */
+export const FEATURE_PLUGIN_START_LIMIT_MS = 120_000;
+
+export const fitsPluginOperation = (value: Schema.Json) =>
+  new TextEncoder().encode(JSON.stringify(value)).byteLength <= PLUGIN_OPERATION_MAX_BYTES;
 
 export const PluginOperationJson = Schema.Json.check(
-  Schema.makeFilter(
-    (value) =>
-      new TextEncoder().encode(JSON.stringify(value)).byteLength <= PLUGIN_OPERATION_MAX_BYTES,
-    { message: "Plugin operation payload exceeds the size limit." },
-  ),
+  Schema.makeFilter(fitsPluginOperation, {
+    message: "Plugin operation payload exceeds the size limit.",
+  }),
 );
 
 export const PluginOperationScope = Schema.Struct({
@@ -108,6 +113,8 @@ export class PluginOperationError extends Schema.TaggedError<PluginOperationErro
     ]),
     retryable: Schema.Boolean,
     pluginError: Schema.optionalKey(PluginOperationJson),
+    // Beside `internal`, not a new code: older clients reject codes they do not know.
+    resultTooLarge: Schema.optionalKey(Schema.Boolean),
   },
 ) {}
 
@@ -285,16 +292,54 @@ const NavigationPageSearchTerms = Schema.Record(
 
 export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
+  /** What the plugin calls its main page or panel. */
+  title: Schema.optionalKey(Schema.NonEmptyString),
   releaseId: Identifier,
   hostApiVersion: Identifier,
+  /** This release requires per-folder decisions for project data. */
+  projectFolder: Schema.optionalKey(Schema.Literal(true)),
   /** An active project worker can supply canonical owners of pending requests. */
   projectExecutionEvidence: Schema.optionalKey(Schema.Struct({ includeArchived: Schema.Boolean })),
   available: Schema.Boolean,
+  /** Why an enabled plugin is not available yet. Absent once it is, or when it is off. */
+  startup: Schema.optionalKey(
+    Schema.Struct({
+      /** `changed`: the saved selection no longer holds this release, so a restart decides. */
+      status: Schema.Literals(["starting", "waiting", "failed", "changed"]),
+      phase: Schema.Literals(["load", "activate"]),
+      /** False for a `failed` plugin that only a restart can start again. */
+      canRetry: Schema.Boolean,
+    }),
+  ),
   generation: Schema.optionalKey(Identifier),
   operations: Schema.Array(FeatureOperationDeclaration),
   navigationPageSearchTerms: Schema.optionalKey(NavigationPageSearchTerms),
   domains: Schema.optionalKey(Schema.Array(ServerFeatureDomain)),
   subscriptions: Schema.optionalKey(Schema.Array(PluginSubscriptionDeclaration)),
+  /** Declares background work that can call a model. Its servers also answer `plugins.generationUsage`. */
+  usesModels: Schema.optionalKey(Schema.Boolean),
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;
+
+/** Model calls since midnight on the server. Plugins that made none are absent. */
+export const PluginGenerationUsage = Schema.Struct({
+  plugins: Schema.Array(
+    Schema.Struct({
+      pluginId: Identifier,
+      calls: Schema.Int,
+      /** Input and output tokens from the calls whose provider reported them; null when none did. */
+      tokens: Schema.NullOr(Schema.Int),
+    }),
+  ),
+});
+export type PluginGenerationUsage = typeof PluginGenerationUsage.Type;
+
+export class PluginGenerationUsageError extends Schema.TaggedError<PluginGenerationUsageError>()(
+  "PluginGenerationUsageError",
+  { cause: Schema.optionalKey(Schema.Defect()) },
+) {
+  override get message(): string {
+    return "Could not read plugin model use.";
+  }
+}

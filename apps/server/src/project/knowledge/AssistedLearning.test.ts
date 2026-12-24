@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
@@ -595,6 +595,41 @@ it.effect.each([
     assert.deepEqual((yield* knowledge.list({ projectId, status: "saved" })).facts, []);
   }).pipe(Effect.provide(makeLayer(generate)));
 });
+
+it.effect(
+  "omits a restart-cut prompt from automatic memory even alongside a finished reply",
+  () => {
+    const model = scripted([{ candidates: [] }]);
+    return Effect.gen(function* () {
+      yield* seedRun;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { messages } = yield* projections.getThreadRecords(threadId, ["messages"]);
+      yield* projections.apply({
+        id: EventId.make("restart-cut"),
+        type: "message.updated",
+        threadId,
+        providerInstanceId,
+        occurredAt: at,
+        payload: {
+          ...messages[0]!,
+          id: MessageId.make("cut"),
+          role: "user",
+          createdBy: "agent",
+          creationSource: "mcp",
+          restartCut: true,
+          text: "Do this exactly once.",
+        },
+      });
+      yield* (yield* AssistedLearningRunner).extractRun({
+        threadId,
+        runId,
+        runOutcome: "interrupted",
+      });
+      assert.lengthOf(model.calls, 1);
+      assert.notInclude(JSON.stringify(model.calls[0]!.messages), "Do this exactly once.");
+    }).pipe(Effect.provide(makeLayer(model.generate)));
+  },
+);
 
 it.effect("marks candidates from a failed run with that outcome", () => {
   const model = scripted([{ candidates: [snakeCase] }]);

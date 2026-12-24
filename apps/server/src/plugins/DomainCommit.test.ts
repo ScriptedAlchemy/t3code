@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -28,18 +28,26 @@ import {
   type FeatureDomainValidationInput,
   type FeatureTaskClaim,
 } from "@t3tools/plugin-api/feature-domain";
+import { FeatureProjectStorageWriter } from "@t3tools/plugin-api/feature-project-storage";
+import { FeatureProjectWorker } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -52,13 +60,19 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
+import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as FeatureProjectWorkers from "./FeatureProjectWorkers.ts";
+import * as WorkerResources from "./FeatureWorkerResources.ts";
 import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
+import { BeforeCommit, pausableSql } from "./testing/pausableCommit.fixture.ts";
 
 const environmentId = EnvironmentId.make("environment:domain-commands");
 const projectId = ProjectId.make("project:domain-commands");
@@ -232,6 +246,7 @@ const putValidationRecord = (
     commandId: "test-storage-write",
     projectId: project,
     isCurrent: Effect.succeed(true),
+    claimCommit: () => () => {},
   };
   return binding.writer
     .commit(collectionId, {
@@ -323,6 +338,7 @@ const seedThreads = Effect.gen(function* () {
 function testLayer(
   options: {
     readonly filename?: string;
+    readonly pausable?: boolean;
     readonly wrapOutbox?: (
       outbox: EffectOutbox.EffectOutboxV2["Service"],
     ) => EffectOutbox.EffectOutboxV2["Service"];
@@ -361,7 +377,9 @@ function testLayer(
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     ThreadViewers.layer,
     TurnItemPositionStore.layer,
-  ).pipe(Layer.provideMerge(database));
+  ).pipe(
+    Layer.provideMerge(options.pausable ? pausableSql.pipe(Layer.provide(database)) : database),
+  );
   const infrastructure = Layer.mergeAll(
     stores,
     FeatureProjectStorageStore.layer.pipe(Layer.provide(stores)),
@@ -478,6 +496,96 @@ function completionPlan(snapshot: FeatureDomainSnapshot, text: string): FeatureD
   };
 }
 
+// One command writes the next count to two project collections. Each input
+// is the revision that command expects its collection to be at.
+const registerProjectWrites = Effect.gen(function* () {
+  const registry = yield* DomainRegistry.DomainRegistry;
+  const storage = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+  const implementation = domain();
+  yield* registry.register({
+    pluginId,
+    releaseId: "domain-v1",
+    generation,
+    projectStorage: storage.bind({
+      pluginId,
+      environmentId,
+      isCurrent: () => true,
+      collections: ["first", "second"].map((localId) => ({
+        declaration: { localId, schemaVersion: 1, minimumReaderVersion: 1, migrations: [] },
+        schema: Counter,
+        migrations: [],
+      })),
+    }),
+    domain: {
+      ...implementation,
+      declaration: {
+        ...implementation.declaration,
+        commands: [{ localId: "project-write", version: "1" }],
+      },
+      commands: [
+        defineFeatureDomainCommand({
+          localId: "project-write",
+          version: "1",
+          input: Schema.Struct({ first: Schema.Int, second: Schema.Int }),
+          output: Counter,
+          error: Schema.Never,
+          decide: ({ command, snapshot }) => {
+            const count = decodeCounter(snapshot.state).count + 1;
+            return Result.succeed({
+              state: { count },
+              events: [{ localId: "recorded", version: 1, payload: { count } }],
+              intents: [],
+              jobs: [],
+              result: { count },
+              projectWrites: [
+                {
+                  collectionId: "first",
+                  mutationId: "save",
+                  expectedRevision: command.first,
+                  changes: [{ type: "put", key: "value", value: { count } }],
+                },
+                {
+                  collectionId: "second",
+                  mutationId: "save",
+                  expectedRevision: command.second,
+                  changes: [{ type: "put", key: "value", value: { count } }],
+                },
+              ],
+            });
+          },
+        }),
+      ],
+    },
+  });
+});
+
+const writeProjects = (id: string, first: number, second: number) =>
+  DomainCommit.DomainCommit.pipe(
+    Effect.flatMap((commits) =>
+      commits.execute(
+        command(id, {}, { commandName: "project-write", input: { first, second } }),
+        principal,
+      ),
+    ),
+  );
+
+// Everything a project-write command can change: domain state, observations,
+// events and receipts, plus the collection revisions, records and mutation receipts.
+const readProjectWrites = Effect.fn("DomainCommitTest.readProjectWrites")(function* (
+  ...commandIds: string[]
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return {
+    domain: yield* readOutcome(...commandIds),
+    collections: yield* sql`SELECT collection_id, revision FROM plugin_project_collections
+      ORDER BY collection_id`,
+    records: yield* sql`SELECT collection_id, record_key, value_json FROM plugin_project_records
+      ORDER BY collection_id`,
+    commits: yield* sql`SELECT collection_id, command_id, actor_session_id, revision
+      FROM plugin_project_commits ORDER BY collection_id, revision`,
+  };
+});
+
 describe("domain command transactions", () => {
   it.effect("validates a new scoped command and replays a receipt after the worker is gone", () =>
     Effect.gen(function* () {
@@ -569,6 +677,28 @@ describe("domain command transactions", () => {
         replayed: true,
       });
       expect(queries).toBe(2);
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect("refuses another session's receipt for the same command", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      yield* seedThreads;
+      yield* register();
+      const request = command("session-bound");
+      expect(yield* commits.execute(request, principal)).toMatchObject({
+        revision: 1,
+        replayed: false,
+      });
+      expect(
+        yield* commits
+          .execute(request, { ...principal, sessionId: "session:other" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "command-conflict" });
+      expect(yield* commits.execute(request, principal)).toMatchObject({
+        revision: 1,
+        replayed: true,
+      });
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
@@ -941,6 +1071,122 @@ describe("domain command transactions", () => {
       );
     }),
   );
+
+  it.effect(
+    "commits project collections with the domain receipt and rolls both back when the second conflicts",
+    () =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        yield* registerProjectWrites;
+        expect(yield* writeProjects("project-initial", 0, 0)).toMatchObject({
+          revision: 1,
+          value: { count: 1 },
+          replayed: false,
+        });
+        const initial = yield* readProjectWrites("project-initial", "project-conflict");
+        expect(initial.domain.snapshot).toMatchObject({ revision: 1, state: { count: 1 } });
+        expect(initial.domain.commands[0]!.receipt).not.toBeNull();
+        expect(initial.collections).toEqual([
+          { collection_id: "first", revision: 1 },
+          { collection_id: "second", revision: 1 },
+        ]);
+        expect(initial.records).toEqual([
+          { collection_id: "first", record_key: "value", value_json: '{"count":1}' },
+          { collection_id: "second", record_key: "value", value_json: '{"count":1}' },
+        ]);
+        expect(initial.commits).toEqual(
+          ["first", "second"].map((collection_id) => ({
+            collection_id,
+            command_id: "project-initial",
+            actor_session_id: principal.sessionId,
+            revision: 1,
+          })),
+        );
+
+        // "first" is current at revision 1, but "second" is still expected at 0.
+        expect(yield* writeProjects("project-conflict", 1, 0).pipe(Effect.flip)).toMatchObject({
+          code: "conflict",
+        });
+        expect(yield* readProjectWrites("project-initial", "project-conflict")).toEqual(initial);
+
+        // Nothing from the failed attempt is left to block or replay a corrected retry.
+        expect(yield* writeProjects("project-conflict", 1, 1)).toMatchObject({
+          revision: 2,
+          value: { count: 2 },
+          replayed: false,
+        });
+        const retried = yield* readProjectWrites("project-initial", "project-conflict");
+        expect(retried.domain.snapshot).toMatchObject({ revision: 2, state: { count: 2 } });
+        expect(retried.domain.commands[1]!.receipt).not.toBeNull();
+        expect(retried.collections).toEqual([
+          { collection_id: "first", revision: 2 },
+          { collection_id: "second", revision: 2 },
+        ]);
+        expect(retried.records).toEqual([
+          { collection_id: "first", record_key: "value", value_json: '{"count":2}' },
+          { collection_id: "second", record_key: "value", value_json: '{"count":2}' },
+        ]);
+
+        expect(yield* writeProjects("project-conflict", 1, 1)).toMatchObject({
+          revision: 2,
+          value: { count: 2 },
+          replayed: true,
+        });
+        expect(yield* readProjectWrites("project-initial", "project-conflict")).toEqual(retried);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect(
+    "rolls back project collections when the command fails after its domain receipt is persisted",
+    () => {
+      let failPersist = false;
+      return Effect.gen(function* () {
+        yield* seedThreads;
+        yield* registerProjectWrites;
+        yield* writeProjects("project-initial", 0, 0);
+        const before = yield* readProjectWrites("project-initial", "project-late-failure");
+
+        failPersist = true;
+        expect(yield* writeProjects("project-late-failure", 1, 1).pipe(Effect.flip)).toMatchObject({
+          code: "internal",
+        });
+        expect(yield* readProjectWrites("project-initial", "project-late-failure")).toEqual(before);
+
+        failPersist = false;
+        expect(yield* writeProjects("project-late-failure", 1, 1)).toMatchObject({
+          revision: 2,
+          value: { count: 2 },
+          replayed: false,
+        });
+        expect(
+          (yield* readProjectWrites("project-initial", "project-late-failure")).collections,
+        ).toEqual([
+          { collection_id: "first", revision: 2 },
+          { collection_id: "second", revision: 2 },
+        ]);
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            wrapStore: (store) => ({
+              ...store,
+              persist: (write, sequence) =>
+                store.persist(write, sequence).pipe(
+                  Effect.filterOrFail(
+                    () => !failPersist,
+                    () =>
+                      new DomainStore.DomainError({
+                        operation: "fixture-after-persist",
+                        reason: "storage",
+                      }),
+                  ),
+                ),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    },
+  );
 });
 
 describe("durable domain tasks", () => {
@@ -1046,7 +1292,94 @@ describe("durable domain tasks", () => {
       ),
   );
 
-  it.effect.each(["new-event", "later-event", "moved", "intent", "related"] as const)(
+  it.effect("prepares a task from one read of its thread's revision", () => {
+    let commitBetweenReads: Effect.Effect<void> = Effect.void;
+    return Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* (yield* TaskRegistry.TaskRegistry).register(yield* register());
+      yield* seedThreads;
+      yield* commits.execute(command("pending"), principal);
+      const claim = yield* claimTask();
+      commitBetweenReads = sink
+        .write({
+          events: [
+            {
+              id: EventId.make("reply-started"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: thread(threadId),
+            },
+          ],
+        })
+        .pipe(Effect.orDie, Effect.asVoid);
+      const { commandScopeFence, coreRevisions } = yield* commits.prepareTask(claim);
+      expect(coreRevisions.find((entry) => entry.threadId === threadId)?.revision).toBe(
+        commandScopeFence.threadRevision,
+      );
+    }).pipe(
+      Effect.provide(
+        testLayer({
+          wrapStore: (store) => ({
+            ...store,
+            coreRevisions: (ids) =>
+              Effect.suspend(() => {
+                const commit = commitBetweenReads;
+                commitBetweenReads = Effect.void;
+                return commit;
+              }).pipe(Effect.andThen(store.coreRevisions(ids))),
+          }),
+        }),
+      ),
+      Effect.scoped,
+    );
+  });
+
+  it.effect.each(["host action", "related thread"] as const)(
+    "keeps the %s guard when a model answer can outlive its own thread revision",
+    (guard) =>
+      Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* (yield* TaskRegistry.TaskRegistry).register(yield* register());
+        yield* seedThreads;
+        yield* commits.execute(command("pending"), principal);
+        const claim = yield* claimTask();
+        const preparation = yield* commits.prepareTask(claim);
+        const changed = guard === "related thread" ? relatedThreadId : threadId;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("after-delivery"),
+              type: "thread.metadata-updated",
+              threadId: changed,
+              occurredAt: now,
+              payload: { ...thread(changed), title: "Changed after delivery" },
+            },
+          ],
+        });
+        const plan = completionPlan(preparation.snapshot, "Should not appear");
+        const complete = commits.completeTask({
+          ...preparation,
+          claim,
+          allowThreadAdvance: true,
+          plan: guard === "host action" ? plan : { ...plan, intents: [] },
+        });
+        if (guard === "host action") expect(yield* complete).toBe(false);
+        else expect(yield* complete.pipe(Effect.flip)).toMatchObject({ reason: "conflict" });
+        expect((yield* commits.snapshot({ pluginId, domainId, scope })).revision).toBe(1);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect.each([
+    "new-event",
+    "later-event",
+    "moved",
+    "intent",
+    "related",
+    "related-changed",
+  ] as const)(
     "pins one fresh thread read for a data task while keeping the other guards (%s)",
     (change) =>
       Effect.gen(function* () {
@@ -1055,16 +1388,18 @@ describe("durable domain tasks", () => {
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const sink = yield* EventSink.EventSinkV2;
         const original = domain();
+        const related = change === "related" || change === "related-changed";
+        const changedThreadId = change === "related-changed" ? relatedThreadId : threadId;
         const update = (id: string) =>
           sink.write({
             events: [
               {
                 id: EventId.make(id),
                 type: "thread.metadata-updated",
-                threadId,
+                threadId: changedThreadId,
                 occurredAt: now,
                 payload: {
-                  ...thread(threadId),
+                  ...thread(changedThreadId),
                   title: id,
                   worktreePath: change === "moved" ? "/other" : null,
                 },
@@ -1080,7 +1415,7 @@ describe("durable domain tasks", () => {
               decide: (input) =>
                 Result.map(handler.decide(input), (plan) => ({
                   ...plan,
-                  intents: change === "related" ? plan.intents : [],
+                  intents: related ? plan.intents : [],
                 })),
             })),
             tasks: [
@@ -1105,9 +1440,9 @@ describe("durable domain tasks", () => {
         yield* seedThreads;
         yield* commits.execute(command("before"), principal);
         yield* worker.runOnce();
-        expect(refreshed).toEqual([change !== "moved" && change !== "related", false]);
+        expect(refreshed).toEqual([change !== "moved" && change !== "related-changed", false]);
         expect((yield* commits.snapshot({ pluginId, domainId, scope })).revision).toBe(
-          change === "new-event" ? 2 : 1,
+          change === "new-event" || change === "related" ? 2 : 1,
         );
       }).pipe(
         Effect.provide(
@@ -1174,5 +1509,511 @@ describe("durable domain tasks", () => {
         ).toBe(false);
         expect(yield* readOutcome("pending")).toEqual(before);
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  const heldCommit = Effect.fnUntraced(function* (
+    reached: "COMMIT" | "the last check",
+    then: Effect.Effect<void, SqlError.SqlError> = Effect.void,
+  ) {
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const hold = Deferred.succeed(waiting, undefined).pipe(
+      Effect.andThen(Deferred.await(release)),
+      Effect.uninterruptible,
+    );
+    return {
+      hold,
+      waiting: Deferred.await(waiting),
+      release: Deferred.succeed(release, undefined),
+      wrapSink: (sink: EventSink.EventSinkV2["Service"]): EventSink.EventSinkV2["Service"] => ({
+        ...sink,
+        commitFeatureCommand: (input) =>
+          reached === "COMMIT"
+            ? sink
+                .commitFeatureCommand(input)
+                .pipe(Effect.provideService(BeforeCommit, Effect.andThen(hold, then)))
+            : Effect.andThen(hold, sink.commitFeatureCommand(input)),
+      }),
+    };
+  });
+  /** Sends the same command again until a commit that was held has settled. */
+  const retryUntilSettled = (request: PluginCommandInput) =>
+    Effect.flatMap(DomainCommit.DomainCommit, (commits) =>
+      TestClock.withLive(
+        commits.execute(request, principal).pipe(
+          Effect.retry({
+            while: (error) => error.code === "cancelled",
+            schedule: Schedule.spaced("10 millis"),
+            times: 200,
+          }),
+        ),
+      ),
+    );
+  // Readers need a database file: in memory they would wait behind the held COMMIT.
+  const databaseFile = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    return path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "domain-commit-" }),
+      "state.sqlite",
+    );
+  });
+
+  it.effect.each(["stuck", "slow", "refused"] as const)(
+    "turning a plugin off answers its command truthfully (%s)",
+    (database) =>
+      Effect.gen(function* () {
+        const held = yield* heldCommit(database === "refused" ? "the last check" : "COMMIT");
+        yield* Effect.gen(function* () {
+          const commits = yield* DomainCommit.DomainCommit;
+          const plugin = yield* Scope.fork(yield* Effect.scope, "sequential");
+          yield* seedThreads;
+          yield* register().pipe(Scope.provide(plugin));
+          const running = yield* Effect.forkChild(
+            Effect.result(commits.execute(command("held"), principal)),
+          );
+          yield* held.waiting;
+          // Runs before the plugin turns off, so a failed test never waits on its own held COMMIT.
+          yield* Effect.addFinalizer(() => held.release);
+          const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+          yield* TestClock.adjust("4 seconds");
+          expect(closing.pollUnsafe()).toBeUndefined();
+          if (database === "stuck") {
+            yield* TestClock.adjust("1 second");
+            const closed = yield* TestClock.withLive(
+              Effect.timeoutOption(Fiber.join(closing), "5 seconds"),
+            );
+            expect(Option.isSome(closed)).toBe(true);
+          } else yield* held.release;
+          const answer = yield* Fiber.join(running);
+          yield* held.release;
+          yield* Fiber.join(closing);
+          yield* register(domain(), "domain-generation-2");
+          const retry = yield* retryUntilSettled(
+            command("held", {}, { generation: "domain-generation-2" }),
+          );
+          expect(retry).toMatchObject({ revision: 1, replayed: database !== "refused" });
+          expect(Result.isSuccess(answer) ? answer.success : answer.failure).toMatchObject(
+            {
+              stuck: { code: "cancelled", retryable: true },
+              slow: { revision: 1, replayed: false },
+              refused: { code: "unavailable", retryable: false },
+            }[database],
+          );
+        }).pipe(
+          Effect.provide(
+            testLayer({
+              filename: yield* databaseFile,
+              pausable: true,
+              wrapSink: held.wrapSink,
+            }),
+          ),
+          Effect.scoped,
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect.each([1, 2, 4])(
+    "turning a plugin off takes five seconds however many commands wait (%i)",
+    (count) =>
+      Effect.gen(function* () {
+        const held = yield* heldCommit("COMMIT");
+        const allArrived = yield* Deferred.make<void>();
+        let arrived = 0;
+        yield* Effect.gen(function* () {
+          const commits = yield* DomainCommit.DomainCommit;
+          const plugin = yield* Scope.fork(yield* Effect.scope, "sequential");
+          yield* seedThreads;
+          yield* register().pipe(Scope.provide(plugin));
+          const ids = Array.from({ length: count }, (_, index) => `held-${index}`);
+          const running = yield* Effect.forEach(ids, (id) =>
+            Effect.forkChild(Effect.result(commits.execute(command(id), principal))),
+          );
+          yield* held.waiting;
+          yield* Effect.addFinalizer(() => held.release);
+          // Lets the others reach the database writer, which the first one holds.
+          for (let step = 0; step < 200; step++) yield* Effect.yieldNow;
+          const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+          yield* TestClock.adjust("4 seconds");
+          expect(closing.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("1 second");
+          const closed = yield* TestClock.withLive(
+            Effect.timeoutOption(Fiber.join(closing), "3 seconds"),
+          );
+          // An old wait would need more time on the clock; let it end so the test can clean up.
+          if (Option.isNone(closed)) yield* TestClock.adjust("30 seconds");
+          const answers = yield* Effect.forEach(running, Fiber.join);
+          yield* held.release;
+          expect(Option.isSome(closed)).toBe(true);
+          for (const answer of answers)
+            expect(Result.isFailure(answer) ? answer.failure.code : "saved").toMatch(
+              /^(cancelled|unavailable)$/,
+            );
+          expect(answers.filter(Result.isFailure).map(({ failure }) => failure)).toContainEqual(
+            expect.objectContaining({ code: "cancelled", retryable: true }),
+          );
+          // Only the command that had reached COMMIT is saved. The others run for the first time.
+          yield* register(domain(), "domain-generation-2");
+          const retries = yield* Effect.forEach(ids, (id) =>
+            retryUntilSettled(command(id, {}, { generation: "domain-generation-2" })),
+          );
+          expect(retries.filter(({ replayed }) => replayed)).toHaveLength(1);
+          expect((yield* commits.snapshot({ pluginId, domainId, scope })).revision).toBe(count);
+        }).pipe(
+          Effect.provide(
+            testLayer({
+              filename: yield* databaseFile,
+              pausable: true,
+              wrapSink: (sink) => ({
+                ...sink,
+                commitFeatureCommand: (input) =>
+                  Effect.gen(function* () {
+                    arrived += 1;
+                    const position = arrived;
+                    if (position > count) return yield* sink.commitFeatureCommand(input);
+                    if (position === count) yield* Deferred.succeed(allArrived, undefined);
+                    yield* Deferred.await(allArrived);
+                    // The first takes the writer; the rest queue behind it.
+                    if (position === 1)
+                      return yield* held.wrapSink(sink).commitFeatureCommand(input);
+                    yield* held.waiting;
+                    return yield* sink.commitFeatureCommand(input);
+                  }),
+              }),
+            }),
+          ),
+          Effect.scoped,
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect.each(["worker", "task", "command"] as const)(
+    "a plugin's workers, tasks and commands together turn off in five seconds (stuck: %s)",
+    (stuck) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cacheRoot = yield* fs.makeTempDirectoryScoped({ prefix: "domain-commit-cache-" });
+        const held = yield* heldCommit("COMMIT");
+        let turningOff = false;
+        let queued = 0;
+        const allQueued = yield* Deferred.make<void>();
+        const saveFact = (key: string) =>
+          Effect.flatMap(FeatureProjectStorageWriter, (writer) =>
+            writer.commit("facts", {
+              mutationId: key,
+              expectedRevision: 0,
+              changes: [{ type: "put", key, value: { count: 1 } }],
+            }),
+          ).pipe(Effect.provideService(BeforeCommit, held.hold));
+        yield* Effect.gen(function* () {
+          const commits = yield* DomainCommit.DomainCommit;
+          const effects = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const tasks = yield* TaskRegistry.TaskRegistry;
+          const workers = yield* FeatureProjectWorkers.FeatureProjectWorkers;
+          const storage = bindValidationStorage(
+            yield* FeatureProjectStorageStore.FeatureProjectStorageStore,
+          );
+          const plugin = yield* Scope.fork(yield* Effect.scope, "sequential");
+          const start = yield* Deferred.make<void>();
+          const workerRuns = yield* Deferred.make<void>();
+          const taskRuns = yield* Deferred.make<void>();
+          yield* seedThreads;
+          yield* workers
+            .register({
+              pluginId,
+              releaseId: "domain-v1",
+              hostApiVersion: "1",
+              resourceRoot: undefined,
+              state: {
+                get snapshot(): never {
+                  throw new Error("This test uses no feature state.");
+                },
+              },
+              projectStorage: storage,
+              isCurrent: () => true,
+              workers: [
+                {
+                  declaration: { localId: "index", version: 1 },
+                  run: Effect.gen(function* () {
+                    const { project } = yield* FeatureProjectWorker;
+                    if (project.projectId === projectId) {
+                      yield* Deferred.succeed(workerRuns, undefined);
+                      yield* Deferred.await(start);
+                      if (stuck === "worker") yield* Effect.forkDetach(saveFact("worker"));
+                    }
+                    return yield* Effect.never;
+                  }),
+                },
+              ],
+            })
+            .pipe(Scope.provide(plugin));
+          const original = domain();
+          const registration = yield* register({
+            ...original,
+            tasks: [
+              defineFeatureTask({
+                ...taskDeclaration,
+                payload: Schema.Struct({ text: Schema.String }),
+                error: Schema.Never,
+                run: () =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(taskRuns, undefined);
+                    yield* Deferred.await(start);
+                    if (stuck === "task") yield* Effect.forkDetach(saveFact("task"));
+                    return yield* Effect.never;
+                  }),
+              }),
+            ],
+          }).pipe(Scope.provide(plugin));
+          yield* tasks.register(registration, undefined, undefined, storage);
+          yield* commits.execute(command("before"), principal);
+          yield* Effect.forkChild(Effect.exit(effects.runOnce()));
+          yield* Deferred.await(workerRuns);
+          yield* Deferred.await(taskRuns);
+
+          turningOff = true;
+          const ids = ["one", "two"];
+          const running = yield* Effect.forEach(ids, (id) =>
+            Effect.forkChild(Effect.result(commits.execute(command(id), principal))),
+          );
+          yield* Effect.addFinalizer(() => held.release);
+          yield* Deferred.await(allQueued);
+          yield* Deferred.succeed(start, undefined);
+          yield* held.waiting;
+          // Lets the rest reach the database writer, which the stuck save holds.
+          for (let step = 0; step < 400; step++) yield* Effect.yieldNow;
+          const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+          yield* TestClock.adjust("4 seconds");
+          expect(closing.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("1 second");
+          const closed = yield* TestClock.withLive(
+            Effect.timeoutOption(Fiber.join(closing), "3 seconds"),
+          );
+          // A wait that is not shared would need more time on the clock; let it end to clean up.
+          if (Option.isNone(closed)) yield* TestClock.adjust("30 seconds");
+          const answers = yield* Effect.forEach(running, Fiber.join);
+          yield* held.release;
+          expect(Option.isSome(closed)).toBe(true);
+          for (const answer of answers) expect(Result.isFailure(answer)).toBe(true);
+          // Only what had reached COMMIT is saved.
+          yield* register(domain(), "domain-generation-2");
+          const retries = yield* Effect.forEach(ids, (id) =>
+            retryUntilSettled(command(id, {}, { generation: "domain-generation-2" })),
+          );
+          expect(retries.filter(({ replayed }) => replayed)).toHaveLength(
+            stuck === "command" ? 1 : 0,
+          );
+          const sql = yield* SqlClient.SqlClient;
+          expect(yield* sql`SELECT record_key AS "key" FROM plugin_project_records`).toEqual(
+            stuck === "command" ? [] : [{ key: stuck }],
+          );
+        }).pipe(
+          Effect.provide(
+            EffectWorker.layerWithTasksAndOptions().pipe(
+              Layer.provide(
+                Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+                  execute: () => Effect.void,
+                }),
+              ),
+              Layer.provideMerge(
+                FeatureProjectWorkers.layerFromCacheRoot(cacheRoot).pipe(
+                  Layer.provide(
+                    Layer.mergeAll(WorkerResources.layer, ProjectRepositories.layer).pipe(
+                      Layer.provideMerge(
+                        Layer.mergeAll(
+                          TaskFolderStore.layer,
+                          VcsProcess.layer,
+                          SecureRandom.layerWebCrypto,
+                          NodeCrypto.layerDigest,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Layer.provideMerge(OrchestrationEventStore.layer),
+                ),
+              ),
+              Layer.provideMerge(
+                testLayer({
+                  filename: yield* databaseFile,
+                  pausable: true,
+                  wrapSink: (sink) => ({
+                    ...sink,
+                    commitFeatureCommand: (input) =>
+                      Effect.gen(function* () {
+                        if (!turningOff) return yield* sink.commitFeatureCommand(input);
+                        queued += 1;
+                        const first = queued === 1;
+                        if (queued === 2) yield* Deferred.succeed(allQueued, undefined);
+                        // Both need the writer to get here, so neither may hold it before that.
+                        yield* Deferred.await(allQueued);
+                        if (stuck === "command" && first)
+                          return yield* held.wrapSink(sink).commitFeatureCommand(input);
+                        yield* held.waiting;
+                        return yield* sink.commitFeatureCommand(input);
+                      }),
+                  }),
+                }),
+              ),
+            ),
+          ),
+          Effect.scoped,
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("a command whose stuck COMMIT fails can be sent again and runs once", () =>
+    Effect.gen(function* () {
+      const held = yield* heldCommit(
+        "COMMIT",
+        Effect.fail(
+          new SqlError.SqlError({
+            reason: new SqlError.UnknownError({ cause: "The disk is full" }),
+          }),
+        ),
+      );
+      let first = true;
+      yield* Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const plugin = yield* Scope.fork(yield* Effect.scope, "sequential");
+        yield* seedThreads;
+        yield* register().pipe(Scope.provide(plugin));
+        const running = yield* Effect.forkChild(
+          Effect.flip(commits.execute(command("failed"), principal)),
+        );
+        yield* held.waiting;
+        yield* Effect.addFinalizer(() => held.release);
+        const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(closing);
+        expect(yield* Fiber.join(running)).toMatchObject({ code: "cancelled", retryable: true });
+        first = false;
+        yield* held.release;
+        yield* register(domain(), "domain-generation-2");
+        // It is only unknown until the COMMIT settles, not until the server restarts.
+        expect(
+          yield* retryUntilSettled(command("failed", {}, { generation: "domain-generation-2" })),
+        ).toMatchObject({ revision: 1, replayed: false });
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            filename: yield* databaseFile,
+            pausable: true,
+            wrapSink: (sink) => ({
+              ...sink,
+              commitFeatureCommand: (input) =>
+                (first ? held.wrapSink(sink) : sink).commitFeatureCommand(input),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("a deadline is answered while the command's COMMIT is stuck", () =>
+    Effect.gen(function* () {
+      const held = yield* heldCommit("COMMIT");
+      yield* Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        yield* seedThreads;
+        yield* register();
+        const running = yield* Effect.forkChild(
+          Effect.flip(commits.execute(command("late", {}, { deadlineMs: 1_000 }), principal)),
+        );
+        yield* held.waiting;
+        yield* Effect.addFinalizer(() => held.release);
+        yield* TestClock.adjust("6 seconds");
+        const answer = yield* TestClock.withLive(
+          Effect.timeoutOption(Fiber.join(running), "5 seconds"),
+        );
+        expect(Option.getOrUndefined(answer)).toMatchObject({ code: "deadline", retryable: true });
+        // A retry is not told "unavailable", even without the plugin, while the first may be saved.
+        for (const generationSent of [generation, null])
+          expect(
+            yield* Effect.flip(
+              commits.execute(command("late", {}, { generation: generationSent }), principal),
+            ),
+          ).toMatchObject({ code: "cancelled", retryable: true });
+        yield* held.release;
+        expect(yield* retryUntilSettled(command("late"))).toMatchObject({
+          revision: 1,
+          replayed: true,
+        });
+      }).pipe(
+        Effect.provide(
+          testLayer({ filename: yield* databaseFile, pausable: true, wrapSink: held.wrapSink }),
+        ),
+        Effect.scoped,
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("a stuck task result lets its plugin turn off and still settles the task once", () =>
+    Effect.gen(function* () {
+      const held = yield* heldCommit("COMMIT");
+      let holding = false;
+      yield* Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const tasks = yield* TaskRegistry.TaskRegistry;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const plugin = yield* Scope.fork(yield* Effect.scope, "sequential");
+        const original = domain();
+        yield* seedThreads;
+        const registration = yield* register({
+          ...original,
+          tasks: [
+            defineFeatureTask({
+              ...taskDeclaration,
+              payload: Schema.Struct({ text: Schema.String }),
+              error: Schema.Never,
+              run: () =>
+                Effect.gen(function* () {
+                  const task = yield* FeatureTaskContext;
+                  holding = true;
+                  return { ...completionPlan(task.snapshot, ""), intents: [] };
+                }),
+            }),
+          ],
+        }).pipe(Scope.provide(plugin));
+        yield* tasks.register(registration);
+        yield* commits.execute(command("before"), principal);
+        const running = yield* Effect.forkChild(Effect.exit(worker.runOnce()));
+        yield* held.waiting;
+        yield* Effect.addFinalizer(() => held.release);
+        const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+        yield* TestClock.adjust("5 seconds");
+        const closed = yield* TestClock.withLive(
+          Effect.timeoutOption(Fiber.join(closing), "5 seconds"),
+        );
+        yield* held.release;
+        expect(Option.isSome(closed)).toBe(true);
+        yield* Fiber.join(running);
+        const outcome = yield* readOutcome("before");
+        expect(outcome.snapshot?.revision).toBe(2);
+        expect(outcome.commands[0]?.jobs).toMatchObject([{ status: "succeeded" }]);
+      }).pipe(
+        Effect.provide(
+          EffectWorker.layerWithTasksAndOptions().pipe(
+            Layer.provide(
+              Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+                execute: () => Effect.void,
+              }),
+            ),
+            Layer.provideMerge(
+              testLayer({
+                filename: yield* databaseFile,
+                pausable: true,
+                wrapSink: (sink) => ({
+                  ...sink,
+                  commitFeatureCommand: (input) =>
+                    (holding ? held.wrapSink(sink) : sink).commitFeatureCommand(input),
+                }),
+              }),
+            ),
+          ),
+        ),
+        Effect.scoped,
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

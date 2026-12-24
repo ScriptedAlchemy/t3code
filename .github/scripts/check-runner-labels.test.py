@@ -66,6 +66,17 @@ class ScanWorkflowsTests(unittest.TestCase):
                   - uses: reactivecircus/android-emulator-runner@v2
         """), [])
 
+    def test_rejects_macbook_even_for_owner_jobs(self):
+        for runner in (
+            "macbook-pro",
+            "[MacBook-Pro]",
+            "${{ github.actor_id == github.repository_owner_id && 'macbook-pro' || 'macos-latest' }}",
+        ):
+            with self.subTest(runner=runner):
+                problems = self.scan("build.yml", f"runs-on: {runner}\n")
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("references private runner", problems[0])
+
     def test_ignores_trailing_comments(self):
         self.assertEqual(self.scan("build.yml", "runs-on: ubuntu-24.04 # not self-hosted\n"), [])
 

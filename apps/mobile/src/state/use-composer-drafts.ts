@@ -1,9 +1,16 @@
+import {
+  RestoredHeldMessage,
+  withoutDeletedMessages,
+  withRestoredHeldMessage,
+} from "@t3tools/client-runtime/thread-policy-approval";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
 
 import {
+  CommandId as CommandIdSchema,
   EnvironmentId as EnvironmentIdSchema,
+  MessageId as MessageIdSchema,
   ModelSelection as ModelSelectionSchema,
   ComposerContextId,
   ComposerContextRecord,
@@ -15,7 +22,10 @@ import {
   ProviderInteractionMode as ProviderInteractionModeSchema,
   ProviderOptionSelection as ProviderOptionSelectionSchema,
   RuntimeMode as RuntimeModeSchema,
+  isRuntimeModeAbove,
+  ThreadId as ThreadIdSchema,
   type EnvironmentId,
+  type MessageId,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
@@ -24,6 +34,8 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { parseSideChatCommand, splitSideQuestion } from "@t3tools/shared/composerTrigger";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -37,6 +49,13 @@ import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
+import { discardAfterSideMessageLookup } from "./side-message-lookup";
+import {
+  hasInlineSideMarker,
+  sameSideQuestionContent,
+  savedQuestionStillInText,
+  splitSideQuestionDraft,
+} from "./side-question";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
@@ -131,7 +150,7 @@ const NO_COMPOSER_DRAFT_SELECTION_ATOM = Atom.make<ComposerDraftSelection | null
 // Never persisted. One counter across drafts, so an editor moved between drafts never
 // sees a later reset numbered below one it already applied.
 let lastComposerDraftReset = 0;
-const composerDraftResetAtom = Atom.family((_draftKey: string) =>
+export const composerDraftResetAtom = Atom.family((_draftKey: string) =>
   // A recording can outlive every editor for this draft. Losing the stamp would look like a reset.
   Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel("mobile:composer-draft-reset")),
 );
@@ -502,11 +521,19 @@ export class ComposerDraftPersistenceError extends Schema.TaggedError<ComposerDr
 
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
 
+export interface SideQuestionSettings {
+  readonly modelSelection?: ModelSelection;
+  readonly runtimeMode?: RuntimeMode;
+  readonly interactionMode?: ProviderInteractionMode;
+}
+
 export interface ComposerDraft {
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
+  /** The held approval messages put back in this draft, so a repeated restore is recognised. */
+  readonly restoredMessages?: ReadonlyArray<RestoredHeldMessage>;
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
@@ -514,6 +541,34 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** `/side` messages sent from here that their side chats have not confirmed. */
+  readonly sentSideMessages?: ReadonlyArray<SentSideMessage>;
+  /** An edited question still on screen after its original arrived. */
+  readonly sideQuestionSettings?: SideQuestionSettings;
+}
+
+const SideMessageIds = Schema.Struct({
+  targetThreadId: ThreadIdSchema,
+  forkCommandId: CommandIdSchema,
+  commandId: CommandIdSchema,
+  messageId: MessageIdSchema,
+});
+/** The side chat a `/side` message is for, and the ids that let the server recognize it again. */
+export type SideMessageIds = typeof SideMessageIds.Type;
+
+/** Kept apart from the rest of the draft, which holds what the user typed since. */
+export interface SentSideMessage extends SideMessageIds {
+  /** The content and settings it was sent with. */
+  readonly draft: ComposerDraft;
+  /**
+   * `sending` by this run of the app, which only memory knows; `unconfirmed`, as a restart finds it;
+   * or `shown`, back in the composer unchanged.
+   */
+  readonly status: "sending" | "unconfirmed" | "shown";
+  /** While shown, this content belongs to the next message and survives a retry or receipt. */
+  readonly before?: ComposerDraftContent;
+  /** Only while shown, following a definitive negative lookup. */
+  readonly onDiscard?: () => void;
 }
 
 export interface ComposerDraftProject {
@@ -527,6 +582,12 @@ export interface ComposerDraftContent {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly sourceShareId?: string;
+  /** Set when putting back a held approval message. */
+  readonly restored?: {
+    readonly message: RestoredHeldMessage;
+    /** This approval's record when `text` and `attachments` were chosen. */
+    readonly earlier: RestoredHeldMessage | undefined;
+  };
 }
 
 export interface ComposerDraftWorkspaceSelection {
@@ -580,17 +641,45 @@ const PersistedComposerContextSchema = Schema.Struct({
   records: ForwardCompatibleArray(ComposerContextRecord),
 });
 
-const ComposerDraftSchema = Schema.Struct({
+const SideQuestionSettingsSchema = Schema.Struct({
+  modelSelection: Schema.optional(ModelSelectionSchema),
+  runtimeMode: Schema.optional(RuntimeModeSchema),
+  interactionMode: Schema.optional(ProviderInteractionModeSchema),
+});
+
+const composerDraftFields = {
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
+  restoredMessages: Schema.optional(Schema.Array(RestoredHeldMessage)),
   modelSelection: Schema.optional(ModelSelectionSchema),
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  sideQuestionSettings: Schema.optional(SideQuestionSettingsSchema),
+};
+const ComposerDraftSchema = Schema.Struct({
+  ...composerDraftFields,
+  sentSideMessages: Schema.optional(
+    ForwardCompatibleArray(
+      Schema.Struct({
+        ...SideMessageIds.fields,
+        shown: Schema.optional(Schema.Boolean),
+        draft: Schema.Struct({
+          ...composerDraftFields,
+          text: Schema.String.check(
+            Schema.makeFilter((text) => parseSideChatCommand(text) !== null),
+          ),
+          modelSelection: ModelSelectionSchema,
+          runtimeMode: RuntimeModeSchema,
+          interactionMode: ProviderInteractionModeSchema,
+        }),
+      }),
+    ).pipe(Schema.catchDecoding(() => Effect.succeedSome([]))),
+  ),
 });
 
 const PersistedComposerDraftsSchema = Schema.Struct({
@@ -711,13 +800,19 @@ function restoreMissingComposerFileReferences(
   const context = changed ? referencedComposerContext(text, draft.context) : draft.context;
   const records = [...(context?.records ?? [])];
   const usedIds = new Set<string>(records.map((record) => record.contextId));
+  const occurrences = collectComposerContextReferences(text);
   const referenced = new Set(
-    collectComposerContextReferences(text).map(
-      (reference) => `${reference.kind}:${reference.contextId}`,
+    occurrences.map((reference) => `${reference.kind}:${reference.contextId}`),
+  );
+  const referencedIds = new Set(occurrences.map((reference) => reference.contextId));
+  const savedSideAttachmentIds = new Set(
+    (draft.sentSideMessages ?? []).flatMap((message) =>
+      message.draft.attachments.map((attachment) => attachment.id),
     ),
   );
   for (const attachment of attachments) {
     if (
+      savedSideAttachmentIds.has(attachment.id) ||
       attachment.type === "image" ||
       imageMimeType(attachment) !== null ||
       videoMimeType(attachment) !== null ||
@@ -740,7 +835,7 @@ function restoreMissingComposerFileReferences(
       changed = true;
     }
     const key = `${record.kind}:${record.contextId}`;
-    if (referenced.has(key)) continue;
+    if (referenced.has(key) || referencedIds.has(record.contextId)) continue;
     text += `${text.length > 0 && !/\s$/.test(text) ? " " : ""}${formatComposerContextReference(record)} `;
     referenced.add(key);
     changed = true;
@@ -777,8 +872,38 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
     draft.freshContext !== true &&
-    draft.workspaceSelection === undefined
+    draft.workspaceSelection === undefined &&
+    !draft.sentSideMessages?.length
   );
+}
+
+/** The draft's own attachments, and those of messages it still has to account for. */
+const draftOwnedAttachments = (draft: ComposerDraft): ReadonlyArray<DraftComposerAttachment> => [
+  ...draft.attachments,
+  ...(draft.sentSideMessages ?? []).flatMap((message) => message.draft.attachments),
+];
+
+function appendSideContent(
+  before: ComposerDraftContent,
+  sent: ComposerDraftContent,
+): ComposerDraftContent {
+  const text =
+    before.text && sent.text ? `${before.text}\n\n${sent.text}` : before.text || sent.text;
+  const ids = new Set(before.attachments.map(({ id }) => id));
+  return {
+    text,
+    context: mergeReferencedComposerContext(text, before.context, sent.context),
+    attachments: [...before.attachments, ...sent.attachments.filter(({ id }) => !ids.has(id))],
+  };
+}
+
+function shownSideMessage(draft: ComposerDraft): SentSideMessage | undefined {
+  return draft.sentSideMessages?.find(({ status }) => status === "shown");
+}
+
+function retireSideMessage(draftKey: string, message: SentSideMessage): void {
+  if (message.onDiscard) message.onDiscard();
+  else discardAfterSideMessageLookup(draftKey, message.messageId);
 }
 
 function withComposerDraft(
@@ -786,7 +911,8 @@ function withComposerDraft(
   draftKey: string,
   draft: ComposerDraft,
 ): Record<string, ComposerDraft> {
-  if (isEmptyDraft(draft) && draft.project === undefined) {
+  // Undoing a deletion brings restored text back, so its record outlives an emptied draft.
+  if (isEmptyDraft(draft) && draft.project === undefined && !draft.restoredMessages?.length) {
     const next = { ...current };
     delete next[draftKey];
     return next;
@@ -805,7 +931,7 @@ export function migrateLegacyNewTaskDraft(
   draft: ComposerDraft,
   now: string,
 ): readonly [key: string, draft: ComposerDraft] {
-  const restored = restoreMissingComposerFileReferences(draft);
+  const restored = withoutStaleSideQuestionSettings(restoreMissingComposerFileReferences(draft));
   const legacy = draft.project === undefined ? parseLegacyNewTaskDraftKey(key) : null;
   if (legacy === null) {
     return [key, restored];
@@ -823,6 +949,52 @@ export function migrateLegacyNewTaskDraft(
   ];
 }
 
+/** After a restart the server still knows which attempts arrived; shown text stays on screen. */
+function hydrateSentSideMessages({
+  sentSideMessages,
+  ...draft
+}: typeof ComposerDraftSchema.Type): ComposerDraft {
+  if (!sentSideMessages?.length) return draft;
+  const restored: SentSideMessage[] = sentSideMessages.map(
+    ({ draft: sent, shown: _shown, ...ids }) => ({ ...ids, draft: sent, status: "unconfirmed" }),
+  );
+  const baseDraft: ComposerDraft = { ...draft, sentSideMessages: restored };
+  const recorded = sentSideMessages.some((entry) => entry.shown !== undefined);
+  let shownIndex = recorded ? sentSideMessages.findLastIndex((entry) => entry.shown === true) : -1;
+  const split = splitSideQuestion(draft.text);
+  for (let index = restored.length - 1; !recorded && shownIndex < 0 && index >= 0; index -= 1) {
+    const entry = restored[index]!;
+    const parts = split ? splitSideQuestionDraft(baseDraft, entry) : null;
+    if (parts && sameSideQuestionContent(parts.question, entry.draft)) {
+      shownIndex = index;
+      break;
+    }
+  }
+  if (!recorded && shownIndex < 0 && hasInlineSideMarker(draft.text)) {
+    for (let index = restored.length - 1; index >= 0; index -= 1) {
+      if (savedQuestionStillInText(draft.text, restored[index]!)) {
+        shownIndex = index;
+        break;
+      }
+    }
+  }
+  if (!recorded && shownIndex < 0 && split) shownIndex = restored.length - 1;
+  if (shownIndex < 0) return baseDraft;
+  const entry = restored[shownIndex]!;
+  const parts = splitSideQuestionDraft(baseDraft, entry);
+  const shown: SentSideMessage = {
+    ...entry,
+    status: "shown",
+    ...(parts ? { before: parts.note } : {}),
+  };
+  return {
+    ...draft,
+    sentSideMessages: restored.map((candidate, index) =>
+      index === shownIndex ? shown : candidate,
+    ),
+  };
+}
+
 export function decodePersistedComposerState(value: unknown): {
   readonly drafts: Record<string, ComposerDraft>;
   readonly stickyModelSelection: ModelSelection | null;
@@ -834,6 +1006,7 @@ export function decodePersistedComposerState(value: unknown): {
   return {
     drafts: Object.fromEntries(
       Object.entries(parsed.drafts)
+        .map(([key, saved]) => [key, hydrateSentSideMessages(saved)] as const)
         .map(([key, draft]) =>
           migrateLegacyNewTaskDraft(
             key,
@@ -864,7 +1037,7 @@ export function decodePersistedComposerState(value: unknown): {
           {
             drafts: Object.fromEntries(
               Object.entries(saved.drafts).map(([key, draft]) =>
-                migrateLegacyNewTaskDraft(key, draft, now),
+                migrateLegacyNewTaskDraft(key, hydrateSentSideMessages(draft), now),
               ),
             ),
             queuedMessages: saved.queuedMessages.map(decodeQueuedThreadMessage),
@@ -910,6 +1083,39 @@ async function loadPersistedComposerState(): Promise<
   }
 }
 
+// A send owns its record by identity. Its draft survives ID replacement and is unique to
+// that attempt, so later picks can follow it without modifying the in-flight request.
+const pendingSideDrafts = new WeakMap<ComposerDraft, ComposerDraft>();
+const returnDraft = (draft: ComposerDraft) => pendingSideDrafts.get(draft) ?? draft;
+
+function draftToSave({ sentSideMessages, ...draft }: ComposerDraft) {
+  // Keep the text on screen in the draft itself; every stored question still parses as a command.
+  const messages = sentSideMessages?.filter(
+    (message) =>
+      message.status !== "shown" ||
+      splitSideQuestion(draft.text) !== null ||
+      (hasInlineSideMarker(draft.text) && savedQuestionStillInText(draft.text, message)),
+  );
+  return {
+    ...draft,
+    ...(draft.restoredMessages && {
+      restoredMessages: withoutDeletedMessages(draft.restoredMessages, draft.text),
+    }),
+    ...(messages?.length && {
+      sentSideMessages: messages.map(
+        ({ status, before: _before, onDiscard: _onDiscard, ...message }) => ({
+          ...message,
+          shown: status === "shown",
+          draft: returnDraft(message.draft),
+        }),
+      ),
+    }),
+  };
+}
+
+const draftsToSave = (drafts: Record<string, ComposerDraft>) =>
+  Object.fromEntries(Object.entries(drafts).map(([key, draft]) => [key, draftToSave(draft)]));
+
 async function writePersistedComposerState(
   drafts: Record<string, ComposerDraft>,
   stickyModelSelection: ModelSelection | null,
@@ -924,7 +1130,7 @@ async function writePersistedComposerState(
     );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
-      drafts: nonEmptyDrafts,
+      drafts: draftsToSave(nonEmptyDrafts),
       ...(stickyModelSelection ? { stickyModelSelection } : {}),
       ...(Object.keys(appAtomRegistry.get(modelOptionMemoryAtom)).length > 0
         ? { modelOptionMemory: appAtomRegistry.get(modelOptionMemoryAtom) }
@@ -936,7 +1142,7 @@ async function writePersistedComposerState(
               Object.entries(cloudDrafts.signedOut).map(([id, saved]) => [
                 id,
                 {
-                  drafts: saved.drafts,
+                  drafts: draftsToSave(saved.drafts),
                   queuedMessages: saved.queuedMessages.map(encodeQueuedThreadMessage),
                 },
               ]),
@@ -987,9 +1193,11 @@ export async function flushComposerDrafts(): Promise<void> {
   } while (persistTimer !== null || persistRetryNeeded);
 }
 
+const draftOwner = (draft: ComposerDraft) => ({ attachments: draftOwnedAttachments(draft) });
+
 function signedOutAttachmentOwners() {
   return Object.values(appAtomRegistry.get(composerCloudDraftsAtom).signedOut).flatMap((saved) => [
-    ...Object.values(saved.drafts),
+    ...Object.values(saved.drafts).map(draftOwner),
     ...saved.queuedMessages,
   ]);
 }
@@ -1029,7 +1237,7 @@ function isComposerAttachmentFileReferenced(fileUri: string): boolean {
     return true;
   }
   const referenceKey = composerAttachmentFileReferenceKey(fileUri);
-  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
+  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom)).map(draftOwner);
   const queuedMessages = Object.values(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   ).flat();
@@ -1046,7 +1254,7 @@ function isComposerAttachmentUploadReferenced(
   environmentId: EnvironmentId,
   attachmentId: string,
 ): boolean {
-  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
+  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom)).map(draftOwner);
   const queuedMessages = Object.values(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   ).flat();
@@ -1206,10 +1414,18 @@ export function ensureComposerDraftsLoaded(): void {
     appAtomRegistry.set(composerCloudDraftsAtom, persisted.cloudDrafts);
     if (Object.keys(persisted.drafts).length > 0) {
       const current = appAtomRegistry.get(composerDraftsAtom);
-      appAtomRegistry.set(composerDraftsAtom, {
-        ...persisted.drafts,
-        ...current,
-      });
+      const next = { ...persisted.drafts, ...current };
+      // During recovery, keep edits made on either side of the restart.
+      for (const [key, draft] of Object.entries(current)) {
+        const saved = persisted.drafts[key];
+        if (!saved?.sentSideMessages?.length) continue;
+        next[key] = {
+          ...draft,
+          ...appendSideContent(draft, saved),
+          sentSideMessages: [...saved.sentSideMessages, ...(draft.sentSideMessages ?? [])],
+        };
+      }
+      appAtomRegistry.set(composerDraftsAtom, next);
     }
     if (
       persisted.stickyModelSelection !== null &&
@@ -1260,6 +1476,156 @@ export async function getComposerCloudAccountId(): Promise<string | null> {
   return appAtomRegistry.get(composerCloudDraftsAtom).accountId;
 }
 
+function unconfirmedSideEntry(message: SentSideMessage, keepSending = false): SentSideMessage {
+  if (keepSending && message.status === "sending") return message;
+  const { before: _before, onDiscard: _onDiscard, ...entry } = message;
+  return { ...entry, draft: returnDraft(entry.draft), status: "unconfirmed" };
+}
+
+const uniqueAttachments = (lists: ReadonlyArray<ReadonlyArray<DraftComposerAttachment>>) =>
+  lists
+    .flat()
+    .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
+
+function knownSideSettings(draft: ComposerDraft): SideQuestionSettings {
+  const settingsCandidates = [shownSideMessage(draft)?.draft, draft.sideQuestionSettings, draft];
+  const modelSelection = settingsCandidates.find(
+    (candidate) => candidate?.modelSelection,
+  )?.modelSelection;
+  const runtimeMode = settingsCandidates.find((candidate) => candidate?.runtimeMode)?.runtimeMode;
+  const interactionMode = settingsCandidates.find(
+    (candidate) => candidate?.interactionMode,
+  )?.interactionMode;
+  return {
+    ...(modelSelection ? { modelSelection } : {}),
+    ...(runtimeMode ? { runtimeMode } : {}),
+    ...(interactionMode ? { interactionMode } : {}),
+  };
+}
+
+/** The settings of the returned question on screen, to keep when its saved entry goes. */
+function screenSideSettings(
+  draft: ComposerDraft,
+  question: ComposerDraftContent | undefined,
+): SideQuestionSettings | undefined {
+  const shown = shownSideMessage(draft);
+  if (!shown) return draft.sideQuestionSettings;
+  const onScreen =
+    question !== undefined ||
+    (hasInlineSideMarker(draft.text) && savedQuestionStillInText(draft.text, shown));
+  if (!onScreen) return draft.sideQuestionSettings;
+  const { modelSelection, runtimeMode, interactionMode } = shown.draft;
+  return { modelSelection, runtimeMode, interactionMode };
+}
+
+/** One send for both questions: the live question's settings, with the narrower permission. */
+function joinedSideSettings(live: ComposerDraft, archived: ComposerDraft): SideQuestionSettings {
+  const settings = knownSideSettings(live);
+  const archivedMode = knownSideSettings(archived).runtimeMode;
+  const runtimeMode =
+    settings.runtimeMode && archivedMode
+      ? sideMessageRuntimeMode(settings.runtimeMode, archivedMode)
+      : (settings.runtimeMode ?? archivedMode);
+  return { ...settings, ...(runtimeMode ? { runtimeMode } : {}) };
+}
+
+function newSideEntry(
+  question: ComposerDraftContent,
+  draft: ComposerDraft,
+): SentSideMessage | undefined {
+  const settings = knownSideSettings(draft);
+  if (!settings.modelSelection || !settings.runtimeMode || !settings.interactionMode)
+    return undefined;
+  return {
+    targetThreadId: ThreadIdSchema.make(newDraftId()),
+    forkCommandId: CommandIdSchema.make(newDraftId()),
+    commandId: CommandIdSchema.make(newDraftId()),
+    messageId: MessageIdSchema.make(newDraftId()),
+    status: "unconfirmed",
+    draft: {
+      ...question,
+      modelSelection: settings.modelSelection,
+      runtimeMode: settings.runtimeMode,
+      interactionMode: settings.interactionMode,
+    },
+  };
+}
+
+function takeSideDraftApart(draft: ComposerDraft, keepSending = false) {
+  const messages = draft.sentSideMessages ?? [];
+  const shown = shownSideMessage(draft);
+  const entryIndex = messages.findLastIndex((message) => {
+    const candidate = splitSideQuestionDraft(draft, message);
+    if (candidate === null) return false;
+    if (sameSideQuestionContent(candidate.question, message.draft)) return true;
+    // Undo can restore a waiting question's text without its attachment; keep its entry.
+    // For the shown entry the screen wins: there the user removed the attachment.
+    return (
+      message !== shown &&
+      candidate.question.text === message.draft.text &&
+      candidate.question.attachments.length === 0 &&
+      candidate.question.context === undefined
+    );
+  });
+  const entry = messages[entryIndex];
+  const parts = splitSideQuestionDraft(draft, entry ?? shown ?? messages.at(-1));
+  const entries = messages
+    .filter((message) => message !== entry && message !== shown)
+    .map((message) => unconfirmedSideEntry(message, keepSending));
+  const note = parts?.note ?? {
+    text: draft.text,
+    ...(draft.context ? { context: draft.context } : {}),
+    attachments: draft.attachments,
+  };
+  return { note, question: parts?.question, entry, entries };
+}
+
+type SideDraftBuild = {
+  base: ComposerDraft;
+  note: ComposerDraftContent;
+  question?: ComposerDraftContent;
+  entries: ReadonlyArray<SentSideMessage>;
+};
+
+function buildSideDraft({ base, note, question, entries }: SideDraftBuild): ComposerDraft {
+  const text = [note.text, question?.text].filter(Boolean).join("\n\n");
+  const context = mergeReferencedComposerContext(text, note.context, question?.context);
+  const shownIndex = entries.findIndex(
+    (entry) =>
+      question !== undefined &&
+      entry.status !== "sending" &&
+      sameSideQuestionContent(entry.draft, question),
+  );
+  const messages = entries.map((entry, index) =>
+    index === shownIndex
+      ? { ...entry, status: "shown" as const, before: note }
+      : unconfirmedSideEntry(entry, true),
+  );
+  return {
+    ...base,
+    text,
+    context,
+    attachments: uniqueAttachments([note.attachments, ...(question ? [question.attachments] : [])]),
+    sentSideMessages: messages.length ? messages : undefined,
+  };
+}
+
+function suspendSideMessages(draft: ComposerDraft): ComposerDraft {
+  if (!draft.sentSideMessages?.length) return draft;
+  const { note, question, entry, entries } = takeSideDraftApart(draft);
+  const stripQuestion = question !== undefined && entry !== undefined;
+  const { sideQuestionSettings: _settings, ...withoutSettings } = draft;
+  const settings = stripQuestion ? undefined : screenSideSettings(draft, question);
+  const base = { ...withoutSettings, ...(settings ? { sideQuestionSettings: settings } : {}) };
+  const sentEntries = entry ? [entry, ...entries] : entries;
+  return buildSideDraft({
+    base,
+    note,
+    question: stripQuestion ? undefined : question,
+    entries: sentEntries,
+  });
+}
+
 export async function archiveCloudComposerDrafts(
   accountId: string | null,
   environmentIds: ReadonlySet<EnvironmentId>,
@@ -1281,7 +1647,8 @@ export async function archiveCloudComposerDrafts(
   for (const [key, draft] of Object.entries(current)) {
     const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued, draft);
     if (environmentId !== null && environmentIds.has(environmentId)) {
-      savedDrafts[key] = draft;
+      // Signing out revokes the in-memory sender, just like a restart.
+      savedDrafts[key] = suspendSideMessages(draft);
       delete remaining[key];
     }
   }
@@ -1411,32 +1778,81 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
     }
     updateComposerDrafts((current) => {
       const restored = { ...current };
-      for (const [key, draft] of Object.entries(saved.drafts)) {
-        const existing = current[key];
-        const attachmentIds = new Set(existing?.attachments.map((attachment) => attachment.id));
-        restored[key] = existing
-          ? {
-              ...draft,
-              ...existing,
-              text: mergeComposerDraftText(existing.text, draft.text),
-              context: mergeReferencedComposerContext(
-                mergeComposerDraftText(existing.text, draft.text),
-                draft.context,
-                existing.context,
-              ),
-              // A concurrent import must not lose files, even above the send limit.
-              attachments: [
-                ...existing.attachments,
-                ...draft.attachments.filter((attachment) => !attachmentIds.has(attachment.id)),
-              ],
-              importedShareIds: [
-                ...new Set([
-                  ...(existing.importedShareIds ?? []),
-                  ...(draft.importedShareIds ?? []),
-                ]),
-              ],
-            }
-          : draft;
+      for (const [key, savedDraft] of Object.entries(saved.drafts)) {
+        const liveDraft = current[key];
+        const archived = takeSideDraftApart(savedDraft, true);
+        const live = takeSideDraftApart(liveDraft ?? EMPTY_DRAFT, true);
+        const importedShareIds = [
+          ...new Set([liveDraft, savedDraft].flatMap((draft) => draft?.importedShareIds ?? [])),
+        ];
+        const archivedEntry = archived.question
+          ? (archived.entry ?? newSideEntry(archived.question, savedDraft))
+          : undefined;
+        const joinArchivedQuestion =
+          live.question !== undefined &&
+          archived.question !== undefined &&
+          !archivedEntry &&
+          !sameSideQuestionContent(live.question, archived.question);
+        const entries = [
+          ...live.entries,
+          ...(live.entry && !joinArchivedQuestion ? [live.entry] : []),
+          ...(archivedEntry ? [archivedEntry] : []),
+          ...archived.entries,
+        ];
+        let question = live.question ?? archived.question;
+        if (joinArchivedQuestion && live.question && archived.question) {
+          const text =
+            live.question.text === archived.question.text
+              ? live.question.text
+              : `${live.question.text}\n\n${archived.question.text}`;
+          const context = mergeReferencedComposerContext(
+            text,
+            live.question.context,
+            archived.question.context,
+          );
+          question = {
+            text,
+            ...(context ? { context } : {}),
+            attachments: uniqueAttachments([
+              live.question.attachments,
+              archived.question.attachments,
+            ]),
+          };
+        }
+        const archivedQuestionStaysText =
+          live.question === undefined &&
+          archived.question !== undefined &&
+          archivedEntry === undefined;
+        const { sideQuestionSettings: baseSettings, ...baseDraft } = liveDraft ?? savedDraft;
+        let sideQuestionSettings = baseSettings;
+        if (archivedQuestionStaysText) sideQuestionSettings = knownSideSettings(savedDraft);
+        else if (joinArchivedQuestion && liveDraft)
+          sideQuestionSettings = joinedSideSettings(liveDraft, savedDraft);
+        else if (liveDraft && !live.entry)
+          sideQuestionSettings = screenSideSettings(liveDraft, live.question);
+        const noteText = mergeComposerDraftText(live.note.text, archived.note.text);
+        const noteContext = mergeReferencedComposerContext(
+          noteText,
+          live.note.context,
+          archived.note.context,
+        );
+        const note: ComposerDraftContent = {
+          text: noteText,
+          ...(noteContext ? { context: noteContext } : {}),
+          attachments: uniqueAttachments([live.note.attachments, archived.note.attachments]),
+        };
+        restored[key] = buildSideDraft({
+          base: {
+            ...baseDraft,
+            ...(importedShareIds.length ? { importedShareIds } : {}),
+            ...(sideQuestionSettings && Object.keys(sideQuestionSettings).length > 0
+              ? { sideQuestionSettings }
+              : {}),
+          },
+          note,
+          question,
+          entries: [...new Map(entries.map((entry) => [entry.messageId, entry])).values()],
+        });
       }
       return restored;
     });
@@ -1448,11 +1864,34 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   await flushComposerDrafts();
 }
 
+function keepsSideQuestionSettings(text: string): boolean {
+  return splitSideQuestion(text) !== null || hasInlineSideMarker(text);
+}
+
+function withoutStaleSideQuestionSettings(draft: ComposerDraft): ComposerDraft {
+  if (!draft.sideQuestionSettings || keepsSideQuestionSettings(draft.text)) return draft;
+  const { sideQuestionSettings: _sideQuestionSettings, ...rest } = draft;
+  return rest;
+}
+
+function pruneStaleSideQuestionSettings(
+  drafts: Record<string, ComposerDraft>,
+): Record<string, ComposerDraft> {
+  let next = drafts;
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!draft.sideQuestionSettings || keepsSideQuestionSettings(draft.text)) continue;
+    if (next === drafts) next = { ...drafts };
+    const { sideQuestionSettings: _sideQuestionSettings, ...rest } = draft;
+    next[key] = rest;
+  }
+  return next;
+}
+
 function updateComposerDrafts(
   update: (current: Record<string, ComposerDraft>) => Record<string, ComposerDraft>,
 ): void {
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = update(current);
+  const next = pruneStaleSideQuestionSettings(update(current));
   if (next === current) {
     return;
   }
@@ -1714,13 +2153,51 @@ export function setComposerDraftAttachmentUpload(
 export function updateComposerDraftSettings(
   draftKey: string,
   settings: Partial<ComposerDraftSettingsUpdate>,
+  source: "picker" | "recovery" = "picker",
 ): void {
   updateComposerDrafts((current) => {
-    const draft = {
-      ...normalizeDraft(current[draftKey]),
+    const draft = normalizeDraft(current[draftKey]);
+    const { modelSelection, interactionMode, runtimeMode } = settings;
+    const chosen = resolveComposerDraftSettings(draft);
+    const picker = source === "picker" && (modelSelection || interactionMode || runtimeMode);
+    // Parent picks can be released as soon as the thread acknowledges them.
+    const sentSideMessages = picker
+      ? draft.sentSideMessages?.map((entry) => {
+          // Accepted B: a pick made while the question line is hidden stays on the draft;
+          // when the line returns, a Full-access pick shows and sends Full access.
+          if (!chosen.questionLine && entry.status === "shown") return entry;
+          const prior = returnDraft(entry.draft);
+          const next = {
+            ...prior,
+            ...(modelSelection && { modelSelection }),
+            ...(interactionMode && { interactionMode }),
+            ...(runtimeMode && {
+              runtimeMode:
+                entry.status === "shown"
+                  ? runtimeMode
+                  : (sideMessageRuntimeMode(prior.runtimeMode, runtimeMode) ?? runtimeMode),
+            }),
+          };
+          if (entry.status !== "sending") return { ...entry, draft: next };
+          pendingSideDrafts.set(entry.draft, next);
+          return entry;
+        })
+      : draft.sentSideMessages;
+    const sideQuestionSettings =
+      picker && chosen.questionLine && draft.sideQuestionSettings
+        ? {
+            ...draft.sideQuestionSettings,
+            ...(modelSelection && { modelSelection }),
+            ...(interactionMode && { interactionMode }),
+            ...(runtimeMode && { runtimeMode }),
+          }
+        : draft.sideQuestionSettings;
+    return withComposerDraft(current, draftKey, {
+      ...draft,
       ...settings,
-    };
-    return withComposerDraft(current, draftKey, draft);
+      ...(sentSideMessages && { sentSideMessages }),
+      ...(sideQuestionSettings && { sideQuestionSettings }),
+    });
   });
 }
 
@@ -1827,10 +2304,12 @@ export function clearComposerDraftContentState(
   }
   const {
     importedShareIds: _importedShareIds,
+    restoredMessages: _restoredMessages,
     context: _context,
     modelSelection,
     workspaceSelection,
     project: _project,
+    sideQuestionSettings: _sideQuestionSettings,
     ...retained
   } = existing;
   const draft = {
@@ -1889,11 +2368,12 @@ function mergeComposerDraftText(existing: string, incoming: string): string {
 
 function mergeReferencedComposerContext(
   text: string,
-  first?: OrchestrationMessageContext,
-  second?: OrchestrationMessageContext,
+  ...contexts: ReadonlyArray<OrchestrationMessageContext | undefined>
 ) {
-  const records = new Map((first?.records ?? []).map((record) => [record.contextId, record]));
-  for (const record of second?.records ?? []) records.set(record.contextId, record);
+  const records = new Map<string, OrchestrationMessageContext["records"][number]>();
+  for (const context of contexts) {
+    for (const record of context?.records ?? []) records.set(record.contextId, record);
+  }
   if (records.size === 0) return undefined;
   return referencedComposerContext(text, { version: 1, records: [...records.values()] });
 }
@@ -1905,6 +2385,17 @@ export function mergeComposerDraftContentState(
 ): Record<string, ComposerDraft> {
   const existing = normalizeDraft(current[draftKey]);
   if (content.sourceShareId && existing.importedShareIds?.includes(content.sourceShareId)) {
+    return current;
+  }
+  const { restored } = content;
+  // Another restore of this message landed since its missing parts were chosen.
+  if (
+    restored &&
+    restored.earlier !==
+      existing.restoredMessages?.find(
+        ({ approvalId }) => approvalId === restored.message.approvalId,
+      )
+  ) {
     return current;
   }
   const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
@@ -1919,7 +2410,11 @@ export function mergeComposerDraftContentState(
     0,
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   );
-  const text = mergeComposerDraftText(existing.text, content.text);
+  // A retried merge must not repeat its text, but a held message may match what is there by chance.
+  const text =
+    restored && existing.text !== "" && content.text !== ""
+      ? `${existing.text}\n\n${content.text}`
+      : mergeComposerDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);
   const importedShareIds = content.sourceShareId
     ? [...(existing.importedShareIds ?? []), content.sourceShareId]
@@ -1928,6 +2423,7 @@ export function mergeComposerDraftContentState(
     text === existing.text &&
     attachments.length === existing.attachments.length &&
     content.context === undefined &&
+    restored === undefined &&
     importedShareIds === existing.importedShareIds
   ) {
     return current;
@@ -1945,6 +2441,9 @@ export function mergeComposerDraftContentState(
         attachments,
         context,
         ...(importedShareIds ? { importedShareIds } : {}),
+        ...(restored && {
+          restoredMessages: withRestoredHeldMessage(existing.restoredMessages, restored.message),
+        }),
       },
       content.sourceShareId ? attachments.slice(existing.attachments.length) : [],
     ),
@@ -1965,7 +2464,9 @@ export async function mergeComposerDraftContent(
     persistTimer = null;
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = mergeComposerDraftContentState(current, draftKey, content);
+  const next = pruneStaleSideQuestionSettings(
+    mergeComposerDraftContentState(current, draftKey, content),
+  );
   const currentAttachmentIds = new Set(
     normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
   );
@@ -1992,11 +2493,13 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.attachments === b.attachments &&
     a.context === b.context &&
     a.importedShareIds === b.importedShareIds &&
+    a.restoredMessages === b.restoredMessages &&
     a.modelSelection === b.modelSelection &&
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
-    a.workspaceSelection === b.workspaceSelection
+    a.workspaceSelection === b.workspaceSelection &&
+    a.sentSideMessages === b.sentSideMessages
   );
 }
 
@@ -2065,11 +2568,13 @@ export async function undoComposerDraftMerge(
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  const next = undoComposerDraftMergeState(
-    appAtomRegistry.get(composerDraftsAtom),
-    draftKey,
-    snapshot,
-    merged,
+  const next = pruneStaleSideQuestionSettings(
+    undoComposerDraftMergeState(
+      appAtomRegistry.get(composerDraftsAtom),
+      draftKey,
+      snapshot,
+      merged,
+    ),
   );
   appAtomRegistry.set(composerDraftsAtom, next);
   await persistenceQueue.run(() =>
@@ -2086,12 +2591,202 @@ export function clearComposerDraftContent(
     readonly deferAttachmentCleanup?: boolean;
   },
 ): void {
-  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
+  const previous = getComposerDraftSnapshot(draftKey);
+  const previousAttachments = previous.attachments;
+  const shown = shownSideMessage(previous);
   markComposerDraftReset(draftKey);
-  updateComposerDrafts((current) => clearComposerDraftContentState(current, draftKey, options));
+  updateComposerDrafts((current) => {
+    const cleared = clearComposerDraftContentState(current, draftKey, options);
+    const draft = cleared[draftKey];
+    if (!draft || !shown || !draft.sentSideMessages?.includes(shown)) return cleared;
+    const remaining = draft.sentSideMessages.filter((entry) => entry !== shown);
+    return withComposerDraft(cleared, draftKey, {
+      ...draft,
+      sentSideMessages: remaining.length ? remaining : undefined,
+    });
+  });
+  if (shown) retireSideMessage(draftKey, shown);
   if (!options?.deferAttachmentCleanup) {
     scheduleUnusedComposerAttachmentCleanup(previousAttachments);
   }
+}
+
+export const pendingSideMessageAtom = Atom.family((draftKey: string) =>
+  Atom.make((get) => {
+    const messages = get(composerDraftsAtom)[draftKey]?.sentSideMessages;
+    return (
+      messages?.find((entry) => entry.status === "shown") ??
+      messages?.find((entry) => entry.status === "unconfirmed")
+    );
+  }).pipe(
+    Atom.withEquality(
+      (a: SentSideMessage | undefined, b: SentSideMessage | undefined) =>
+        a?.messageId === b?.messageId,
+    ),
+  ),
+);
+
+/** Moves the content and its IDs together. Later typing queues behind this one write. */
+export async function saveSideMessage(
+  draftKey: string,
+  message: SentSideMessage,
+  previous?: SentSideMessage,
+): Promise<boolean> {
+  if (!previous) markComposerDraftReset(draftKey);
+  let retired: SentSideMessage | undefined;
+  updateComposerDrafts((current) => {
+    const draft = normalizeDraft(current[draftKey]);
+    if (previous) {
+      if (!draft.sentSideMessages?.includes(previous)) return current;
+      return {
+        ...current,
+        [draftKey]: {
+          ...draft,
+          sentSideMessages: draft.sentSideMessages.map((entry) =>
+            entry === previous ? message : entry,
+          ),
+        },
+      };
+    }
+    const shown = shownSideMessage(draft);
+    const parts = splitSideQuestionDraft(draft, shown);
+    const note = parts?.note ?? { text: "", attachments: [] };
+    const sent = (draft.sentSideMessages ?? []).filter(
+      (entry) => entry !== shown && entry.messageId !== message.messageId,
+    );
+    if (shown && shown.messageId !== message.messageId) retired = shown;
+    const {
+      context: _context,
+      sideQuestionSettings: _sideQuestionSettings,
+      ...withoutContext
+    } = draft;
+    return {
+      ...current,
+      [draftKey]: {
+        ...withoutContext,
+        text: note.text,
+        ...(note.context ? { context: note.context } : {}),
+        attachments: note.attachments,
+        sentSideMessages: [...sent, message],
+      },
+    };
+  });
+  if (retired) retireSideMessage(draftKey, retired);
+  const ownsAttempt = () =>
+    getComposerDraftSnapshot(draftKey).sentSideMessages?.includes(message) === true;
+  return persistenceQueue.run(async () => {
+    await waitForComposerDraftsLoaded();
+    if (!ownsAttempt()) return false;
+    await writePersistedComposerState(
+      appAtomRegistry.get(composerDraftsAtom),
+      appAtomRegistry.get(stickyComposerModelSelectionAtom),
+    );
+    return ownsAttempt();
+  });
+}
+
+function withoutSideQuestion(draft: ComposerDraft, note: ComposerDraftContent): ComposerDraft {
+  const {
+    context: _context,
+    sideQuestionSettings: _sideQuestionSettings,
+    ...withoutContext
+  } = draft;
+  return {
+    ...withoutContext,
+    text: note.text,
+    ...(note.context ? { context: note.context } : {}),
+    attachments: note.attachments,
+  };
+}
+
+/** A stale screen or a late write cannot complete a newer attempt, even with the same IDs. */
+export function settleSentSideMessage(
+  draftKey: string,
+  messageId: MessageId,
+  arrived: boolean | null,
+  attempt?: SentSideMessage,
+  onDiscard?: () => void,
+): void {
+  const draft = getComposerDraftSnapshot(draftKey);
+  const messages = draft.sentSideMessages;
+  const message = messages?.find((entry) => entry.messageId === messageId);
+  if (!messages || !message || (attempt ? message !== attempt : message.status === "sending"))
+    return;
+  if (arrived) {
+    if (message.status === "shown") markComposerDraftReset(draftKey);
+    updateComposerDrafts((current) => {
+      const liveDraft = normalizeDraft(current[draftKey]);
+      let kept = liveDraft;
+      if (message.status === "shown") {
+        const parts = splitSideQuestionDraft(liveDraft, message);
+        if (parts && sameSideQuestionContent(parts.question, message.draft)) {
+          kept = withoutSideQuestion(liveDraft, parts.note);
+        } else if (parts || hasInlineSideMarker(liveDraft.text)) {
+          kept = {
+            ...liveDraft,
+            sideQuestionSettings: {
+              modelSelection: message.draft.modelSelection,
+              runtimeMode: message.draft.runtimeMode,
+              interactionMode: message.draft.interactionMode,
+            },
+          };
+        }
+      }
+      const remaining = (liveDraft.sentSideMessages ?? []).filter((entry) => entry !== message);
+      return withComposerDraft(current, draftKey, {
+        ...kept,
+        sentSideMessages: remaining.length ? remaining : undefined,
+      });
+    });
+    scheduleUnusedComposerAttachmentCleanup(message.draft.attachments);
+    return;
+  }
+  if (message.status === "shown") {
+    if (onDiscard && !message.onDiscard)
+      updateComposerDrafts((current) => ({
+        ...current,
+        [draftKey]: {
+          ...draft,
+          sentSideMessages: messages.map((entry) =>
+            entry === message ? { ...entry, onDiscard } : entry,
+          ),
+        },
+      }));
+    return;
+  }
+  const busy = messages.some((other) => other !== message && other.status === "shown");
+  if (busy && !attempt) return;
+  const parts = splitSideQuestionDraft(draft, message);
+  if (!busy && parts && sameSideQuestionContent(parts.question, message.draft)) {
+    const restored: SentSideMessage = {
+      ...message,
+      status: "shown",
+      before: parts.note,
+      ...(onDiscard ? { onDiscard } : {}),
+    };
+    updateComposerDrafts((current) => ({
+      ...current,
+      [draftKey]: {
+        ...draft,
+        sentSideMessages: messages.map((entry) => (entry === message ? restored : entry)),
+      },
+    }));
+    return;
+  }
+  const before = { text: draft.text, context: draft.context, attachments: draft.attachments };
+  if (!busy) markComposerDraftReset(draftKey);
+  const returned = { ...message, draft: returnDraft(message.draft) };
+  const restored: SentSideMessage = busy
+    ? { ...returned, status: "unconfirmed" }
+    : { ...returned, status: "shown", before, onDiscard };
+  updateComposerDrafts((current) => ({
+    ...current,
+    [draftKey]: {
+      ...draft,
+      ...(busy ? {} : appendSideContent(before, message.draft)),
+      sentSideMessages: messages.map((entry) => (entry === message ? restored : entry)),
+    },
+  }));
 }
 
 export function clearComposerDraft(
@@ -2100,7 +2795,9 @@ export function clearComposerDraft(
 ): void {
   abortComposerDraftOperations(draftKey);
   markComposerDraftReset(draftKey);
-  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
+  const previous = getComposerDraftSnapshot(draftKey);
+  const previousAttachments = draftOwnedAttachments(previous);
+  const shown = shownSideMessage(previous);
   updateComposerDrafts((current) => {
     if (!current[draftKey]) {
       return current;
@@ -2109,6 +2806,7 @@ export function clearComposerDraft(
     delete next[draftKey];
     return next;
   });
+  if (shown) retireSideMessage(draftKey, shown);
   if (!options?.deferAttachmentCleanup) {
     scheduleUnusedComposerAttachmentCleanup(previousAttachments);
   }
@@ -2248,7 +2946,7 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
   const next = removeComposerDraftsForEnvironment(current, environmentId);
   const removedAttachments = Object.entries(current)
     .filter(([draftKey]) => next[draftKey] === undefined)
-    .flatMap(([, draft]) => draft.attachments);
+    .flatMap(([, draft]) => draftOwnedAttachments(draft));
   // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
   const environmentPrefix = `${environmentId}:`;
   abortComposerDraftOperationsWhere(
@@ -2321,37 +3019,90 @@ type ComposerDraftSettings = Pick<
   ComposerDraft,
   "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext"
 >;
-const EMPTY_DRAFT_SETTINGS: ComposerDraftSettings = {};
-const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
-  Atom.make((get): ComposerDraftSettings => {
-    const draft = get(composerDraftAtom(draftKey));
-    return {
-      modelSelection: draft.modelSelection,
-      runtimeMode: draft.runtimeMode,
-      interactionMode: draft.interactionMode,
-      freshContext: draft.freshContext,
-    };
-  }).pipe(
-    Atom.withEquality(
-      (a: ComposerDraftSettings, b: ComposerDraftSettings) =>
-        a.modelSelection === b.modelSelection &&
-        a.runtimeMode === b.runtimeMode &&
-        a.interactionMode === b.interactionMode &&
-        a.freshContext === b.freshContext,
-    ),
-  ),
-);
-const EMPTY_DRAFT_SETTINGS_ATOM = Atom.make(EMPTY_DRAFT_SETTINGS);
+export function sideMessageRuntimeMode(
+  saved: RuntimeMode | undefined,
+  current: RuntimeMode | undefined,
+) {
+  return saved && isRuntimeModeAbove(saved, current) ? current : saved;
+}
 
-export function useComposerDraftSettings(draftKey: string | null): ComposerDraftSettings {
+export interface ComposerDraftSettingsChoice extends ComposerDraftSettings {
+  readonly questionLine: boolean;
+}
+
+/** What the composer shows and Send uses for this text: the saved question's settings on a
+ * question line (limited by the composer's pick or the thread mode), or the draft's own
+ * settings otherwise. */
+export function resolveComposerDraftSettings(
+  draft: ComposerDraft,
+  threadMode?: RuntimeMode,
+): ComposerDraftSettingsChoice {
+  const questionLine = splitSideQuestion(draft.text) !== null;
+  const shown = draft.sentSideMessages?.find((entry) => entry.status === "shown")?.draft;
+  const saved = questionLine ? (shown ?? draft.sideQuestionSettings) : undefined;
+  if (saved) {
+    return {
+      modelSelection: saved.modelSelection ?? draft.modelSelection,
+      interactionMode: saved.interactionMode ?? draft.interactionMode,
+      runtimeMode: sideMessageRuntimeMode(saved.runtimeMode, draft.runtimeMode ?? threadMode),
+      freshContext: draft.freshContext,
+      questionLine,
+    };
+  }
+  return {
+    modelSelection: draft.modelSelection,
+    interactionMode: draft.interactionMode,
+    runtimeMode: draft.runtimeMode,
+    freshContext: draft.freshContext,
+    questionLine,
+  };
+}
+
+function sameComposerDraftSettings(
+  left: ComposerDraftSettingsChoice,
+  right: ComposerDraftSettingsChoice,
+): boolean {
+  return (
+    left.modelSelection === right.modelSelection &&
+    left.interactionMode === right.interactionMode &&
+    left.runtimeMode === right.runtimeMode &&
+    left.freshContext === right.freshContext
+  );
+}
+
+export const composerDraftSettingsAtom = Atom.family(
+  (input: { readonly draftKey: string; readonly threadMode?: RuntimeMode }) =>
+    Atom.make((get) =>
+      resolveComposerDraftSettings(get(composerDraftAtom(input.draftKey)), input.threadMode),
+    ).pipe(Atom.withEquality(sameComposerDraftSettings)),
+);
+const EMPTY_DRAFT_SETTINGS_CHOICE_ATOM = Atom.make<ComposerDraftSettingsChoice>({
+  questionLine: false,
+});
+
+// Permission readers must supply the live thread ceiling, including the sheet and managed notice.
+export function useComposerDraftSettings(
+  draftKey: string | null,
+): Omit<ComposerDraftSettings, "runtimeMode">;
+export function useComposerDraftSettings(
+  draftKey: string | null,
+  threadMode: RuntimeMode | undefined,
+): ComposerDraftSettings;
+export function useComposerDraftSettings(
+  draftKey: string | null,
+  threadMode?: RuntimeMode,
+): ComposerDraftSettings {
   const settings = useAtomValue(
-    draftKey ? composerDraftSettingsAtom(draftKey) : EMPTY_DRAFT_SETTINGS_ATOM,
+    draftKey
+      ? composerDraftSettingsAtom({ draftKey, threadMode })
+      : EMPTY_DRAFT_SETTINGS_CHOICE_ATOM,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading persisted composer drafts from native storage on first use
   useEffect(() => {
     ensureComposerDraftsLoaded();
   }, []);
-  return settings;
+  const { modelSelection, interactionMode, runtimeMode, freshContext } = settings;
+  return { modelSelection, interactionMode, runtimeMode, freshContext };
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {

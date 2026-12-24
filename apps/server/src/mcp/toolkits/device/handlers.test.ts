@@ -1,7 +1,7 @@
 import type { DeviceHostSummary } from "@t3tools/contracts";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { openedDeviceSummary, resolveHostId } from "./handlers.ts";
 
 const device = {

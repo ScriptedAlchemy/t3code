@@ -2,9 +2,9 @@
 
 // oxlint-disable effecttsgo/node-builtin-import -- This isolated package check replaces the remote's CLI boundary before loading it.
 import * as NodeAssert from "node:assert/strict";
+import * as NodeEvents from "node:events";
 import * as NodeModule from "node:module";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -27,7 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { FEATURE_COMPANION_MANIFEST } from "@t3tools/plugin-api/feature-installation";
 import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
-import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
+import { featureInstallationRoot, readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -52,6 +52,7 @@ import {
   messageUpdatedEvent,
   runEvent,
 } from "../testkit/PersistenceFixtures.ts";
+import { peekabooRelease } from "../testkit/FeatureTools.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../src/mcp/McpInvocationContext.ts";
@@ -69,6 +70,7 @@ import * as FeaturePreviews from "../src/plugins/FeaturePreviews.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import { serveInstalledNode } from "../src/plugins/installedNodeArtifacts.ts";
 import { peekabooSelection } from "../src/plugins/Peekaboo.ts";
+import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 const png = Buffer.from(
@@ -256,14 +258,9 @@ const stores = Layer.mergeAll(
 const check = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dist = yield* path.fromFileUrl(
-    new URL("../../../packages/plugin-peekaboo/dist", import.meta.url),
-  );
+  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
+  const pin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
   const digest = yield* Digest.Digest;
-  const pin = yield* digest.digestHex(
-    Digest.sha256,
-    yield* fs.readFile(path.join(dist, FEATURE_COMPANION_MANIFEST)),
-  );
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
     const unsupported = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
@@ -287,9 +284,18 @@ const check = Effect.gen(function* () {
   );
   yield* Effect.flip(installer.enable(dist, "0".repeat(64)));
   const previous = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-  yield* fs.copy(dist, previous);
+  const staging = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+  const download = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
+    Effect.provide(FeaturePluginInstaller.layer(staging)),
+  );
+  yield* download.stage(dist, pin);
+  const store = yield* featureInstallationRoot(staging);
+  yield* fs.copy(path.join(store, "installed"), path.join(previous, "plugin-artifacts/installed"));
   const manifest = path.join(previous, FEATURE_COMPANION_MANIFEST);
-  const older = (yield* fs.readFileString(manifest)).replaceAll('"minNapi":8', '"minNapi":7');
+  const older = (yield* fs.readFileString(path.join(store, "locks", pin + ".json"))).replaceAll(
+    '"minNapi":8',
+    '"minNapi":7',
+  );
   yield* fs.writeFileString(manifest, older);
   const priorPin = yield* digest.digestHex(Digest.sha256, yield* fs.readFile(manifest));
   NodeAssert.notEqual(priorPin, pin);
@@ -300,6 +306,9 @@ const check = Effect.gen(function* () {
   const installed = yield* readFeatureInstallation(root);
   NodeAssert.ok(installed);
   NodeAssert.equal(peekabooSelection(installed), "installed");
+  const release = installed.selection.plugins[0]!.release;
+  NodeAssert.ok("operations" in release);
+  NodeAssert.deepStrictEqual(release.tools, peekabooRelease.tools);
   const selection = yield* serveInstalledNode({
     selection: projectServerFeatures(installed.selection),
     nodeFiles: installed.nodeFiles,
@@ -307,10 +316,17 @@ const check = Effect.gen(function* () {
   const runtimeLayer = Layer.merge(
     FeatureRuntime.layerFromSelection(selection),
     EventSink.layer,
-  ).pipe(Layer.provideMerge(FeatureHostLayers.layerEvents), Layer.provideMerge(stores));
+  ).pipe(
+    Layer.provideMerge(FeatureHostLayers.layerEvents),
+    Layer.provideMerge(PeekabooAccess.layerTest(undefined)),
+    Layer.provideMerge(stores),
+  );
   yield* Effect.gen(function* () {
     const runtime = yield* FeatureRuntime.FeatureRuntime;
     const previews = yield* FeaturePreviews.FeaturePreviews;
+    const access = yield* PeekabooAccess.PeekabooAccess;
+    const manage = (input: Parameters<typeof PeekabooAccess.manage>[0]) =>
+      PeekabooAccess.manage(input, { access, previews, installed });
     NodeAssert.equal(runtime.tools.length, 4);
     const projects = yield* ProjectStore.ProjectStoreV2;
     const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -440,6 +456,7 @@ const check = Effect.gen(function* () {
         ),
         Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, runtime)),
         Layer.provide(Layer.succeed(FeaturePreviews.FeaturePreviews, previews)),
+        Layer.provide(Layer.succeed(PeekabooAccess.PeekabooAccess, access)),
       ),
     );
     const server = Context.get(mcp, McpServer.McpServer);
@@ -482,6 +499,21 @@ const check = Effect.gen(function* () {
     );
     NodeAssert.ok(isInvalidParams(outsideClient));
     const appsCall = () => call("peekaboo_apps", { input: {} });
+    NodeAssert.ok((yield* appsCall()).isError);
+    yield* dispatch();
+    // Installing the companion grants nothing until the user turns access on.
+    const off = yield* appsCall();
+    NodeAssert.ok(
+      off.content.some((part) => part.type === "text" && part.text.includes("access is off")),
+    );
+    NodeAssert.equal(nativeCalls, 0);
+    const initial = yield* manage({
+      action: "enable",
+      environmentId,
+      executionHost: "0".repeat(64),
+    });
+    NodeAssert.equal(initial.os.state, "ready");
+    const afterReadiness = nativeCalls;
     NodeAssert.ok((yield* appsCall()).isError);
     const { command: firstCommand, run: firstRun } = yield* dispatch();
     mode = "approval-required";
@@ -526,7 +558,7 @@ const check = Effect.gen(function* () {
       )).code,
       "forbidden",
     );
-    NodeAssert.equal(nativeCalls, 0);
+    NodeAssert.equal(nativeCalls, afterReadiness);
     denied = true;
     const forbidden = yield* call("peekaboo_apps", { input: {} });
     NodeAssert.ok(forbidden.isError);
@@ -780,6 +812,76 @@ const check = Effect.gen(function* () {
     yield* dispatch();
     const last = yield* observe();
     NodeAssert.equal(clicks, 3);
+    // Revoking with a frame outstanding denies its input, even after access returns.
+    const pendingClick = { ...last.handle, mediaId: last.observation.mediaId, x: 0, y: 0 };
+    denied = true;
+    const revoked = yield* manage({ action: "revoke" });
+    denied = false;
+    NodeAssert.deepEqual(
+      { access: revoked.access, companion: revoked.companion, os: revoked.os },
+      {
+        access: null,
+        companion: "installed",
+        os: {
+          state: "missing",
+          permissions: ["screen-recording", "accessibility", "event-synthesizing"],
+        },
+      },
+    );
+    NodeAssert.ok((yield* call("t3_feature_preview_click", pendingClick)).isError);
+    yield* Effect.flip(
+      previews.frame(
+        { ...last.handle, threadId, environmentId },
+        { scopes: [AuthOrchestrationReadScope] },
+      ),
+    );
+    yield* dispatch();
+    const revokedCall = yield* call("peekaboo_apps", { input: {} });
+    NodeAssert.ok(
+      revokedCall.content.some(
+        (part) => part.type === "text" && part.text.includes("access is off"),
+      ),
+    );
+    const enabled = yield* manage({
+      action: "enable",
+      environmentId,
+      executionHost: "0".repeat(64),
+    });
+    NodeAssert.deepEqual(
+      { access: enabled.access?.level, os: enabled.os },
+      { access: "full", os: { state: "ready" } },
+    );
+    NodeAssert.ok((yield* call("t3_feature_preview_click", pendingClick)).isError);
+    // Any access change ends the current request. The next user message continues normally.
+    NodeAssert.ok((yield* call("peekaboo_apps", { input: {} })).isError);
+    yield* dispatch();
+    const beforeDisable = yield* observe();
+    NodeAssert.equal(clicks, 3);
+    const companions = { installer, access, previews };
+    yield* PeekabooAccess.manageCompanions(
+      { action: "disable", pluginId: "t3/peekaboo" },
+      companions,
+    );
+    NodeAssert.equal(peekabooSelection(yield* readFeatureInstallation(root)), undefined);
+    NodeAssert.equal(access.current(), undefined);
+    yield* Effect.flip(
+      previews.frame(
+        { ...beforeDisable.handle, threadId, environmentId },
+        { scopes: [AuthOrchestrationReadScope] },
+      ),
+    );
+    NodeAssert.ok(
+      (yield* call("t3_feature_preview_click", {
+        ...beforeDisable.handle,
+        mediaId: beforeDisable.observation.mediaId,
+        x: 0,
+        y: 0,
+      })).isError,
+    );
+    yield* PeekabooAccess.manageCompanions({ action: "rollback" }, companions);
+    NodeAssert.equal(peekabooSelection(yield* readFeatureInstallation(root)), "installed");
+    NodeAssert.equal(access.current(), undefined);
+    NodeAssert.equal(clicks, 3);
     yield* registry.revokeThread(threadId);
     yield* Effect.flip(
       previews.frame(
@@ -789,10 +891,6 @@ const check = Effect.gen(function* () {
     );
     NodeAssert.equal((yield* call("peekaboo_apps", { input: {} })).isError, true);
   }).pipe(Effect.provide(runtimeLayer), Effect.scoped);
-  yield* installer.disable("t3/peekaboo");
-  NodeAssert.equal(peekabooSelection(yield* readFeatureInstallation(root)), undefined);
-  yield* installer.rollback();
-  NodeAssert.equal(peekabooSelection(yield* readFeatureInstallation(root)), "installed");
   yield* Console.log(
     "Verified Peekaboo " + pin + " through installed MCP with an isolated CLI fixture.",
   );
@@ -802,12 +900,27 @@ if (import.meta.main) {
   const childProcess: typeof import("node:child_process") = NodeModule.createRequire(
     import.meta.url,
   )("node:child_process");
-  const fixture = Object.assign(
-    () => {
-      throw new Error("Unexpected subprocess");
-    },
-    { [NodeUtil.promisify.custom]: cli },
-  );
+  // The plugin runs the CLI through a shell guard and stops it by closing the guard's stdin.
+  const fixture = (
+    file: string,
+    [flag, , name, executable, ...args]: [string, string, string, string, ...string[]],
+    options: { env: Record<string, string> },
+    callback: (error: Error | null, stdout: string) => void,
+  ) => {
+    NodeAssert.deepEqual([file, flag, name], ["/bin/sh", "-c", "sh"]);
+    let settled = false;
+    const finish = (error: Error | null, stdout = "") => {
+      if (settled) return;
+      settled = true;
+      callback(error, stdout);
+      child.emit("close");
+    };
+    const child = Object.assign(new NodeEvents.EventEmitter(), {
+      stdin: { destroy: () => finish(new Error("Stopped")) },
+    });
+    cli(executable, args, options).then(({ stdout }) => finish(null, stdout), finish);
+    return child;
+  };
   NodeAssert.ok(Reflect.set(childProcess, "execFile", fixture));
   const os: typeof import("node:os") = NodeModule.createRequire(import.meta.url)("node:os");
   NodeAssert.ok(Reflect.set(os, "platform", () => "darwin"));

@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert } from "@effect/vitest";
+import { assert } from "effect-rstest";
 import {
   CommandId,
   EnvironmentId,
@@ -119,6 +119,7 @@ export function layerRuntime(
   databasePath?: string,
   options?: {
     readonly afterContinuation?: Effect.Effect<void>;
+    readonly continueThreadsAfterServerUpdate?: boolean;
     readonly providerInstances?: ProviderReplayHarness.ProviderReplayLayerOptions["providerInstances"];
   },
 ) {
@@ -178,6 +179,14 @@ export function layerRuntime(
   const runtime = ProviderReplayHarness.layerWithRegistry({ name }, adapters, {
     databaseLayer: database,
     runEffectWorker: false,
+    ...(options?.continueThreadsAfterServerUpdate === undefined
+      ? {}
+      : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
+    settings: {
+      providerInstances: {
+        [providerInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    },
     ...(options?.providerInstances === undefined
       ? {}
       : { providerInstances: options.providerInstances }),

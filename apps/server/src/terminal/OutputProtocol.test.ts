@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type TerminalAttachStreamEvent,

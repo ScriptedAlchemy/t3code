@@ -12,7 +12,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { beforeEach, expect, it, onTestFinished, rs } from "@rstest/core";
 import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
@@ -34,8 +34,8 @@ import {
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
 
-const release = vi.hoisted(() => vi.fn());
-vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
+const release = rs.hoisted(() => rs.fn());
+rs.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
 const requestId = ApprovalRequestId.make("request-1");
@@ -47,7 +47,7 @@ beforeEach(() => {
   release.mockClear();
 });
 it("keeps question files separate from the normal draft and other questions", () => {
-  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  const revoke = rs.spyOn(URL, "revokeObjectURL");
   const store = useComposerDraftStore.getState();
   const first = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
   const second = questionAttachmentDraftId(environmentId, threadId, requestId, "second");
@@ -268,7 +268,7 @@ it("persists question voice drafts while pending and stops writing once resolved
     options: [{ label: "Option A", value: "a" }],
     initialAnswer: "seed",
   };
-  const onOpen = vi.fn();
+  const onOpen = rs.fn();
   trackPendingUserInputRequest(environmentId, threadId, request);
   const draft = createPendingUserInputVoicePersistentDraft({
     environmentId,

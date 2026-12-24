@@ -1,5 +1,5 @@
 import { Debouncer } from "@tanstack/react-pacer";
-import { PullRequestMergeMethod } from "@t3tools/contracts";
+import { DESKTOP_RELAUNCH_EVENT, PullRequestMergeMethod } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
@@ -461,7 +461,7 @@ useUiStateStore.subscribe((state, previous) => {
 });
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
-    debouncedPersistState.flush();
-  });
+  for (const event of ["beforeunload", DESKTOP_RELAUNCH_EVENT]) {
+    window.addEventListener(event, () => debouncedPersistState.flush());
+  }
 }

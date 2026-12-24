@@ -2,7 +2,7 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {

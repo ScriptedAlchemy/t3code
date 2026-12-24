@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { start, stop } from "./device-stream.browser";
 
@@ -15,9 +15,9 @@ const envelope = (tag: number, payload: number[]) => {
 };
 
 function viewerFixture(supported: boolean) {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   const configured: string[] = [];
-  vi.stubGlobal(
+  rs.stubGlobal(
     "VideoDecoder",
     class {
       static isConfigSupported = async () => ({ supported });
@@ -33,8 +33,8 @@ function viewerFixture(supported: boolean) {
       }
     },
   );
-  vi.stubGlobal("EncodedVideoChunk", vi.fn());
-  vi.stubGlobal(
+  rs.stubGlobal("EncodedVideoChunk", rs.fn());
+  rs.stubGlobal(
     "WebSocket",
     class {
       static OPEN = 1;
@@ -45,7 +45,7 @@ function viewerFixture(supported: boolean) {
   );
   const videoBodies: ReadableStreamDefaultController<Uint8Array>[] = [];
   const requested: string[] = [];
-  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+  rs.stubGlobal("fetch", (url: string, init: RequestInit) => {
     requested.push(new URL(url).pathname);
     if (!url.includes("stream.avcc")) return Promise.resolve(new Response(null));
     return Promise.resolve(
@@ -59,7 +59,7 @@ function viewerFixture(supported: boolean) {
       ),
     );
   });
-  vi.stubGlobal("ReactNativeWebView", { postMessage() {} });
+  rs.stubGlobal("ReactNativeWebView", { postMessage() {} });
   start({
     platform: "ios",
     deviceId: "sim",
@@ -91,18 +91,18 @@ describe("native iOS simulator viewer", () => {
     async ({ supported, image }) => {
       try {
         const { configured, requested, videoBodies } = viewerFixture(supported);
-        await vi.advanceTimersByTimeAsync(0);
+        await rs.advanceTimersByTimeAsync(0);
         expect(requested).toContain("/api/device-hub/vendor/serve-sim/helper/sim/stream.avcc");
         videoBodies[0]!.enqueue(new Uint8Array(envelope(1, [1, 0x64, 0x00, 0x33])));
-        await vi.advanceTimersByTimeAsync(0);
+        await rs.advanceTimersByTimeAsync(0);
         expect(configured).toEqual(supported ? ["avc1.640033"] : []);
         const img = document.querySelector("img")!;
         expect(img.src && new URL(img.src).pathname).toBe(image);
         expect(img.style.display).toBe(supported ? "none" : "block");
       } finally {
         stop();
-        vi.useRealTimers();
-        vi.unstubAllGlobals();
+        rs.useRealTimers();
+        rs.unstubAllGlobals();
       }
     },
   );
@@ -110,7 +110,7 @@ describe("native iOS simulator viewer", () => {
   it("lets Tab and Shift+Tab leave the screen before input connects", async () => {
     try {
       viewerFixture(true);
-      await vi.advanceTimersByTimeAsync(0);
+      await rs.advanceTimersByTimeAsync(0);
       const screen = document.querySelector<HTMLElement>('[role="application"]')!;
       for (const shiftKey of [false, true]) {
         const tab = new KeyboardEvent("keydown", { key: "Tab", shiftKey, cancelable: true });
@@ -119,8 +119,8 @@ describe("native iOS simulator viewer", () => {
       }
     } finally {
       stop();
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
     }
   });
 });

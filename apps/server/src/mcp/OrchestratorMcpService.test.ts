@@ -3,12 +3,14 @@ import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts"
 import { parseModelsFile, resolveRoles } from "../pstack/pstackModels.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   ContextTransferId,
   EnvironmentId,
+  type BrowserCredentialBinding,
+  SECRET_REQUEST_UNSAVED_NOTE,
   EventId,
   type ExecutionEnvironmentDescriptor,
   GitCommandError,
@@ -100,6 +102,7 @@ import { buildUnavailableProviderSnapshot } from "../provider/unavailableProvide
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -2058,6 +2061,138 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("browser secret cards use the captured destination and reject alternate delivery", () =>
+    Effect.gen(function* () {
+      if (scope.thread === undefined)
+        throw new Error("The browser fixture requires a thread caller.");
+      const browserScope = {
+        ...scope,
+        thread: scope.thread,
+        capabilities: new Set(["orchestration", "preview"] as const),
+      };
+      const binding: BrowserCredentialBinding = {
+        version: 1,
+        useId: "captured-field",
+        environmentId: scope.environmentId,
+        threadId: parentThreadId,
+        executionHostId: "host",
+        adapterId: "server-browser",
+        browserSessionId: "native-session",
+        sessionGeneration: 1,
+        profileId: "profile",
+        tabId: "tab",
+        tabIncarnation: "incarnation",
+        frameId: "frame",
+        documentId: "document",
+        fieldId: "field",
+        origin: "https://account.example.test",
+        formActionOrigin: "https://account.example.test",
+        fieldName: "Password",
+        fieldType: "password",
+      };
+      let card:
+        | Extract<OrchestrationV2ServerCommand, { type: "secret_request.record" }>
+        | undefined;
+      let boundCard: string | undefined;
+      let cancelled = false;
+      let fieldEnded = false;
+      const targets = Layer.effect(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+        Effect.map(BrowserCredentialTargets.make(scope.environmentId), (real) => ({
+          ...real,
+          bindRequest: (caller, useId, requestId) =>
+            Effect.sync(() => {
+              assert.deepEqual(caller, browserScope);
+              assert.equal(useId, binding.useId);
+              boundCard = requestId;
+              return binding;
+            }),
+          awaitEnd: () => (fieldEnded ? Effect.succeed("revoked" as const) : Effect.never),
+          cancel: (_caller, useId) =>
+            Effect.sync(() => {
+              assert.equal(useId, binding.useId);
+              cancelled = true;
+            }),
+        })),
+      ).pipe(Layer.provide(NodeCrypto.layer));
+      const dependencies = layerOrchestratorMcp({
+        wrapThreads: (real) => ({
+          ...real,
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                ({
+                  ...parentProjection([]),
+                  turnItems:
+                    card === undefined
+                      ? []
+                      : [
+                          {
+                            ...card,
+                            type: "secret_request",
+                            id: card.turnItemId,
+                            secretStatus: fieldEnded ? card.secretStatus : "declined",
+                          },
+                        ],
+                }) as never,
+            ),
+          dispatch: (command) => {
+            if (command.type !== "secret_request.record") return Effect.die("Unexpected command");
+            return Effect.sync(() => {
+              card = command;
+              return emptyDispatchResult;
+            });
+          },
+        }),
+      }).pipe(Layer.provide(targets));
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const input = {
+          label: "Password",
+          reason: "Fill the selected account field.",
+          browserUseId: binding.useId,
+        };
+        assert.equal(
+          (yield* service.requestSecret(browserScope, {
+            ...input,
+            url: "https://unrelated.example.test",
+            clientRequestId: "field",
+          })).status,
+          "declined",
+        );
+        // The first card's answer is for its own field. Another field must not even be bound to it.
+        for (const browserUseId of ["another-field", undefined]) {
+          const reused = yield* service
+            .requestSecret(browserScope, { ...input, browserUseId, clientRequestId: "field" })
+            .pipe(Effect.flip);
+          assert.include(reused.message, "already used for a different request");
+        }
+        assert.equal(card?.turnItemId, boundCard);
+        assert.deepEqual(card?.browserUse, binding);
+        assert.equal(card?.url, binding.origin);
+        assert.isTrue(cancelled);
+        fieldEnded = true;
+        assert.deepEqual(yield* service.requestSecret(browserScope, input), {
+          status: "cancelled",
+          note: SECRET_REQUEST_UNSAVED_NOTE.browser_field_ended,
+        });
+        assert.include(card, { secretStatus: "cancelled", secretEnd: "revoked" });
+        for (const alternate of [{ delivery: "file" as const }, { value: "synthetic-secret" }]) {
+          assert.equal(
+            (yield* service
+              .requestSecret(browserScope, { ...input, ...alternate })
+              .pipe(Effect.flip)).code,
+            "invalid_request",
+          );
+        }
+        assert.equal(
+          (yield* service.requestSecret(scope, input).pipe(Effect.flip)).code,
+          "invalid_request",
+        );
+      }).pipe(Effect.provide(dependencies));
     }),
   );
 
@@ -5897,6 +6032,74 @@ describe("OrchestratorMcpService thread stop", () => {
           });
           yield* worker.drain();
           assert.equal(sent.status, "queued");
+          // A person's queued message outlives the task even after the parent rewrites it.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("person-queued"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:person-queued"),
+            text: "Then tell me",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const persons = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("parent-edits-person-queued"),
+            threadId: childThreadId,
+            runId: persons.id,
+            text: "Then tell the user",
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: parentThreadId,
+          });
+          // So does the parent's own follow-up once a person rewrites it.
+          const followUp = yield* service.sendToThread(owner, {
+            threadId: childThreadId,
+            message: "Check the disk too",
+            mode: "queue",
+            clientRequestId: "queue-second-follow-up",
+          });
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("person-edits-follow-up"),
+            threadId: childThreadId,
+            runId: followUp.runId!,
+            text: "Check only the disk",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          // A follow-up to a finished child is a task of its own, so cancelling reaches it by task.
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const edited = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+          assert.equal(edited.id, followUp.runId);
+          yield* projections.apply({
+            id: EventId.make("event:follow-up-task"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: edited.id,
+            occurredAt: edited.requestedAt,
+            payload: { ...edited, delegatedTaskId: task.id },
+          });
+          // A newer follow-up of the same task that nobody edited is the run task_cancel targets.
+          const newest = yield* service.sendToThread(owner, {
+            threadId: childThreadId,
+            message: "And the network",
+            mode: "queue",
+            clientRequestId: "queue-third-follow-up",
+          });
+          const newestRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+          assert.equal(newestRun.id, newest.runId);
+          yield* projections.apply({
+            id: EventId.make("event:newest-follow-up-task"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: newestRun.id,
+            occurredAt: newestRun.requestedAt,
+            payload: { ...newestRun, delegatedTaskId: task.id },
+          });
           const cancelled = yield* service.cancelTask(owner, {
             taskId: task.id,
             clientRequestId: "cancel-task",
@@ -5909,7 +6112,16 @@ describe("OrchestratorMcpService thread stop", () => {
             "interrupted",
           );
           assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
-          assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
+          const kept = [persons.id, followUp.runId];
+          for (const id of kept)
+            assert.equal(childAfter.runs.find((run) => run.id === id)?.status, "queued");
+          assert.equal(childAfter.runs.find((run) => run.id === newest.runId)?.status, "cancelled");
+          // The kept follow-up must not report to the cancelled task when it runs later.
+          assert.isUndefined(
+            childAfter.runs.find((run) => run.id === followUp.runId)?.delegatedTaskId,
+          );
+          const runs = childAfter.runs.filter((run) => !kept.includes(run.id));
+          assert.isFalse(Orchestrator.threadHasUnfinishedWork({ ...childAfter, runs }));
         }).pipe(Effect.provide(layerTest));
       }),
   );

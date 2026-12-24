@@ -1,5 +1,5 @@
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 

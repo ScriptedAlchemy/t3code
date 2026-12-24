@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
 import {
@@ -235,6 +235,45 @@ describe("thread workflows", () => {
       ["plain", false],
       ["fresh", true],
       ["result", true],
+    ]);
+  });
+
+  it("names the request that queued plugin work waits for, and only while the server says so", () => {
+    const policyWork = { parentThreadId: "parent", parentRunId: "request" };
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
+      runs: [
+        { id: "plain", status: "queued", userMessageId: "a", ordinal: 1 },
+        {
+          id: "waiting",
+          status: "queued",
+          userMessageId: "b",
+          ordinal: 2,
+          policyWork,
+          queueWaitReason: "request-queued",
+        },
+        { id: "ready", status: "queued", userMessageId: "c", ordinal: 3, policyWork },
+      ],
+      messages: [
+        { id: "a", text: "A" },
+        { id: "b", text: "B" },
+        { id: "c", text: "C" },
+      ],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+
+    expect(
+      state.queuedRuns.map(({ run, waitingForRequestThreadId }) => [
+        run.id,
+        waitingForRequestThreadId,
+      ]),
+    ).toEqual([
+      ["plain", undefined],
+      ["waiting", "parent"],
+      ["ready", undefined],
     ]);
   });
 

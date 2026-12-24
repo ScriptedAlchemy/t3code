@@ -1,24 +1,37 @@
 import { useAtomValue } from "@effect/atom-react";
-import { threadPolicyApprovalDisplay } from "@t3tools/client-runtime/thread-policy-approval";
+import {
+  heldApprovalMessageDisplay,
+  type RestorableHeldMessage,
+  threadPolicyApprovalDisplay,
+} from "@t3tools/client-runtime/thread-policy-approval";
 import {
   CommandId,
   type EnvironmentId,
   type ThreadId,
   type ThreadPolicyApproval,
 } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useMessages } from "gt-react";
-import { useState } from "react";
+import { type MouseEvent, use, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { threadPolicyApprovals } from "../../state/threadPolicyApprovals";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { HeldMessage } from "./HeldMessage";
+import { OperatorActionContext } from "./useOperatorAction";
+
+const noHeldMessageAtom = Atom.make(AsyncResult.initial<null, never>());
 
 export function ThreadPolicyApprovalCard(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId | null;
   readonly approval: ThreadPolicyApproval;
   readonly local: boolean;
+  /** Absent where there is no composer to restore into, as in the guest view. */
+  readonly onRestoreMessage?:
+    | ((message: RestorableHeldMessage) => Promise<string | null>)
+    | undefined;
 }) {
   const m = useMessages();
   const permitted = useAtomValue(threadPolicyApprovals.respond.permissionAtom(props.environmentId));
@@ -33,6 +46,7 @@ export function ThreadPolicyApprovalCard(props: {
   );
   const respond = useAtomCommand(threadPolicyApprovals.respond, { reportFailure: false });
   const recover = useAtomCommand(threadPolicyApprovals.recover, { reportFailure: false });
+  const captureOperatorAction = use(OperatorActionContext);
   const [failed, setFailed] = useState(false);
   const display = threadPolicyApprovalDisplay(
     {
@@ -47,8 +61,29 @@ export function ThreadPolicyApprovalCard(props: {
     },
     m,
   );
-  const answer = async (decision: "approve" | "decline") => {
+  const heldResult = useAtomValue(
+    display.showsHeldMessage && props.environmentId === props.approval.scope.environmentId
+      ? threadPolicyApprovals.messageAtom({
+          environmentId: props.environmentId,
+          input: { scope: props.approval.scope, proposalId: props.approval.id },
+        })
+      : noHeldMessageAtom,
+  );
+  const heldMessage = AsyncResult.getOrElse(heldResult, () => null);
+  const held = heldMessage === null ? null : heldApprovalMessageDisplay(heldMessage);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const onRestoreMessage = props.onRestoreMessage;
+  const restore = async () => {
+    if (heldMessage === null || onRestoreMessage === undefined) return;
+    setRestoring(true);
+    setRestoreError(await onRestoreMessage({ ...heldMessage, approvalId: props.approval.id }));
+    setRestoring(false);
+  };
+  const answer = async (decision: "approve" | "decline", event: MouseEvent) => {
     if (!display.canRespond) return;
+    const confirmApproval =
+      decision === "approve" ? captureOperatorAction("approved", event) : undefined;
     setFailed(false);
     const result = await respond({
       environmentId: props.environmentId,
@@ -60,6 +95,9 @@ export function ThreadPolicyApprovalCard(props: {
         decision,
       },
     });
+    // The server also answers a request that expired or changed first.
+    if (result._tag === "Success" && result.value.approval.status === "approved")
+      confirmApproval?.();
     setFailed(result._tag === "Failure");
   };
   const check = async () => {
@@ -86,6 +124,13 @@ export function ThreadPolicyApprovalCard(props: {
       <p className="whitespace-pre-wrap wrap-anywhere text-sm text-foreground">
         {props.approval.summary}
       </p>
+      {heldMessage !== null ? (
+        <HeldMessage message={heldMessage} />
+      ) : heldResult._tag === "Failure" ? (
+        <p className="text-xs text-muted-foreground">
+          <T>The message could not be loaded.</T>
+        </p>
+      ) : null}
       {display.message !== null ? (
         <p role="status" className="text-xs text-muted-foreground">
           {display.message}
@@ -117,7 +162,7 @@ export function ThreadPolicyApprovalCard(props: {
                 size="sm"
                 variant="ghost-muted"
                 disabled={!display.canRespond}
-                onClick={() => void answer("decline")}
+                onClick={(event) => void answer("decline", event)}
               >
                 <T>Decline</T>
               </Button>
@@ -125,12 +170,30 @@ export function ThreadPolicyApprovalCard(props: {
                 type="button"
                 size="sm"
                 disabled={!display.canRespond}
-                onClick={() => void answer("approve")}
+                onClick={(event) => void answer("approve", event)}
               >
                 <T>Approve</T>
               </Button>
             </>
           )}
+        </div>
+      ) : null}
+      {display.endedUnsent && held?.restorable && onRestoreMessage !== undefined ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {restoreError !== null ? (
+            <p role="alert" className="min-w-0 flex-1 text-xs text-destructive-foreground">
+              {restoreError}
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={restoring}
+            onClick={() => void restore()}
+          >
+            <T>Put back in composer</T>
+          </Button>
         </div>
       ) : null}
     </section>

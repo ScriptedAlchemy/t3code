@@ -5,6 +5,7 @@ import {
   applyUsageLimitSourceCheckStamps,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
+  replaceServerConfigIssues,
   worstHostPressureLevel,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -248,7 +249,11 @@ export function applyServerConfigProjection(
         config: {
           ...projection.config,
           keybindings: reuseUnchanged(projection.config.keybindings, event.payload.keybindings),
-          issues: event.payload.issues,
+          issues: replaceServerConfigIssues(
+            projection.config.issues,
+            "keybindings",
+            event.payload.issues,
+          ),
         },
         latestEvent: event,
         source: "live",
@@ -272,12 +277,20 @@ export function applyServerConfigProjection(
       });
     case "settingsUpdated":
       return Option.map(current, (projection) => {
-        const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        const { config } = projection;
+        const settings = reuseUnchanged(config.settings, event.payload.settings);
+        const issues =
+          event.payload.issues === undefined
+            ? config.issues
+            : reuseUnchanged(
+                config.issues,
+                replaceServerConfigIssues(config.issues, "settings", event.payload.issues),
+              );
         return {
           config:
-            settings === projection.config.settings
-              ? projection.config
-              : { ...projection.config, settings },
+            settings === config.settings && issues === config.issues
+              ? config
+              : { ...config, settings, issues },
           latestEvent: event,
           source: "live",
         };

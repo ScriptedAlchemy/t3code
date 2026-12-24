@@ -24,7 +24,7 @@ import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 import type { M } from "gt-react";
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
@@ -41,7 +41,7 @@ function useFakeConnection() {
     },
   } as unknown as (typeof EnvironmentRegistry.EnvironmentRegistry)["Service"];
   const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry));
-  return vi
+  return rs
     .spyOn(Runtime, "provideAtomRuntime")
     .mockImplementation((atoms, _runtime) =>
       provideAtomRuntime(atoms, runtime as unknown as typeof _runtime),
@@ -89,7 +89,7 @@ const progress = defineFeatureSubscription({
 });
 const success = { ok: true, value: "reply" } as const;
 const stubRpc = () =>
-  vi.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(Effect.succeed(success));
+  rs.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(Effect.succeed(success));
 const cancelled = { ok: false, code: "cancelled", retryable: false } as const;
 const unavailable = { available: false, code: "unavailable" } as const;
 const forbidden = { available: false, code: "forbidden" } as const;
@@ -164,7 +164,7 @@ function createBinding(session: RpcSession, isCurrent?: () => boolean, generatio
 
 describe("host feature client", () => {
   it("requires an owned thread and operate permission before any command or receipt lookup", async () => {
-    using dispatch = vi.spyOn(FeatureCommands, "executeFeatureCommand");
+    using dispatch = rs.spyOn(FeatureCommands, "executeFeatureCommand");
     const session = fakeSession("first");
     const client = createHostFeatureClient(
       threadScope,
@@ -205,7 +205,7 @@ describe("host feature client", () => {
   it("pins command dispatch and marks an interrupted mutation uncertain without resending", async () => {
     using _connection = useFakeConnection();
     const started = Promise.withResolvers<void>();
-    using dispatch = vi.spyOn(FeatureCommands, "executeFeatureCommand").mockReturnValue(
+    using dispatch = rs.spyOn(FeatureCommands, "executeFeatureCommand").mockReturnValue(
       Effect.callback(() => {
         started.resolve();
       }),
@@ -259,7 +259,7 @@ describe("host feature client", () => {
   it("forwards a watch's resume cursor and ends it with the client lifetime", async () => {
     using _connection = useFakeConnection();
     const started = Promise.withResolvers<void>();
-    using watchRpc = vi.spyOn(FeatureSubscriptions, "watchFeatureSubscription").mockReturnValue(
+    using watchRpc = rs.spyOn(FeatureSubscriptions, "watchFeatureSubscription").mockReturnValue(
       Effect.callback(() => {
         started.resolve();
       }),
@@ -275,7 +275,7 @@ describe("host feature client", () => {
     expect(
       binding.client.subscriptionAvailability(identity, progress, projectScope as never),
     ).toEqual(invalidScope);
-    const onUpdate = vi.fn();
+    const onUpdate = rs.fn();
     const result = binding.client.watch(identity, progress, {
       scope: threadScope,
       cursor: "cursor:last-applied",
@@ -491,20 +491,20 @@ describe("host feature client", () => {
       },
     } as Pick<ServerConfig, "environment" | "featurePlugins">;
     const readAtom = appAtomRegistry.get.bind(appAtomRegistry);
-    using _config = vi
+    using _config = rs
       .spyOn(appAtomRegistry, "get")
       .mockImplementation((atom) =>
         atom === serverEnvironment.configValueAtom(environmentId) ? draftConfig : readAtom(atom),
       );
-    using _provide = vi
+    using _provide = rs
       .spyOn(Runtime, "provideAtomRuntime")
       .mockReturnValue(<A, E, R>(effect: Effect.Effect<A, E, R>) => effect as never);
-    using _run = vi
+    using _run = rs
       .spyOn(Runtime, "runEnvironmentCommand")
       .mockImplementation(((_environmentId: EnvironmentId, effect: never) => effect) as never);
     const subscribed = Promise.withResolvers<Queue.Queue<ProjectCodeIndexEvent, Cause.Done>>();
     const watching = Promise.withResolvers<void>();
-    using subscribe = vi
+    using subscribe = rs
       .spyOn(Rpc, "subscribe")
       .mockImplementation(
         () =>
@@ -522,7 +522,7 @@ describe("host feature client", () => {
       }) as unknown as ProjectCodeQueryResult;
     const refreshStarted = Promise.withResolvers<void>();
     const refreshInterrupted = Promise.withResolvers<void>();
-    using query = vi
+    using query = rs
       .spyOn(Rpc, "requestInSession")
       .mockReturnValueOnce(
         Effect.succeed(answer({ state: "unindexed", refresh: "building" })) as never,
@@ -546,8 +546,45 @@ describe("host feature client", () => {
       false,
       ((message: string) => message) as M,
     );
+    const mixed = {
+      ...draftConfig,
+      featurePlugins:
+        draftConfig.featurePlugins?.flatMap((entry) => [
+          entry,
+          { ...entry, pluginId: "example/scoped", projectFolder: true as const },
+        ]) ?? [],
+    };
+    const composer = (pluginId: string) =>
+      createHostFeatureClient(
+        projectScope,
+        session,
+        mixed,
+        true,
+        true,
+        lifetime,
+        false,
+        ((message: string) => message) as M,
+        pluginId,
+      );
+    expect(composer(identity.pluginId).projectSymbolSearch).toBeDefined();
+    expect(composer("example/scoped").projectSymbolSearch).toBeUndefined();
+    const scoped = createHostFeatureClient(
+      { environmentId: projectScope.environmentId, projectId: projectScope.projectId },
+      session,
+      {
+        ...draftConfig,
+        featurePlugins:
+          draftConfig.featurePlugins?.map((entry) => ({ ...entry, projectFolder: true })) ?? [],
+      },
+      true,
+      true,
+      lifetime,
+      false,
+      ((message: string) => message) as M,
+    );
+    expect(scoped.projectSymbolSearch).toBeUndefined();
     const refreshed = Promise.withResolvers<unknown>();
-    const onRefresh = vi.fn(refreshed.resolve);
+    const onRefresh = rs.fn(refreshed.resolve);
 
     const first = await draft.projectSymbolSearch?.search(
       " needle ",

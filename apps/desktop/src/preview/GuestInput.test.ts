@@ -1,6 +1,6 @@
 import * as NodeVM from "node:vm";
 
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   routeKeysToFrame,
@@ -12,15 +12,15 @@ import {
 
 const makeGuest = ({ focused }: { readonly focused: boolean }) => {
   // No frame holds the page's focus.
-  const sendCommand = vi.fn(async (_method: string, _params?: Record<string, unknown>) => ({
+  const sendCommand = rs.fn(async (_method: string, _params?: Record<string, unknown>) => ({
     result: { type: "object", subtype: "null", value: null },
   }));
   const webContents = {
     focusedFrame: focused ? {} : null,
-    insertText: vi.fn(async () => {}),
-    sendInputEvent: vi.fn(),
-    reload: vi.fn(),
-    reloadIgnoringCache: vi.fn(),
+    insertText: rs.fn(async () => {}),
+    sendInputEvent: rs.fn(),
+    reload: rs.fn(),
+    reloadIgnoringCache: rs.fn(),
   };
   return {
     webContents,
@@ -209,7 +209,7 @@ describe("preview guest input", () => {
     ) => {
       const input: Array<{ sessionId: string | undefined; x: unknown; y: unknown }> = [];
       const lookups: Array<{ sessionId: string | undefined; x: unknown; y: unknown }> = [];
-      const sendCommand = vi.fn(
+      const sendCommand = rs.fn(
         async (method: string, params: Record<string, unknown>, sessionId?: string) => {
           const document = documents[sessionId ?? "page"]!;
           if (method === "Page.getLayoutMetrics") {
@@ -322,7 +322,7 @@ describe("preview guest input", () => {
         return { result: { type: "object", objectId: `object-${handleCount}` } };
       };
       const sessionInput: Array<string | undefined> = [];
-      const sendCommand = vi.fn(async (m: string, p: Record<string, string>, s?: string) => {
+      const sendCommand = rs.fn(async (m: string, p: Record<string, string>, s?: string) => {
         const answered = answer(m, remote);
         if (answered !== undefined) return answered;
         const self = handles.get(p["objectId"]!) as (typeof frames)[number];
@@ -338,12 +338,12 @@ describe("preview guest input", () => {
         return { node: { frameId: self.frameId, contentDocument } };
       });
       // Chromium delivers direct keys to the focused frame, whichever origin; F3's page prevents them.
-      const sendInputEvent = vi.fn(({ keyCode }: Electron.KeyboardInputEvent) => {
+      const sendInputEvent = rs.fn(({ keyCode }: Electron.KeyboardInputEvent) => {
         const keydown = new Event("keydown", { cancelable: true });
         if (keyCode === "F3") keydown.preventDefault();
         docs.at(-1)!.defaultView.dispatchEvent(keydown);
       });
-      const webContents = { focusedFrame: null, insertText: vi.fn(async () => {}), sendInputEvent };
+      const webContents = { focusedFrame: null, insertText: rs.fn(async () => {}), sendInputEvent };
       const contents = webContents as unknown as Electron.WebContents;
       const debuggee = { sendCommand } as unknown as Electron.Debugger;
       const crossSite = frames.filter((frame) => frame.site === "cross-site" && !missing);

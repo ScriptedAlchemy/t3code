@@ -498,6 +498,7 @@ export interface FakeClaudeQueryOptions {
   readonly allocateSessionId?: Effect.Effect<string, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError>;
   readonly onOpen?: QueryHook<ClaudeAdapter.ClaudeAgentSdkQueryOpenInput>;
   readonly onOffer?: QueryHook<SDKUserMessage>;
+  readonly afterOffer?: QueryHook<SDKUserMessage>;
   readonly onSetModel?: QueryHook<string>;
   readonly onApplyFlagSettings?: QueryHook<ClaudeFlagSettings>;
   readonly onSetPermissionMode?: QueryHook<PermissionMode>;
@@ -879,6 +880,8 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             return;
           }
           onQueued?.();
+          if (options.afterOffer !== undefined)
+            yield* options.afterOffer(message, controller, processIndex);
           if (options.manual !== true) {
             const text = extractPromptText(message);
             yield* controller.emitAssistantText(`Reply to: ${text}`, undefined, processIndex);

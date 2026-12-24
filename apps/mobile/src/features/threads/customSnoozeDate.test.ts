@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { applySnoozePickerDate } from "./customSnoozeDate";
 
 describe("custom snooze calendar conversion", () => {

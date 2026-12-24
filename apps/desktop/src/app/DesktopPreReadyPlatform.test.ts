@@ -1,8 +1,8 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
 const {
   appendSwitchMock,
@@ -16,21 +16,21 @@ const {
   execFileSyncMock,
   readFileSyncMock,
   symlinkSyncMock,
-} = vi.hoisted(() => ({
-  appendSwitchMock: vi.fn(),
-  getSwitchValueMock: vi.fn(),
-  hasSwitchMock: vi.fn(),
-  registerSchemesMock: vi.fn(),
-  setDesktopNameMock: vi.fn(),
-  mkdirSyncMock: vi.fn(),
-  writeFileSyncMock: vi.fn(),
-  copyFileSyncMock: vi.fn(),
-  execFileSyncMock: vi.fn(),
-  readFileSyncMock: vi.fn(),
-  symlinkSyncMock: vi.fn(),
+} = rs.hoisted(() => ({
+  appendSwitchMock: rs.fn(),
+  getSwitchValueMock: rs.fn(),
+  hasSwitchMock: rs.fn(),
+  registerSchemesMock: rs.fn(),
+  setDesktopNameMock: rs.fn(),
+  mkdirSyncMock: rs.fn(),
+  writeFileSyncMock: rs.fn(),
+  copyFileSyncMock: rs.fn(),
+  execFileSyncMock: rs.fn(),
+  readFileSyncMock: rs.fn(),
+  symlinkSyncMock: rs.fn(),
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   app: {
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
@@ -47,7 +47,7 @@ vi.mock("electron", () => ({
   },
 }));
 
-vi.mock("node:fs", () => ({
+rs.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
   existsSync: () => false,
   mkdirSync: mkdirSyncMock,
@@ -56,7 +56,7 @@ vi.mock("node:fs", () => ({
   symlinkSync: symlinkSyncMock,
 }));
 
-vi.mock("node:child_process", () => ({
+rs.mock("node:child_process", () => ({
   execFileSync: execFileSyncMock,
 }));
 
@@ -82,7 +82,7 @@ describe("DesktopPreReadyPlatform", () => {
     { previousEntry: undefined, label: "missing" },
     { previousEntry: 'Exec="/Applications/deleted-previous.AppImage" %U', label: "stale" },
   ])("prepares a $label Linux desktop entry before startup yields", ({ previousEntry }) => {
-    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    rs.stubEnv("VITE_DEV_SERVER_URL", "");
     getSwitchValueMock.mockReturnValue("");
     let desktopName = "t3code.desktop";
     let desktopEntry = previousEntry;
@@ -142,13 +142,13 @@ describe("DesktopPreReadyPlatform", () => {
         );
         assert.isTrue(identity.iconInstalled, "icon must be written from the bundled bytes");
       }),
-    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+    ).pipe(Effect.ensuring(Effect.sync(() => rs.unstubAllEnvs())));
   });
 
   it.effect.each([{ relaunchedByUpdater: "true", restored: true }])(
     "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",
     ({ relaunchedByUpdater, restored }) => {
-      vi.stubEnv("VITE_DEV_SERVER_URL", "");
+      rs.stubEnv("VITE_DEV_SERVER_URL", "");
       getSwitchValueMock.mockReturnValue("");
       const entryPath = "/xdg/applications/com.t3tools.T3Code.desktop";
       const files = new Map([[entryPath, "Exec=/Applications/T3-Code-0.1.8-x86_64.AppImage %U\n"]]);
@@ -182,7 +182,7 @@ describe("DesktopPreReadyPlatform", () => {
             "app='/Applications/T3-Code-x86_64.AppImage'",
           );
         }),
-      ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+      ).pipe(Effect.ensuring(Effect.sync(() => rs.unstubAllEnvs())));
     },
   );
 });

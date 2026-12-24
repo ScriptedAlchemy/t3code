@@ -1,18 +1,18 @@
 // oxlint-disable effecttsgo/node-builtin-import -- mocks node:fs renameSync and rmSync to fail rotation steps on demand
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 
 import { makeAsyncRotatingFileSink, RotatingFileSink, RotatingFileSinkError } from "./logging.ts";
 
-vi.mock("node:fs", { spy: true });
-const { renameSync, rmSync } = await vi.importActual<typeof NodeFS>("node:fs");
+rs.mock("node:fs", { spy: true });
+const { renameSync, rmSync } = await rs.importActual<typeof NodeFS>("node:fs");
 const modes = ["synchronous", "asynchronous"] as const;
 const isRotatingFileSinkError = Schema.is(RotatingFileSinkError);
 
@@ -33,8 +33,8 @@ const openSink = Effect.fnUntraced(function* (
       pathOrDescriptor: source,
     });
   if (mode === "synchronous") {
-    const spy = vi.mocked(NodeFS.renameSync);
-    const removeSpy = vi.mocked(NodeFS.rmSync);
+    const spy = rs.mocked(NodeFS.renameSync);
+    const removeSpy = rs.mocked(NodeFS.rmSync);
     const run = <A>(action: () => A) => {
       try {
         spy.mockImplementation((source, target) => {

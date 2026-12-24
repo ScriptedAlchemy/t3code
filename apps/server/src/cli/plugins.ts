@@ -1,23 +1,25 @@
 import { LocalProviderInstallPointer } from "@t3tools/contracts";
 import type { ProviderInstallationError } from "@t3tools/plugin-api/installation";
-import * as Config from "effect/Config";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import { Argument, Command, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
-import * as ServerConfig from "../config.ts";
-import { resolveBaseDir } from "../os-jank.ts";
 import {
   bundledCompanionSource,
   listBundledCompanions,
 } from "../plugins/bundledFeatureCompanions.ts";
 import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
+import { packPluginBuild } from "../plugins/packPlugin.ts";
+import { ProviderAccountMode } from "../plugins/providerAccounts.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
-import { baseDirFlag } from "./serverFlags.ts";
+import { pluginCatalogCommands, withCatalog } from "./pluginCatalog.ts";
+import { allowAccountsFlag, baseDirFlag } from "./serverFlags.ts";
 
-const description = "Install and manage locally trusted plugins.";
+const description = "Package, install and manage locally trusted plugins.";
 const lockSha256Flag = Flag.String("lock-sha256").pipe(
   Flag.withSchema(LocalProviderInstallPointer.fields.lockSha256),
   Flag.withDescription("Expected SHA-256 of lock.json for a local store."),
@@ -48,25 +50,17 @@ function formatStatus(status: Status | undefined) {
   ].join("\n");
 }
 
-const resolveStateDir = Effect.fn("plugins.resolveStateDir")(function* (
-  configuredBaseDir: Option.Option<string>,
-) {
-  const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
-  const baseDir = yield* resolveBaseDir(
-    Option.getOrUndefined(Option.orElse(configuredBaseDir, () => envHome)),
-  );
-  const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
-  return stateDir;
-});
-
 const run = Effect.fn("plugins.run")(function* (
   configuredBaseDir: Option.Option<string>,
+  allowAccounts: boolean,
   use: (installer: Installer) => Effect.Effect<Status | undefined, ProviderInstallationError>,
+  access: "change" | "read" = "change",
 ) {
-  const stateDir = yield* resolveStateDir(configuredBaseDir);
-  const result = yield* Effect.flatMap(ProviderPluginInstaller.ProviderPluginInstaller, use).pipe(
-    Effect.provide(ProviderPluginInstaller.layer(stateDir)),
-    Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
+  const result = yield* withCatalog(configuredBaseDir, ({ exclusive }) =>
+    Effect.flatMap(ProviderPluginInstaller.ProviderPluginInstaller, use).pipe(
+      Effect.provideService(ProviderAccountMode, allowAccounts ? "allow" : "refuse"),
+      access === "change" ? exclusive : identity,
+    ),
   );
   yield* Console.log(formatStatus(result));
 });
@@ -75,12 +69,15 @@ const add = Command.make("add", {
   url: Argument.String("url").pipe(
     Argument.withDescription("Provider release descriptor URL from a trusted publisher."),
   ),
+  allowAccounts: allowAccountsFlag,
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
     "Add or update a live provider from a release URL. Keep other providers. Restart T3 Code to load it.",
   ),
-  Command.withHandler(({ url, baseDir }) => run(baseDir, (installer) => installer.add(url))),
+  Command.withHandler(({ url, allowAccounts, baseDir }) =>
+    run(baseDir, allowAccounts, (installer) => installer.add(url)),
+  ),
 );
 
 const install = Command.make("install", {
@@ -92,13 +89,14 @@ const install = Command.make("install", {
     Flag.withDefault(false),
     Flag.withDescription("Keep registered remote providers when replacing the local distribution."),
   ),
+  allowAccounts: allowAccountsFlag,
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
     "Replace the provider selection with a local store or a live provider release URL. Restart T3 Code to load it.",
   ),
-  Command.withHandler(({ source, lockSha256, keepRemotes, baseDir }) =>
-    run(baseDir, (installer) =>
+  Command.withHandler(({ source, lockSha256, keepRemotes, allowAccounts, baseDir }) =>
+    run(baseDir, allowAccounts, (installer) =>
       installer.install(source, Option.getOrUndefined(lockSha256), { keepRemotes }),
     ),
   ),
@@ -106,18 +104,21 @@ const install = Command.make("install", {
 
 const status = Command.make("status", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Show the installed provider selection."),
-  Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.status())),
+  Command.withHandler(({ baseDir }) =>
+    run(baseDir, false, (installer) => installer.status(), "read"),
+  ),
 );
 
 const enable = Command.make("enable", {
   pluginId: Argument.String("plugin-id").pipe(
     Argument.withDescription("Installed provider plugin ID."),
   ),
+  allowAccounts: allowAccountsFlag,
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription("Enable one installed provider plugin. Restart T3 Code to apply."),
-  Command.withHandler(({ pluginId, baseDir }) =>
-    run(baseDir, (installer) => installer.enable(pluginId)),
+  Command.withHandler(({ pluginId, allowAccounts, baseDir }) =>
+    run(baseDir, allowAccounts, (installer) => installer.enable(pluginId)),
   ),
 );
 
@@ -132,14 +133,31 @@ const disable = Command.make("disable", {
     "Disable provider plugins and retain their accounts. Restart T3 Code to apply.",
   ),
   Command.withHandler(({ pluginId, baseDir }) =>
-    run(baseDir, (installer) => installer.disable(Option.getOrUndefined(pluginId))),
+    run(baseDir, false, (installer) => installer.disable(Option.getOrUndefined(pluginId))),
   ),
 );
 
-const rollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
+const rollback = Command.make("rollback", {
+  allowAccounts: allowAccountsFlag,
+  baseDir: baseDirFlag,
+}).pipe(
   Command.withDescription("Restore the previous provider selection."),
-  Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.rollback())),
+  Command.withHandler(({ allowAccounts, baseDir }) =>
+    run(baseDir, allowAccounts, (installer) => installer.rollback()),
+  ),
 );
+
+function formatCompanion(companion: FeatureStatus["companions"][number] | undefined) {
+  if (!companion) return "";
+  switch (companion.state) {
+    case "ready":
+      return `, companion ${companion.manifestSha256} verified`;
+    case "override":
+      return ", companion set by this shell's environment and not checked";
+    default:
+      return `, companion unavailable (${FeaturePluginInstaller.companionProblem(companion)})`;
+  }
+}
 
 function formatFeatureStatus(status: FeatureStatus | undefined) {
   if (!status) return "No installed feature selection.";
@@ -150,10 +168,11 @@ function formatFeatureStatus(status: FeatureStatus | undefined) {
     status.canRollback ? "Previous feature selection saved." : "No previous feature selection.",
     ...status.plugins.map(({ enabled, release, lockSha256 }) => {
       const unavailable = status.unavailable.find(({ pluginId }) => pluginId === release.pluginId);
+      const companion = status.companions.find(({ pluginId }) => pluginId === release.pluginId);
       const state = unavailable
         ? `unavailable (${unavailable.reason})`
         : enabled
-          ? "enabled"
+          ? `enabled${formatCompanion(companion)}`
           : "disabled";
       const summary = `${release.pluginId} ${release.releaseId} ${state}`;
       return singlePlugin ? summary : `${summary} (lock ${lockSha256})`;
@@ -166,11 +185,12 @@ const runFeature = Effect.fn("plugins.feature.run")(function* <R>(
   use: (
     installer: FeatureInstaller,
   ) => Effect.Effect<FeatureStatus | string | undefined, ProviderInstallationError, R>,
+  access: "change" | "read" = "change",
 ) {
-  const stateDir = yield* resolveStateDir(configuredBaseDir);
-  const result = yield* Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
-    Effect.provide(FeaturePluginInstaller.layer(stateDir)),
-    Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
+  const result = yield* withCatalog(configuredBaseDir, ({ exclusive }) =>
+    Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
+      access === "change" ? exclusive : identity,
+    ),
   );
   yield* Console.log(typeof result === "string" ? result : formatFeatureStatus(result));
 });
@@ -237,6 +257,36 @@ const featureEnable = Command.make("enable", companionFlags).pipe(
   ),
 );
 
+const featureCompanion = Command.make("companion", {
+  pluginId: Argument.String("plugin-id").pipe(
+    Argument.withDescription("Installed feature plugin ID that uses a companion."),
+  ),
+  ...companionFlags,
+}).pipe(
+  Command.withDescription(
+    "Verify and keep a trusted companion for one installed feature without enabling the companion itself. To load it, restart T3 Code, or choose Try again under Settings → Plugins if the feature did not start.",
+  ),
+  Command.withHandler((input) =>
+    withCompanion(input, (installer, source) =>
+      installer.useCompanion(input.pluginId, source, input.manifestSha256),
+    ),
+  ),
+);
+
+const featureForgetCompanion = Command.make("forget-companion", {
+  pluginId: Argument.String("plugin-id").pipe(
+    Argument.withDescription("Feature plugin ID with a saved companion."),
+  ),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Stop using the saved companion for one feature. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.forgetCompanion(pluginId)),
+  ),
+);
+
 const featureBundled = Command.make("bundled", {}).pipe(
   Command.withDescription(
     "List companions packaged with this t3 executable. Compare each digest with the publisher before enabling.",
@@ -290,7 +340,9 @@ const featureInstall = Command.make("install", featureDistributionOptions).pipe(
 
 const featureStatus = Command.make("status", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Show the installed feature selection."),
-  Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.status())),
+  Command.withHandler(({ baseDir }) =>
+    runFeature(baseDir, (installer) => installer.status(), "read"),
+  ),
 );
 
 const featureDisable = Command.make("disable", {
@@ -305,6 +357,18 @@ const featureDisable = Command.make("disable", {
   ),
   Command.withHandler(({ pluginId, baseDir }) =>
     runFeature(baseDir, (installer) => installer.disable(Option.getOrUndefined(pluginId))),
+  ),
+);
+
+const featureUninstall = Command.make("uninstall", {
+  pluginId: Argument.String("plugin-id").pipe(Argument.withDescription("Feature plugin ID.")),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Remove a feature plugin, its files and its permissions. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.uninstall(pluginId)),
   ),
 );
 
@@ -332,17 +396,85 @@ const feature = Command.make("feature").pipe(
   Command.withSubcommands([
     featureStage,
     featureEnable,
+    featureCompanion,
+    featureForgetCompanion,
     featureBundled,
     featureAdd,
     featureInstall,
     featureStatus,
     featureDisable,
+    featureUninstall,
     featureEditor,
     featureRollback,
   ]),
 );
 
+const causeMessages = (cause: unknown): string[] =>
+  cause instanceof Error ? [cause.message, ...causeMessages(cause.cause)] : [];
+
+const quoteArgument = (value: string, platform: NodeJS.Platform) => {
+  if (platform === "win32") return /^[\w:.\\/-]+$/.test(value) ? value : `"${value}"`;
+  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+};
+
+const installCommands = {
+  provider: ["t3 plugins install", "--keep-remotes --lock-sha256"],
+  feature: ["t3 plugins feature add", "--lock-sha256"],
+  companion: ["t3 plugins feature enable", "--manifest-sha256"],
+} as const;
+
+const pack = Command.make("pack", {
+  build: Argument.String("build-directory").pipe(
+    Argument.withDescription("Built plugin with provider.json or feature.json beside its files."),
+  ),
+  output: Argument.String("new-output-directory").pipe(
+    Argument.withDescription("New package directory in an existing parent directory."),
+  ),
+}).pipe(
+  Command.withDescription(
+    [
+      "Package a built plugin and print the command that installs it.",
+      "The build directory holds node/ and web/ Module Federation output and one release file: provider.json for a provider, or feature.json for a feature.",
+      'For a feature with a build for each platform, feature.json is {"variants": [{"platform", "architecture", "libc", "files", "release"}]}. "files" names the subdirectory with that platform\'s node/, web/ and resources/. Only Linux needs "libc".',
+    ].join("\n\n"),
+  ),
+  Command.withHandler(({ build, output }) =>
+    Effect.gen(function* () {
+      const packed = yield* packPluginBuild(build, output).pipe(
+        Effect.mapError(
+          (cause) =>
+            new CliError.UserError({
+              cause,
+              userMessage: [...new Set(causeMessages(cause))].join("\n"),
+            }),
+        ),
+      );
+      const [command, pin] = installCommands[packed.kind];
+      const directory = quoteArgument(packed.output, yield* HostProcess.Platform);
+      yield* Console.log(
+        [
+          `Packed ${packed.pluginId} ${packed.releaseId} in ${packed.output}`,
+          `SHA-256 ${packed.sha256}`,
+          "",
+          "Install it:",
+          `${command} ${directory} ${pin} ${packed.sha256}`,
+        ].join("\n"),
+      );
+    }),
+  ),
+);
+
 export const pluginsCommand = Command.make("plugins").pipe(
   Command.withDescription(description),
-  Command.withSubcommands([add, install, status, enable, disable, rollback, feature]),
+  Command.withSubcommands([
+    ...pluginCatalogCommands,
+    add,
+    install,
+    status,
+    enable,
+    disable,
+    rollback,
+    feature,
+    pack,
+  ]),
 );

@@ -3,25 +3,31 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   mode: "notifications",
   inApp: false,
-  toast: vi.fn(),
-  closeToast: vi.fn(),
+  toast: rs.fn(),
+  closeToast: rs.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
-  navigate: vi.fn(),
-  sound: vi.fn(),
-  unlock: vi.fn(),
-  badge: vi.fn(),
+  navigate: rs.fn(),
+  sound: rs.fn(),
+  unlock: rs.fn(),
+  badge: rs.fn(),
   settingsListeners: new Set<() => void>(),
 }));
-vi.mock(import("./ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("./ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return {
     ...actual,
     toastManager: {
@@ -31,8 +37,8 @@ vi.mock(import("./ui/toast"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/shell"), async (original) => {
-  const actual = await original();
+rs.mock(import("../state/shell"), () => {
+  const actual = rs.requireActual<typeof import("../state/shell")>("../state/shell");
   return {
     ...actual,
     environmentShell: {
@@ -41,8 +47,8 @@ vi.mock(import("../state/shell"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/presentation"), async (original) => {
-  const actual = await original();
+rs.mock(import("../state/presentation"), () => {
+  const actual = rs.requireActual<typeof import("../state/presentation")>("../state/presentation");
   return {
     ...actual,
     environmentSummaries: {
@@ -54,8 +60,8 @@ vi.mock(import("../state/presentation"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/threads"), async (original) => {
-  const actual = await original();
+rs.mock(import("../state/threads"), () => {
+  const actual = rs.requireActual<typeof import("../state/threads")>("../state/threads");
   return {
     ...actual,
     environmentThreadShells: {
@@ -67,8 +73,8 @@ vi.mock(import("../state/threads"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/projects"), async (original) => {
-  const actual = await original();
+rs.mock(import("../state/projects"), () => {
+  const actual = rs.requireActual<typeof import("../state/projects")>("../state/projects");
   return {
     ...actual,
     environmentProjects: {
@@ -79,8 +85,8 @@ vi.mock(import("../state/projects"), async (original) => {
     },
   };
 });
-vi.mock(import("../hooks/useSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../hooks/useSettings"), () => ({
+  ...rs.requireActual<typeof import("../hooks/useSettings")>("../hooks/useSettings"),
   subscribeClientSettings: ((listener: () => void) => {
     state.settingsListeners.add(listener);
     return () => state.settingsListeners.delete(listener);
@@ -92,8 +98,8 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
     sidebarProjectGroupingOverrides: {},
   })) as never,
 }));
-vi.mock(import("../threadNotifications"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../threadNotifications"), () => ({
+  ...rs.requireActual<typeof import("../threadNotifications")>("../threadNotifications"),
   playNotificationSound: state.sound,
   unlockNotificationAudio: state.unlock,
   setNotificationBadge: state.badge,
@@ -101,6 +107,13 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "./ui/toast" with { rstest: "importActual" };
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
@@ -125,7 +138,7 @@ state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 class TestNotification extends EventTarget {
   static permission = "granted";
   static sent: TestNotification[] = [];
-  close = vi.fn();
+  close = rs.fn();
   get tag() {
     return this.options.tag ?? "";
   }
@@ -220,7 +233,7 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
 function setup() {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   const stack = new AsyncDisposableStack();
   registry = AtomRegistry.make();
   const testRegistry = registry;
@@ -238,10 +251,10 @@ function setup() {
   TestNotification.permission = "granted";
   TestNotification.sent = [];
   stack.use(stubGlobal("Notification", TestNotification));
-  stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
-  stack.use(vi.spyOn(document, "hasFocus").mockImplementation(() => focused));
+  stack.use(rs.spyOn(window, "focus").mockImplementation(() => undefined));
+  stack.use(rs.spyOn(document, "hasFocus").mockImplementation(() => focused));
   stack.use(
-    vi
+    rs
       .spyOn(document, "visibilityState", "get")
       .mockImplementation(() => visibility as DocumentVisibilityState),
   );
@@ -277,7 +290,7 @@ it.each(["hasPendingApprovals"] as const)(
     await using app = setup();
     app.start();
     state.shells.set("one", shell({ [flag]: true }));
-    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+    await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
     expect(state.badge).toHaveBeenLastCalledWith(1);
     const notification = TestNotification.sent[0]!;
     notification.dispatchEvent(new Event("click"));
@@ -307,7 +320,7 @@ it.each(["hasPendingApprovals"] as const)(
     state.shells.set("one", waiting("turn-2", "request-1"));
     state.shells.set("one", waiting("turn-2", "request-2"));
     const title = flag === "hasPendingApprovals" ? "Approval needed" : "Input needed";
-    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+    await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
@@ -346,7 +359,7 @@ it.each([false])(
       "one",
       watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor),
     );
-    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+    await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
     expect(titles()).toEqual(["Thread completed"]);
 
     state.shells.set("one", watching("wake", "running", null, true, monitor));
@@ -364,14 +377,14 @@ it.each([false])(
         ...watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []),
         status: "cached",
       });
-      vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+      rs.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
       expect(titles()).toEqual(["Thread completed"]);
     }
 
     state.shells.set("one", watching("final", "running", null, false, []));
-    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    rs.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     state.shells.set("one", watching("final", "completed", "2026-09-13T07:00:11.000Z", false, []));
-    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+    await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
     expect(titles()).toEqual(["Thread completed", "Thread completed"]);
     expect(state.sound).toHaveBeenCalledTimes(2);
   },
@@ -409,7 +422,7 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     });
     state.shells.set("one", shell(completed, asking, offline, done));
 
-    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+    await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
@@ -444,7 +457,7 @@ it("closes a completion notification once the thread is read on another client",
     }),
   });
   state.shells.set("one", completed(null));
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   const notification = TestNotification.sent[0]!;
   expect(notification.title).toBe("Thread completed");
   expect(state.badge).toHaveBeenLastCalledWith(1);
@@ -456,13 +469,13 @@ it("closes a completion notification once the thread is read on another client",
 
 it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {
   await using app = setup();
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   app.start();
   const waiting = (pendingRequestId: string) =>
     shell({ hasPendingApprovals: true, pendingRequestId });
   state.shells.set("one", waiting("request-1"));
   state.shells.set("one", waiting("request-2"));
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
   const [first, second] = TestNotification.sent;
   expect(second!.tag).not.toBe(first!.tag);
   expect(first!.close).toHaveBeenCalled();
@@ -494,7 +507,7 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
     shell({ latestTurn: { turnId: "next", state: "running", completedAt: null } }),
   );
   state.shells.set("one", completed("next", "2026-09-13T07:00:05.000Z"));
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(titles()).toEqual(["Thread completed"]);
 
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
@@ -512,6 +525,6 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
       latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
     }),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  await rs.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });

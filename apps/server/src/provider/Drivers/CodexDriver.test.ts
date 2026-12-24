@@ -4,7 +4,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -379,57 +379,61 @@ it.layer(layerTest)("CodexDriver", (it) => {
     checkManagedAccount,
   );
 
-  it.effect.each(["direct", "symlink", "path", "neighbor"] as const)(
-    "resolves maintenance for a %s reference to the managed installation",
-    (reference) =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-managed-update-" });
-        const managedDirectory = path.join(root, "tools", "codex");
-        yield* fs.makeDirectory(managedDirectory, { recursive: true });
-        const binary = path.join(
-          reference === "neighbor"
-            ? path.join(`${managedDirectory}-external`, "packages", "standalone")
-            : managedDirectory,
-          "0.156.1",
-          "bin",
-          "codex",
-        );
-        yield* fs.makeDirectory(path.dirname(binary), { recursive: true });
-        yield* fs.writeFileString(binary, "#!/bin/sh\n", { mode: 0o755 });
-        const link = path.join(root, "bin", "codex");
-        yield* fs.makeDirectory(path.dirname(link));
-        yield* fs.symlink(binary, link);
-        const installation = yield* CodexInstallation.CodexInstallation;
-        const instance = yield* CodexDriver.create({
-          instanceId: ProviderInstanceId.make("codex-managed-update"),
-          displayName: "Managed Codex",
-          enabled: false,
-          environment: [{ name: "PATH", value: path.dirname(link), sensitive: false }],
-          config: {
-            ...CodexDriver.defaultConfig(),
-            binaryPath: reference === "path" ? "codex" : reference === "symlink" ? link : binary,
-          },
+  const checkManagedReference = (reference: "direct" | "symlink" | "path" | "neighbor") =>
+    it.effect.skipIf(windowsHost)(
+      `resolves maintenance for a ${reference} reference to the managed installation`,
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-managed-update-" });
+          const managedDirectory = path.join(root, "tools", "codex");
+          yield* fs.makeDirectory(managedDirectory, { recursive: true });
+          const binary = path.join(
+            reference === "neighbor"
+              ? path.join(`${managedDirectory}-external`, "packages", "standalone")
+              : managedDirectory,
+            "0.156.1",
+            "bin",
+            "codex",
+          );
+          yield* fs.makeDirectory(path.dirname(binary), { recursive: true });
+          yield* fs.writeFileString(binary, "#!/bin/sh\n", { mode: 0o755 });
+          const link = path.join(root, "bin", "codex");
+          yield* fs.makeDirectory(path.dirname(link));
+          yield* fs.symlink(binary, link);
+          const installation = yield* CodexInstallation.CodexInstallation;
+          const instance = yield* CodexDriver.create({
+            instanceId: ProviderInstanceId.make("codex-managed-update"),
+            displayName: "Managed Codex",
+            enabled: false,
+            environment: [{ name: "PATH", value: path.dirname(link), sensitive: false }],
+            config: {
+              ...CodexDriver.defaultConfig(),
+              binaryPath: reference === "path" ? "codex" : reference === "symlink" ? link : binary,
+            },
+          }).pipe(
+            Effect.provideService(CodexInstallation.CodexInstallation, {
+              ...installation,
+              managedDirectory,
+            }),
+          );
+          const maintenance = yield* instance.snapshot.resolveMaintenance({ fresh: true });
+          if (reference === "neighbor") {
+            expect(maintenance.update).toMatchObject({ executable: binary, args: ["update"] });
+          } else {
+            expect(maintenance.update).toBeNull();
+            expect(yield* resolveLatestProviderVersion(maintenance)).toBeNull();
+          }
         }).pipe(
-          Effect.provideService(CodexInstallation.CodexInstallation, {
-            ...installation,
-            managedDirectory,
-          }),
-        );
-        const maintenance = yield* instance.snapshot.resolveMaintenance({ fresh: true });
-        if (reference === "neighbor") {
-          expect(maintenance.update).toMatchObject({ executable: binary, args: ["update"] });
-        } else {
-          expect(maintenance.update).toBeNull();
-          expect(yield* resolveLatestProviderVersion(maintenance)).toBeNull();
-        }
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-        Effect.scoped,
-      ),
-    { skip: windowsHost },
-  );
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+          Effect.scoped,
+        ),
+    );
+  checkManagedReference("direct");
+  checkManagedReference("symlink");
+  checkManagedReference("path");
+  checkManagedReference("neighbor");
 
   // regression: the sidebar Update button and "Check for updates" read versionAdvisory.
   it.effect("an outdated managed Codex reports the offered release as an update", () =>

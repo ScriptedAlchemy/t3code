@@ -7,15 +7,15 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 type ListOverride = (
   input: PullRequestListInput,
 ) => Partial<PullRequestListResult> | Promise<Partial<PullRequestListResult>>;
-const mocks = vi.hoisted(() => ({ failPage: false, onList: null as ListOverride | null }));
+const mocks = rs.hoisted(() => ({ failPage: false, onList: null as ListOverride | null }));
 
-vi.mock("../../connection/catalog", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../../connection/catalog", () => {
+  const { Atom } = effectReactivity;
   return {
     environmentCatalog: {
       sessionGenerationAtom: Atom.family((_environmentId: string) => Atom.make(0)),
@@ -23,10 +23,10 @@ vi.mock("../../connection/catalog", async () => {
   };
 });
 
-vi.mock("../../state/pull-requests", async () => {
-  const { AsyncResult, Atom } = await import("effect/reactivity");
-  const Effect = await import("effect/Effect");
-  const Schema = await import("effect/Schema");
+rs.mock("../../state/pull-requests", () => {
+  const { AsyncResult, Atom } = effectReactivity;
+  const Effect = effectEffect;
+  const Schema = effectSchema;
   class PullRequestListTestError extends Schema.TaggedError<PullRequestListTestError>()(
     "PullRequestListTestError",
     { message: Schema.String },
@@ -58,7 +58,7 @@ vi.mock("../../state/pull-requests", async () => {
       }),
     );
   });
-  const { EMPTY_PULL_REQUEST_STATS_CACHE, pullRequestListHead } = await import("./pullRequestList");
+  const { EMPTY_PULL_REQUEST_STATS_CACHE, pullRequestListHead } = pullRequestList2;
   const pages = Atom.family((_key: string) =>
     Atom.make<ReturnType<typeof pullRequestListHead> | null>(null),
   );
@@ -78,6 +78,10 @@ vi.mock("../../state/pull-requests", async () => {
 
 import { composerPullRequests } from "../../state/pull-requests";
 import { usePullRequestList } from "./usePullRequestList";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
+import * as effectSchema from "effect/Schema" with { rstest: "importActual" };
+import * as pullRequestList2 from "./pullRequestList" with { rstest: "importActual" };
 
 function setup(ids: readonly string[], onList: ListOverride | null = null) {
   mocks.failPage = false;

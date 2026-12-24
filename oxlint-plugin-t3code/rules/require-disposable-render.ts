@@ -5,7 +5,7 @@ import { getPropertyName, unwrapExpression } from "../utils.ts";
 
 const BROWSER_TEST_FILE = /\.browser\.test\.[cm]?[jt]sx?$/u;
 const LIFECYCLE_HOOKS = new Set(["afterAll", "afterEach", "beforeAll", "beforeEach"]);
-const TEST_RUNNERS = new Set(["@effect/vitest", "vite-plus/test", "vitest"]);
+const TEST_RUNNERS = new Set(["@rstest/core", "effect-rstest"]);
 const REACT_ACT_EXPORTS = new Set(["act", "unstable_act"]);
 const ACT_ENVIRONMENT = "IS_REACT_ACT_ENVIRONMENT";
 const RENDER_HELPER = /(?:^|\/)test\/render(?:\.tsx)?$/u;
@@ -188,7 +188,7 @@ export default defineRule({
         const callee = unwrapExpression(node.callee);
         if (Option.isNone(callee)) return;
         if (callee.value.type === "MemberExpression") {
-          // vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true) leaves the flag on for the whole test.
+          // rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true) leaves the flag on for the whole test.
           const method = getPropertyName(callee.value.property);
           if (isReactNamespaceAct(callee.value)) {
             context.report({ node: node.callee, message: MESSAGES.reactAct });

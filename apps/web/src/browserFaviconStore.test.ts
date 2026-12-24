@@ -1,16 +1,16 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const metadata = vi.hoisted(() => ({
+const metadata = rs.hoisted(() => ({
   projectId: null as string | null,
   httpBaseUrl: null as string | null,
 }));
 
-vi.mock("~/state/entities", () => ({
+rs.mock("~/state/entities", () => ({
   useThreadWorkspace: () => null,
   readThreadShell: () => (metadata.projectId ? { projectId: metadata.projectId } : null),
 }));
-vi.mock("~/state/session", () => ({
+rs.mock("~/state/session", () => ({
   usePreparedConnection: () => ({ _tag: "None" }),
   readPreparedConnection: () =>
     metadata.httpBaseUrl ? { httpBaseUrl: metadata.httpBaseUrl } : null,
@@ -40,8 +40,8 @@ describe("browser favicon store", () => {
     useComposerDraftStore.setState({ draftThreadsByThreadKey: {} });
   });
   afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    rs.unstubAllGlobals();
+    rs.restoreAllMocks();
   });
 
   it("retains origins until the thread's project is known, then lands them with the next capture", () => {

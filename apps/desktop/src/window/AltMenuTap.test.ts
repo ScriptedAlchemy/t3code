@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 
@@ -13,7 +13,7 @@ const key = (type: "keyDown" | "keyUp", k: string, code: string, isAutoRepeat = 
 });
 
 function press(...inputs: ReturnType<typeof key>[]) {
-  const open = vi.fn();
+  const open = rs.fn();
   const tap = makeAltMenuTap(open);
   for (const input of inputs) tap.onKey(input);
   return open;
@@ -60,7 +60,7 @@ describe("makeAltMenuTap", () => {
   });
 
   it("forgets keys held when the window lost focus", () => {
-    const open = vi.fn();
+    const open = rs.fn();
     const tap = makeAltMenuTap(open);
     tap.onKey(key("keyDown", "f", "KeyF"));
     tap.reset();

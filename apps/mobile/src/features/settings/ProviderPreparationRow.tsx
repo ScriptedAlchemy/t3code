@@ -80,12 +80,12 @@ export function ProviderPreparationRow({
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : gt`Could not save the provider preparation.`,
+          : gt`Could not save the connection.`,
       );
     }
   }
   if (selected === undefined && choices.length === 0) return null;
-  const label = gt`Provider preparation`;
+  const label = gt({ context: "how a provider account connects" })`Connection`;
   const direct = gt({ context: "provider preparation" })`Direct`;
   const selectedChoice = choices.find(({ value }) => value === selected);
   const catalog = provider.preparationCatalog;
@@ -109,11 +109,11 @@ export function ProviderPreparationRow({
           {unavailable ? (
             <Text className="text-sm text-foreground-muted">
               {provider.unavailableReason ??
-                gt`Choose an available preparation or return to Direct.`}
+                gt`Choose an available connection or return to Direct.`}
             </Text>
           ) : catalog && catalog.selection === selected ? (
             <Text className="text-sm text-foreground-muted">
-              {gt`Endpoint ${{ number: catalog.endpoint }} · Startup catalog (${{ count: catalog.modelCount }})`}
+              {gt`Using address ${{ number: catalog.endpoint }}. Models: ${{ count: catalog.modelCount }}`}
             </Text>
           ) : null}
         </View>

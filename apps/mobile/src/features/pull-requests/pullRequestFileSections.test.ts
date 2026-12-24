@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { buildReviewParsedDiff } from "../review/reviewModel";
 import { groupByDirectory } from "./pullRequestFileSections";
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -188,6 +188,34 @@ describe("feature subscriptions", () => {
       expect(resumed.cursor).toBeUndefined();
       expect((yield* Queue.take(applied)).type).toBe("snapshot");
       expect(calls).toBe(2);
+      yield* Fiber.interrupt(watcher);
+    }),
+  );
+
+  it.effect("subscribes to a plugin that became available after the session's first config", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<PluginSubscriptionInput>();
+      const { generation: _generation, ...starting } = { ...plugin, available: false };
+      const { supervisor } = yield* harness({
+        ...session(
+          (input) => {
+            Queue.offerUnsafe(requests, input);
+            return Stream.never;
+          },
+          { ...config, featurePlugins: [starting] },
+        ),
+        subscribeServerConfig: () =>
+          Stream.succeed({ version: 1 as const, type: "snapshot" as const, config }),
+      });
+      const watcher = yield* watchFeatureSubscription(identity, subscription, {
+        scope,
+        createRequestId: () => "request-1",
+        onUpdate: () => {},
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.forkChild,
+      );
+      expect((yield* Queue.take(requests)).generation).toBe("generation-a");
       yield* Fiber.interrupt(watcher);
     }),
   );

@@ -1,6 +1,6 @@
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import {
   hasExternallyManagedPrimary,
   isServerNetworkAccessible,

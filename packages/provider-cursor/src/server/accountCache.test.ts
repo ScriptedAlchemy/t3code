@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 
 import { cursorFetchRange, isCursorCacheFresh, mergeCursorFetch } from "./accountCache.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";

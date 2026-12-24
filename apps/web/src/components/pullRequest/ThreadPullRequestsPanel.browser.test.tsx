@@ -8,9 +8,8 @@ import {
   type ThreadPullRequestSnapshot,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
@@ -22,21 +21,24 @@ import {
   PROJECT_ID,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 
-vi.mock(
-  "../../../../../packages/client-runtime/src/connection/driver.ts",
-  async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
-      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-      import("../../../test/fakeEnvironment"),
-      import("effect/Layer"),
-    ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-  },
-);
+import { within } from "@testing-library/dom";
+import { pressKeys, accessibleName } from "../../../test/browserActions";
+
+rs.mock("../../../../../packages/client-runtime/src/connection/driver.ts", () => {
+  const [actual, { fakeDriver }, Layer] = [
+    rs.requireActual<
+      typeof import("../../../../../packages/client-runtime/src/connection/driver.ts")
+    >("../../../../../packages/client-runtime/src/connection/driver.ts"),
+    rs.requireActual<typeof import("../../../test/fakeEnvironment")>(
+      "../../../test/fakeEnvironment",
+    ),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
+  ];
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
 function pullRequest(
   number: number,
   title: string,
@@ -121,15 +123,21 @@ it("searches, sorts, and filters linked items and unlinks an issue", async () =>
   const controls = page.getByRole("button", { name: "Sort and filter linked items" });
   await controls.click();
   await page.getByRole("menuitemradio", { name: "Title", exact: true }).click();
-  await vi.waitFor(() => {
-    expect(open.element().getBoundingClientRect().top).toBeLessThan(
-      closed.element().getBoundingClientRect().top,
+  await rs.waitFor(() => {
+    expect(
+      within(document.body)
+        .getByRole("link", { name: /Add the import screen/ })
+        .getBoundingClientRect().top,
+    ).toBeLessThan(
+      within(document.body)
+        .getByRole("link", { name: /Tidy the old settings/ })
+        .getBoundingClientRect().top,
     );
   });
 
   await page.getByRole("menuitemcheckbox", { name: "Open", exact: true }).click();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(open).not.toBeInTheDocument();
+  await pressKeys("{Escape}");
+  await expect.element(open).not.toBeAttached();
   await expect.element(draft).toBeVisible();
   await expect.element(merged).toBeVisible();
 
@@ -143,28 +151,28 @@ it("searches, sorts, and filters linked items and unlinks an issue", async () =>
       url: "https://github.com/demo/workspace/pull/12",
     }),
   );
-  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(search).not.toBeAttached();
   await page.getByRole("button", { name: "Linked items", exact: true }).click();
   await expect.element(search).toHaveValue("the");
-  await expect.element(open).not.toBeInTheDocument();
+  await expect.element(open).not.toBeAttached();
   await expect.element(draft).toBeVisible();
   await controls.click();
   await expect
     .element(page.getByRole("menuitemradio", { name: "Title", exact: true }))
     .toHaveAttribute("aria-checked", "true");
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
 
   await search.fill("cafe");
   await expect.element(issue).toBeVisible();
-  await expect.element(merged).not.toBeInTheDocument();
+  await expect.element(merged).not.toBeAttached();
   await search.fill("1");
   await expect.element(draft).toBeVisible();
   await expect.element(merged).toBeVisible();
   await search.fill("PR #12");
   await expect.element(draft).toBeVisible();
-  await expect.element(merged).not.toBeInTheDocument();
+  await expect.element(merged).not.toBeAttached();
   await search.fill("#2");
-  await expect.element(draft).not.toBeInTheDocument();
+  await expect.element(draft).not.toBeAttached();
   await expect.element(page.getByText("No matching linked items")).toBeVisible();
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect.element(open).toBeVisible();
@@ -173,12 +181,13 @@ it("searches, sorts, and filters linked items and unlinks an issue", async () =>
   await issue.click({ button: "right" });
   const unlink = page.getByRole("menuitem", { name: "Unlink from thread" });
   await expect.element(unlink).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  const issueActions = page.getByRole("button", { name: "Actions for #42" });
-  await issueActions.element().focus();
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Escape}");
+  await within(document.body)
+    .getByRole("button", { name: accessibleName("Actions for #42", false) })
+    .focus();
+  await pressKeys("{Enter}");
   await expect.element(unlink).toBeVisible();
   await unlink.click();
-  await expect.element(issue).not.toBeInTheDocument();
+  await expect.element(issue).not.toBeAttached();
   await expect.element(open).toBeVisible();
 });

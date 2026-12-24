@@ -1,11 +1,11 @@
-import { afterEach, assert, expect, it, vi } from "@effect/vitest";
+import { afterEach, assert, expect, it, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
 
-const mockedRequest = vi.fn<BitbucketApi.BitbucketApi["Service"]["request"]>();
+const mockedRequest = rs.fn<BitbucketApi.BitbucketApi["Service"]["request"]>();
 
 const layer = it.layer(
   BitbucketPullRequestApi.layer.pipe(

@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
 
 import { preserveReadingPosition } from "./preserveReadingPosition";
 
@@ -30,6 +30,6 @@ describe("preserveReadingPosition", () => {
     const before = markerTop();
     scroller.style.width = "300px";
 
-    await vi.waitFor(() => expect(Math.abs(markerTop() - before)).toBeLessThan(2));
+    await rs.waitFor(() => expect(Math.abs(markerTop() - before)).toBeLessThan(2));
   });
 });

@@ -1,5 +1,5 @@
 import * as NodeZlib from "node:zlib";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
@@ -10,11 +10,11 @@ import {
 async function startWorker() {
   const worker = new EventTarget();
   let receive = (_result: BinaryWorkerResult) => {};
-  vi.stubGlobal(
+  rs.stubGlobal(
     "self",
     Object.assign(worker, { postMessage: (result: BinaryWorkerResult) => receive(result) }),
   );
-  vi.resetModules();
+  rs.resetModules();
   await import("./binaryPreview.worker");
   return (input: BinaryWorkerRequest) =>
     new Promise<BinaryWorkerResult>((resolve) => {
@@ -66,7 +66,7 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES + 1])(
 
     try {
       const request = await startWorker();
-      using copies = vi.spyOn(Uint8Array.prototype, "slice");
+      using copies = rs.spyOn(Uint8Array.prototype, "slice");
       expect(
         await request({ type: "open", kind: "archive", name: "mixed.tar", bytes: bytes.buffer }),
       ).toEqual({
@@ -107,7 +107,7 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES + 1])(
         message: "archive-entry-unavailable",
       });
     } finally {
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   },
 );
@@ -145,6 +145,6 @@ it.each([
       entries: [tar ? { path: "notes.txt", size: 3 } : { path: "notes", size: 2048 }],
     });
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });

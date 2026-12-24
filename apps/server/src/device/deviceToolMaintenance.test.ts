@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- tests the same standalone script used by local and SSH hosts.
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

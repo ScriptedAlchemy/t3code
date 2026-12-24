@@ -97,7 +97,7 @@ export interface Step<R> {
   readonly run: Effect.Effect<{ readonly ok: boolean; readonly output: string }, never, R>;
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
-  // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
+  // Bound test process concurrency independently of the check budget.
   readonly serial?: boolean;
 }
 
@@ -305,14 +305,14 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
-// CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
+// CI runs the .github/scripts tests with `node --test`; those files use a separate test harness.
 const NODE_TEST = /^\.github\/scripts\//;
 export const splitTests = (tests: Iterable<string>, platform: NodeJS.Platform) => {
   const paths =
     platform === "win32" ? Array.from(tests, (file) => file.replaceAll("\\", "/")) : tests;
   const all = [...new Set(paths)];
   return {
-    vitestTests: all.filter((file) => !NODE_TEST.test(file)),
+    rstestTests: all.filter((file) => !NODE_TEST.test(file)),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
   };
 };
@@ -336,11 +336,16 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
-// Tests that read a doc; a changed doc has no test beside it to select them.
-export const docReaderTests = (files: ReadonlyArray<string>) =>
-  files.includes("docs/user/t3-connect-troubleshooting.md")
+// Tests that read a doc or a TLA-ts model, which have no test beside them to select.
+export const fileReaderTests = (files: ReadonlyArray<string>) => [
+  ...(files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
-    : [];
+    : []),
+  ...(files.some((file) => file.startsWith("apps/server/src/orchestration-v2/wakeDelivery."))
+    ? ["scripts/tla.test.ts"]
+    : []),
+  ...(files.some((file) => file.startsWith("tla/")) ? ["scripts/tla.test.ts"] : []),
+];
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
@@ -438,7 +443,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       install: yield* hashFiles(["node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml"]),
     };
     const keyHash = NodeCrypto.createHash("sha256");
-    // CI changes test behavior (vite.config.ts rejects .only under CI). A --skip-tests pass
+    // CI changes test behavior (Rstest rejects .only under CI). A --skip-tests pass
     // proves nothing about the tests, so it must not answer a run that would execute them.
     keyHash.update(`${process.version}\0${base}\0${ci}\0${input.skipTests}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
@@ -461,7 +466,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
-  const spawn = (command: string, args: ReadonlyArray<string>, cwd = root) =>
+  const spawn = (
+    command: string,
+    args: ReadonlyArray<string>,
+    cwd = root,
+    extraEnv: Record<string, string> = {},
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const [executable, commandArgs] =
@@ -469,7 +479,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         const handle = yield* spawner.spawn(
           ChildProcess.make(executable, commandArgs, {
             cwd,
-            env,
+            env: { ...env, ...extraEnv },
             extendEnv: true,
             forceKillAfter: "5 seconds",
           }),
@@ -542,12 +552,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, false);
 
-  // The project-memory binding uses node:test; KDE's native helper tests use Vitest.
+  // The project-memory binding uses node:test; KDE's native helper tests use Rstest.
   const isNative = (file: string) => file.startsWith("native/project-memory/");
 
   // Changed test files, and the test files beside a changed source file
-  // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
-  // `related` reaches most of a package: one leaf server file pulled in 252 of
+  // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Import-graph
+  // `--related` selection reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => !isNative(file) && TEST.test(file)));
   const nativeTests = new Set(code.filter((file) => isNative(file) && TEST.test(file)));
@@ -561,12 +571,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  for (const test of docReaderTests(files)) tests.add(test);
-  if (files.some((file) => file.startsWith("apps/server/src/orchestration-v2/wakeDelivery.")))
-    tests.add("packages/plugin-tla-ts/src/shippedRules.test.ts");
+  for (const test of fileReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
-  const { vitestTests, nodeTests } = splitTests(tests, platform);
+  const { rstestTests, nodeTests } = splitTests(tests, platform);
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -622,11 +630,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       path.basename(file) === "package.json",
   );
 
-  // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
-  // Copy mobile modules too: they are file: dependencies, not workspace packages.
-  // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
+  // Resolve in a temp copy to preserve the working tree. Mobile modules are file: dependencies.
+  // Start from the lockfile, or a newer in-range release strands a patch for the locked version.
+  // Resolve even when it matches the manifests: a clean merge can leave an unused patch recorded,
+  // and pnpm skips the unused-patch check when the lockfile is up to date.
   const checkPatches = Effect.scoped(
     Effect.gen(function* () {
+      if (!(yield* fs.exists(inRoot("pnpm-lock.yaml")))) {
+        return {
+          ok: false,
+          output: "pnpm-lock.yaml is missing. Restore it, or run `vp install` to create it.",
+        };
+      }
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-patch-check-" });
       const copy = Effect.fnUntraced(function* (relative: string) {
         const dest = path.join(temp, relative);
@@ -635,6 +650,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       });
       yield* copy("package.json");
       yield* copy("pnpm-workspace.yaml");
+      yield* copy("pnpm-lock.yaml");
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
@@ -648,7 +664,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
-      const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
+      // `vp install` has no flag for this setting.
+      const result = yield* spawn("vp", ["install", "--lockfile-only", "--ignore-scripts"], temp, {
+        pnpm_config_prefer_frozen_lockfile: "false",
+      });
       if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
       return {
         ok: false,
@@ -708,11 +727,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : undefined;
   const needsMemory = (step: Step<never>) =>
     memoryBuild === undefined ? step : afterBuild(memoryBuild, step);
-  const vitestStep = command(`test (${vitestTests.length} files)`, [
+  const rstestStep = command(`test (${rstestTests.length} files)`, [
+    "exec",
+    "rs",
     "test",
     "run",
     "--passWithNoTests",
-    ...vitestTests,
+    ...rstestTests,
   ]);
 
   const steps: Array<Step<never>> = [
@@ -753,11 +774,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       const step = command(`native test (${file})`, ["exec", "node", "--test", file]);
       return isMemoryTest(file) ? needsMemory(step) : step;
     }),
-    // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(vitestTests.length > 0 && !input.skipTests
+    // From the repo root, rstack.config.ts hands each file to its package's config.
+    ...(rstestTests.length > 0 && !input.skipTests
       ? [
           {
-            ...(serverTests ? needsMemory(vitestStep) : vitestStep),
+            ...(serverTests ? needsMemory(rstestStep) : rstestStep),
             serial: true,
           },
         ]
@@ -776,6 +797,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [
           {
             ...command(`react compiler (${compilerFiles} files)`, [
+              "exec",
+              "rs",
               "test",
               "run",
               ...compilerApps.map((app) => app.test),
@@ -813,8 +836,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
-  if (input.skipTests && vitestTests.length > 0)
-    summary.push(`  tests skipped: --skip-tests left ${vitestTests.length} files to the test jobs`);
+  if (input.skipTests && rstestTests.length > 0)
+    summary.push(`  tests skipped: --skip-tests left ${rstestTests.length} files to the test jobs`);
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;

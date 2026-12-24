@@ -1,7 +1,7 @@
 import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import { BrowserImportSource, DesktopPreviewImportCookiesInputSchema } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Session } from "electron";
@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Cipher from "effect/crypto/Cipher";
 import * as Digest from "effect/crypto/Digest";
 import * as Kdf from "effect/crypto/Kdf";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as BrowserSession from "../BrowserSession.ts";
 import { readManagedPolicyFile } from "@t3tools/shared/managedPolicyFile";
@@ -27,7 +27,7 @@ const encodeImportSource = Schema.encodeSync(BrowserImportSource);
 const decodeDesktopImportInput = Schema.decodeUnknownSync(DesktopPreviewImportCookiesInputSchema);
 const chromiumKeychainSecret = "fixture-chromium-keychain-secret";
 
-vi.mock("@napi-rs/keyring", () => ({
+rs.mock("@napi-rs/keyring", () => ({
   AsyncEntry: class {
     readonly getPassword: () => Promise<string | undefined>;
 

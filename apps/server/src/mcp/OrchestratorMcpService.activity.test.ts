@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   EnvironmentId,
   MessageId,
@@ -1000,6 +1000,65 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(underHugeTitle.items[0]?.text?.length).toBeGreaterThan(1_000);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect.each([
+    { steer: "stays with the running turn", moved: false },
+    { steer: "is declined and queued", moved: true },
+  ])("reports where a steer went when it $steer", ({ moved }) =>
+    Effect.gen(function* () {
+      const targetId = ThreadId.make("thread-steer-target");
+      const shell = makeShell({ threadId: targetId, title: "Worker" });
+      const active = makeRun({
+        id: RunId.make("run-active"),
+        threadId: targetId,
+        ordinal: 1,
+        status: "running",
+      });
+      const queued = makeRun({
+        id: RunId.make("run-next"),
+        threadId: targetId,
+        ordinal: 2,
+        status: "queued",
+      });
+      let settled = false;
+      let sent: ThreadManagementService.ThreadManagementSendResult | undefined;
+      const layer = layerService({
+        getThreadShell: () => Effect.succeed(shell),
+        getThreadRecords: () =>
+          Effect.sync(() =>
+            makeProjection(shell, {
+              runs: [active, queued],
+              messages:
+                sent === undefined
+                  ? []
+                  : [{ ...sent.message, runId: moved && settled ? queued.id : active.id }],
+            }),
+          ),
+        awaitActiveSteerDelivery: () => Effect.sync(() => void (settled = true)),
+        sendToThread: (input) =>
+          Effect.sync(
+            () =>
+              (sent = {
+                ...makeSendResult(input, active.id),
+                run: active,
+                delivery: "steered",
+                read: false,
+              }),
+          ),
+      });
+      const result = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+        Effect.flatMap((service) =>
+          service.sendToThread(makeScope(), { threadId: targetId, message: "stop" }),
+        ),
+        Effect.provide(layer),
+      );
+      expect([result.delivery, result.status, result.runId, result.read]).toEqual(
+        moved
+          ? ["queued", "queued", queued.id, undefined]
+          : ["steered", "running", active.id, false],
+      );
+    }),
   );
 
   it.effect("readThread and sendToThread reach threads in other projects", () =>

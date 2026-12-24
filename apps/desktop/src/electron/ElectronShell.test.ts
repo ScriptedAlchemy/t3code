@@ -1,13 +1,13 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
-const { openExternalMock, writeTextMock } = vi.hoisted(() => ({
-  openExternalMock: vi.fn(),
-  writeTextMock: vi.fn(),
+const { openExternalMock, writeTextMock } = rs.hoisted(() => ({
+  openExternalMock: rs.fn(),
+  writeTextMock: rs.fn(),
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   shell: {
     openExternal: openExternalMock,
   },

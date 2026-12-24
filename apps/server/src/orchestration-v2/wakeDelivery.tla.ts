@@ -1,16 +1,16 @@
 // TLA-ts model: once a background wake is over, the session that sent it must be able to close.
 // The orchestrator is unconstrained, so a new dispatch path needs no change here: it may run the
 // wake anywhere, create no run, or move a queued one. A second wake is not modeled.
-// Checked by packages/plugin-tla-ts/src/shippedRules.test.ts, or `npx tla@0.0.22 <this file> -noTE`.
+// Checked by scripts/tla.test.ts, or `npx tla@0.0.22 <this file> -noTE`.
 import { chooseWakeDelivery, isWakeStranded, type WakeDelivery } from "./wakeDelivery.ts";
 
 type Known = "source" | "sibling" | "other";
 type Session = Known | "new";
 
 const sessions = [
-  { id: "source", providerInstanceId: "x", lastRunOrdinal: 1 },
-  { id: "sibling", providerInstanceId: "x", lastRunOrdinal: 2 },
-  { id: "other", providerInstanceId: "y", lastRunOrdinal: 3 },
+  { id: "source", providerInstanceId: "x", ownerNodeId: null, lastRunOrdinal: 1 },
+  { id: "sibling", providerInstanceId: "x", ownerNodeId: null, lastRunOrdinal: 2 },
+  { id: "other", providerInstanceId: "y", ownerNodeId: null, lastRunOrdinal: 3 },
 ];
 
 let active: Known = "source";

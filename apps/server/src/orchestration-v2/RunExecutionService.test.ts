@@ -3,7 +3,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   CheckpointScopeId,
   ChatAttachmentId,
@@ -2632,6 +2632,27 @@ it.effect("emits run_interrupt_result when superseded attempt still has a hard-s
   }),
 );
 
+it.effect("preserves a dropped replacement's steers when the terminal write fails", () =>
+  Effect.gen(function* () {
+    const carried = [MessageId.make("carried")];
+    const writes: Array<ReadonlyArray<MessageId> | undefined> = [];
+    yield* captureRootRunTermination({
+      key: "dropped-replacement",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      carriedSteerMessageIds: carried,
+      events: (ids) =>
+        Stream.make({ ...rootTerminalEvent(ids, "interrupted"), promptDropped: true }),
+      beforeTerminalWrite: (request) => {
+        writes.push(request.droppedSteerMessageIds);
+        return writes.length === 1
+          ? Effect.fail(new EventSink.EventSinkWriteError({ eventCount: request.events.length }))
+          : Effect.succeed(true);
+      },
+    });
+    assert.deepEqual(writes, [carried, carried]);
+  }),
+);
+
 it.effect("does not overwrite Stop when ownership changes after the finalization read", () =>
   Effect.gen(function* () {
     const { written, observed, submittedEffects, committedEffects } =
@@ -3432,6 +3453,7 @@ function captureRootRunTermination(input: {
   readonly startTurn?: ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"];
   readonly interruptTurn?: ProviderAdapter.ProviderAdapterSessionRuntime["interruptTurn"];
   readonly messageText?: string;
+  readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
   readonly initialProviderTurnId?: ProviderTurnId | null;
   readonly onStartFailure?: (
     error: RunExecutionService.RunExecutionServiceV2Error,
@@ -3688,6 +3710,9 @@ function captureRootRunTermination(input: {
         message: {
           messageId: MessageId.make(`message:${input.key}`),
           text: input.messageText ?? "interrupt projection",
+          ...(input.carriedSteerMessageIds && {
+            carriedSteerMessageIds: input.carriedSteerMessageIds,
+          }),
           attachments: [],
           createdBy: "user",
           creationSource: "web",
@@ -4014,7 +4039,7 @@ function makeRunOwnedSubagentChildNodeFixture(input: {
 function rootTerminalEvent(
   ids: BackgroundScenarioIds,
   status: "completed" | "interrupted" | "cancelled" | "failed",
-): ProviderAdapter.ProviderAdapterEvent {
+): Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: "turn.terminal" }> {
   const common = {
     type: "turn.terminal" as const,
     driver,

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { fakeTimers } from "../../test/render";
 import { announce } from "./announce";
@@ -18,12 +18,12 @@ describe("announce", () => {
 
     announce("Settled 1 thread, Ctrl+Z to undo");
     announce("Model: Claude Sonnet 5.5");
-    vi.advanceTimersByTime(200);
+    rs.advanceTimersByTime(200);
     composer.focus();
-    vi.advanceTimersByTime(200);
+    rs.advanceTimersByTime(200);
     expect(spokenText()).toEqual([]);
 
-    vi.advanceTimersByTime(50);
+    rs.advanceTimersByTime(50);
     expect(spokenText()).toEqual(["Settled 1 thread, Ctrl+Z to undo. Model: Claude Sonnet 5.5"]);
   });
 });

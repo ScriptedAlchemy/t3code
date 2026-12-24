@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   handleDesktopAppActivationRequest,
@@ -28,9 +28,9 @@ function dependencies(
       environmentId,
       workspaceRoot: request.workspaceRoot,
     }),
-    createProject: vi.fn(async () => createdProjectId),
-    waitForProject: vi.fn(async () => undefined),
-    openThread: vi.fn(async () => ({ threadId })),
+    createProject: rs.fn(async () => createdProjectId),
+    waitForProject: rs.fn(async () => undefined),
+    openThread: rs.fn(async () => ({ threadId })),
     ...overrides,
   };
 }
@@ -40,14 +40,14 @@ describe("desktop app activation", () => {
     const order: string[] = [];
     const deps = dependencies({
       findProject: () => null,
-      createProject: vi.fn(async () => {
+      createProject: rs.fn(async () => {
         order.push("create");
         return createdProjectId;
       }),
-      waitForProject: vi.fn(async () => {
+      waitForProject: rs.fn(async () => {
         order.push("project-event");
       }),
-      openThread: vi.fn(async () => {
+      openThread: rs.fn(async () => {
         order.push("open-thread");
         return { threadId };
       }),

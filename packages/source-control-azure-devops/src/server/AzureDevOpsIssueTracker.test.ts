@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -10,6 +10,8 @@ import * as ServerConfig from "../config.ts";
 import { serveInstalledNode } from "../plugins/installedNodeArtifacts.ts";
 import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
 import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
+import type { UsageLimitSourceClaim } from "../plugins/providerPlugins.ts";
+import { allowedAccountReason, heldAccountReason } from "../plugins/providerAccounts.ts";
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 import { restoreProviderSecretFields } from "../settingsSecrets.ts";
@@ -21,20 +23,32 @@ import {
   type BuiltInUsageReadersEnv,
 } from "./builtInDrivers.ts";
 
+/** Plugins this server started without, because the user has not allowed them. */
+export interface HeldProviders {
+  /** Why accounts of this type wait. */
+  readonly reason: (driverKind: string) => string | undefined;
+  /** The user allowed it. It still needs a restart, and its accounts say so. */
+  readonly allow: (pluginId: string) => void;
+  readonly onChange: Set<() => void>;
+}
+
 export class ProviderDriverCatalog extends Context.Reference<{
   readonly drivers: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>>;
   readonly usageDrivers: ReadonlyArray<
     AnyProviderDriver<BuiltInDriversEnv, BuiltInUsageReadersEnv>
   >;
   readonly preparedInputs?: PreparedProviderInputs;
+  /** Usage source kinds a selected plugin reads instead of the bundled reader. */
+  readonly usageLimitSources?: ReadonlyMap<"cliproxy", UsageLimitSourceClaim>;
   readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
+  readonly held?: HeldProviders;
 }>("t3/provider/ProviderDriverCatalog", {
   defaultValue: () => ({ drivers: BUILT_IN_DRIVERS, usageDrivers: BUILT_IN_USAGE_DRIVERS }),
 }) {}
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
-    const { selection, installation } = yield* ProviderPluginSource.current;
+    const { selection, installation, waiting } = yield* ProviderPluginSource.current;
     if (selection) {
       const owners = yield* reserveProviderOwnership(selection);
       restoreProviderSecretFields(owners);
@@ -43,18 +57,52 @@ export const layer = Layer.unwrap(
       return Layer.effect(
         ProviderDriverCatalog,
         Effect.gen(function* () {
-          const runtimeSelection = installation?.nodeFiles.size
+          const served = installation?.nodeFiles.size
             ? yield* serveInstalledNode(installation)
-            : selection;
+            : undefined;
+          // Waiting plugins are not served, but they stay in the selection so accounts say why.
+          const runtimeSelection = {
+            ...selection,
+            plugins: selection.plugins.map(
+              (plugin) =>
+                served?.plugins.find(
+                  ({ release }) => release.pluginId === plugin.release.pluginId,
+                ) ?? plugin,
+            ),
+          };
           const catalog = yield* loadProviderPlugins(
             runtimeSelection,
             undefined,
             owners,
             presetSource,
+            new Map(
+              waiting.map((request) => [request.pluginId, heldAccountReason(request)] as const),
+            ),
           );
           // What a loaded artifact declared about its secrets must survive a later cold start.
           yield* reserveProviderOwnership(selection, catalog.owners);
-          return catalog;
+          const active = new Set<string>(catalog.drivers.map(({ driverKind }) => driverKind));
+          const providerPlugins = [...catalog.providerPlugins];
+          const onChange = new Set<() => void>();
+          const held: HeldProviders = {
+            onChange,
+            reason: (driverKind) => {
+              const request = waiting.find(({ driverKinds }) => driverKinds.includes(driverKind));
+              return active.has(driverKind)
+                ? undefined
+                : providerPlugins.find(({ pluginId }) => pluginId === request?.pluginId)
+                    ?.heldReason;
+            },
+            allow: (pluginId) => {
+              const request = waiting.find((item) => item.pluginId === pluginId);
+              const index = providerPlugins.findIndex((item) => item.pluginId === pluginId);
+              if (!request || index === -1) return;
+              const heldReason = allowedAccountReason(request);
+              providerPlugins[index] = { ...providerPlugins[index]!, heldReason };
+              for (const notify of onChange) notify();
+            },
+          };
+          return { ...catalog, providerPlugins, held };
         }),
       );
     }

@@ -6,6 +6,7 @@ import {
   MessageId,
   type ModelSelection,
   ThreadId,
+  ThreadPolicyRefusal,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
@@ -65,10 +66,13 @@ import {
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
+import * as AgentRequests from "../../AgentRequests.ts";
+import * as AgentRequest from "../../../persistence/AgentRequest.ts";
 import { requestIdentity } from "../../requestIdentity.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
 function projectFailure(error: Project.ProjectServiceError) {
@@ -327,6 +331,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
+      const previous = yield* AgentRequest.previous;
       // A retry with the same key replays the first launch: the ids derive
       // from the caller and the key, and the launch service replays a
       // command it already accepted.
@@ -336,7 +341,67 @@ const launchesThread = McpToolAccess.startsThreads(
           : CommandId.make(
               `mcp:launch:${yield* requestIdentity(scope, "launch", input.clientRequestId)}`,
             );
+      if (previous?.threadId) {
+        const { thread, runs } = yield* context.threads
+          .getThreadRecords(previous.threadId, ["runs"], {
+            runIds: previous.runId ? [previous.runId] : [],
+          })
+          .pipe(Effect.mapError(unavailable));
+        if (thread.deletedAt !== null)
+          return yield* new OrchestratorMcpFailure({
+            code: "thread_not_found",
+            message: "The original thread was deleted.",
+          });
+        const setupFinished =
+          previous.preparation === undefined
+            ? true
+            : yield* context.threads
+                .hasReceipt(CommandId.make(`${commandId}:workspace`))
+                .pipe(Effect.mapError(unavailable));
+        const resumeSetup =
+          previous.preparation !== undefined &&
+          !setupFinished &&
+          thread.worktreePath === null &&
+          thread.archivedAt === null &&
+          (yield* context.threads.getMessageCount(thread.id).pipe(Effect.mapError(unavailable))) ===
+            0 &&
+          (yield* context.threads.getRunCount(thread.id).pipe(Effect.mapError(unavailable))) === 0;
+        if (!resumeSetup) {
+          if (
+            previous.preparation !== undefined &&
+            !setupFinished &&
+            thread.worktreePath === null
+          ) {
+            const replay = yield* AgentRequests.Replay;
+            if (replay)
+              replay.note =
+                "Earlier result for this clientRequestId. No second thread was created. The worktree is missing and was not prepared again because " +
+                (thread.archivedAt !== null
+                  ? "the thread is archived."
+                  : "the thread already has messages or runs.") +
+                " For new work, use a new clientRequestId.";
+          }
+          const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
+          if (input.notifyOnCompletion === true && caller !== undefined && previous.runId != null)
+            yield* notifyWhenLaunchEnds({
+              callerId: caller.id,
+              threadId: thread.id,
+              projectId: thread.projectId,
+              runId: previous.runId,
+              link,
+            });
+          return {
+            threadId: thread.id,
+            link,
+            projectId: thread.projectId,
+            modelSelection: thread.modelSelection,
+            runId: previous.runId ?? null,
+            status: runs.find((r) => r.id === previous.runId)?.status ?? null,
+          };
+        }
+      }
       const threadId = ThreadId.make(commandId);
+      if (previous?.preparation && previous.threadId !== threadId) return yield* unavailable();
       const messageId = MessageId.make(commandId);
       const attachments = input.attachments ?? [];
       if (input.generateTitle === true && !input.message?.trim() && attachments.length === 0)
@@ -392,6 +457,11 @@ const launchesThread = McpToolAccess.startsThreads(
         input.clientRequestId === undefined
           ? null
           : yield* context.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+      if (previous?.preparation && (!launched || launched.deletedAt !== null))
+        return yield* new OrchestratorMcpFailure({
+          code: "thread_not_found",
+          message: "The original thread was deleted.",
+        });
       const launchedModel =
         launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
       const replaying = launchedModel !== undefined;
@@ -429,7 +499,9 @@ const launchesThread = McpToolAccess.startsThreads(
           ),
         };
       } else if (input.workspaceStrategy?.type === "worktree") {
-        if (input.workspaceStrategy.baseRef !== undefined) {
+        if (previous?.preparation) {
+          workspaceStrategy = { ...input.workspaceStrategy, ...previous.preparation };
+        } else if (input.workspaceStrategy.baseRef !== undefined) {
           workspaceStrategy = {
             ...input.workspaceStrategy,
             baseRef: input.workspaceStrategy.baseRef,
@@ -657,6 +729,15 @@ const launchesThread = McpToolAccess.startsThreads(
           })
           .pipe(Effect.mapError(delegationDenied));
       }
+      const emptyWorktree =
+        strategy?.type === "worktree" && !input.message?.trim() && attachments.length === 0
+          ? {
+              baseRef: strategy.baseRef,
+              ...(strategy.startFromOrigin !== undefined && {
+                startFromOrigin: strategy.startFromOrigin,
+              }),
+            }
+          : undefined;
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -693,7 +774,14 @@ const launchesThread = McpToolAccess.startsThreads(
           ? {}
           : { workflowRun: input.workflowRun }),
       }).pipe(
+        Effect.provideService(AgentRequest.EmptyWorktree, emptyWorktree),
         Effect.mapError((error) => {
+          if (previous?.preparation)
+            return new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message:
+                "The original thread's worktree is missing. Setup could not resume. Check the project before retrying this key.",
+            });
           if (error._tag === "AttachmentClaimError") {
             return new OrchestratorMcpFailure({
               code: "orchestration_error",
@@ -706,8 +794,11 @@ const launchesThread = McpToolAccess.startsThreads(
               message: error.message,
             });
           }
-          // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-          if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
+          // The administrator's ceiling or the thread policy refused; say so rather than "unavailable".
+          if (
+            error._tag === "ThreadLaunchError" &&
+            (isAboveCeilingError(error.cause) || isThreadPolicyRefusal(error.cause))
+          ) {
             return new OrchestratorMcpFailure({
               code: "invalid_request",
               message: error.cause.message,
@@ -717,6 +808,16 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
+      if (previous?.preparation) {
+        const replay = yield* AgentRequests.Replay;
+        if (replay)
+          replay.note =
+            "Earlier result for this clientRequestId. No second thread was created. " +
+            (thread.worktreePath === null
+              ? "The worktree is missing or not ready. Setup was requested again. Do not send work until the worktree is present."
+              : "Worktree setup resumed.") +
+            " For new work, use a new clientRequestId.";
+      }
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
@@ -787,6 +888,32 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         return launched;
       }).pipe(Effect.orElseSucceed(() => launched)),
+    (_input, environmentId, ids) =>
+      Effect.gen(function* () {
+        const { caller } = yield* loadCaller();
+        const { runId, threadId, projectId } = ids;
+        if (
+          _input.notifyOnCompletion !== true ||
+          caller === undefined ||
+          runId == null ||
+          threadId == null ||
+          projectId === undefined
+        )
+          return;
+        yield* notifyWhenLaunchEnds(
+          {
+            callerId: caller.id,
+            threadId,
+            projectId,
+            runId,
+            link: undefined,
+          },
+          environmentId,
+        );
+      }).pipe(
+        Effect.asVoid,
+        Effect.orElseSucceed(() => undefined),
+      ),
   ),
   t3_thread_import: McpToolAccess.startsThreads(
     (input) => input,

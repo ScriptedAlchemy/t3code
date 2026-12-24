@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   createFilesViewedStore,
@@ -32,17 +32,17 @@ const answer = (viewed: boolean): PullRequestFilesViewedResult => ({
 });
 
 function setup(initial: PullRequestFilesViewedResult | null = answer(false)) {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   const answers = new Map<string, (answer: PullRequestFilesViewedResult | null) => void>();
   const settles: Array<(result: AsyncResult.AsyncResult<unknown, unknown>) => void> = [];
-  const send = vi.fn<FilesViewedStoreDeps["send"]>(
+  const send = rs.fn<FilesViewedStoreDeps["send"]>(
     () =>
       new Promise((resolve) => {
         settles.push((result) => resolve(result as never));
       }),
   );
-  const refresh = vi.fn();
-  const reportFailure = vi.fn();
+  const refresh = rs.fn();
+  const reportFailure = rs.fn();
   const store = createFilesViewedStore({
     flushDelayMs: 400,
     subscribeAnswers: (target, onAnswer) => {
@@ -65,7 +65,7 @@ function setup(initial: PullRequestFilesViewedResult | null = answer(false)) {
     settles,
     answerFor,
     answers,
-    [Symbol.dispose]: () => vi.useRealTimers(),
+    [Symbol.dispose]: () => rs.useRealTimers(),
   };
 }
 
@@ -77,14 +77,14 @@ describe("createFilesViewedStore", () => {
     const release = scope.subscribe(() => {});
     scope.setViewed("a.ts", true, "shown-a");
     expect(scope.getSnapshot().get("a.ts")).toBe(true);
-    await vi.advanceTimersByTimeAsync(400);
+    await rs.advanceTimersByTimeAsync(400);
     expect(t.send).toHaveBeenCalledTimes(1);
     expect(t.send.mock.calls[0]?.[1]).toEqual([
       { path: "a.ts", viewed: true, revision: "shown-a" },
     ]);
 
     t.settles[0]?.(AsyncResult.success(undefined));
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(t.refresh).toHaveBeenCalledWith(first);
     expect(scope.getSnapshot().get("a.ts")).toBe(true);
 
@@ -99,9 +99,9 @@ describe("createFilesViewedStore", () => {
     const scope = t.store.scope(first);
     const release = scope.subscribe(() => {});
     scope.setViewed("a.ts", true);
-    await vi.advanceTimersByTimeAsync(400);
+    await rs.advanceTimersByTimeAsync(400);
     t.settles[0]?.(AsyncResult.failure(Cause.fail("nope")));
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(scope.getSnapshot().size).toBe(0);
     expect(t.reportFailure).toHaveBeenCalledTimes(1);
     expect(t.refresh).toHaveBeenCalledWith(first);
@@ -123,7 +123,7 @@ describe("createFilesViewedStore", () => {
     expect(left.getSnapshot().size).toBe(0);
 
     t.settles[0]?.(AsyncResult.failure(Cause.fail("nope")));
-    await vi.advanceTimersByTimeAsync(400);
+    await rs.advanceTimersByTimeAsync(400);
     expect(t.reportFailure).not.toHaveBeenCalled();
     expect(t.refresh).toHaveBeenCalledWith(first);
     expect(t.send).toHaveBeenCalledTimes(1);

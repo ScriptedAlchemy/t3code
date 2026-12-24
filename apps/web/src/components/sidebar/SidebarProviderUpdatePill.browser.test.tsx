@@ -1,15 +1,15 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 
-const state = vi.hoisted(() => ({ providers: [] as ServerProvider[] }));
-vi.mock("@effect/atom-react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@effect/atom-react")>()),
+const state = rs.hoisted(() => ({ providers: [] as ServerProvider[] }));
+rs.mock("@effect/atom-react", () => ({
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: () => state.providers,
 }));
-vi.mock("../../state/server", () => ({ primaryServerProvidersAtom: {} }));
+rs.mock("../../state/server", () => ({ primaryServerProvidersAtom: {} }));
 
 const checkedAt = "2026-10-19T03:00:00.000Z";
 
@@ -40,7 +40,7 @@ function setup(providers: ServerProvider[]) {
   state.providers = providers;
 }
 
-const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+const advance = (ms: number) => act(() => rs.advanceTimersByTime(ms));
 
 // Fake timers move past the exit before any real transitionend can fire, like a skipped or
 // cancelled transition in the app.

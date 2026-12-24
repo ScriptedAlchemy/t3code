@@ -8,6 +8,7 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -18,13 +19,28 @@ import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapte
 export const makeControlledProvider = Effect.fn("ControlledProvider.make")(function* (
   providerInstanceId: ProviderInstanceId,
   options: {
-    readonly beforeStart?: (input: ProviderAdapter.ProviderAdapterTurnInput) => Effect.Effect<void>;
-    readonly onSteer?: (input: ProviderAdapter.ProviderAdapterSteerInput) => Effect.Effect<void>;
+    readonly beforeStart?: (
+      input: ProviderAdapter.ProviderAdapterTurnInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+    readonly onSteer?: (
+      input: ProviderAdapter.ProviderAdapterSteerInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+    /** The agent takes steers, but nothing reports that it read them. */
+    readonly leavesSteersUnread?: boolean;
     readonly beforeExact?: Effect.Effect<void>;
     readonly beforeGeneric?: Effect.Effect<void>;
+    readonly onGeneric?: (
+      input: ProviderAdapter.ProviderAdapterInterruptInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
     readonly failExact?: boolean;
+    /** Supports the exact stop but cannot use it for the running turn, as Codex with a goal. */
+    readonly declinesExact?: boolean;
     readonly failExactFor?: number;
     readonly supportsExact?: boolean;
+    readonly supportsInterrupt?: boolean;
+    readonly supportsSteering?: boolean;
+    /** Waits before answering a start; the provider goes on even if its caller gives up. */
+    readonly answerStart?: (input: ProviderAdapter.ProviderAdapterTurnInput) => Effect.Effect<void>;
   } = {},
 ) {
   const driver = ProviderDriverKind.make("codex");
@@ -92,10 +108,36 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
       threadDisposition: "reusable",
     });
   });
+  const reportSteer = Effect.fn("ControlledProvider.reportSteer")(function* (
+    input: ProviderAdapter.ProviderAdapterSteerInput,
+    status: "pending" | "completed",
+  ) {
+    const execution = executions.get(input.runId);
+    if (execution === undefined)
+      return yield* Effect.die(`Missing fixture provider run ${input.runId}.`);
+    yield* Queue.offer(execution.events, {
+      type: "steer.updated",
+      driver,
+      threadId: input.threadId,
+      runId: input.runId,
+      messageId: input.message.messageId,
+      status,
+    });
+  });
+  const capabilities = {
+    ...CodexProviderCapabilities,
+    turns: {
+      ...CodexProviderCapabilities.turns,
+      supportsInterrupt: options.supportsInterrupt ?? true,
+      ...(options.supportsSteering === false
+        ? { supportsActiveSteering: false, supportsSteeringByInterruptRestart: false }
+        : {}),
+    },
+  };
   const adapter = ProviderAdapter.ProviderAdapter.of({
     instanceId: providerInstanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (opened) =>
       Effect.gen(function* () {
@@ -115,7 +157,7 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
             status: "ready",
             cwd,
             model: opened.modelSelection.model,
-            capabilities: CodexProviderCapabilities,
+            capabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -157,19 +199,38 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
               };
               executions.set(input.runId, { input, turn, events });
               yield* options.beforeStart?.(input) ?? Effect.void;
-              yield* Queue.offer(events, {
-                type: "provider_turn.updated",
-                driver,
-                threadId: input.threadId,
-                providerTurn: turn,
-              });
+              const answered = yield* Effect.forkDetach(
+                (options.answerStart?.(input) ?? Effect.void).pipe(
+                  Effect.andThen(
+                    Queue.offer(events, {
+                      type: "provider_turn.updated",
+                      driver,
+                      threadId: input.threadId,
+                      providerTurn: turn,
+                    }),
+                  ),
+                ),
+                { startImmediately: true },
+              );
+              yield* Fiber.join(answered);
             }),
-          steerTurn:
-            options.onSteer ?? (() => Effect.die("The fixture must not steer another execution.")),
+          // Like Codex, reports the steer as waiting to be read before sending it.
+          steerTurn: (input) =>
+            options.onSteer === undefined
+              ? Effect.die("The fixture must not steer another execution.")
+              : reportSteer(input, "pending").pipe(
+                  Effect.andThen(options.onSteer(input)),
+                  Effect.andThen(
+                    options.leavesSteersUnread === true
+                      ? Effect.void
+                      : reportSteer(input, "completed"),
+                  ),
+                ),
           interruptTurn: (input) =>
             Effect.gen(function* () {
               yield* Ref.update(genericCalls, (calls) => [...calls, input]);
               yield* options.beforeGeneric ?? Effect.void;
+              yield* options.onGeneric?.(input) ?? Effect.void;
               const execution = [...executions.values()].find(
                 (entry) =>
                   entry.turn.providerThreadId === input.providerThread.id &&
@@ -186,7 +247,7 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
                 exactInterrupt: {
                   canInterrupt: (
                     input: Omit<ProviderAdapter.ProviderAdapterExactInterruptInput, "isCurrent">,
-                  ) => Effect.sync(() => matchesExecution(input)),
+                  ) => Effect.sync(() => options.declinesExact !== true && matchesExecution(input)),
                   interrupt: (input: ProviderAdapter.ProviderAdapterExactInterruptInput) =>
                     Effect.gen(function* () {
                       yield* options.beforeExact ?? Effect.void;

@@ -1,14 +1,14 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { createPhoneInteraction } from "./phoneInteraction.ts";
 
 it("keeps a captured screen gesture separate from orbit and ends it once on cancellation", () => {
-  const touch = vi.fn();
-  const orbit = vi.fn();
-  const screenPoint = vi
+  const touch = rs.fn();
+  const orbit = rs.fn();
+  const screenPoint = rs
     .fn()
     .mockReturnValueOnce({ x: 0.2, y: 0.3 })
     .mockReturnValueOnce({ x: 1, y: 0.6 });
-  const input = createPhoneInteraction({ screenPoint, touch, orbit, zoomBy: vi.fn() });
+  const input = createPhoneInteraction({ screenPoint, touch, orbit, zoomBy: rs.fn() });
   expect(input.begin(1, { x: 0.4, y: 0.3 })).toBe(true);
   expect(input.begin(2, { x: 0.2, y: 0.2 })).toBe(false);
   input.move(2, { x: 0.8, y: 0.8 });

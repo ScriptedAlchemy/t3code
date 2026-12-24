@@ -117,6 +117,9 @@ export const FeatureContextDeclaration = Schema.Struct({
 
 export const FeatureEvidenceDeclaration = Schema.Struct({
   openIssues: Schema.optionalKey(Schema.Literal(true)),
+  openPullRequests: Schema.optionalKey(Schema.Literal(true)),
+  projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
+  projectFolder: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 
@@ -131,7 +134,7 @@ const FeatureServiceToken = Schema.Struct({
 type FeatureServiceToken = typeof FeatureServiceToken.Type;
 
 export const NATIVE_SERVICE_TARGET_REFUSAL =
-  "Native-target services require a NativePluginRelease with the installed services.scoped.v1 capability." as const;
+  "Native-target services belong in a native release at format 2, not in a feature release." as const;
 
 export const FeatureProvidedService = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,

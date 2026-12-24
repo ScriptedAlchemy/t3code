@@ -2,7 +2,7 @@ import { SourceControlProviderKind } from "./sourceControl.ts";
 import * as Exit from "effect/Exit";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import {
   type PullRequestDetail,

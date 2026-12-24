@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { removeLocalStorageItem } from "./hooks/useLocalStorage";
 import { createMemoryStorage } from "./lib/storage";
@@ -163,9 +163,9 @@ describe("promptStashStore", () => {
   // regression: #35010 stashing in one tab erased what another tab stashed after it loaded
   it("keeps an entry another tab stashed after this tab loaded", async () => {
     const sharedStorage = createMemoryStorage();
-    vi.stubGlobal("localStorage", sharedStorage);
-    vi.stubGlobal("window", new EventTarget());
-    vi.resetModules();
+    rs.stubGlobal("localStorage", sharedStorage);
+    rs.stubGlobal("window", new EventTarget());
+    rs.resetModules();
     try {
       const thisTab = await import("./promptStashStore");
       sharedStorage.setItem(
@@ -186,7 +186,7 @@ describe("promptStashStore", () => {
         ...makeEntry({ id: "encoding-image" }),
         pendingImageCount: 1,
       });
-      vi.resetModules();
+      rs.resetModules();
       const secondTab = await import("./promptStashStore");
       const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
       thisTab.usePromptStashStore.getState().finalizeEntryImages("encoding-image", {
@@ -205,20 +205,20 @@ describe("promptStashStore", () => {
         )?.attachments,
       ).toEqual(finalized);
     } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      rs.unstubAllGlobals();
+      rs.resetModules();
     }
   });
 
   it("drops entries another tab cleared from storage but keeps them when storage cannot be read", async () => {
     const sharedStorage = createMemoryStorage();
-    vi.stubGlobal("localStorage", sharedStorage);
-    vi.stubGlobal("window", new EventTarget());
-    vi.resetModules();
+    rs.stubGlobal("localStorage", sharedStorage);
+    rs.stubGlobal("window", new EventTarget());
+    rs.resetModules();
     try {
       const thisTab = await import("./promptStashStore");
       thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "kept" }));
-      const getItem = vi.spyOn(sharedStorage, "getItem").mockImplementation(() => {
+      const getItem = rs.spyOn(sharedStorage, "getItem").mockImplementation(() => {
         throw new DOMException("denied", "SecurityError");
       });
       window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
@@ -235,8 +235,8 @@ describe("promptStashStore", () => {
       const saved = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
       expect(saved.state.entries.map((entry: PromptStashEntry) => entry.id)).toEqual(["new"]);
     } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      rs.unstubAllGlobals();
+      rs.resetModules();
     }
   });
 
@@ -268,10 +268,10 @@ describe("promptStashStore", () => {
           tabWindow.dispatchEvent(Object.assign(new Event("storage"), { key: name }));
         }
       };
-      vi.stubGlobal("localStorage", sharedStorage);
-      vi.stubGlobal("navigator", mode === "Web Locks" ? { locks } : {});
-      vi.stubGlobal("BroadcastChannel", TabChannel);
-      vi.useFakeTimers();
+      rs.stubGlobal("localStorage", sharedStorage);
+      rs.stubGlobal("navigator", mode === "Web Locks" ? { locks } : {});
+      rs.stubGlobal("BroadcastChannel", TabChannel);
+      rs.useFakeTimers();
       TabChannel.open.clear();
       const probe = new TabChannel();
       const nextAskAbout = (entryId: string) =>
@@ -282,8 +282,8 @@ describe("promptStashStore", () => {
         });
       const openTab = async () => {
         const tabWindow = new EventTarget();
-        vi.stubGlobal("window", tabWindow);
-        vi.resetModules();
+        rs.stubGlobal("window", tabWindow);
+        rs.resetModules();
         const { usePromptStashStore: store } = await import("./promptStashStore");
         const channel = [...TabChannel.open].at(-1);
         windows.add(tabWindow);
@@ -321,10 +321,10 @@ describe("promptStashStore", () => {
         );
         await asked;
         asked = nextAskAbout("encoding-image");
-        await vi.advanceTimersByTimeAsync(1_000);
+        await rs.advanceTimersByTimeAsync(1_000);
         await asked;
         sendHeldLockRequest();
-        await vi.advanceTimersByTimeAsync(5_000);
+        await rs.advanceTimersByTimeAsync(5_000);
         expect(seenByB("encoding-image")?.pendingImageCount).toBe(1);
         expect(seenByB("encoding-image")?.unreadableImageNames ?? []).toEqual([]);
 
@@ -346,16 +346,16 @@ describe("promptStashStore", () => {
         expect(seenByB("rejected-image")?.pendingImageCount).toBe(1);
         asked = nextAskAbout("rejected-image");
         let stopped = stoppedSavingInB("rejected-image");
-        const quota = vi.spyOn(sharedStorage, "setItem").mockImplementation(() => {
+        const quota = rs.spyOn(sharedStorage, "setItem").mockImplementation(() => {
           throw new DOMException("full", "QuotaExceededError");
         });
-        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        const logged = rs.spyOn(console, "error").mockImplementation(() => {});
         tabA.store.getState().finalizeEntryImages("rejected-image", images);
         quota.mockRestore();
         logged.mockRestore();
-        await vi.advanceTimersByTimeAsync(1_000);
+        await rs.advanceTimersByTimeAsync(1_000);
         await asked;
-        await vi.advanceTimersByTimeAsync(1_000);
+        await rs.advanceTimersByTimeAsync(1_000);
         await stopped;
         expect(seenByB("rejected-image")?.unreadableImageNames).toHaveLength(1);
         expect(tabA.store.getState().entries[0]?.attachments).toEqual(finalized);
@@ -376,28 +376,28 @@ describe("promptStashStore", () => {
           const lockName = `${PROMPT_STASH_STORAGE_KEY}:encoding:closed-tab`;
           await realLocks.request(lockName, { steal: true }, () => {});
         }
-        await vi.advanceTimersByTimeAsync(1_000);
+        await rs.advanceTimersByTimeAsync(1_000);
         await asked;
-        await vi.advanceTimersByTimeAsync(1_000);
+        await rs.advanceTimersByTimeAsync(1_000);
         await stopped;
         expect(seenByB("closed-tab")?.unreadableImageNames).toEqual([
           "image 1 (not saved before reload)",
         ]);
       } finally {
-        vi.useRealTimers();
-        vi.unstubAllGlobals();
-        vi.resetModules();
+        rs.useRealTimers();
+        rs.unstubAllGlobals();
+        rs.resetModules();
       }
     },
   );
 
   it("drops inline image references when a pending image is lost across reload", async () => {
-    vi.stubGlobal("localStorage", createMemoryStorage());
-    vi.stubGlobal("window", new EventTarget());
-    vi.stubGlobal("navigator", {});
-    vi.stubGlobal("BroadcastChannel", TabChannel);
-    vi.useFakeTimers();
-    vi.resetModules();
+    rs.stubGlobal("localStorage", createMemoryStorage());
+    rs.stubGlobal("window", new EventTarget());
+    rs.stubGlobal("navigator", {});
+    rs.stubGlobal("BroadcastChannel", TabChannel);
+    rs.useFakeTimers();
+    rs.resetModules();
     TabChannel.open.clear();
     try {
       const beforeReload = await import("./promptStashStore");
@@ -411,16 +411,16 @@ describe("promptStashStore", () => {
       });
       // The page that was encoding is gone, so nothing answers the reloaded one.
       TabChannel.open.clear();
-      vi.resetModules();
+      rs.resetModules();
       const afterReload = await import("./promptStashStore");
-      await vi.advanceTimersByTimeAsync(1_000);
+      await rs.advanceTimersByTimeAsync(1_000);
       const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
       expect(entry?.pendingImageCount).toBe(0);
       expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
     } finally {
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
+      rs.resetModules();
     }
   });
 });

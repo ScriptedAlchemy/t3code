@@ -6,7 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 /** The launcher install.sh, `t3 install`, and `t3 update` write; exec by absolute path. */
 const launcherScript = (executable: string) =>

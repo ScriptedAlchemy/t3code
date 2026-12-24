@@ -1,6 +1,6 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
-import { canonicalJson, stableId } from "./canonicalIdentity.ts";
+import { canonicalJson, isStableId, stableId } from "./canonicalIdentity.ts";
 
 const featureIdPattern = /^feature-[0-9a-f]{64}$/;
 
@@ -118,5 +118,29 @@ describe("stableId", () => {
     expect(id).toMatch(featureIdPattern);
     expect(stableId(`${prefix}a`)).toBe(id);
     expect(stableId(`${prefix}b`)).not.toBe(id);
+  });
+
+  it("recognizes only the exact form it returns", () => {
+    const id = stableId("a", "b");
+    const digits = id.slice("feature-".length);
+    expect(isStableId(id)).toBe(true);
+    // The database holds each of these apart from the ID. Callers trim an ID before asking.
+    for (const other of [
+      `feature-${digits.toUpperCase()}`,
+      `Feature-${digits}`,
+      id.slice(0, -1),
+      `${id}0`,
+      ` ${id}`,
+      `${id} `,
+      `${id}\n`,
+      `x\n${id}`,
+      `${id}\nx`,
+      `x${id}`,
+      id.replace("-", "_"),
+      digits,
+      id.replace("feature", "fe\u0430ture"),
+      `launch:${id}`,
+    ])
+      expect([other, isStableId(other)]).toEqual([other, false]);
   });
 });

@@ -38,7 +38,7 @@ import type { WorkspaceResource } from "./activity.ts";
 import type { FeatureOperation } from "./feature.ts";
 import type { FeatureResult } from "./featureClient.ts";
 import type { BrowserSurfaceProps } from "./browser.ts";
-import type { ExtensionSettingValue } from "@t3tools/contracts";
+import type { ExtensionSettingValue, ProviderInteractionMode } from "@t3tools/contracts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import type { SidebarCollectionContribution } from "./uiCollections.ts";
 import type { UiCommandContribution } from "./uiCommands.ts";
@@ -121,6 +121,15 @@ export {
   type WorkspacePanelProps,
 } from "./workspace.ts";
 export {
+  PluginHostProvider,
+  usePluginActions,
+  usePluginPresentation,
+  usePluginProjectNavigation,
+  usePluginScope,
+  type PluginActions,
+  type PluginHostSurface,
+} from "./uiHost.ts";
+export {
   createActivityController,
   workspaceResourceKey,
   type ActivityController,
@@ -130,6 +139,15 @@ export {
   type ActivitySnapshot,
   type WorkspaceResource,
 } from "./activity.ts";
+
+export interface ComposerModelChoice {
+  readonly instanceId: string;
+  readonly model: string;
+}
+
+export interface ComposerAvailableModel extends ComposerModelChoice {
+  readonly label: string;
+}
 
 export interface ComposerSnapshot {
   readonly environmentId: string;
@@ -143,12 +161,21 @@ export interface ComposerSnapshot {
   readonly canSubmit: boolean;
   readonly disabledReason: string | null;
   readonly isRunning: boolean;
+  readonly interactionMode: ProviderInteractionMode;
+  /** Null without an available provider, or while the draft sends to several models. */
+  readonly modelSelection: ComposerModelChoice | null;
+  /** The models `requestModelSelection` can choose for this draft. */
+  readonly availableModels: ReadonlyArray<ComposerAvailableModel>;
 }
 
 export interface ComposerActions {
   readonly appendText: (text: string) => boolean | void;
   readonly replaceText: (text: string) => boolean | void;
+  /** Refused until the snapshot shows every mode and model choice already accepted. */
   readonly requestSubmit: () => boolean | void;
+  /** Both choices are refused while a message waits to send or is being sent. */
+  readonly requestInteractionMode: (mode: ProviderInteractionMode) => boolean | void;
+  readonly requestModelSelection: (choice: ComposerModelChoice) => boolean | void;
 }
 
 export interface ComposerController {
@@ -221,6 +248,10 @@ export type UiContribution =
   | {
       readonly localId: string;
       readonly kind: "navigation.page";
+      /** Keep the page mounted when only its project changes. The host revokes the previous
+       * project's client first, then passes the new scope, client and navigation in one update.
+       * Drop everything read from the previous project when `scope.projectId` changes. */
+      readonly retainAcrossProjects?: true;
       readonly Component: ComponentType<PluginPageProps>;
     }
   /** Rules are read from the release declaration; the remote only acknowledges the entry. */
@@ -268,20 +299,22 @@ export interface PluginPageProps {
   /** Opaque identity for presentation state across project remounts in one mounted page.
    * Never use it to retain scoped data, clients or permissions. */
   readonly pageInstance?: object;
+  /** Opaque identity shared by this release's panels and pages in one window and environment, for
+   * handing over a renderer already cleared of scoped data. Replaced when the session, permissions
+   * or release change. Never use it to retain scoped data, clients or permissions. */
+  readonly presentation?: object;
   readonly projectNavigation?: PluginProjectNavigation;
   readonly scope: PluginPageScope;
   /** Opaque key from a search result destination. Validate it before reading anything. */
   readonly resultKey?: string;
   /** Opens another active page of this release in this scope. False after revocation or for unknown IDs. */
   readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
-  /** Present for project pages whose active release can read project execution evidence. */
+  /** Present for project pages with `orchestration:read` on a server running this release. */
   readonly actions?: {
     readonly openSource?: OpenWorkspaceSource;
     /** Opens the canonical pending request after current host scope and permission checks. */
     readonly openRuntimeRequest: (
-      resource: Extract<WorkspaceResource, { kind: "runtime-request" }> & {
-        readonly projectId?: string;
-      },
+      resource: Extract<WorkspaceResource, { kind: "runtime-request" }>,
     ) => Promise<WorkspaceActionResult>;
   };
 }
@@ -349,6 +382,10 @@ export function createComposerController(
       appendText: (text: string) => active && actions.appendText(text),
       replaceText: (text: string) => active && actions.replaceText(text),
       requestSubmit: () => active && actions.requestSubmit(),
+      requestInteractionMode: (mode: ProviderInteractionMode) =>
+        active && actions.requestInteractionMode(mode),
+      requestModelSelection: (choice: ComposerModelChoice) =>
+        active && actions.requestModelSelection(choice),
     }),
   });
   return Object.freeze({
@@ -397,7 +434,10 @@ export function useComposerController() {
   return { controller, snapshot, actions: controller.actions };
 }
 
+type RenderComposerContribution = (entry: RegisteredUiComponent, children: ReactNode) => ReactNode;
+
 interface ComposerFrame {
+  readonly renderContribution: RenderComposerContribution | undefined;
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
   readonly snapshot: ComposerUiRegistrySnapshot;
@@ -593,6 +633,8 @@ function createComposerContributionLease(
         appendText: guard(actions.appendText),
         replaceText: guard(actions.replaceText),
         requestSubmit: guard(actions.requestSubmit),
+        requestInteractionMode: guard(actions.requestInteractionMode),
+        requestModelSelection: guard(actions.requestModelSelection),
       }),
     }) satisfies ComposerController,
     resume: () => {
@@ -605,14 +647,15 @@ function createComposerContributionLease(
 }
 
 function ComposerContribution({
-  entry: { id, instanceId, Component },
-  frame: { registry, controller },
+  entry,
+  frame: { registry, controller, renderContribution },
   Original,
 }: {
   readonly entry: RegisteredUiComponent;
   readonly frame: ComposerFrame;
   readonly Original: ComponentType;
 }) {
+  const { id, instanceId, Component } = entry;
   const lease = useMemo(
     () => createComposerContributionLease(registry, controller, id, instanceId),
     [registry, controller, id, instanceId],
@@ -622,10 +665,11 @@ function ComposerContribution({
     lease.resume();
     return lease.revoke;
   }, [lease]);
+  const child = createElement(Component, { Original, parts: ComposerParts });
   return createElement(
     ComposerControllerProvider,
     { controller: lease.controller },
-    createElement(Component, { Original, parts: ComposerParts }),
+    renderContribution ? renderContribution(entry, child) : child,
   );
 }
 
@@ -652,6 +696,7 @@ function ComposerStep({ frame }: { readonly frame: ComposerFrame }): ReactNode {
 }
 
 export function ComposerExtensionSurface(props: {
+  readonly renderContribution?: RenderComposerContribution;
   readonly surface?: "footer" | "editor";
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
@@ -677,6 +722,7 @@ export function ComposerExtensionSurface(props: {
   if (steps.length === 0 && (editor || snapshot.toolbar.length === 0)) return props.children;
   const frame: ComposerFrame = Object.freeze({
     registry: props.registry,
+    renderContribution: props.renderContribution,
     controller: props.controller,
     snapshot,
     steps,
@@ -726,6 +772,7 @@ function CheckComposerLayout(props: {
 }
 
 export function ComposerLayoutSurface(props: {
+  readonly renderContribution?: RenderComposerContribution;
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
   readonly parts: ComposerHostParts;
@@ -743,6 +790,7 @@ export function ComposerLayoutSurface(props: {
   if (!entry) return props.children;
   const frame = {
     registry: props.registry,
+    renderContribution: props.renderContribution,
     controller: props.controller,
     snapshot,
     steps: [],
@@ -757,6 +805,10 @@ export function ComposerLayoutSurface(props: {
     props.registry.reportRenderFailure(entry.id, error);
     props.onError?.(error, entry.id);
   };
+  const layout = createElement(entry.Component, {
+    Original: OriginalComposerLayout,
+    parts: ComposerParts,
+  });
   return createElement(
     ComposerContributionBoundary,
     { key: `${entry.id}:${entry.instanceId}`, entry, frame, fallback: props.children },
@@ -769,10 +821,7 @@ export function ComposerLayoutSurface(props: {
         createElement(
           ComposerLayoutContext,
           { value: { parts: props.parts, tracker } },
-          createElement(entry.Component, {
-            Original: OriginalComposerLayout,
-            parts: ComposerParts,
-          }),
+          props.renderContribution ? props.renderContribution(entry, layout) : layout,
           createElement(CheckComposerLayout, { tracker, report }),
         ),
       ),

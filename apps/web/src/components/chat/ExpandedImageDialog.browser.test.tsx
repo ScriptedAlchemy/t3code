@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -10,70 +10,47 @@ import { isMacPlatform } from "~/lib/utils";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import { ZoomableImage } from "./ZoomableImage";
+import { commands } from "@rstest/browser";
+import { accessibleName, asLocator, pressKeys, typeKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 describe("ExpandedImageDialog", () => {
   it("cancels unfinished images when advancing and closing the gallery", async () => {
-    const session = cdp();
-    // Await the CDP events themselves: on a busy runner they arrive later than waitFor's 1s.
-    const pausedRequests = [
-      Promise.withResolvers<string | undefined>(),
-      Promise.withResolvers<string | undefined>(),
-    ];
-    let pausedCount = 0;
-    const paused = (event: { networkId?: string }) => {
-      pausedRequests[pausedCount++]?.resolve(event.networkId);
-    };
-    const cancellations = new Map<string, PromiseWithResolvers<void>>();
-    const cancellation = (requestId: string) => {
-      const pending = cancellations.get(requestId) ?? Promise.withResolvers<void>();
-      cancellations.set(requestId, pending);
-      return pending;
-    };
-    const failed = (event: { requestId: string; canceled?: boolean }) => {
-      if (event.canceled) cancellation(event.requestId).resolve();
-    };
-    session.on("Fetch.requestPaused", paused);
-    session.on("Network.loadingFailed", failed);
-    await session.send("Network.enable");
+    await commands.traceRequests("*/gallery-pending-*.png");
     try {
-      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/gallery-pending-*.png" }] });
       const first = { src: "/gallery-pending-one.png", name: "one.png" };
       const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
       // A discarded render must not keep the first slide's request alive.
       const Pending = lazy(() => Promise.withResolvers<never>().promise);
       await using screen = await render(
         <Suspense fallback={null}>
-          <ZoomableImage {...first} onError={vi.fn()} />
+          <ZoomableImage {...first} onError={rs.fn()} />
           <Pending />
         </Suspense>,
         // The gallery handles slide navigation without reading or changing the route.
         { router: false },
       );
       await screen.rerender(
-        <ExpandedImageDialog preview={{ images, index: 0 }} onClose={vi.fn()} />,
+        <ExpandedImageDialog preview={{ images, index: 0 }} onClose={rs.fn()} />,
       );
-      const firstRequest = await pausedRequests[0]!.promise;
-      expect(firstRequest).toBeDefined();
-      expect(pausedCount).toBe(1);
-      await userEvent.click(page.getByRole("button", { name: "Next media" }));
-      await cancellation(firstRequest!).promise;
-      const secondRequest = await pausedRequests[1]!.promise;
-      expect(secondRequest).toBeDefined();
+      const firstPaused = await commands.waitForPausedRequest(0);
+      expect(firstPaused.requestId).toBeDefined();
+      expect(firstPaused.pausedCount).toBe(1);
+      await page.getByRole("button", { name: "Next media" }).click();
+      await commands.waitForRequestCancellation(firstPaused.requestId!);
+      const second = await commands.waitForPausedRequest(1);
+      expect(second.requestId).toBeDefined();
       await screen.unmount();
-      await cancellation(secondRequest!).promise;
-      expect(pausedCount).toBe(2);
+      expect(await commands.waitForRequestCancellation(second.requestId!)).toBe(2);
     } finally {
-      session.off("Fetch.requestPaused", paused);
-      session.off("Network.loadingFailed", failed);
-      await session.send("Fetch.disable");
-      await session.send("Network.disable");
+      await commands.stopTracingRequests();
     }
   });
 
   it("disables Draw on image when the image fails to load", async () => {
     const file = new File(["not an image"], "shot.png", { type: "image/png" });
-    const edit = { file, name: "shot.png", mimeType: "image/png", save: vi.fn() };
-    await using screen = await render(
+    const edit = { file, name: "shot.png", mimeType: "image/png", save: rs.fn() };
+    await using _screen = await render(
       <ExpandedImageDialog
         preview={{
           images: [
@@ -81,13 +58,13 @@ describe("ExpandedImageDialog", () => {
           ],
           index: 0,
         }}
-        onClose={vi.fn()}
+        onClose={rs.fn()}
       />,
       { router: false },
     );
 
-    await expect.element(screen.getByText(/could not be loaded|Image unavailable/)).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Draw on image" })).toBeDisabled();
+    await expect.element(page.getByText(/could not be loaded|Image unavailable/)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Draw on image" })).toBeDisabled();
   });
 
   it("Enter saves after using the canvas following a toolbar click", async () => {
@@ -96,23 +73,23 @@ describe("ExpandedImageDialog", () => {
     canvas.height = 64;
     const src = canvas.toDataURL("image/png");
     const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
-    const save = vi.fn(async (saved: File) => ({ src, file: saved }));
+    const save = rs.fn(async (saved: File) => ({ src, file: saved }));
     const edit = { file, name: "shot.png", mimeType: "image/png", save };
-    await using screen = await render(
+    await using _screen = await render(
       <ExpandedImageDialog
         preview={{ images: [{ src, name: "shot.png", mimeType: "image/png", edit }], index: 0 }}
-        onClose={vi.fn()}
+        onClose={rs.fn()}
       />,
       // The dialog renders no links and reads no route.
       { router: false },
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Draw on image" }));
-    const overlay = screen.getByRole("img", { name: "Draw on shot.png" });
+    await page.getByRole("button", { name: "Draw on image" }).click();
+    const overlay = page.getByRole("img", { name: "Draw on shot.png" });
     await expect.element(overlay).toBeVisible();
     const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
-      cdp().send("Input.dispatchMouseEvent", {
+      commands.sendCdp("Input.dispatchMouseEvent", {
         type,
         x: frame.left + x,
         y: frame.top + y,
@@ -120,32 +97,39 @@ describe("ExpandedImageDialog", () => {
         buttons: type === "mouseReleased" ? 0 : 1,
         clickCount: 1,
       });
-    const strokeCount = () => overlay.element().querySelectorAll(":scope > path").length;
+    const strokeCount = () =>
+      within(document.body)
+        .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+        .querySelectorAll(":scope > path").length;
     const drawStroke = async (yOffset: number) => {
       const before = strokeCount();
-      const box = overlay.element().getBoundingClientRect();
+      const box = within(document.body)
+        .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+        .getBoundingClientRect();
       await mouse("mousePressed", box.left + 10, box.top + yOffset);
       await mouse("mouseMoved", box.left + 40, box.top + yOffset);
       await mouse("mouseReleased", box.left + 40, box.top + yOffset);
-      await vi.waitFor(() => expect(strokeCount()).toBe(before + 1));
+      await rs.waitFor(() => expect(strokeCount()).toBe(before + 1));
     };
-    const erase = screen.getByRole("button", { name: "Erase a stroke (E)" });
-    const done = screen.getByRole("button", { name: "Done" });
+    const erase = page.getByRole("button", { name: "Erase a stroke (E)" });
+    const done = page.getByRole("button", { name: "Done" });
 
     for (const yOffset of [12, 36]) await drawStroke(yOffset);
 
-    await userEvent.click(erase);
-    await expect.element(erase).toHaveFocus();
-    const box = overlay.element().getBoundingClientRect();
+    await asLocator(erase).click();
+    await expect.element(erase).toBeFocused();
+    const box = within(document.body)
+      .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+      .getBoundingClientRect();
     await mouse("mousePressed", box.left + 25, box.top + 36);
     await mouse("mouseReleased", box.left + 25, box.top + 36);
-    await vi.waitFor(() => expect(strokeCount()).toBe(1));
-    await expect.element(done).toHaveFocus();
+    await rs.waitFor(() => expect(strokeCount()).toBe(1));
+    await expect.element(done).toBeFocused();
 
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
-    await expect.element(done).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
+    await pressKeys("{Enter}");
+    await rs.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    await expect.element(done).not.toBeAttached();
+    await expect.element(page.getByRole("button", { name: "Draw on image" })).toBeFocused();
   });
 
   it("picking a color swatch while typing a text label recolors the preview and saved image", async () => {
@@ -159,11 +143,11 @@ describe("ExpandedImageDialog", () => {
     const src = canvas.toDataURL("image/png");
     const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
     let savedFile: File | null = null;
-    const save = vi.fn(async (saved: File) => {
+    const save = rs.fn(async (saved: File) => {
       savedFile = saved;
       return { src, file: saved };
     });
-    await using screen = await render(
+    await using _screen = await render(
       <ExpandedImageDialog
         preview={{
           images: [
@@ -176,19 +160,21 @@ describe("ExpandedImageDialog", () => {
           ],
           index: 0,
         }}
-        onClose={vi.fn()}
+        onClose={rs.fn()}
       />,
       // The dialog renders no links and reads no route.
       { router: false },
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Draw on image" }));
-    await userEvent.click(screen.getByRole("button", { name: "Add a text label (T)" }));
-    const overlay = screen.getByRole("img", { name: "Draw on shot.png" });
+    await page.getByRole("button", { name: "Draw on image" }).click();
+    await page.getByRole("button", { name: "Add a text label (T)" }).click();
+    const overlay = page.getByRole("img", { name: "Draw on shot.png" });
     await expect.element(overlay).toBeVisible();
-    const box = overlay.element().getBoundingClientRect();
+    const box = within(document.body)
+      .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+      .getBoundingClientRect();
     const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    await cdp().send("Input.dispatchMouseEvent", {
+    await commands.sendCdp("Input.dispatchMouseEvent", {
       type: "mousePressed",
       x: frame.left + box.left + 80,
       y: frame.top + box.top + 80,
@@ -196,7 +182,7 @@ describe("ExpandedImageDialog", () => {
       buttons: 1,
       clickCount: 1,
     });
-    await cdp().send("Input.dispatchMouseEvent", {
+    await commands.sendCdp("Input.dispatchMouseEvent", {
       type: "mouseReleased",
       x: frame.left + box.left + 80,
       y: frame.top + box.top + 80,
@@ -205,19 +191,21 @@ describe("ExpandedImageDialog", () => {
       clickCount: 1,
     });
 
-    const input = screen.getByRole("textbox", { name: "Text label" });
-    await userEvent.type(input, "Bug");
-    await userEvent.click(screen.getByRole("radio", { name: "Red" }));
-    await userEvent.type(input, " here");
-    await vi.waitFor(() => {
-      const label = overlay.element().querySelector("text");
+    const input = page.getByRole("textbox", { name: "Text label" });
+    await typeKeys(input, "Bug");
+    await page.getByRole("radio", { name: "Red" }).click();
+    await typeKeys(input, " here");
+    await rs.waitFor(() => {
+      const label = within(document.body)
+        .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+        .querySelector("text");
       expect(label?.textContent).toBe("Bug here");
       expect(label?.getAttribute("fill")).toBe("#ef4444");
       expect(label?.getAttribute("stroke")).toBe("rgba(0,0,0,0.6)");
     });
 
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    await page.getByRole("button", { name: "Done" }).click();
+    await rs.waitFor(() => expect(save).toHaveBeenCalledOnce());
     if (!savedFile) throw new Error("Expected flattened image file");
 
     const bitmap = await createImageBitmap(savedFile);
@@ -251,7 +239,7 @@ describe("ExpandedImageDialog", () => {
     canvas.height = 120;
     const src = canvas.toDataURL("image/png");
     const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
-    const save = vi.fn(async (saved: File) => ({ src, file: saved }));
+    const save = rs.fn(async (saved: File) => ({ src, file: saved }));
     const edit = { file, name: "shot.png", mimeType: "image/png", save };
 
     await using _screen = await render(
@@ -263,7 +251,7 @@ describe("ExpandedImageDialog", () => {
                 images: [{ src, name: "shot.png", mimeType: "image/png", edit }],
                 index: 0,
               }}
-              onClose={vi.fn()}
+              onClose={rs.fn()}
             />
           </PortalContainerContext>
         </OwnerWindowContext>,
@@ -273,7 +261,7 @@ describe("ExpandedImageDialog", () => {
       { router: false },
     );
 
-    const drawButton = await vi.waitFor(() => {
+    const drawButton = await rs.waitFor(() => {
       const button = popoutWindow.document.querySelector<HTMLButtonElement>(
         'button[aria-label="Draw on image"]:not(:disabled)',
       );
@@ -284,7 +272,7 @@ describe("ExpandedImageDialog", () => {
       drawButton.click();
     });
 
-    const overlay = await vi.waitFor(() => {
+    const overlay = await rs.waitFor(() => {
       const svg = popoutWindow.document.querySelector<SVGSVGElement>(
         'svg[aria-label="Draw on shot.png"]',
       );

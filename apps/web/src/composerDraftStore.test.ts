@@ -18,6 +18,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  CommandId,
+  MessageId,
   AuthSessionId,
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -57,7 +59,7 @@ function toSelections(
   }
   return result;
 }
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, rs } from "@rstest/core";
 import {
   clearAllComposerDraftHistory,
   getOrCreateComposerDraftPayloads,
@@ -75,6 +77,8 @@ import {
   clearBackgroundDraftSubmissionByRef,
   markPromotedDraftThreadByRef,
   resolveDraftPromotionNavigationTarget,
+  selectSavedSends,
+  settleSavedSend,
   restoreFailedDraftThread,
   subscribeDraftThreadPromotion,
   type ComposerFileAttachment,
@@ -204,16 +208,32 @@ function draftByKey(key: string) {
   return useComposerDraftStore.getState().draftsByThreadKey[key] ?? undefined;
 }
 
+/** What the app's Send saves with a message. */
+const sentAs = (threadId: ThreadId, id = "sent") => ({
+  savedSend: {
+    kind: "thread" as const,
+    deliveries: [
+      { threadId, commandId: CommandId.make(`${id}-command`), messageId: MessageId.make(id) },
+    ] as const,
+    settings: {
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      modelSelectionByProvider: {},
+      activeProvider: null,
+    },
+  },
+});
+
 describe("composerDraftStore addImages", () => {
   const threadId = ThreadId.make("thread-dedupe");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
   let originalRevokeObjectUrl: typeof URL.revokeObjectURL;
-  let revokeSpy: ReturnType<typeof vi.fn<(url: string) => void>>;
+  let revokeSpy: ReturnType<typeof rs.fn<(url: string) => void>>;
 
   beforeEach(() => {
     resetComposerDraftStore();
     originalRevokeObjectUrl = URL.revokeObjectURL;
-    revokeSpy = vi.fn();
+    revokeSpy = rs.fn();
     URL.revokeObjectURL = revokeSpy;
   });
 
@@ -680,38 +700,39 @@ describe("composerDraftStore context persistence", () => {
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
   it("keeps a draft another tab saved after this tab loaded", async () => {
     const sharedStorage = createMemoryStorage();
-    vi.stubGlobal("localStorage", sharedStorage);
-    vi.stubGlobal("window", new EventTarget());
-    vi.useFakeTimers();
-    vi.resetModules();
+    rs.stubGlobal("localStorage", sharedStorage);
+    rs.stubGlobal("window", new EventTarget());
+    rs.useFakeTimers();
+    rs.resetModules();
     try {
       const thisTab = await import("./composerDraftStore");
-      vi.resetModules();
+      rs.resetModules();
       const otherTab = await import("./composerDraftStore");
       const betaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("beta-new-thread"));
       const alphaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("alpha-new-thread"));
 
       otherTab.useComposerDraftStore.getState().setPrompt(betaRef, "beta draft");
-      await vi.advanceTimersByTimeAsync(300);
+      await rs.advanceTimersByTimeAsync(300);
       window.dispatchEvent(
         Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
       );
       const before = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
       thisTab.useComposerDraftStore.getState().setPrompt(alphaRef, "alpha draft");
-      vi.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
+      rs.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
         throw new Error("Storage temporarily unavailable");
       });
-      await vi.advanceTimersByTimeAsync(300);
+      await rs.advanceTimersByTimeAsync(300);
       expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(before);
 
       window.dispatchEvent(new Event("beforeunload"));
-      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
+      rs.resetModules();
+      const laterTab = (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      expect(laterTab.getComposerDraft(betaRef)?.prompt).toBe("beta draft");
+      expect(laterTab.getComposerDraft(alphaRef)?.prompt).toBe("alpha draft");
     } finally {
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
+      rs.resetModules();
     }
   });
 
@@ -730,35 +751,38 @@ describe("composerDraftStore context persistence", () => {
 
     beforeEach(() => {
       sharedStorage = createMemoryStorage();
-      vi.stubGlobal("localStorage", sharedStorage);
-      vi.stubGlobal("window", new EventTarget());
-      vi.useFakeTimers();
+      rs.stubGlobal("localStorage", sharedStorage);
+      rs.stubGlobal("window", new EventTarget());
+      rs.useFakeTimers();
     });
     afterEach(() => {
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
+      rs.resetModules();
     });
 
     const openStore = async (): Promise<DraftStore> => {
-      vi.resetModules();
+      rs.resetModules();
+      rs.stubGlobal("sessionStorage", createMemoryStorage());
       return (await import("./composerDraftStore")).useComposerDraftStore;
     };
-    const savedDraft = () =>
-      JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
-        .draftsByThreadKey[scopedThreadKey(threadRef)];
+    /** What a tab opened now shows. */
+    const savedDraft = async () => {
+      const draft = (await openStore()).getState().getComposerDraft(threadRef);
+      return { prompt: draft?.prompt, attachments: draft?.persistedAttachments };
+    };
     const saveFirstImage = async (uploader: DraftActions) => {
       uploader.setPrompt(threadRef, "uploader draft");
       uploader.addImages(threadRef, hydrateImagesFromPersisted([image]));
       await uploader.syncPersistedAttachments(threadRef, [image]);
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+      await rs.advanceTimersByTimeAsync(300);
+      expect(await savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     };
     /** Both tabs load what `seed` saved. */
     const openTabs = async (seed: (uploader: DraftActions) => void) => {
       const uploader = (await openStore()).getState();
       seed(uploader);
-      await vi.advanceTimersByTimeAsync(300);
+      await rs.advanceTimersByTimeAsync(300);
       const editorStore = await openStore();
       return { uploader, editor: editorStore.getState(), editorStore };
     };
@@ -774,8 +798,8 @@ describe("composerDraftStore context persistence", () => {
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "edited draft", attachments: [image] });
+      await rs.advanceTimersByTimeAsync(300);
+      expect(await savedDraft()).toMatchObject({ prompt: "edited draft", attachments: [image] });
     });
 
     it.each([
@@ -789,8 +813,8 @@ describe("composerDraftStore context persistence", () => {
         editor.setPrompt(threadRef, "sent message");
         editor.clearComposerContent(threadRef);
         editor.setPrompt(threadRef, followUp);
-        await vi.advanceTimersByTimeAsync(300);
-        expect(savedDraft()).toMatchObject({ prompt: followUp, attachments: [] });
+        await rs.advanceTimersByTimeAsync(300);
+        expect(await savedDraft()).toMatchObject({ prompt: followUp, attachments: [] });
       },
     );
 
@@ -801,30 +825,26 @@ describe("composerDraftStore context persistence", () => {
       "does not give an image saved while a message uploads to a follow-up typed %s the upload",
       async (_name, finishUpload) => {
         const { uploader, editor } = await openTabs(seedText);
-        const upload = Promise.withResolvers<void>();
-        editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
-        await vi.advanceTimersByTimeAsync(300);
+        const { settleSavedSend } = await import("./composerDraftStore");
+        editor.clearComposerContent(threadRef, sentAs(threadRef.threadId));
+        await rs.advanceTimersByTimeAsync(300);
         await saveFirstImage(uploader);
-        if (finishUpload) {
-          upload.resolve();
-          await upload.promise;
-        }
+        if (finishUpload) settleSavedSend(MessageId.make("sent"));
         editor.setPrompt(threadRef, "follow-up");
-        await vi.advanceTimersByTimeAsync(300);
-        expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
+        await rs.advanceTimersByTimeAsync(300);
+        expect(await savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
       },
     );
 
     it("does not give the other tab's image to a follow-up typed after an upload finishes", async () => {
       const editor = await openEditorBeforeUpload(seedText);
-      const upload = Promise.withResolvers<void>();
-      editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
-      await vi.advanceTimersByTimeAsync(300);
-      upload.resolve();
-      await upload.promise;
+      const { settleSavedSend } = await import("./composerDraftStore");
+      editor.clearComposerContent(threadRef, sentAs(threadRef.threadId));
+      await rs.advanceTimersByTimeAsync(300);
+      settleSavedSend(MessageId.make("sent"));
       editor.setPrompt(threadRef, "follow-up");
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
+      await rs.advanceTimersByTimeAsync(300);
+      expect(await savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
     });
 
     it("keeps the other tab's image when a discarded draft is restored before it is saved", async () => {
@@ -836,30 +856,30 @@ describe("composerDraftStore context persistence", () => {
       editorStore.setState((state) => ({
         draftsByThreadKey: { ...state.draftsByThreadKey, [key]: discarded },
       }));
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+      await rs.advanceTimersByTimeAsync(300);
+      expect(await savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
 
     it("leaves the other tab's draft alone after a send with no follow-up", async () => {
       const editor = await openEditorBeforeUpload(seedSettings);
       editor.setPrompt(threadRef, "sent message");
       editor.clearComposerContent(threadRef);
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+      await rs.advanceTimersByTimeAsync(300);
+      expect(await savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
   });
 
   it("keeps a new image saved when its verification flush cannot read storage", async () => {
     const sharedStorage = createMemoryStorage();
-    vi.stubGlobal("localStorage", sharedStorage);
-    vi.stubGlobal("window", new EventTarget());
-    vi.useFakeTimers();
-    vi.resetModules();
+    rs.stubGlobal("localStorage", sharedStorage);
+    rs.stubGlobal("window", new EventTarget());
+    rs.useFakeTimers();
+    rs.resetModules();
     try {
       const tab = await import("./composerDraftStore");
       const store = tab.useComposerDraftStore.getState();
       store.setPrompt(threadRef, "with image");
-      await vi.advanceTimersByTimeAsync(300);
+      await rs.advanceTimersByTimeAsync(300);
 
       const image = makeImage({ id: "img-retry", previewUrl: "blob:img-retry" });
       store.addImage(threadRef, image);
@@ -870,7 +890,7 @@ describe("composerDraftStore context persistence", () => {
         sizeBytes: image.sizeBytes,
         dataUrl: "data:image/png;base64,AA==",
       };
-      vi.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
+      rs.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
         throw new Error("Storage temporarily unavailable");
       });
       expect(await store.syncPersistedAttachments(threadRef, [attachment])).toBe(false);
@@ -881,14 +901,13 @@ describe("composerDraftStore context persistence", () => {
       expect(draft()?.nonPersistedImageIds).toEqual([image.id]);
       window.dispatchEvent(new Event("beforeunload"));
       expect(draft()?.nonPersistedImageIds).toEqual([]);
-      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual([
-        attachment,
-      ]);
+      rs.resetModules();
+      const laterTab = (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      expect(laterTab.getComposerDraft(threadRef)?.persistedAttachments).toEqual([attachment]);
     } finally {
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
+      rs.resetModules();
     }
   });
 });
@@ -1004,7 +1023,7 @@ describe("composerDraftStore project draft thread mapping", () => {
     const localQueuedEditDraftId = queuedRunEditDraftId(localThreadRef, "run:local");
     const remoteQueuedEditDraftId = queuedRunEditDraftId(remoteThreadRef, "run:remote");
     const originalRevokeObjectUrl = URL.revokeObjectURL;
-    const revokeSpy = vi.fn<(url: string) => void>();
+    const revokeSpy = rs.fn<(url: string) => void>();
     URL.revokeObjectURL = revokeSpy;
 
     try {
@@ -1078,7 +1097,7 @@ describe("composerDraftStore project draft thread mapping", () => {
       "question-1",
     );
     const originalRevokeObjectUrl = URL.revokeObjectURL;
-    const revokeSpy = vi.fn<(url: string) => void>();
+    const revokeSpy = rs.fn<(url: string) => void>();
     URL.revokeObjectURL = revokeSpy;
 
     try {
@@ -1104,21 +1123,17 @@ describe("composerDraftStore project draft thread mapping", () => {
     const store = useComposerDraftStore.getState();
     const localThreadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
     const localThreadKey = threadKeyFor(threadId, TEST_ENVIRONMENT_ID);
-    const upload = Promise.withResolvers<void>();
     store.setPrompt(localThreadRef, "message being sent");
-    store.clearComposerContent(localThreadRef, { keepSavedUntil: upload.promise });
-    expect(useComposerDraftStore.getState().sendingDraftsByThreadKey).toHaveProperty(
-      localThreadKey,
-    );
+    store.clearComposerContent(localThreadRef, sentAs(threadId));
+    expect(useComposerDraftStore.getState().savedSendsByThreadKey).toHaveProperty(localThreadKey);
 
     clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
 
     const next = useComposerDraftStore.getState();
-    expect(next.sendingDraftsByThreadKey).not.toHaveProperty(localThreadKey);
+    expect(next.savedSendsByThreadKey).not.toHaveProperty(localThreadKey);
     expect(partializeComposerDraftStoreState(next).draftsByThreadKey).not.toHaveProperty(
       localThreadKey,
     );
-    upload.resolve();
   });
 
   it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {
@@ -1243,8 +1258,7 @@ describe("composerDraftStore project draft thread mapping", () => {
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
     store.setPrompt(draftId, "unsent message");
     markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
-    const upload = Promise.withResolvers<void>();
-    store.clearComposerContent(draftId, { keepSavedUntil: upload.promise });
+    store.clearComposerContent(draftId, sentAs(threadId, "unsent"));
     const reload = () =>
       useComposerDraftStore.persist.getOptions().merge!(
         JSON.parse(
@@ -1255,10 +1269,11 @@ describe("composerDraftStore project draft thread mapping", () => {
 
     const duringUpload = reload();
     expect(duringUpload.draftThreadsByThreadKey[draftId]?.promotedTo).toBeNull();
-    expect(duringUpload.draftsByThreadKey[draftId]?.prompt).toBe("unsent message");
+    expect(selectSavedSends(draftId)(useComposerDraftStore.getState())[0]?.draft.prompt).toBe(
+      "unsent message",
+    );
 
-    upload.resolve();
-    await upload.promise;
+    settleSavedSend(MessageId.make("unsent"));
     expect(reload().draftThreadsByThreadKey[draftId]?.promotedTo).toEqual(
       scopeThreadRef(TEST_ENVIRONMENT_ID, threadId),
     );
@@ -1348,7 +1363,7 @@ describe("composerDraftStore project draft thread mapping", () => {
         }),
       );
       const shown = Promise.withResolvers<void>();
-      using notice = vi.spyOn(toastManager, "add").mockImplementation(() => {
+      using notice = rs.spyOn(toastManager, "add").mockImplementation(() => {
         shown.resolve();
         return "notice";
       });
@@ -2022,7 +2037,7 @@ describe("composerDraftStore model seed migration", () => {
   });
 
   it("strips seeded models only from empty draft sessions when upgrading storage", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     try {
       const staleSelection = modelSelection(CODEX_DRIVER, "gpt-5.4");
       const stickySelection = modelSelection(CODEX_DRIVER, "gpt-5.6-terra", {
@@ -2073,7 +2088,7 @@ describe("composerDraftStore model seed migration", () => {
           stickyActiveProvider: CODEX_INSTANCE,
         },
       } as never);
-      await vi.advanceTimersByTimeAsync(300);
+      await rs.advanceTimersByTimeAsync(300);
 
       await useComposerDraftStore.persist.rehydrate();
 
@@ -2106,7 +2121,7 @@ describe("composerDraftStore model seed migration", () => {
         stickyActiveProvider: CODEX_INSTANCE,
       });
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 });
@@ -2114,26 +2129,26 @@ describe("composerDraftStore model seed migration", () => {
 function createMockStorage() {
   const store = new Map<string, string>();
   return {
-    getItem: vi.fn((name: string) => store.get(name) ?? null),
-    setItem: vi.fn((name: string, value: string) => {
+    getItem: rs.fn((name: string) => store.get(name) ?? null),
+    setItem: rs.fn((name: string, value: string) => {
       store.set(name, value);
     }),
-    removeItem: vi.fn((name: string) => {
+    removeItem: rs.fn((name: string) => {
       store.delete(name);
     }),
   };
 }
 
 describe("createDeferredStorage", () => {
-  const serialize = vi.fn((value: string) => `s:${value}`);
+  const serialize = rs.fn((value: string) => `s:${value}`);
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     serialize.mockClear();
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    rs.useRealTimers();
   });
 
   it("flush serializes and writes the pending value immediately", () => {
@@ -2146,7 +2161,7 @@ describe("createDeferredStorage", () => {
     storage.flush();
     expect(base.setItem).toHaveBeenCalledWith("key", "s:v1");
 
-    vi.advanceTimersByTime(300);
+    rs.advanceTimersByTime(300);
     expect(serialize).toHaveBeenCalledTimes(1);
     expect(base.setItem).toHaveBeenCalledTimes(1);
   });

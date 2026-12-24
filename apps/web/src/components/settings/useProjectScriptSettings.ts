@@ -15,7 +15,10 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
-import { clearProjectSettingsOverrides } from "@t3tools/shared/projectSettings";
+import {
+  clearProjectSettingsOverrides,
+  projectOverridesPatch,
+} from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { type M, useMessages, msg } from "gt-react";
@@ -132,8 +135,8 @@ export function useProjectScriptSettings(
         environmentId,
         input: {
           patch: project
-            ? {
-                projectSettingsOverrides: {
+            ? projectOverridesPatch(
+                {
                   [project.id]:
                     nextScripts === null
                       ? clearProjectSettingsOverrides(settings, project.id, [
@@ -144,7 +147,8 @@ export function useProjectScriptSettings(
                           defaultProjectScripts: nextScripts,
                         },
                 },
-              }
+                ["defaultProjectScripts"],
+              )
             : { defaultProjectScripts: nextScripts ?? [] },
         },
       });

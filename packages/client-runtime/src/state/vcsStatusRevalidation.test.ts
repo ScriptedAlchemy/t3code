@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createVcsStatusRevalidationAtomFamily } from "./vcsStatusRevalidation.ts";
 
@@ -10,7 +10,7 @@ const environmentId = EnvironmentId.make("environment-1");
 function setup(options: { readonly connected?: boolean; readonly wake?: boolean }) {
   const connectedAtom = Atom.make(options.connected ?? false);
   const wakes = new Set<() => void>();
-  const run = vi.fn(() => Effect.succeed(null));
+  const run = rs.fn(() => Effect.succeed(null));
   const family = createVcsStatusRevalidationAtomFamily({
     refreshStatus: { label: "refresh-status", run },
     ...(options.connected === undefined ? {} : { connected: () => connectedAtom }),
@@ -52,32 +52,32 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
   });
 
   it("debounces wake signals and stops listening with the last subscriber", () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     try {
       const { registry, family, run, wakes, wake } = setup({ wake: true });
       const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));
       expect(run).not.toHaveBeenCalled();
 
       wake();
-      vi.advanceTimersByTime(100);
+      rs.advanceTimersByTime(100);
       wake();
-      vi.advanceTimersByTime(249);
+      rs.advanceTimersByTime(249);
       expect(run).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
+      rs.advanceTimersByTime(1);
       expect(run).toHaveBeenCalledTimes(1);
 
       wake();
       unmount();
-      vi.runAllTimers();
+      rs.runAllTimers();
       expect(run).toHaveBeenCalledTimes(1);
       expect(wakes.size).toBe(0);
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
   it("forwards custom refresh inputs built by makeInput", () => {
     const connectedAtom = Atom.make(true);
-    const run = vi.fn(() => Effect.succeed(null));
+    const run = rs.fn(() => Effect.succeed(null));
     const family = createVcsStatusRevalidationAtomFamily({
       refreshStatus: { label: "refresh-status", run },
       connected: () => connectedAtom,

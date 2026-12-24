@@ -1,5 +1,5 @@
 import { AppState } from "react-native";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   createAppUpdateDeferral,
@@ -10,32 +10,32 @@ import {
   type AppUpdateEnvironment,
 } from "./app-updates";
 
-vi.mock("expo-updates", () => ({
+rs.mock("expo-updates", () => ({
   isEnabled: true,
-  checkForUpdateAsync: vi.fn(),
-  fetchUpdateAsync: vi.fn(),
-  reloadAsync: vi.fn(),
+  checkForUpdateAsync: rs.fn(),
+  fetchUpdateAsync: rs.fn(),
+  reloadAsync: rs.fn(),
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   AppState: {
     currentState: "active",
-    addEventListener: vi.fn(() => ({ remove: vi.fn() })),
+    addEventListener: rs.fn(() => ({ remove: rs.fn() })),
   },
 }));
 
 function makeUpdateClient(overrides: Partial<AppUpdateClient> = {}): AppUpdateClient {
   return {
     isEnabled: true,
-    checkForUpdateAsync: vi.fn(async () => ({
+    checkForUpdateAsync: rs.fn(async () => ({
       isAvailable: false,
       isRollBackToEmbedded: false,
     })),
-    fetchUpdateAsync: vi.fn(async () => ({
+    fetchUpdateAsync: rs.fn(async () => ({
       isNew: true,
       isRollBackToEmbedded: false,
     })),
-    reloadAsync: vi.fn(async () => {}),
+    reloadAsync: rs.fn(async () => {}),
     ...overrides,
   };
 }
@@ -51,13 +51,13 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
     backgroundCallbacks,
     foregroundStayCallbacks,
     environment: {
-      confirmInstallNow: vi.fn(async () => true),
-      flushPendingWrites: vi.fn(async () => {}),
-      isSafeToRestartInBackground: vi.fn(async () => true),
-      onNextBackground: vi.fn((apply: () => void, _includeCurrent: boolean) => {
+      confirmInstallNow: rs.fn(async () => true),
+      flushPendingWrites: rs.fn(async () => {}),
+      isSafeToRestartInBackground: rs.fn(async () => true),
+      onNextBackground: rs.fn((apply: () => void, _includeCurrent: boolean) => {
         backgroundCallbacks.push(apply);
       }),
-      onForegroundStay: vi.fn((apply: () => void) => {
+      onForegroundStay: rs.fn((apply: () => void) => {
         foregroundStayCallbacks.push(apply);
       }),
       ...overrides,
@@ -67,7 +67,7 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
 
 function makeAvailableUpdateClient(overrides: Partial<AppUpdateClient> = {}): AppUpdateClient {
   return makeUpdateClient({
-    checkForUpdateAsync: vi.fn(async () => ({
+    checkForUpdateAsync: rs.fn(async () => ({
       isAvailable: true,
       isRollBackToEmbedded: false,
     })),
@@ -87,8 +87,8 @@ describe("runAppUpdateCheck", () => {
       environment,
     });
 
-    const flushOrder = vi.mocked(environment.flushPendingWrites).mock.invocationCallOrder[0]!;
-    const reloadOrder = vi.mocked(client.reloadAsync).mock.invocationCallOrder[0]!;
+    const flushOrder = rs.mocked(environment.flushPendingWrites).mock.invocationCallOrder[0]!;
+    const reloadOrder = rs.mocked(client.reloadAsync).mock.invocationCallOrder[0]!;
     expect(flushOrder).toBeLessThan(reloadOrder);
   });
 
@@ -106,11 +106,11 @@ describe("runAppUpdateCheck", () => {
 
   it("restarts into the embedded bundle for a rollback directive", async () => {
     const client = makeUpdateClient({
-      checkForUpdateAsync: vi.fn(async () => ({
+      checkForUpdateAsync: rs.fn(async () => ({
         isAvailable: false,
         isRollBackToEmbedded: true,
       })),
-      fetchUpdateAsync: vi.fn(async () => ({
+      fetchUpdateAsync: rs.fn(async () => ({
         isNew: false,
         isRollBackToEmbedded: true,
       })),
@@ -136,7 +136,7 @@ describe("runAppUpdateCheck", () => {
       resolveCheck = resolve;
     });
     const client = makeUpdateClient({
-      checkForUpdateAsync: vi.fn(() => checkResult),
+      checkForUpdateAsync: rs.fn(() => checkResult),
     });
     const manualStates: AppUpdateCheckState[] = [];
 
@@ -164,8 +164,8 @@ describe("runAppUpdateCheck", () => {
 
 describe("installAppUpdateChecks", () => {
   it("checks once at launch and stops listening for foregrounds when disposed", () => {
-    const remove = vi.fn();
-    vi.mocked(AppState.addEventListener).mockReturnValueOnce({ remove });
+    const remove = rs.fn();
+    rs.mocked(AppState.addEventListener).mockReturnValueOnce({ remove });
     const client = makeUpdateClient();
 
     const dispose = installAppUpdateChecks(client);

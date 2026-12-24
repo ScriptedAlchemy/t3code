@@ -1,6 +1,6 @@
 import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   agentDelegateWorktrees,
@@ -164,7 +164,7 @@ describe("agentDelegateWorktrees", () => {
 
 describe("findAgentReplyFile", () => {
   it("finds a bare name where the agent worked before a delegate's file of that name", async () => {
-    const readDelegates = vi.fn(async () => ["/child"]);
+    const readDelegates = rs.fn(async () => ["/child"]);
     const files = new Set(["/visited/src/report.ts", "/child/report.ts"]);
     expect(
       await findAgentReplyFile(

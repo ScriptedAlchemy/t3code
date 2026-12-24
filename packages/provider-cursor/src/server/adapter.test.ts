@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CheckpointId,
   EnvironmentId,
@@ -32,7 +32,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
@@ -41,7 +41,7 @@ import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCur
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
-const cursorBackendUrl = await vi.hoisted(async () => {
+const cursorBackendUrl = await rs.hoisted(async () => {
   const NodeNet = await import("node:net");
   const probe = NodeNet.createServer();
   await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
@@ -1813,6 +1813,40 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("confirms one Cursor delivery before a clean turn end", () =>
+    Effect.gen(function* () {
+      const finished = yield* Deferred.make<ReturnType<typeof cursorRunResult>>();
+      const sent: string[] = [];
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-steer",
+        onSend: ({ agentId }) =>
+          Effect.succeed({
+            agentId,
+            runId: "native-cursor-steer-run",
+            wait: Deferred.await(finished),
+            cancel: Effect.void,
+            steer: (text) =>
+              Effect.sync(() => {
+                sent.push(text);
+                return "complete_delivered" as const;
+              }),
+          }),
+      });
+      const turn = yield* thread.startTurn("Review the code.");
+      const id = yield* turn.steer("Check tests too.");
+      yield* Deferred.succeed(
+        finished,
+        cursorRunResult("finished", { id: "native-cursor-steer-run" }),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(sent, ["Check tests too."]);
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status, e.deliveryUnknown]),
+        [[id, "completed", undefined]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect(
     "rewrites skills on live steers and returns a decline without waiting for completion",
     () =>
@@ -1822,6 +1856,7 @@ describe("CursorAdapter", () => {
         const steered: Array<string> = [];
         let cancelled = 0;
         let outcome: "complete_delivered" | "revert_to_followup" = "complete_delivered";
+        let steerFails = false;
         const finished = yield* Deferred.make<ReturnType<typeof cursorRunResult>>();
 
         const { workspace, harness, thread } = yield* openCursorHarness({
@@ -1840,9 +1875,16 @@ describe("CursorAdapter", () => {
                 ),
               ),
               steer: (text) =>
-                Effect.sync(() => {
+                Effect.suspend(() => {
                   steered.push(text);
-                  return outcome;
+                  return steerFails
+                    ? Effect.fail(
+                        new CursorAgentSdk.CursorAgentSdkRunnerError({
+                          method: "run.steer",
+                          cause: "The reply was lost.",
+                        }),
+                      )
+                    : Effect.succeed(outcome);
                 }),
             }),
         });
@@ -1878,6 +1920,12 @@ describe("CursorAdapter", () => {
           Cause.squash(declined.cause),
           ProviderAdapter.ProviderAdapterSteerDeclinedError,
         );
+
+        steerFails = true;
+        assert.deepInclude(yield* turn.steer("Lost reply.").pipe(Effect.flip), {
+          _tag: "ProviderAdapterSteerRunError",
+          deliveryUnknown: true,
+        });
 
         yield* turn.interrupt();
         assert.equal(cancelled, 1);
@@ -1971,10 +2019,10 @@ const liveCursorEnv = Effect.fn("CursorTest.liveEnv")(function* (prefix: string)
         USERPROFILE: home,
         CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
       })) {
-        vi.stubEnv(k, v);
+        rs.stubEnv(k, v);
       }
     }),
-    () => Effect.sync(() => vi.unstubAllEnvs()),
+    () => Effect.sync(() => rs.unstubAllEnvs()),
   );
   return { fileSystem, path, home, backend };
 });

@@ -3,6 +3,7 @@ import {
   EnvironmentRegistry,
   type EnvironmentSupervisor,
 } from "@t3tools/client-runtime/connection";
+import { invokeClientService } from "@t3tools/client-runtime/client-feature-services";
 import { projectCodeIndexBadge } from "@t3tools/client-runtime/projectCode";
 import {
   createFeatureCommandTransport,
@@ -47,19 +48,11 @@ import {
   type FeatureResult,
   type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
-import {
-  FeatureServiceError,
-  FeatureServiceInvocation,
-  FeatureServices,
-  resolveFeatureService,
-  type FeatureServiceDefinition,
-} from "@t3tools/plugin-api/feature-services";
+import type { FeatureServiceDefinition } from "@t3tools/plugin-api/feature-services";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
@@ -101,11 +94,17 @@ const readConnection = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(environmentConnectionAtom(connectionAtomRuntime, environmentId));
 
 function supportsProjectCode(
-  config: Pick<ServerConfig, "environment"> | null,
+  config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
   environmentId: EnvironmentId,
+  pluginId?: string,
 ) {
+  // The index can include nested repositories, and neither its matches nor its refresh events
+  // carry a folder proof. An unidentified consumer must satisfy every participating release.
   return (
     config?.environment.environmentId === environmentId &&
+    !config.featurePlugins?.some(
+      (plugin) => (pluginId === undefined || plugin.pluginId === pluginId) && plugin.projectFolder,
+    ) &&
     config.environment.capabilities.projectCode === true
   );
 }
@@ -124,6 +123,7 @@ export function createHostFeatureClient(
   lifetime: FeatureClientLifetime,
   canOperate = false,
   m?: M,
+  pluginId?: string,
 ): FeatureClient {
   const projectId = owner.projectId ?? null;
   const threadId = owner.threadId ?? null;
@@ -373,14 +373,14 @@ export function createHostFeatureClient(
     session !== null &&
     canReadFiles &&
     m !== undefined &&
-    supportsProjectCode(config, environmentId)
+    supportsProjectCode(config, environmentId, pluginId)
       ? {
           checkoutDescription: m(msg("Search the project's current checkout.")),
           search: async (text, signal, onRefresh) => {
             const query = text.trim();
             const readConfig = () =>
               appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-            const hasCapability = () => supportsProjectCode(readConfig(), environmentId);
+            const hasCapability = () => supportsProjectCode(readConfig(), environmentId, pluginId);
             if (!query || !hasCapability() || signal.aborted) return null;
             const method = WS_METHODS.projectCodeQuery;
             const input = {
@@ -467,8 +467,6 @@ export function createHostFeatureClient(
   };
 }
 
-const isFeatureServiceError = Schema.is(FeatureServiceError);
-
 /** Calls the mounted owner's web services. Every call ends with the client's lifetime. */
 function createWebServiceClient(
   container: WebServiceContainer,
@@ -485,50 +483,14 @@ function createWebServiceClient(
     const admission = lifetime.begin();
     if (admission === null) return { ok: false, code: "cancelled", retryable: false };
     try {
-      const { environmentId, projectId, threadId } = owner;
-      const scope =
-        projectId === null
-          ? { type: "environment" as const, environmentId }
-          : threadId === null
-            ? { type: "project" as const, environmentId, projectId }
-            : { type: "thread" as const, environmentId, projectId, threadId };
-      const request = Effect.promise(() => container.whenAcquired(owner)).pipe(
-        Effect.flatMap(() =>
-          resolveFeatureService(localId, definition).pipe(
-            Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
-          ),
-        ),
-        Effect.flatMap((binding) =>
-          binding.status === "bound"
-            ? binding.invoke(input).pipe(
-                Effect.provideService(FeatureServiceInvocation, {
-                  scope,
-                  // The browser holds no session identity. Server data stays behind the operation RPC.
-                  principal: { sessionId: "web-client" },
-                  pluginId,
-                  consumerPluginId: pluginId,
-                }),
-              )
-            : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
-        ),
-        Effect.scoped,
-        Effect.result,
+      return await invokeClientService(
+        container,
+        // The browser holds no session identity. Server data stays behind the operation RPC.
+        { owner, pluginId, principal: { sessionId: "web-client" }, signal: admission.signal },
+        localId,
+        definition,
+        input,
       );
-      const exit = await Effect.runPromiseExit(request, { signal: admission.signal });
-      if (admission.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
-      if (Exit.isFailure(exit)) return { ok: false, code: "internal", retryable: false };
-      const result = exit.value;
-      if (Result.isSuccess(result)) return { ok: true, value: result.success };
-      const error = result.failure;
-      if (!isFeatureServiceError(error))
-        return { ok: false, code: "plugin-error", retryable: false, pluginError: error };
-      const code =
-        error.reason === "incompatible" || error.reason === "invalid-input"
-          ? error.reason
-          : error.reason === "undeclared" || error.reason === "unavailable"
-            ? "unavailable"
-            : "internal";
-      return { ok: false, code, retryable: false };
     } finally {
       admission.release();
     }
@@ -549,10 +511,14 @@ function webServiceOwner(
       };
 }
 
-function useWithheldServices(container: WebServiceContainer, owner: WebServiceOwner | null) {
+function useServiceStatus(
+  container: WebServiceContainer,
+  owner: WebServiceOwner | null,
+  status: "blocked" | "withheld",
+) {
   return useSyncExternalStore(
     container.subscribe,
-    () => owner && container.withheld(owner),
+    () => owner && container[status](owner),
     () => null,
   );
 }
@@ -560,7 +526,7 @@ function useWithheldServices(container: WebServiceContainer, owner: WebServiceOw
 export function hasRequiredWebServices(scope: HostFeatureScope, pluginId: string) {
   const session = connectedSession(readConnection(EnvironmentId.make(scope.environmentId)));
   const owner = webServiceOwner(scope, session);
-  return owner !== null && getWebServiceContainer().withheld(owner)?.has(pluginId) === false;
+  return owner !== null && getWebServiceContainer().blocked(owner)?.has(pluginId) === false;
 }
 
 export function useComposerWebServices(scope: HostFeatureScope) {
@@ -572,7 +538,7 @@ export function useComposerWebServices(scope: HostFeatureScope) {
   const owner = webServiceOwner(scope, session);
   // A validator-only composer has no rendered plugin surface to retain its providers.
   useRetainWebServices(container, container.hasServiceValidators ? owner : null);
-  return useWithheldServices(container, owner);
+  return useServiceStatus(container, owner, "withheld");
 }
 
 function useRetainWebServices(container: WebServiceContainer, owner: WebServiceOwner | null) {
@@ -600,18 +566,19 @@ function WebServiceScope(props: {
 }) {
   const { container, owner } = props;
   useRetainWebServices(container, owner);
-  const withheld = useWithheldServices(container, owner);
-  return <WebServiceAdmission value={withheld}>{props.children}</WebServiceAdmission>;
+  const blocked = useServiceStatus(container, owner, "blocked");
+  return <WebServiceAdmission value={blocked}>{props.children}</WebServiceAdmission>;
 }
 
 export function HostFeatureClientProvider(props: {
+  readonly pluginId: string;
   readonly scope: HostFeatureScope;
   /** A contribution's registration. Withdrawing it revokes the client before React unmounts it. */
   readonly isCurrent?: (() => boolean) | undefined;
   readonly subscribe?: ((listener: () => void) => () => void) | undefined;
   readonly children?: ReactNode;
 }) {
-  const { isCurrent, subscribe } = props;
+  const { isCurrent, subscribe, pluginId } = props;
   const m = useMessages();
   const locale = useLocale();
   const projectId = props.scope.projectId ?? null;
@@ -630,7 +597,7 @@ export function HostFeatureClientProvider(props: {
     projectId !== null &&
     threadId === null &&
     canReadFiles &&
-    supportsProjectCode(config, environmentId)
+    supportsProjectCode(config, environmentId, pluginId)
       ? locale
       : null;
   const bind = () => {
@@ -654,6 +621,7 @@ export function HostFeatureClientProvider(props: {
         lifetime,
         canOperate,
         m,
+        pluginId,
       ),
       service: createWebServiceClient(container, owner, lifetime),
     };
@@ -663,6 +631,7 @@ export function HostFeatureClientProvider(props: {
       isCurrent,
       subscribe,
       projectSearchLocale,
+      pluginId,
       environmentId,
       projectId,
       threadId,
@@ -678,6 +647,7 @@ export function HostFeatureClientProvider(props: {
   };
   const [binding, setBinding] = useState(bind);
   if (
+    binding.pluginId !== pluginId ||
     binding.isCurrent !== isCurrent ||
     binding.subscribe !== subscribe ||
     binding.projectSearchLocale !== projectSearchLocale ||

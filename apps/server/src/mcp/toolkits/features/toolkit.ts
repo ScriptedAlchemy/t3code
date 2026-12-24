@@ -29,6 +29,7 @@ import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import type * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import type { FeatureToolBinding, ToolDispatch } from "../../../plugins/FeatureToolDispatch.ts";
 import { PEEKABOO_PLUGIN_ID } from "../../../plugins/Peekaboo.ts";
+import type * as PeekabooAccess from "../../../plugins/PeekabooAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
@@ -45,22 +46,30 @@ const orchestrationRequired = new OrchestratorMcpFailure({
   message: "Feature tools require orchestration access.",
 });
 
+const callerRequired = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message: "Feature tools require an authenticated MCP caller.",
+});
+
 const requireFeatureCaller = Effect.fn("FeatureMcpTool.requireCaller")(function* () {
   const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
     Effect.mapError(() => orchestrationRequired),
   );
   const sessionId = invocation.client?.sessionId ?? invocation.thread?.providerSessionId;
   if (!sessionId || (invocation.isSessionCurrent && !(yield* invocation.isSessionCurrent)))
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: "Feature tools require an authenticated MCP caller.",
-    });
+    return yield* callerRequired;
   return { invocation, sessionId };
 });
 
 const linkedThreadRequired = new OrchestratorMcpFailure({
   code: "invalid_request",
   message: "Specify the threadId in the linked environment when calling a feature tool there.",
+});
+
+const peekabooAccessOff = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message:
+    "Peekaboo access is off on this Mac. Tell the user they can turn it on in Settings > Plugins > Peekaboo. Do not switch backends.",
 });
 
 const featureUnavailableToLink = new OrchestratorMcpFailure({
@@ -113,7 +122,11 @@ export const servedBindings = (
   previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
 ) => dispatch.tools.filter((binding) => previews !== undefined || !isPreviewObservation(binding));
 
-export const describeFeatureTools = (bindings: ReadonlyArray<FeatureToolBinding>) => {
+export const describeFeatureTools = (
+  bindings: ReadonlyArray<FeatureToolBinding>,
+  /** Every plugin's tools, read live: they share one click tool. */
+  served: () => ReadonlyArray<FeatureToolBinding> = () => bindings,
+) => {
   const previewBindings = bindings.filter(isPreviewObservation);
   const operations = bindings.map(peerOperation);
   const tools = bindings.map((binding, index) => {
@@ -128,7 +141,7 @@ export const describeFeatureTools = (bindings: ReadonlyArray<FeatureToolBinding>
               input: Schema.toEncoded(binding.input),
               commandId: CommandId.annotate({
                 description:
-                  "Choose a unique ID for this mutation. Reuse the same ID and input when retrying; use a new ID for a new mutation.",
+                  "Choose a unique ID for this mutation. Reuse the same ID and input when retrying, even after a restart; use a new ID for a new mutation.",
               }),
               expectedRevision: PluginCommandInput.fields.expectedRevision,
             })
@@ -217,8 +230,9 @@ export const describeFeatureTools = (bindings: ReadonlyArray<FeatureToolBinding>
       McpSchema.EnabledWhen,
       () =>
         !McpInvocationContext.linkedCallersOnly() &&
-        previewBindings.some(
+        served().some(
           (binding) =>
+            isPreviewObservation(binding) &&
             binding.isCurrent() &&
             (binding.pluginId !== PEEKABOO_PLUGIN_ID || McpInvocationContext.hasPeekaboo()),
         ),
@@ -235,10 +249,12 @@ export const make = (
   dispatch: ToolDispatch,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
   previews?: FeaturePreviews.FeaturePreviews["Service"],
+  peekabooAccess?: PeekabooAccess.PeekabooAccess["Service"],
+  served?: () => ReadonlyArray<FeatureToolBinding>,
 ) => {
   const bindings: ReadonlyArray<FeatureToolBinding> = servedBindings(dispatch, previews);
   const { toolkit, tools, operations, previewBindings, peerTargets, previewClick } =
-    describeFeatureTools(bindings);
+    describeFeatureTools(bindings, served);
   const clickPreview = Effect.fn("FeatureMcpTool.clickPreview")(function* (
     input: typeof previewClickInput.Type,
   ) {
@@ -359,6 +375,11 @@ export const make = (
             message: "Specify threadId when calling a feature tool outside a T3 thread.",
           });
         let native: FeaturePreviews.PeekabooCaller | undefined;
+        // Stop needs no grant, so revoked access still has a way out.
+        const grant =
+          peekaboo && binding.declaration.localId !== "peekaboo_stop"
+            ? peekabooAccess?.current()
+            : undefined;
         if (peekaboo) {
           if (
             invocation.thread?.peekaboo !== "installed" ||
@@ -406,6 +427,7 @@ export const make = (
             }).pipe(Effect.orElseSucceed(() => false)),
           };
           if (!stopping) {
+            if (grant === undefined) return yield* peekabooAccessOff;
             yield* assertFullAccess(caller, "Peekaboo requires full-access/default permission.");
             if (
               invocation.runtimeModeCeiling !== undefined &&
@@ -432,7 +454,7 @@ export const make = (
               code: "unavailable",
               retryable: false,
             });
-          return yield* dispatch
+          const answer = yield* dispatch
             .invokeCommandTool(
               {
                 name: tool.name,
@@ -445,9 +467,20 @@ export const make = (
                   ? {}
                   : { expectedRevision: input.expectedRevision }),
               },
-              { sessionId, scopes: [AuthOrchestrationOperateScope] },
+              {
+                sessionId,
+                ...(invocation.thread &&
+                  !invocation.client && { callerThreadId: invocation.thread.threadId }),
+                scopes: [AuthOrchestrationOperateScope],
+              },
             )
-            .pipe(Effect.provideService(DomainCommit.DomainCommit, commits));
+            .pipe(Effect.provideService(DomainCommit.DomainCommit, commits), Effect.result);
+          // Revoking a session is how its permission ends. The command may be saved. The same command
+          // ID returns its answer to a T3 thread's next session, but an outside client that signs in
+          // again is a new caller, so the ID runs the command again.
+          if (invocation.isSessionCurrent && !(yield* invocation.isSessionCurrent))
+            return yield* callerRequired;
+          return yield* Effect.fromResult(answer);
         }
         const bound = linked ? undefined : yield* bindPeerReads(binding, threadId, peerTargets);
         const peer = linked ? ({ mode: "incoming" } as const) : bound?.peer;
@@ -491,6 +524,8 @@ export const make = (
             code: "capability_denied",
             message: "The Peekaboo request has ended.",
           });
+        if (grant !== undefined && peekabooAccess?.current()?.id !== grant.id)
+          return yield* peekabooAccessOff;
         return yield* Effect.fromResult(result);
       });
       return [

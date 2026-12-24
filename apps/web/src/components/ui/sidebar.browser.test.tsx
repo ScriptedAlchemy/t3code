@@ -1,10 +1,11 @@
-import { page, userEvent } from "vite-plus/test/browser";
-import { expect, it } from "vite-plus/test";
+import { page } from "@rstest/browser";
+import { expect, it } from "@rstest/core";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
 import { SidebarProvider, SidebarTrigger } from "./sidebar";
+import { asLocator } from "../../../test/browserActions";
 
 it("restores collapsed and expanded desktop state after remounting", async () => {
   await page.viewport(1280, 800);
@@ -19,14 +20,14 @@ it("restores collapsed and expanded desktop state after remounting", async () =>
     await using screen = await render(layout(), { router: false /* no routes involved */ });
     const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
     await expect.element(trigger).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(trigger);
+    await asLocator(trigger).click();
     await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
   }
   {
     await using screen = await render(layout(), { router: false /* no routes involved */ });
     const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
     await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
-    await userEvent.click(trigger);
+    await asLocator(trigger).click();
   }
   await using screen = await render(layout(), { router: false /* no routes involved */ });
   await expect

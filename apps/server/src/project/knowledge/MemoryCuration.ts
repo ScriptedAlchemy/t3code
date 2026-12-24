@@ -5,6 +5,7 @@ import {
   type ProjectFactId,
   ProjectId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatMessageWithProvenance } from "@t3tools/provider-core/server/messageProvenance";
 import { validateProjectMemoryCuration } from "@t3tools/provider-core/server/textGeneration";
@@ -24,6 +25,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import * as ProjectKnowledge from "./ProjectKnowledge.ts";
 import { projectMemorySearchTokens } from "./holographicScoring.ts";
+import { makeMemoryPlan } from "./recallPlan.ts";
 import { makeStore } from "./persistence.ts";
 
 const PAGE_SIZE = 16;
@@ -77,6 +79,9 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
+  const plan = yield* makeMemoryPlan(
+    (yield* HostProcess.Environment).T3CODE_PROJECT_MEMORY_CURATION_PLAN,
+  );
   const lock = yield* Semaphore.make(1);
   const automaticSql = sql`f.status = 'saved'
     AND (f.verdict_by IS NULL OR f.verdict_by != 'person')
@@ -237,17 +242,20 @@ const make = Effect.gen(function* () {
         remaining -= fact.content.length;
       }
       const facts = [...candidates, ...context];
-      const cited = new Map<string, KnowledgeMessageRef>();
+      const cited = new Map<string, Array<KnowledgeMessageRef>>();
       for (const fact of facts) {
         for (const source of fact.sources
           .filter((source) => source.kind === "message")
           .slice(0, 2)) {
-          if (cited.size === MAX_SOURCE_MESSAGES) break;
-          cited.set(sourceKey(source), source);
+          const key = sourceKey(source);
+          const references = cited.get(key);
+          if (references !== undefined) references.push(source);
+          else if (cited.size < MAX_SOURCE_MESSAGES) cited.set(key, [source]);
         }
       }
       const sourceGroups = new Map<KnowledgeMessageRef["threadId"], Array<KnowledgeMessageRef>>();
-      for (const source of cited.values()) {
+      for (const references of cited.values()) {
+        const source = references[0]!;
         const group = sourceGroups.get(source.threadId) ?? [];
         group.push(source);
         sourceGroups.set(source.threadId, group);
@@ -268,10 +276,10 @@ const make = Effect.gen(function* () {
         for (const source of resolved) {
           if (source.state !== "available") continue;
           const key = sourceKey(source.source);
-          const requested = cited.get(key);
           if (
-            requested === undefined ||
-            (requested.runId !== undefined && requested.runId !== source.source.runId)
+            !cited
+              .get(key)
+              ?.some((ref) => ref.runId === undefined || ref.runId === source.source.runId)
           )
             continue;
           const prefix =
@@ -310,7 +318,7 @@ const make = Effect.gen(function* () {
       const candidateIds = new Set(candidates.map((fact) => fact.id));
       let packetSourceBudget = MAX_SOURCE_CHARS;
       const reviewedSources = new Map<string, KnowledgeMessageRef>();
-      const packet: Array<TextGeneration.ProjectMemoryCurationFact> = facts.map((fact) => ({
+      const rows = facts.map((fact) => ({
         id: fact.id,
         revision: fact.revision,
         kind: fact.kind,
@@ -319,13 +327,44 @@ const make = Effect.gen(function* () {
         feedback: feedbackById.get(fact.id) ?? { helpful: 0, unhelpful: 0, irrelevant: 0 },
         protected: !candidateIds.has(fact.id),
         sources: fact.sources.flatMap((source) => {
-          const evidence = source.kind === "message" ? verified.get(sourceKey(source)) : undefined;
-          if (evidence === undefined || evidence.excerpt.length > packetSourceBudget) return [];
+          if (source.kind !== "message") return [];
+          const evidence = verified.get(sourceKey(source));
+          if (
+            evidence === undefined ||
+            (source.runId !== undefined && source.runId !== evidence.source.runId) ||
+            evidence.excerpt.length > packetSourceBudget
+          )
+            return [];
           packetSourceBudget -= evidence.excerpt.length;
           reviewedSources.set(sourceKey(evidence.source), evidence.source);
           return [evidence.excerpt];
         }),
       }));
+      let packet = rows;
+      if (plan) {
+        const statistics = rows.map((row, index) => ({
+          protected: row.protected,
+          verifiedSources: row.sources.length,
+          citedSources: facts[index]!.sources.length,
+          ...row.feedback,
+        }));
+        const decisions = yield* plan(
+          projectId,
+          { operation: "curation", candidates: statistics },
+          (index) => !rows[index]!.protected,
+        ).pipe(Effect.timeout("5 seconds"));
+        packet = decisions.map(({ index, eligible }) => ({
+          ...rows[index]!,
+          protected: !eligible,
+        }));
+        if (packet.every((row) => row.protected))
+          return yield* finish({
+            status: "skipped",
+            reason: "nothing_to_review",
+            cursor: nextCursor,
+            sweepComplete: nextCursor === null,
+          });
+      }
       const beforeCall = resolveProjectSettings(yield* settings.getSettings, projectId).settings;
       if (!beforeCall.enableMemoryCuration)
         return yield* finish({ status: "skipped", reason: "disabled" });
@@ -360,10 +399,10 @@ const make = Effect.gen(function* () {
               });
             const result = yield* knowledge.applyCuration({
               projectId,
-              facts: facts.map(({ id, revision }) => ({
+              facts: packet.map(({ id, revision, protected: isProtected }) => ({
                 id,
                 revision,
-                protected: !candidateIds.has(id),
+                protected: isProtected,
               })),
               decisions: output.decisions,
               reviewedSources: [...reviewedSources.values()],

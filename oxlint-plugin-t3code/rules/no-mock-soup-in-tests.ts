@@ -5,7 +5,7 @@ import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
 
 const TEST_FILE_PATTERN =
   /(?:\.(?:test|spec|story|testkit)\.[cm]?[jt]sx?$|[\\/](?:orchestration-v2[\\/]story|testkit)[\\/].*\.[cm]?[jt]sx?$)/u;
-const VI_MOCK_METHODS = new Set(["mock", "doMock"]);
+const RS_MOCK_METHODS = new Set(["mock", "doMock"]);
 const UNUSED_STUB_IDENTIFIER = /^unused/i;
 
 const readMaxOccurrences = (options: ReadonlyArray<unknown>): number => {
@@ -20,7 +20,7 @@ const readMaxOccurrences = (options: ReadonlyArray<unknown>): number => {
 
 const mockCallName = (
   callee: unknown,
-): Option.Option<{ readonly kind: "vi" | "layer"; readonly name: string }> => {
+): Option.Option<{ readonly kind: "rs" | "layer"; readonly name: string }> => {
   const expression = unwrapExpression(callee);
   if (Option.isNone(expression) || expression.value.type !== "MemberExpression") {
     return Option.none();
@@ -34,8 +34,8 @@ const mockCallName = (
   const property = getPropertyName(member.property);
   if (Option.isNone(property)) return Option.none();
 
-  if (isIdentifier(object, "vi") && VI_MOCK_METHODS.has(property.value)) {
-    return Option.some({ kind: "vi", name: `vi.${property.value}` });
+  if (isIdentifier(object, "rs") && RS_MOCK_METHODS.has(property.value)) {
+    return Option.some({ kind: "rs", name: `rs.${property.value}` });
   }
 
   if (isIdentifier(object, "Layer") && property.value === "mock") {
@@ -446,7 +446,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Disallow vi.mock, vi.doMock, Layer.mock, Proxy service doubles, and hand-rolled stub-bag service doubles in tests; prefer Story tests, real in-memory layers, zero-mock pure unit tests, or e2e scenarios.",
+        "Disallow rs.mock, rs.doMock, Layer.mock, Proxy service doubles, and hand-rolled stub-bag service doubles in tests; prefer Story tests, real in-memory layers, zero-mock pure unit tests, or e2e scenarios.",
     },
     schema: [
       {
@@ -491,7 +491,7 @@ export default defineRule({
           if (occurrenceCount <= allowedCount) return;
 
           const guidance =
-            mockCall.value.kind === "vi"
+            mockCall.value.kind === "rs"
               ? "Test pure logic with zero mocks, server flows with Story.make(...), or app flows with an e2e scenario."
               : "Use Story.make(...) or real in-memory layers instead of mocking internal services.";
 

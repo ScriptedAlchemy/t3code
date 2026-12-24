@@ -12,9 +12,9 @@ import {
 } from "@t3tools/contracts";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { afterEach, describe, expect } from "vite-plus/test";
+import { afterEach, describe, expect } from "@rstest/core";
 import { startDesktopAppControlServer } from "./DesktopAppActivation.ts";
 
 const openServers: Array<{ close: () => Promise<void> }> = [];

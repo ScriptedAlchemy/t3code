@@ -1,10 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { assert, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 
-vi.mock("electron", () => ({}));
+rs.mock("electron", () => ({}));
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";

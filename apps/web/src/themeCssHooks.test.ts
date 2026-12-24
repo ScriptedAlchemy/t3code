@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { THEME_CSS_HOOKS } from "@t3tools/shared/themeCss";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 const sourceDirectory = import.meta.dirname;
 const source = NodeFS.readdirSync(sourceDirectory, { recursive: true, encoding: "utf8" })

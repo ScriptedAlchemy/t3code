@@ -14,7 +14,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

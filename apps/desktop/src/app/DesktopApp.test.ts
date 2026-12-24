@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
@@ -14,19 +14,19 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-vi.mock("electron", () => ({}));
-vi.mock("@clerk/electron", () => ({ createClerkBridge: vi.fn() }));
-vi.mock("@clerk/electron/storage", () => ({ storage: vi.fn() }));
-vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
+rs.mock("electron", () => ({}));
+rs.mock("@clerk/electron", () => ({ createClerkBridge: rs.fn() }));
+rs.mock("@clerk/electron/storage", () => ({ storage: rs.fn() }));
+rs.mock("../ipc/DesktopIpcHandlers.ts", () => ({
   installDesktopIpcHandlers: () => Effect.void,
 }));
-vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
-vi.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
+rs.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
+rs.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
   make: () => ({ recover: async () => undefined }),
 }));
-vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
+rs.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
 
 import * as DesktopApp from "./DesktopApp.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";

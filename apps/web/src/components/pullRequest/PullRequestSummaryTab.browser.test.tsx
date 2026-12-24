@@ -4,37 +4,36 @@ import {
   type ClientSettings,
 } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
-  update: vi.fn(),
+const state = rs.hoisted(() => ({
+  update: rs.fn(),
   canUpdate: true,
   timestampFormat: "locale" as "locale" | "12-hour" | "24-hour",
-  openLink: vi.fn(async () => {}),
+  openLink: rs.fn(async () => {}),
 }));
 
-vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
+rs.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => state.update) as never,
 }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
-vi.mock(import("~/hooks/useSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/hooks/useSettings"), () => ({
+  ...rs.requireActual<typeof import("~/hooks/useSettings")>("~/hooks/useSettings"),
   useClientSettings: ((select?: (settings: ClientSettings) => unknown) => {
     const settings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: state.timestampFormat };
     return select ? select(settings) : settings;
   }) as never,
 }));
-vi.mock(import("~/state/pullRequests"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("~/state/pullRequests"), () => {
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const allowed = Atom.make(true);
   const denied = Atom.make(false);
   return {
@@ -60,6 +59,8 @@ function setup() {
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+
+import { asLocator, typeKeys } from "../../../test/browserActions";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -155,14 +156,14 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   const textarea = screen.container.querySelector("textarea")!;
-  await userEvent.clear(textarea);
-  await userEvent.type(textarea, "Unsaved description");
+  await asLocator(textarea).clear();
+  await typeKeys(textarea, "Unsaved description");
   await screen.click("Description");
   expect(screen.expanded("Description")).toBe("false");
   await screen.click("Description");
   expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
 
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.getByRole("button", { name: "Save" }).click();
   expect(state.update).toHaveBeenCalledTimes(1);
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
@@ -178,7 +179,7 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   const boxes = () => screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
   expect([...boxes()].map((box) => box.disabled)).toEqual([false, false]);
 
-  await userEvent.click(boxes()[1]!);
+  await asLocator(boxes()[1]!).click();
   expect(state.update).toHaveBeenCalledWith({
     environmentId: "environment",
     input: expect.objectContaining({ number: 1, body: ticked }),

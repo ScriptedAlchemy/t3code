@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
 
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   type AgentFeedbackMode,
   CommandId,

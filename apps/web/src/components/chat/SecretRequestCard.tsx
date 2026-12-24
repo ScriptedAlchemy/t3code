@@ -1,6 +1,7 @@
 import { pipe } from "effect/Function";
 import {
   secretRequestAnswerInput,
+  secretRequestBrowserTarget,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
@@ -8,6 +9,7 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   secretRequestReference,
+  secretRequestSaveLabel,
   secretRequestSources,
   secretRequestValue,
   type SecretRequestInput,
@@ -39,7 +41,7 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { Fragment, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { serverEnvironment } from "../../state/server";
@@ -204,6 +206,7 @@ function PendingSecretRequestForm(props: {
   };
 
   const reason = secretRequestReasonParts(item);
+  const browserTarget = secretRequestBrowserTarget(item, messages);
   const privacyNote = secretRequestPrivacyNote(item, messages);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
@@ -290,6 +293,22 @@ function PendingSecretRequestForm(props: {
             {reason.after}
           </p>
         ) : null}
+        {browserTarget.length > 0 ? (
+          <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-1 text-sm">
+            {browserTarget.map(({ label, value }) => (
+              <Fragment key={label}>
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="min-w-0 wrap-anywhere text-foreground" dir="auto">
+                  {value}
+                </dd>
+              </Fragment>
+            ))}
+          </dl>
+        ) : null}
+        {/* Shown outright, because the person should know this before typing. */}
+        {browserTarget.length > 0 ? (
+          <p className="px-1 text-sm text-muted-foreground">{privacyNote}</p>
+        ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {sources.length > 0 || sourceId !== null ? (
@@ -335,7 +354,7 @@ function PendingSecretRequestForm(props: {
           {/* One group, so a narrow pane wraps both buttons together. */}
           <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
             <Button type="submit" disabled={submitting || !canSave}>
-              <T>Save securely</T>
+              {secretRequestSaveLabel(item, messages)}
             </Button>
             <Button
               type="button"

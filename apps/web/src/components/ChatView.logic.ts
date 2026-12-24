@@ -33,11 +33,7 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
-import {
-  translatableError,
-  sanitizeThreadErrorMessage,
-  thrownErrorMessage,
-} from "@t3tools/client-runtime/errors";
+import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type {
   EnvironmentThread,
   EnvironmentThreadShell,
@@ -124,7 +120,7 @@ import {
 } from "../lib/composerContextRecords";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
-import { collapseExpandedComposerCursor, type ComposerSubmissionIntent } from "../composer-logic";
+import type { ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
 import { derivePhase, type TimelineEntry } from "../session-logic";
 import type { PreviewMiniPlayerSource } from "../previewMiniPlayerStore";
@@ -752,7 +748,7 @@ export async function resolveFileAttachmentUrl(input: {
 }
 
 export async function prepareRevertedMessageAttachments(input: {
-  message: ChatMessage;
+  message: Pick<ChatMessage, "attachments">;
   environmentId: EnvironmentId;
   httpBaseUrl: string;
   createAssetUrl: Parameters<typeof resolveFileAttachmentUrl>[0]["createAssetUrl"];
@@ -1094,13 +1090,32 @@ export async function waitForStartedServerThread(
   });
 }
 
+/** The server took a rewind and then reported that it failed for good. */
+class RewindFailedError extends Schema.TaggedError<RewindFailedError>()("RewindFailedError", {
+  message: Schema.String,
+}) {}
+
+export const isRewindFailedError = Schema.is(RewindFailedError);
+
+export function isRunRolledBack(threadRef: ScopedThreadRef, runId: RunId | null): boolean {
+  const projection = Option.getOrNull(
+    appAtomRegistry.get(environmentThreadDetails.stateAtom(threadRef)).data,
+  );
+  return projection?.runs.some((run) => run.id === runId && run.status === "rolled_back") === true;
+}
+
+/**
+ * Asks for a rewind and waits until the thread shows it. Resolves with the repositories it left
+ * alone, or null when time ran out with no answer, so the rewind may still go through. Rejects when
+ * the rewind was refused.
+ */
 export async function waitForRevertedMessage(
   threadRef: ScopedThreadRef,
   turnCount: number,
   requestId: CommandId,
   revert: () => Promise<void>,
   timeoutMs = 120_000,
-): Promise<ReadonlyArray<string>> {
+): Promise<ReadonlyArray<string> | null> {
   const threadAtom = environmentThreadDetails.stateAtom(threadRef);
   const readProjection = () => Option.getOrNull(appAtomRegistry.get(threadAtom).data);
   const initial = readProjection();
@@ -1126,7 +1141,7 @@ export async function waitForRevertedMessage(
       (await getMessages())(msg("The thread has changed. Select a message to rewind again.")),
     );
   }
-  return new Promise<ReadonlyArray<string>>((resolve, reject) => {
+  return new Promise<ReadonlyArray<string> | null>((resolve, reject) => {
     let settled = false;
     let accepted = false;
     let unsubscribe = () => {};
@@ -1145,7 +1160,7 @@ export async function waitForRevertedMessage(
       if (!thread) return;
       const failure = thread.thread.rollbackFailure;
       if (failure?.requestId === requestId) {
-        finish(new Error(failure.message));
+        finish(new RewindFailedError({ message: failure.message }));
         return;
       }
       if (
@@ -1167,7 +1182,10 @@ export async function waitForRevertedMessage(
     };
     unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
     timeout = globalThis.setTimeout(() => {
-      finish(translatableError(msg("Timed out waiting for the thread to rewind.")));
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      resolve(null);
     }, timeoutMs);
     Promise.resolve()
       .then(revert)
@@ -1350,41 +1368,6 @@ export interface PlanFollowUpComposerSnapshot {
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
-}
-
-// A draft typed while the send was in flight is newer and stays. Composer refs and the cursor
-// belong to the thread on screen, so they follow only while the follow-up's route is current.
-export function restorePlanFollowUpComposer(input: {
-  readonly snapshot: PlanFollowUpComposerSnapshot;
-  readonly draftHasUserContent: boolean;
-  readonly routeIsCurrent: boolean;
-  readonly writeComposerRefs: (snapshot: PlanFollowUpComposerSnapshot) => void;
-  readonly writePrompt: (prompt: string) => void;
-  readonly writeTerminalContexts: (contexts: ReadonlyArray<TerminalContextDraft>) => void;
-  readonly writeReviewComments: (comments: ReadonlyArray<ReviewCommentContext>) => void;
-  readonly writePreviewAnnotations: (annotations: ReadonlyArray<PreviewAnnotationPayload>) => void;
-  readonly writeThreadContexts: (records: ReadonlyArray<ThreadContextRecord>) => void;
-  readonly writeEnvironmentContexts: (records: ReadonlyArray<EnvironmentContextRecord>) => void;
-  readonly resetCursor: (options: {
-    cursor: number;
-    prompt: string;
-    detectTrigger: boolean;
-  }) => void;
-}): void {
-  if (input.draftHasUserContent) return;
-  if (input.routeIsCurrent) input.writeComposerRefs(input.snapshot);
-  input.writePrompt(input.snapshot.prompt);
-  input.writeTerminalContexts(input.snapshot.terminalContexts);
-  input.writeReviewComments(input.snapshot.reviewComments);
-  input.writePreviewAnnotations(input.snapshot.previewAnnotations);
-  input.writeThreadContexts(input.snapshot.threadContexts);
-  input.writeEnvironmentContexts(input.snapshot.environmentContexts);
-  if (!input.routeIsCurrent) return;
-  input.resetCursor({
-    cursor: collapseExpandedComposerCursor(input.snapshot.prompt, input.snapshot.prompt.length),
-    prompt: input.snapshot.prompt,
-    detectTrigger: true,
-  });
 }
 
 /** Includes the annotation screenshot only within the attachment cap; exceeding it rejects the whole turn. */

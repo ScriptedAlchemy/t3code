@@ -16,10 +16,10 @@ import {
   type ProjectKnowledgeSearchInput,
 } from "@t3tools/contracts";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   results: new Map<string, unknown>(),
   queries: [] as Array<{ environmentId: string; input: unknown }>,
   searches: [] as Array<{ environmentId: string; input: ProjectKnowledgeSearchInput }>,
@@ -28,7 +28,7 @@ const state = vi.hoisted(() => ({
   canReadThreads: true,
   deniedEnvironment: null as EnvironmentId | null,
 }));
-vi.mock(
+rs.mock(
   import("../../state/server"),
   () =>
     ({
@@ -45,7 +45,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/projectCode"),
   () =>
     ({
@@ -80,7 +80,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/projectKnowledge"),
   () =>
     ({
@@ -101,7 +101,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/entities"),
   () =>
     ({
@@ -111,6 +111,8 @@ vi.mock(
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { FileCodeRelationships } from "./FileCodeRelationships";
+import { within } from "@testing-library/dom";
+import { accessibleName } from "../../../test/browserActions";
 
 const threadRef = {
   environmentId: EnvironmentId.make("code-browser"),
@@ -268,7 +270,11 @@ it("queries only on demand, labels stale static evidence, and opens results at t
   const rows = screen.getByRole("button", { name: /symbol · static candidate/ });
   // Likely affected tests sort first.
   await expect.element(rows.nth(1)).toBeVisible();
-  expect(rows.elements().map((row) => row.textContent)).toEqual([
+  expect(
+    within(screen.container)
+      .queryAllByRole("button", { name: /symbol · static candidate/ })
+      .map((row) => row.textContent),
+  ).toEqual([
     "testsrc/defs.test.ts1 symbol · static candidate",
     "filesrc/use.ts1 symbol · static candidate",
   ]);
@@ -397,15 +403,19 @@ it("lists prior work as present at checkpoint and opens the thread", async () =>
   await expect.element(screen.getByText("30 older checkpoints are not indexed yet.")).toBeVisible();
   const row = screen.getByRole("button", { name: /Refactor greetings/ });
   await expect.element(row).toBeVisible();
-  expect(row.element().textContent).toContain("present at 2 checkpoints");
-  expect(row.element().textContent).toContain("archived");
+  expect(
+    within(screen.container).getByRole("button", { name: /Refactor greetings/ }).textContent,
+  ).toContain("present at 2 checkpoints");
+  expect(
+    within(screen.container).getByRole("button", { name: /Refactor greetings/ }).textContent,
+  ).toContain("archived");
   expect(screen.container.textContent).not.toMatch(/authored/i);
   await row.click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/code-browser/history-thread"),
   );
   await screen.rerender(section(EnvironmentId.make("no-thread-read")));
-  await expect.element(row).not.toBeInTheDocument();
+  await expect.element(row).not.toBeAttached();
   expect(state.queries.filter(({ input }) => "path" in (input as object))).toMatchObject([
     { environmentId: threadRef.environmentId, input: { path: "src/defs.ts" } },
   ]);
@@ -418,10 +428,12 @@ it("offers only the views this connection and server can answer", async () => {
   await using screen = await renderSection(registry);
   await screen.getByRole("button", { name: "Code relationships" }).click();
   await expect.element(screen.getByRole("button", { name: /^greet/ })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Prior work", exact: true }).elements()).toHaveLength(
-    0,
-  );
-  expect(screen.getByRole("button", { name: "Decisions", exact: true }).elements()).toHaveLength(0);
+  expect(
+    within(screen.container).queryAllByRole("button", { name: accessibleName("Prior work", true) }),
+  ).toHaveLength(0);
+  expect(
+    within(screen.container).queryAllByRole("button", { name: accessibleName("Decisions", true) }),
+  ).toHaveLength(0);
 });
 
 it("shows a static index badge and tests reaching the selected symbol", async () => {
@@ -465,7 +477,9 @@ it("shows a static index badge and tests reaching the selected symbol", async ()
   await screen.getByRole("button", { name: "Tests", exact: true }).click();
   const row = screen.getByRole("button", { name: /src\/defs\.test\.ts:3/ });
   await expect.element(row).toBeVisible();
-  expect(row.element().textContent).toContain("2 hops · static");
+  expect(
+    within(screen.container).getByRole("button", { name: /src\/defs\.test\.ts:3/ }).textContent,
+  ).toContain("2 hops · static");
   await row.click();
   expect(activeSurface()).toMatchObject({ relativePath: "src/defs.test.ts", revealLine: 3 });
 });
@@ -525,7 +539,11 @@ it("requests a bounded decisions page and appends more facts without reinforcing
   await expect.element(screen.getByText("Third decision.")).toBeVisible();
   await expect.element(screen.getByText("First decision.")).toBeVisible();
   expect(
-    screen.getByRole("list", { name: "Decisions for this file" }).getByRole("listitem").elements(),
+    within(
+      within(screen.container).getByRole("list", {
+        name: accessibleName("Decisions for this file", false),
+      }),
+    ).queryAllByRole("listitem"),
   ).toHaveLength(3);
   expect(state.searches[1]!.input).toMatchObject({
     factCursor: cursor,
@@ -534,5 +552,7 @@ it("requests a bounded decisions page and appends more facts without reinforcing
     recordRetrieval: false,
   });
   expect(state.searches[1]!.input.requestId).not.toBe(state.searches[0]!.input.requestId);
-  expect(screen.getByRole("button", { name: "Show more", exact: true }).query()).toBeNull();
+  expect(
+    within(screen.container).queryByRole("button", { name: accessibleName("Show more", true) }),
+  ).toBeNull();
 });

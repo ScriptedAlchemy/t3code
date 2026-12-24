@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CommandId,
   EventId,
@@ -147,10 +147,17 @@ describe("ProviderContinuationService", () => {
     { name: "after a handoff", selected: "codex", dropped: true },
     { name: "returning to it", selected: "claudeAgent", dropped: false },
     { name: "returning to a newer session", selected: "claudeAgent", newer: true, dropped: true },
+    {
+      name: "returning past a newer subagent session",
+      selected: "claudeAgent",
+      newer: true,
+      owned: true,
+      dropped: false,
+    },
     { name: "a queued pick sends its text back", selected: "codex", queued: true, dropped: true },
   ] as const)(
     "drops a session's wake unless its run will drain it: $name",
-    ({ name, selected, newer = false, queued = false, dropped }) =>
+    ({ name, selected, newer = false, owned = false, queued = false, dropped }) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
         const selectedInstance = ProviderInstanceId.make(selected);
@@ -183,6 +190,7 @@ describe("ProviderContinuationService", () => {
                         driver,
                         providerInstanceId: previousInstanceId,
                         lastRunOrdinal: 2,
+                        ...(owned && { ownerNodeId: NodeId.make("node:subagent") }),
                       },
                     ),
                   ),

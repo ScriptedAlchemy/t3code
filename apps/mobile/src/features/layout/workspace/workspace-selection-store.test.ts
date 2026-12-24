@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
+import { createURL } from "../../../../node_modules/expo-linking/build/createURL.js";
 
 const requireFromNative = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
@@ -11,59 +12,51 @@ const { getStateFromPath } = requireFromNative("@react-navigation/core") as {
 const ENVIRONMENT_ID = "environment-1";
 const MCP_THREAD_ID = "mcp:7b5c0f3e-2a41-4c8e-9d6b-1f2e3a4b5c6d";
 
-vi.mock("react-native", () => ({
-  AppState: { addEventListener: vi.fn() },
+rs.mock("react-native", () => ({
+  AppState: { addEventListener: rs.fn() },
   Dimensions: { get: () => ({ width: 1180, height: 820 }) },
   Platform: { OS: "ios" },
 }));
 // The real createURL, configured as a development build with the dev scheme.
-const expoLinking = await vi.hoisted(async () => {
-  const { createRequire } = await import("node:module");
-  const packageJson = createRequire(import.meta.url).resolve("expo-linking/package.json");
-  return {
-    createURL: packageJson.replace(/package\.json$/, "build/createURL.js"),
-    modulesCore: createRequire(packageJson).resolve("expo-modules-core"),
-  };
-});
-vi.mock(expoLinking.modulesCore, () => ({
+rs.mock("expo-modules-core", () => ({
   Platform: { select: (options: { readonly ios?: unknown }) => options.ios },
 }));
-vi.mock("expo-constants", () => ({
+rs.mock("expo-constants", () => ({
   default: { executionEnvironment: "bare", expoConfig: { scheme: "t3code-dev" } },
   ExecutionEnvironment: { Bare: "bare", Standalone: "standalone", StoreClient: "storeClient" },
 }));
-vi.mock("expo/internal/bundle-origin", () => ({ getBundleOrigin: () => null }));
-vi.mock("expo-linking", () => import(expoLinking.createURL));
-vi.mock("../../../persistence/imperative", () => ({
+rs.mock("expo/internal/bundle-origin", () => ({ getBundleOrigin: () => null }));
+rs.mock("expo-linking", () => ({ createURL }));
+rs.mock("../../../persistence/imperative", () => ({
   loadPreferences: async () => ({
     workspaceSelections: { threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID } },
   }),
   savePreferencesPatch: async () => undefined,
 }));
-vi.mock("../../../native/native-layout-metrics", () => ({
+rs.mock("../../../native/native-layout-metrics", () => ({
   currentNativeLayoutMetrics: () => null,
   firstNativeLayoutMetrics: async () => null,
 }));
-vi.mock("../../../native/NativeWorkspaceColumns", () => ({
+rs.mock("../../../native/NativeWorkspaceColumns", () => ({
   NATIVE_METRICS_TIMEOUT_MS: 0,
   nativeWorkspaceColumnsSupportedFor: () => true,
 }));
-vi.mock("../../../lib/layout", () => ({ deriveLayout: () => ({ usesSplitView: true }) }));
+rs.mock("../../../lib/layout", () => ({ deriveLayout: () => ({ usesSplitView: true }) }));
 // The environment catalog has not loaded yet, as on a cold start.
-vi.mock("../../../connection/catalog", () => ({
+rs.mock("../../../connection/catalog", () => ({
   environmentCatalog: { catalogValueAtom: { isReady: false } },
 }));
-vi.mock("../../../state/presentation", () => ({ environmentPresentations: {} }));
-vi.mock("../../../state/atom-registry", () => ({
+rs.mock("../../../state/presentation", () => ({ environmentPresentations: {} }));
+rs.mock("../../../state/atom-registry", () => ({
   appAtomRegistry: { get: (atom: unknown) => atom },
 }));
 // The shell has loaded without a row for the chat: it leaves an idle subagent out.
-vi.mock("../../../state/shell", () => ({
+rs.mock("../../../state/shell", () => ({
   environmentShell: { stateValueAtom: () => ({ removedAt: new Map() }) },
 }));
-vi.mock("../../../state/threads", () => ({
+rs.mock("../../../state/threads", () => ({
   environmentThreadShells: { environmentThreadIndexAtom: () => new Map() },
-  startOpeningEnvironmentThread: vi.fn(),
+  startOpeningEnvironmentThread: rs.fn(),
 }));
 
 import { launchWorkspaceURL } from "./workspace-selection-store";

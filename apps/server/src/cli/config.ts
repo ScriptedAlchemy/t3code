@@ -464,12 +464,18 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     noBrowser,
     startupPresentation,
     desktopBootstrapToken,
+    ...(bootstrap?.packagedPluginDefaults && {
+      packagedPluginDefaults: bootstrap.packagedPluginDefaults,
+    }),
     ...(bootstrap?.featureActivation === undefined
       ? {}
       : { featureActivation: bootstrap.featureActivation }),
     ...(bootstrap?.providerActivation === undefined
       ? {}
       : { providerActivation: bootstrap.providerActivation }),
+    ...(bootstrap?.heldProviderPlugins === undefined
+      ? {}
+      : { heldProviderPlugins: bootstrap.heldProviderPlugins }),
     ...(desktopBootstrapSecret === undefined ? {} : { desktopBootstrapSecret }),
     ...(desktopReadinessSecret === undefined ? {} : { desktopReadinessSecret }),
     ...(shellEnvironmentPrepared === undefined ? {} : { shellEnvironmentPrepared }),

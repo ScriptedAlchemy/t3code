@@ -4,13 +4,13 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ConnectionCatalogDocument, Persistence } from "@t3tools/client-runtime/platform";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { afterEach, vi } from "vite-plus/test";
+import { afterEach, rs } from "@rstest/core";
 
 import * as ConnectionStorage from "./storage";
 
@@ -27,8 +27,8 @@ const decodeCatalog = Schema.decodeUnknownSync(Schema.fromJsonString(ConnectionC
 const encodeCatalog = Schema.encodeSync(Schema.fromJsonString(ConnectionCatalogDocument));
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  rs.unstubAllGlobals();
+  rs.restoreAllMocks();
 });
 
 describe("ConnectionStorage.makeCatalogStore", () => {
@@ -92,10 +92,10 @@ describe("ConnectionStorage.makeCatalogStore", () => {
 describe("IndexedDB connection recovery", () => {
   it.effect("reopens after a forced close and finalizes the current connection", () =>
     Effect.gen(function* () {
-      vi.stubGlobal("window", {});
+      rs.stubGlobal("window", {});
       const makeDatabase = () =>
         Object.assign(new EventTarget(), {
-          close: vi.fn(),
+          close: rs.fn(),
           transaction: () => ({
             objectStore: () => ({
               get: () => {
@@ -113,7 +113,7 @@ describe("IndexedDB connection recovery", () => {
       const second = makeDatabase();
       const databases = [first, second];
       let openCount = 0;
-      const open = vi.fn(() => {
+      const open = rs.fn(() => {
         const request = Object.assign(new EventTarget(), {
           result: databases[openCount++],
           error: null,
@@ -121,7 +121,7 @@ describe("IndexedDB connection recovery", () => {
         queueMicrotask(() => request.dispatchEvent(new Event("success")));
         return request;
       });
-      vi.stubGlobal("indexedDB", { open });
+      rs.stubGlobal("indexedDB", { open });
 
       yield* Effect.gen(function* () {
         const cache = yield* Persistence.EnvironmentCacheStore;
@@ -223,7 +223,7 @@ describe("browser GitHub routing permissions", () => {
       yield* second.forget(entry.target.environmentId);
       expect(yield* first.get(entry)).toBe("off");
       expect(yield* first.get(other)).toBe("read");
-      vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      rs.spyOn(localStorage, "setItem").mockImplementation(() => {
         throw new Error("Storage unavailable");
       });
       expect(yield* first.set(entry, "read-write").pipe(Effect.flip)).toBeInstanceOf(

@@ -1,5 +1,5 @@
 import * as NodeZlib from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   compressImageForStash,
@@ -14,11 +14,11 @@ import { hydrateImagesFromPersisted } from "../composerDraftStore";
 import { readImageColorSpace } from "./imageCanvas";
 import { resizeSnapShotSource } from "./snapShotSource";
 
-const mocks = vi.hoisted(() => ({
-  heicTo: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  heicTo: rs.fn(),
 }));
 
-vi.mock("./heicDecoder", () => ({
+rs.mock("./heicDecoder", () => ({
   loadHeicDecoder: async () => ({ heicTo: mocks.heicTo }),
 }));
 
@@ -26,7 +26,7 @@ const originalCreateImageBitmap = globalThis.createImageBitmap;
 const originalOffscreenCanvas = globalThis.OffscreenCanvas;
 
 beforeEach(() => {
-  vi.stubGlobal(
+  rs.stubGlobal(
     "FileReader",
     class extends EventTarget {
       result: string | null = null;
@@ -95,14 +95,14 @@ function stubCanvasPipeline(
   options?: { supportsWebp?: boolean; htmlCanvas?: boolean },
 ) {
   const supportsWebp = options?.supportsWebp ?? true;
-  const close = vi.fn();
-  const fillRect = vi.fn();
+  const close = rs.fn();
+  const fillRect = rs.fn();
   const canvasSizes: Array<{ width: number; height: number }> = [];
-  vi.stubGlobal(
+  rs.stubGlobal(
     "createImageBitmap",
-    vi.fn(async () => ({ width: 4000, height: 3000, close })),
+    rs.fn(async () => ({ width: 4000, height: 3000, close })),
   );
-  vi.stubGlobal(
+  rs.stubGlobal(
     "OffscreenCanvas",
     class {
       constructor(
@@ -115,7 +115,7 @@ function stubCanvasPipeline(
         return {
           fillStyle: "",
           fillRect,
-          drawImage: vi.fn(),
+          drawImage: rs.fn(),
         };
       }
       async convertToBlob({ type, quality }: { type: string; quality: number }) {
@@ -131,16 +131,16 @@ function stubCanvasPipeline(
         void this.convertToBlob({ type, quality }).then(callback);
       }
     }
-    vi.stubGlobal("OffscreenCanvas", undefined);
-    vi.stubGlobal("HTMLCanvasElement", HtmlCanvas);
-    vi.stubGlobal("document", { createElement: () => new HtmlCanvas(0, 0) });
+    rs.stubGlobal("OffscreenCanvas", undefined);
+    rs.stubGlobal("HTMLCanvasElement", HtmlCanvas);
+    rs.stubGlobal("document", { createElement: () => new HtmlCanvas(0, 0) });
   }
   return { close, fillRect, canvasSizes };
 }
 
 afterEach(() => {
   mocks.heicTo.mockReset();
-  vi.unstubAllGlobals();
+  rs.unstubAllGlobals();
   globalThis.createImageBitmap = originalCreateImageBitmap;
   globalThis.OffscreenCanvas = originalOffscreenCanvas;
 });
@@ -204,8 +204,8 @@ describe("compressImageForStash", () => {
   });
 
   it("compressImageToByteLimit refuses sources above the decode-safety ceiling", async () => {
-    const bitmapSpy = vi.fn();
-    vi.stubGlobal("createImageBitmap", bitmapSpy);
+    const bitmapSpy = rs.fn();
+    rs.stubGlobal("createImageBitmap", bitmapSpy);
 
     const result = await compressImageToByteLimit(
       makeFile(MAX_COMPRESSIBLE_SOURCE_BYTES + 1),
@@ -225,7 +225,7 @@ describe("HEIC attachment preparation", () => {
       lastModified: 123,
     });
     const { close } = stubCanvasPipeline(() => 4);
-    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
+    rs.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
     mocks.heicTo.mockResolvedValueOnce({ width: 4000, height: 3000, close });
 
     const result = await prepareImageForAttachment(original, 1024);
@@ -281,12 +281,12 @@ describe("attachment max edge", () => {
     new File([new Uint8Array([...header, ...new Uint8Array(2048).fill(7)])], name, { type });
 
   function stubDecoder(bitmapSize: { width: number; height: number }, maxEncodableEdge = Infinity) {
-    const decode = vi.fn(async () => ({ ...bitmapSize, close: vi.fn() }));
+    const decode = rs.fn(async () => ({ ...bitmapSize, close: rs.fn() }));
     const canvases: Array<{ width: number; height: number }> = [];
     const encodes: Array<{ type: string; quality: number }> = [];
-    const fillRect = vi.fn();
-    vi.stubGlobal("createImageBitmap", decode);
-    vi.stubGlobal(
+    const fillRect = rs.fn();
+    rs.stubGlobal("createImageBitmap", decode);
+    rs.stubGlobal(
       "OffscreenCanvas",
       class {
         constructor(
@@ -296,7 +296,7 @@ describe("attachment max edge", () => {
           canvases.push({ width, height });
         }
         getContext() {
-          return { fillRect, drawImage: vi.fn() };
+          return { fillRect, drawImage: rs.fn() };
         }
         async convertToBlob(options: { type: string; quality: number }) {
           encodes.push(options);
@@ -437,9 +437,9 @@ describe("snapshot coordinates after compression", () => {
     "rescales the source and restores it with the compressed %s image",
     async (path) => {
       stubCanvasPipeline(() => 100);
-      vi.stubGlobal(
+      rs.stubGlobal(
         "createImageBitmap",
-        vi.fn(async () => ({ width: 2560, height: 1600, close: vi.fn() })),
+        rs.fn(async () => ({ width: 2560, height: 1600, close: rs.fn() })),
       );
       const original = makeFile(2000);
       const compressed =

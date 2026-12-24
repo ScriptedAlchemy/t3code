@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
@@ -442,6 +442,48 @@ describe("serverSettings helpers", () => {
     expect(patched.projectSettingsOverrides[projectId]).toEqual({
       newWorktreesStartFromOrigin: false,
       providerInstances: { [instanceId]: { enabled: false } },
+    });
+  });
+
+  it("changes only the override keys a patch names, clearing those its entry omits", () => {
+    const instanceId = ProviderInstanceId.make("codex_work");
+    const projectId = ProjectId.make("project-a");
+    const current = decodeServerSettings({
+      projectSettingsFolded: true,
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultAutoPull: true,
+          defaultThreadEnvMode: "worktree",
+          providerInstances: { [instanceId]: { enabled: false } },
+          addedByNewerServer: 3,
+        },
+      },
+    });
+    const save = (entry: unknown, keys: ReadonlyArray<string>) =>
+      applyServerSettingsPatch(
+        current,
+        decodeServerSettingsPatch({
+          projectSettingsOverrides: { [projectId]: entry },
+          projectSettingsOverrideKeys: { [projectId]: keys },
+        }),
+      );
+
+    const saved = save({ defaultAutoPull: false, addedByNewerClient: "x" }, [
+      "defaultAutoPull",
+      "providerInstances",
+      "addedByNewerServer",
+      "addedByNewerClient",
+    ]);
+    expect(saved.projectSettingsOverrides[projectId]).toEqual({
+      defaultAutoPull: false,
+      defaultThreadEnvMode: "worktree",
+      addedByNewerServer: 3,
+    });
+    expect(saved).not.toHaveProperty("projectSettingsOverrideKeys");
+    expect(save(null, ["defaultAutoPull"]).projectSettingsOverrides[projectId]).toEqual({
+      defaultThreadEnvMode: "worktree",
+      providerInstances: { [instanceId]: { enabled: false } },
+      addedByNewerServer: 3,
     });
   });
 

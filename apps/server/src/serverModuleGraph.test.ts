@@ -1,11 +1,10 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-// Vitest resolves import cycles lazily, so only a real Node load sees a module that reads a
-// binding before the cycle has initialized it.
+// Load the entry in Node to catch import cycles that read a binding before initialization.
 it.live("loads the server module graph from its entry", () =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

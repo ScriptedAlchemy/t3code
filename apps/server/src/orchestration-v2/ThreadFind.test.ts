@@ -1,4 +1,4 @@
-import { assert, it, describe } from "@effect/vitest";
+import { assert, it, describe } from "effect-rstest";
 import {
   EventId,
   MessageId,

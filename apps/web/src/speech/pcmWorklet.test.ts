@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 it("meters microphone-only capture like transcription without emitting PCM", async () => {
   using globals = new DisposableStack();
@@ -13,7 +13,7 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   class Worklet {
     readonly port = {
       onmessage: null as ((event: { data: string }) => void) | null,
-      postMessage: vi.fn<(data: unknown) => void>(),
+      postMessage: rs.fn<(data: unknown) => void>(),
     };
     process(_inputs: Float32Array[][]): boolean {
       return true;

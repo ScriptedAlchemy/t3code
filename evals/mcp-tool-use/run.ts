@@ -46,8 +46,7 @@ import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { describeFeatureTools } from "../../apps/server/src/mcp/toolkits/features/toolkit.ts";
 import { compileFeatureTools } from "../../apps/server/src/plugins/FeatureToolDispatch.ts";
-import { featureHostCompatibility } from "../../packages/plugin-api/src/featureSharing.ts";
-import * as Peekaboo from "../../packages/plugin-peekaboo/src/release.ts";
+import { peekabooRelease, peekabooOperations } from "../../apps/server/testkit/FeatureTools.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import * as Contracts from "@t3tools/contracts";
 import {
@@ -129,7 +128,13 @@ import {
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { ContextHandoffFixture, contextHandoffPrompt } from "./contextHandoff.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
-import { featureToolCodecs, gradeTlaResult, TlaResultExpect, tlaTools } from "./features.ts";
+import {
+  FeatureFixture,
+  featureToolCodecs,
+  featureTools,
+  gradeTlaResult,
+  TlaResultExpect,
+} from "./features.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
@@ -434,7 +439,7 @@ export const McpToolUseCase = Schema.Struct({
     nativeComputerUseContext: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
-    features: Schema.optional(Schema.Array(Schema.Literal("tla-ts"))),
+    features: Schema.optional(Schema.Array(FeatureFixture)),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
@@ -615,14 +620,9 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   MessageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 const peekabooBindings = compileFeatureTools(
-  { ...featureHostCompatibility, ...Peekaboo.release },
+  peekabooRelease,
   "eval",
-  new Map(
-    [Peekaboo.apps, Peekaboo.windows, Peekaboo.observe, Peekaboo.stop].map((op) => [
-      op.localId,
-      op,
-    ]),
-  ),
+  new Map(peekabooOperations.map((op) => [op.localId, op])),
   undefined,
   () => true,
 );
@@ -644,7 +644,8 @@ const advertisedTool = (tool: Tool.Any): ApiTool => ({
   input_schema: advertisedJsonSchema(tool),
 });
 const t3Tools = t3SourceTools.map(advertisedTool);
-const tlaCatalog = tlaTools.map(advertisedTool);
+const installedFeatureTools = (features: ReadonlyArray<FeatureFixture> = []) =>
+  features.flatMap((feature) => featureTools[feature]);
 // T3 gates these on the `preview` capability, which agent browser access decides.
 const PREVIEW_TOOLS = new Set(
   [PreviewToolkit, PreviewControlsToolkit].flatMap((toolkit) =>
@@ -709,7 +710,7 @@ const visibleT3Tools = (options: {
   readonly features?: McpToolUseCase["setup"]["features"];
   readonly arm?: Arm;
 }) =>
-  (options.features?.includes("tla-ts") ? [...t3Tools, ...tlaCatalog] : t3Tools).filter(
+  [...t3Tools, ...installedFeatureTools(options.features).map(advertisedTool)].filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
@@ -3255,12 +3256,13 @@ const codexCatalog = (base: Base) => [
 ];
 
 function checkFeatureCatalog({ testCase, base }: Sample) {
-  const installed = testCase.setup.features?.includes("tla-ts") === true;
-  if (!installed && testCase.area !== "federated-features") return;
+  const installed = new Set(installedFeatureTools(testCase.setup.features).map(({ name }) => name));
+  if (installed.size === 0 && testCase.area !== "federated-features") return;
   const catalog = base.codex ? codexCatalog(base) : base.deferred;
   for (const [name, codec] of featureToolCodecs) {
     const listed = catalog.some((tool) => normalizeToolName(tool.name) === name);
-    if (listed !== installed) throw new Error(`${testCase.id} has an unexpected feature catalog.`);
+    if (listed !== installed.has(name))
+      throw new Error(`${testCase.id} has an unexpected feature catalog.`);
     for (const call of testCase.expect.calls ?? []) {
       if (call.tool !== name) continue;
       const mock = testCase.setup.mocks?.[name];
@@ -3887,9 +3889,9 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.features?.includes("tla-ts") === true}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.features?.join() ?? ""}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off:false", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;

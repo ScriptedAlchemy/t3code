@@ -1,5 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import type * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

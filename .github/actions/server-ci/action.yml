@@ -2,10 +2,10 @@ name: Server CI
 description: Run the server suite on a hosted shard or an isolated Linux worker.
 inputs:
   shard:
-    description: Optional Vitest shard, such as 1/8
+    description: Optional Rstest shard, such as 1/8
     default: ""
   max-workers:
-    description: Optional Vitest worker limit
+    description: Optional Rstest worker limit
     default: ""
 runs:
   using: composite
@@ -31,6 +31,6 @@ runs:
         fi
         if [[ -n "$MAX_WORKERS" ]]; then
           [[ "$MAX_WORKERS" =~ ^[1-9][0-9]*$ ]]
-          args+=(--maxWorkers "$MAX_WORKERS")
+          args+=(--pool.maxWorkers "$MAX_WORKERS")
         fi
         vp run --filter t3 test "${args[@]}"

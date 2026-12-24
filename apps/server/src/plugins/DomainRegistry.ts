@@ -2,6 +2,7 @@ import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-do
 import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { BoundTaskResources } from "./FeatureTaskResources.ts";
 import * as Context from "effect/Context";
+import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -16,6 +17,7 @@ export interface PinnedDomainRegistration {
   readonly scope: Scope.Scope;
   readonly resources?: BoundTaskResources;
   readonly projectStorage?: ProjectStorageBinding;
+  readonly workspaceAccess?: WorkspaceAccess;
   readonly getQueryWorker?: () => QueryProjectWorker | undefined;
   readonly isCurrent: () => boolean;
 }
@@ -40,6 +42,7 @@ export class DomainRegistry extends Context.Service<
       readonly domain: FeatureDomainImplementation;
       readonly resources?: BoundTaskResources;
       readonly projectStorage?: ProjectStorageBinding;
+      readonly workspaceAccess?: WorkspaceAccess;
       readonly getQueryWorker?: () => QueryProjectWorker | undefined;
       readonly isAdmitted?: () => boolean;
     }) => Effect.Effect<PinnedDomainRegistration, DomainRegistryError, Scope.Scope>;
@@ -80,6 +83,7 @@ const make = Effect.sync(() => {
         domain: input.domain,
         ...(input.resources === undefined ? {} : { resources: input.resources }),
         ...(input.projectStorage === undefined ? {} : { projectStorage: input.projectStorage }),
+        ...(input.workspaceAccess && { workspaceAccess: input.workspaceAccess }),
         ...(input.getQueryWorker === undefined ? {} : { getQueryWorker: input.getQueryWorker }),
         scope,
         isCurrent: () =>

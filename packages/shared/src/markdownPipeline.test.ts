@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { type PluggableList, unified } from "unified";
 import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";

@@ -1,17 +1,17 @@
 import { useSyncExternalStore } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   searchTargetId: null as string | null,
   listeners: new Set<() => void>(),
 }));
 
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./settingsLayout"), () => ({
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   useSettingsSearchTargetId: () =>
     useSyncExternalStore(
       (listener) => {

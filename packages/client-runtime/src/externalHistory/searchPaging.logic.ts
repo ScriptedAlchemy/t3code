@@ -5,6 +5,8 @@ type Position = {
   readonly cursor: string | undefined;
   readonly previous: ReadonlyArray<string | undefined>;
   readonly examinedItems: number;
+  /** Pages already in `examinedItems`, so going back and forward does not count them again. */
+  readonly counted: ReadonlyArray<string | undefined>;
 };
 type ExternalHistoryPaging = Position &
   (
@@ -16,7 +18,7 @@ type Action =
   | { readonly type: "next" | "previous" | "stop" | "resume" };
 
 export function initialExternalHistoryPaging(): ExternalHistoryPaging {
-  return { status: "searching", cursor: undefined, previous: [], examinedItems: 0 };
+  return { status: "searching", cursor: undefined, previous: [], examinedItems: 0, counted: [] };
 }
 
 export function externalHistoryPagingReducer(
@@ -27,14 +29,21 @@ export function externalHistoryPagingReducer(
     cursor: state.cursor,
     previous: state.previous,
     examinedItems: state.examinedItems,
+    counted: state.counted,
   };
   switch (action.type) {
     case "page": {
       if (state.status !== "searching" || action.cursor !== state.cursor) return state;
-      const examinedItems = state.examinedItems + action.page.examinedItems;
+      const examined = state.counted.includes(state.cursor)
+        ? position
+        : {
+            ...position,
+            examinedItems: state.examinedItems + action.page.examinedItems,
+            counted: [...state.counted, state.cursor],
+          };
       return action.page.matches.length === 0 && action.page.nextCursor !== null
-        ? { ...position, status: "searching", cursor: action.page.nextCursor, examinedItems }
-        : { ...position, status: "ready", page: action.page, examinedItems };
+        ? { ...examined, status: "searching", cursor: action.page.nextCursor }
+        : { ...examined, status: "ready", page: action.page };
     }
     case "next":
       if (state.status !== "ready" || state.page.nextCursor === null) return state;

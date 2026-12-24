@@ -1,5 +1,5 @@
 import { ProjectId, ThreadId, WS_METHODS } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, it } from "effect-rstest";
 
 import * as Story from "../testkit/story/Story.ts";
 

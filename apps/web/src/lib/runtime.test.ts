@@ -1,14 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, describe, expect, it, rs } from "effect-rstest";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Tracer from "effect/Tracer";
 // Load the runtime's module graph once at collection, outside the per-test timeout;
-// each case re-evaluates it from that cache after vi.resetModules().
+// each case re-evaluates it from that cache after rs.resetModules().
 import "./runtime";
 
 afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  rs.unstubAllEnvs();
+  rs.unstubAllGlobals();
 });
 
 const answers = (...values: Array<boolean | null>) => {
@@ -46,20 +46,20 @@ describe("web runtime relay telemetry policy", () => {
     },
   ])("applies $surface before the first relay span", async (surface) => {
     const { desktopBridge, exports } = surface;
-    vi.resetModules();
-    vi.stubEnv("T3CODE_TELEMETRY_ENABLED", "false");
-    vi.stubEnv("T3CODE_OTEL_SDK_DISABLED", "true");
-    vi.stubEnv("OTEL_SDK_DISABLED", "true");
-    vi.stubEnv("VITE_RELAY_OTLP_TRACES_URL", "https://telemetry.example.test/v1/traces");
-    vi.stubEnv("VITE_RELAY_OTLP_TRACES_DATASET", "relay-test");
-    vi.stubEnv("VITE_RELAY_OTLP_TRACES_TOKEN", "test-token");
-    vi.stubEnv("VITE_HOSTED_APP_URL", "https://app.example.test");
-    vi.stubGlobal("window", {
+    rs.resetModules();
+    rs.stubEnv("T3CODE_TELEMETRY_ENABLED", "false");
+    rs.stubEnv("T3CODE_OTEL_SDK_DISABLED", "true");
+    rs.stubEnv("OTEL_SDK_DISABLED", "true");
+    rs.stubEnv("VITE_RELAY_OTLP_TRACES_URL", "https://telemetry.example.test/v1/traces");
+    rs.stubEnv("VITE_RELAY_OTLP_TRACES_DATASET", "relay-test");
+    rs.stubEnv("VITE_RELAY_OTLP_TRACES_TOKEN", "test-token");
+    rs.stubEnv("VITE_HOSTED_APP_URL", "https://app.example.test");
+    rs.stubGlobal("window", {
       desktopBridge,
       location: "location" in surface ? surface.location : undefined,
     });
-    const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
-    vi.stubGlobal("fetch", fetchFn);
+    const fetchFn = rs.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
+    rs.stubGlobal("fetch", fetchFn);
     // Re-import after setting runtime policy: static initialization creates the exporter layer.
     const { runtime: freshRuntime } = await import("./runtime");
     const { setDelegate } = await import("../observability/clientTracer");

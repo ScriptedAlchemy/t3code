@@ -26,13 +26,16 @@ const manifest = (expose: string) =>
 export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   root: string,
   options: {
+    readonly pluginId?: string;
     readonly nativeWorker?: boolean;
+    readonly executableWorker?: boolean;
     readonly releaseId?: string;
     readonly hosted?: boolean;
     readonly incompatible?: boolean;
     readonly invalidExpansion?: boolean;
     readonly nodeOnly?: boolean;
     readonly resourceTarget?: string;
+    readonly providedServices?: FeaturePluginRelease["providedServices"];
     readonly finalizations?: Pick<FeaturePluginRelease, "domains" | "finalizations">;
   } = {},
 ) {
@@ -41,7 +44,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const sha = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
-  const pluginId = "example/companion";
+  const pluginId = options.pluginId ?? "example/companion";
   const resources =
     options.resourceTarget ??
     (options.hosted
@@ -67,7 +70,8 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   contents.set(`${resources}/engine.mjs`, encoder.encode("export {};"));
   const files = [];
   for (const [file, bytes] of contents) {
-    files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode: 0o444 });
+    const mode = options.executableWorker && file.endsWith("/engine.mjs") ? 0o555 : 0o444;
+    files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode });
   }
   const inventoryBytes = encoder.encode(
     canonicalizeJson({
@@ -112,6 +116,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
         },
       }),
     },
+    ...(options.providedServices && { providedServices: options.providedServices }),
     ...options.finalizations,
     ...(!options.hosted &&
       !options.finalizations && {

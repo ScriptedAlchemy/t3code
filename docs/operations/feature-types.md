@@ -1,6 +1,8 @@
 # Type a feature plugin against a T3 release
 
-The nested remote `t3_api@t3:plugin-api` lives in the running host. It has no HTTP endpoint for types. Generate a separate pair of Module Federation artifacts for the web host and the Node feature host at the release revision. Each target follows its own share table. A Node provider runs in a different host.
+Inside T3 Code, the host answers the nested remote `t3_api@t3:plugin-api` from memory. For work outside it, a running T3 Code serves the same API as a normal remote at `<origin>/federation/t3_api/`. `web/mf-manifest.json` and `node/mf-manifest.json` name their type archives, so `mf dts` can download them, and `t3_api/build` returns the options for a plugin's build. A dev server has nothing at that address until you run `node scripts/t3-api/build.ts`.
+
+The rest of this page prepares types without a running T3 Code, from the release revision. The web host and the Node host each get their own pair of artifacts. [`appModules`](../../packages/plugin-api/src/federation.ts) lists what each one contains.
 
 ## Prepare the archives
 
@@ -22,7 +24,7 @@ node scripts/feature-types/index.ts consume web dist/feature-types/web dist/auth
 node scripts/feature-types/index.ts consume node dist/feature-types/node dist/author/node
 ```
 
-The command gives `mf dts --generate false` explicit local data URLs for both files. It validates the extracted declarations before moving them into a new directory. Copy one entire output directory to the corresponding plugin project's `@mf-types`, including the nested `node_modules`. Several inferred Effect schemas exceed TypeScript's declaration size limit. The ZIP therefore includes the reachable public TypeScript sources behind type-only package exports, alongside MF's declarations. Tools that drop nested `node_modules` break the contract.
+The command gives `mf dts --generate false` explicit local data URLs for both files. It validates the extracted declarations before moving them into a new directory. Copy one entire output directory to the corresponding plugin project's `@mf-types`, including the nested `node_modules`. The ZIP includes declarations for the workspace packages the API reaches, behind type-only package exports. Several inferred Effect schemas exceed TypeScript's declaration size limit, so `contracts` and a few other files are there as TypeScript source. Tools that drop nested `node_modules` break the contract.
 
 Use a separate no-emit project per target. For a plugin with its own `src` directory, put this in `tsconfig.types.json` next to `@mf-types`.
 

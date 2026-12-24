@@ -4,6 +4,7 @@ import {
   diffServerSettingsWire,
   encodeSparseServerSettings,
   type ServerConfig,
+  type ServerConfigIssue,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
 import {
@@ -11,7 +12,7 @@ import {
   compileResolvedKeybindingsConfig,
 } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import {
   applyServerConfigProjection,
@@ -259,9 +260,31 @@ describe("applyServerConfigProjection compact wire events", () => {
     expect(
       projectedKeybindings.keybindings.filter((rule) => rule.command === "terminal.toggle"),
     ).toEqual(overrideRule);
-    expect(projectedKeybindings.issues).toEqual([
-      { kind: "keybindings.invalid-entry", index: 0, message: "Bad rule" },
-    ]);
+    const badRule = { kind: "keybindings.invalid-entry", index: 0, message: "Bad rule" } as const;
+    expect(projectedKeybindings.issues).toEqual([badRule]);
+
+    const rejected = { kind: "settings.rejected", reason: "not-an-object", since: 1 } as const;
+    const settingsIssues = (
+      state: typeof afterKeybindings,
+      issues?: ReadonlyArray<ServerConfigIssue>,
+    ) =>
+      applyServerConfigProjection(state, {
+        version: 1,
+        type: "settingsUpdated",
+        payload: { settings: nextSettings, ...(issues === undefined ? {} : { issues }) },
+      });
+    const issuesOf = (state: typeof afterKeybindings) => Option.getOrThrow(state).config.issues;
+    const afterRejection = settingsIssues(afterKeybindings, [rejected]);
+    expect(issuesOf(afterRejection)).toEqual([badRule, rejected]);
+    // Older servers, and updates that leave the file's issues alone, omit them.
+    expect(issuesOf(settingsIssues(afterRejection))).toEqual([badRule, rejected]);
+    const afterRuleFix = applyServerConfigProjection(afterRejection, {
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: { keybindings: overrideRule, issues: [] },
+    });
+    expect(issuesOf(afterRuleFix)).toEqual([rejected]);
+    expect(issuesOf(settingsIssues(afterRuleFix, []))).toEqual([]);
 
     const updatedProviders = [
       {

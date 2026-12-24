@@ -1,26 +1,26 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
-const query = vi.hoisted(() => vi.fn());
-vi.mock(
+const query = rs.hoisted(() => rs.fn());
+rs.mock(
   import("@t3tools/client-runtime/state/runtime"),
   () =>
     ({
       executeAtomQuery: query,
     }) as never,
 );
-vi.mock(import("./state/primaryEnvironment"), async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("./state/primaryEnvironment"), () => {
+  const { Atom } = effectReactivity;
   return { localEnvironmentIdAtom: Atom.make(EnvironmentId.make("host")) } as never;
 });
-vi.mock(import("./state/server"), async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("./state/server"), () => {
+  const { Atom } = effectReactivity;
   return {
     themeServerEnvironmentThemesAtom: Atom.make([{ id: "nightfall", background: "revision-1" }]),
   } as never;
 });
-vi.mock(import("./state/session"), async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("./state/session"), () => {
+  const { Atom } = effectReactivity;
   return {
     environmentSession: {
       preparedConnectionValueAtom: Atom.family(() =>
@@ -29,16 +29,17 @@ vi.mock(import("./state/session"), async () => {
     },
   } as never;
 });
-vi.mock(
+rs.mock(
   import("./state/assets"),
   () =>
     ({
-      assetEnvironment: { createUrl: vi.fn() },
+      assetEnvironment: { createUrl: rs.fn() },
     }) as never,
 );
 
 import { applyThemeBackground, startThemeBackground } from "./themeBackground";
 import { invalidateCustomThemes } from "./themePalette";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 const BACKGROUND = "--theme-background-image";
 const image = new Blob(["image"], { type: "image/png" });
@@ -46,14 +47,14 @@ const offline = () => Promise.reject(new TypeError("Failed to fetch"));
 const loaded = async () => ({ ok: true, blob: async () => image });
 
 function setup(storage: Record<string, string> = {}) {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   const properties = new Map<string, string>();
   const browser = Object.assign(new EventTarget(), {
     localStorage: { getItem: (key: string) => storage[key] ?? null },
   });
-  vi.stubGlobal("window", browser);
+  rs.stubGlobal("window", browser);
   invalidateCustomThemes();
-  vi.stubGlobal("document", {
+  rs.stubGlobal("document", {
     documentElement: {
       dataset: { themeId: "nightfall" },
       classList: { toggle: () => false },
@@ -64,8 +65,8 @@ function setup(storage: Record<string, string> = {}) {
     },
   });
   query.mockResolvedValue({ _tag: "Success", value: { relativeUrl: "/background.png" } });
-  const fetchBackground = vi.fn<() => Promise<unknown>>(offline);
-  vi.stubGlobal("fetch", fetchBackground);
+  const fetchBackground = rs.fn<() => Promise<unknown>>(offline);
+  rs.stubGlobal("fetch", fetchBackground);
   const stop = startThemeBackground();
   return {
     properties,
@@ -75,9 +76,9 @@ function setup(storage: Record<string, string> = {}) {
     [Symbol.dispose]() {
       stop();
       applyThemeBackground(undefined);
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
       invalidateCustomThemes();
-      vi.useRealTimers();
+      rs.useRealTimers();
     },
   };
 }
@@ -93,17 +94,17 @@ describe("theme backgrounds", () => {
       .mockImplementation(loaded);
 
     applyThemeBackground("nightfall");
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     for (const [delay, attempts] of [
       [1_000, 1],
       [2_000, 2],
       [4_000, 3],
       [8_000, 4],
     ] as const) {
-      await vi.advanceTimersByTimeAsync(delay - 1);
+      await rs.advanceTimersByTimeAsync(delay - 1);
       expect(t.fetchBackground).toHaveBeenCalledTimes(attempts);
       expect(t.properties.has(BACKGROUND)).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
+      await rs.advanceTimersByTimeAsync(1);
     }
     expect(t.fetchBackground).toHaveBeenCalledTimes(5);
     expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);

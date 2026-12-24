@@ -19,12 +19,14 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "../terminal-links";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
-const fixture = vi.hoisted(() => ({
+import { typeKeys } from "../../test/browserActions";
+
+const fixture = rs.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
@@ -107,7 +109,7 @@ const createFakeSurface = (): object =>
         key === "then" ? undefined : key in target ? Reflect.get(target, key) : () => undefined,
     },
   );
-vi.mock("~/terminal/ghostty/surface", () => ({
+rs.mock("~/terminal/ghostty/surface", () => ({
   GhosttyTerminalSurface: {
     create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {
@@ -121,8 +123,8 @@ vi.mock("~/terminal/ghostty/surface", () => ({
       }),
   },
 }));
-vi.mock("../state/terminalSessions", async () => {
-  const Atom = await import("effect/reactivity/Atom");
+rs.mock("../state/terminalSessions", () => {
+  const Atom = rs.requireActual<typeof import("effect/reactivity/Atom")>("effect/reactivity/Atom");
   // A strong map, not Atom.family: a family holds weakly, so a GC could hand setSession a new atom.
   const summary = (threadId: ThreadId, pid: number) => ({
     threadId,
@@ -245,11 +247,11 @@ vi.mock("../state/terminalSessions", async () => {
       session(environmentId, terminal.threadId),
   };
 });
-vi.mock("../state/session", () => ({
+rs.mock("../state/session", () => ({
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
-vi.mock("../state/use-atom-command", () => ({
+rs.mock("../state/use-atom-command", () => ({
   useAtomCommand:
     (command: object) =>
     async (args: {
@@ -285,12 +287,12 @@ vi.mock("../state/use-atom-command", () => ({
     },
 }));
 // The commands are replaced above; importing their runtime would connect a client.
-vi.mock("../state/server", async () => {
-  const Atom = await import("effect/reactivity/Atom");
+rs.mock("../state/server", () => {
+  const Atom = rs.requireActual<typeof import("effect/reactivity/Atom")>("effect/reactivity/Atom");
   const config = Atom.make(null);
   return { serverEnvironment: { configValueAtom: () => config } };
 });
-vi.mock("../state/terminal", () => ({
+rs.mock("../state/terminal", () => ({
   terminalEnvironment: {
     write: {},
     resize: fixture.resizeCommand,
@@ -298,9 +300,10 @@ vi.mock("../state/terminal", () => ({
       fixture.terminalMetadata(environmentId),
   },
 }));
-vi.mock("../state/preview", () => ({ previewEnvironment: { open: {} } }));
-vi.mock("../state/projects", async () => {
-  const { Atom, AsyncResult } = await import("effect/reactivity");
+rs.mock("../state/preview", () => ({ previewEnvironment: { open: {} } }));
+rs.mock("../state/projects", () => {
+  const { Atom, AsyncResult } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     projectEnvironment: {
       fileMetadata: ({
@@ -323,11 +326,13 @@ vi.mock("../state/projects", async () => {
     },
   };
 });
-vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {} }));
-vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
-vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
-vi.mock("../hooks/useSettings", async () => {
-  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+rs.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {} }));
+rs.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
+rs.mock("~/localApi", () => ({ readLocalApi: () => null }));
+rs.mock("../hooks/useSettings", () => {
+  const { DEFAULT_CLIENT_SETTINGS } = rs.requireActual<
+    typeof import("@t3tools/contracts/settings")
+  >("@t3tools/contracts/settings");
   return {
     useClientSettings: <T,>(select: (settings: typeof DEFAULT_CLIENT_SETTINGS) => T) =>
       select(DEFAULT_CLIENT_SETTINGS),
@@ -407,7 +412,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
   const { original, other } = setup();
-  const onCloseTerminal = vi.fn();
+  const onCloseTerminal = rs.fn();
   await using screen = await render(
     <Drawer threadRef={original} onCloseTerminal={onCloseTerminal} />,
   );
@@ -418,7 +423,7 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
   });
   await screen.rerender(<Drawer threadRef={other} onCloseTerminal={onCloseTerminal} />);
   await act(async () => {
-    vi.runOnlyPendingTimers();
+    rs.runOnlyPendingTimers();
   });
   expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
 });
@@ -426,7 +431,7 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
 // Thread navigation defaults have no `!terminalFocus`, so they apply in a focused terminal.
 it("hands thread navigation shortcuts from a focused terminal back to the app", async () => {
   const { other: threadRef } = setup();
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   useRightPanelStore.getState().openBrowser(threadRef, null);
   await using _screen = await render(
     <Drawer
@@ -461,7 +466,7 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
 
 it("refocuses and selects the find query when the find shortcut is pressed inside the find bar", async () => {
   const { other: threadRef } = setup();
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
@@ -479,7 +484,7 @@ it("refocuses and selects the find query when the find shortcut is pressed insid
     fixture.surfaceOptions.at(-1)!.beforeKey(findShortcut());
   });
   const input = document.querySelector<HTMLInputElement>('input[aria-label="Find in terminal"]')!;
-  await userEvent.type(input, "needle");
+  await typeKeys(input, "needle");
   const next = document.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!;
   next.focus();
 

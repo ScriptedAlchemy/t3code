@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import {
   BUILT_IN_THEMES,
   T3_CHAT_THEME,

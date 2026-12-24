@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { decodeSourceMap, symbolicateStack, type CompactSourceMap } from "./sourceMap.ts";
 

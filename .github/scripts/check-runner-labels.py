@@ -1,16 +1,11 @@
-"""Keep workflow runner selection on hosted pools.
-
-This repository has no self-hosted runners. Pull requests from forks can propose
-workflow changes, and a workflow that selects a private runner would put
-untrusted code on hardware that holds credentials and reaches the internal
-network. Every `runs-on` value must name a standard GitHub-hosted image.
+"""Keep workflow runner selection on GitHub-hosted pools.
 
 Two modes:
 
     check-runner-labels.py
         Scan `.github/workflows/*.yml` and fail on `self-hosted` or a
         private-runner label (`linux-runner`, `windows-runner`,
-        `macos-runner`, `bench-*`). Comments are ignored.
+        `macos-runner`, `macbook-pro`, `bench-*`). Comments are ignored.
 
     check-runner-labels.py --runner LABEL [--verify-runner LABEL]
         Validate labels passed to a reusable workflow, where the static scan
@@ -37,7 +32,7 @@ PRIVATE_LABEL_HINT = ("self-hosted", "-runner")
 # selector, the private labels this repository used to have, and the `bench-*`
 # capacity pool. `android-emulator-runner` and other action names do not match.
 FORBIDDEN_REFERENCE = re.compile(
-    r"blacksmith-[a-z0-9.-]+|self-hosted|\b(?:linux|windows|macos)-runner\b|\bbench-[a-z0-9][a-z0-9.-]*"
+    r"(?i:\bmacbook-pro\b)|blacksmith-[a-z0-9.-]+|self-hosted|\b(?:linux|windows|macos)-runner\b|\bbench-[a-z0-9][a-z0-9.-]*"
 )
 
 
@@ -135,7 +130,7 @@ def main(argv=None):
         report(problem)
     if problems:
         return 1
-    print(f"All {checked} name hosted runner pools.")
+    print(f"All {checked} are allowed.")
     return 0
 
 

@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   CommandId,
   ContextTransferId,
@@ -364,6 +364,30 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         withMessageSenderNote(first!, first!.text),
         '[T3 Code: the agent in T3 thread "thread:laptop-parent" on linked environment "environment-laptop" sent this message, not the user.]\n\nDo the work.',
       );
+
+      const messageId = MessageId.make("message:person-queued");
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("person-queued"),
+        threadId: task,
+        messageId,
+        text: "A person's words",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queued = (yield* threads.getThreadProjection(task)).runs.at(-1)!;
+      const edited = yield* call(delegating, "t3_queue", {
+        action: "edit",
+        threadId: task,
+        queuedRunId: queued.id,
+        text: "An agent's words",
+      });
+      assert.equal(edited.isError, false, JSON.stringify(edited.content));
+      const message = (yield* threads.getMessagesById(task, [messageId])).get(messageId);
+      assert.include(message, { text: "An agent's words", createdBy: "agent" });
+      assert.deepEqual(message?.linkedSender, { ...sender, fromOriginatingLink: true });
     }),
   );
 

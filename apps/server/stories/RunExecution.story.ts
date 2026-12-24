@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   ChatAttachmentId,
   ChatFileAttachment,
@@ -8,7 +8,7 @@ import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Effect from "effect/Effect";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 import * as McpAppModelContext from "../src/mcpApps/McpAppModelContext.ts";
 
 const messageText = (projection: OrchestrationV2ThreadProjection, id: string) =>
@@ -384,7 +384,7 @@ describe("Regressions: Run Execution", () => {
   it.effect("[#52467] Stop during the app context read releases the agent's browser focus", () =>
     Effect.gen(function* () {
       const thread = Thread.ref("stop-during-context");
-      using _context = vi
+      using _context = rs
         .spyOn(McpAppModelContext, "forProvider")
         .mockReturnValueOnce(
           Effect.flatMap(Quiescence.Quiescence, (tracker) => tracker.waiting(Effect.never)),

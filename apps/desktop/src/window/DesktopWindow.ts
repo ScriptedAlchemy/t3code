@@ -16,6 +16,7 @@ import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
+  DESKTOP_RELAUNCH_EVENT,
 } from "@t3tools/contracts";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
@@ -59,6 +60,7 @@ import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
+const RELAUNCH_SAVE_TIMEOUT = "2 seconds";
 
 class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyError>()(
   "ContextMenuImageCopyError",
@@ -158,6 +160,8 @@ export class DesktopWindow extends Context.Service<
     ) => Effect.Effect<void, DesktopWindowError>;
     // Electron zoom roles target focused guests; zoomMain must always target the app.
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
+    /** Has the main page save its drafts, address and pop-outs, which `app.exit` gives it no time for. */
+    readonly saveForRelaunch: Effect.Effect<void>;
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
     readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
@@ -1442,6 +1446,23 @@ export const make = Effect.gen(function* () {
       }
       yield* zoomWindow(window.value, direction);
     }),
+    saveForRelaunch: Effect.gen(function* () {
+      const window = yield* electronWindow.main;
+      if (Option.isNone(window) || window.value.isDestroyed()) return;
+      const { webContents } = window.value;
+      yield* Effect.promise(() =>
+        webContents.executeJavaScript(
+          `window.dispatchEvent(new Event("${DESKTOP_RELAUNCH_EVENT}")); undefined`,
+        ),
+      );
+    }).pipe(
+      // A page that hangs or never loaded has nothing to save, and must not hold up the relaunch.
+      Effect.timeout(RELAUNCH_SAVE_TIMEOUT),
+      Effect.catchCause((cause) =>
+        logWindowWarning("the page could not save its state before the relaunch", { cause }),
+      ),
+      Effect.withSpan("desktop.window.saveForRelaunch"),
+    ),
     allowThreadPopout: Effect.fn("desktop.window.allowThreadPopout")(function* (name) {
       yield* Effect.sync(() => {
         allowedThreadPopoutNames.add(name);

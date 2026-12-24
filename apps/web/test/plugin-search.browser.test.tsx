@@ -14,8 +14,8 @@ import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -33,6 +33,8 @@ import {
   type OpenSession,
 } from "./fakeEnvironment";
 import { act, render } from "./render";
+import { accessibleName } from "./browserActions";
+import { within } from "@testing-library/dom";
 
 const details = {
   kind: "navigation.page",
@@ -131,7 +133,7 @@ async function openProjectIndex(
     }),
   );
   const entry = screen.getByTestId("index-entry");
-  await expect.element(entry).toBeInTheDocument();
+  await expect.element(entry).toBeAttached();
   return { calls, entry, router };
 }
 
@@ -149,7 +151,7 @@ it("opens both project index results from a project with no threads", async () =
     await expect.element(page.getByRole("option", { name: keys[0] })).toBeVisible();
     await expect.element(page.getByRole("option", { name: keys[1] })).toBeVisible();
     await page.getByRole("option", { name: key }).click();
-    await expect.element(entry).toHaveTextContent(key);
+    await expect.element(entry).toContainText(key);
     expect(router.state.location.pathname).toBe(`/extensions/${pageId}`);
     expect(router.state.location.search).toEqual({ ...scope, resultKey: key });
     // Each palette query reads only through the project scope: there is no thread to name.
@@ -187,7 +189,7 @@ it("withholds a dropped session's held reply and shows the reconnected session's
   await expect.poll(() => calls.length).toBe(2);
   dropped = true;
   dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Disconnected" }));
-  await expect.element(first).not.toBeInTheDocument();
+  await expect.element(first).not.toBeAttached();
   Deferred.doneUnsafe(reopen, Effect.void);
   await expect.poll(() => calls.length).toBe(3);
   expect(calls[2]!.scope).toEqual({ type: "project", ...scope });
@@ -197,8 +199,12 @@ it("withholds a dropped session's held reply and shows the reconnected session's
   // The prior session's reply lands only after the reconnected search has published.
   answer(1, ["lookup:stale"]);
   await act(() => Promise.resolve());
-  expect(page.getByRole("option", { name: "lookup:stale" }).elements()).toEqual([]);
-  expect(first.elements()).toEqual([]);
+  expect(
+    within(document.body).queryAllByRole("option", { name: accessibleName("lookup:stale", false) }),
+  ).toEqual([]);
+  expect(
+    within(document.body).queryAllByRole("option", { name: accessibleName("lookup:first", false) }),
+  ).toEqual([]);
   await expect.element(fresh).toBeVisible();
   expect(dispatchedCommands().filter((command) => command.type === "thread.create")).toEqual([]);
 });

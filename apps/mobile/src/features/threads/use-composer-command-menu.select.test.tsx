@@ -4,18 +4,18 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
-vi.mock("../../native/ProjectChipIconImages", () => ({
-  projectGlyphImageAtom: vi.fn(),
-  projectGlyphKey: vi.fn(),
+rs.mock("react-native", () => ({ Alert: { alert: rs.fn() } }));
+rs.mock("../../native/ProjectChipIconImages", () => ({
+  projectGlyphImageAtom: rs.fn(),
+  projectGlyphKey: rs.fn(),
 }));
-vi.mock("../../state/assets", () => ({ projectFaviconUrlAtom: vi.fn() }));
-vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../../state/projects", () => ({ environmentProjects: {} }));
-vi.mock("../../state/threads", async () => {
-  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+rs.mock("../../state/assets", () => ({ projectFaviconUrlAtom: rs.fn() }));
+rs.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
+rs.mock("../../state/projects", () => ({ environmentProjects: {} }));
+rs.mock("../../state/threads", () => {
+  const { Atom: ReactivityAtom } = effectReactivity;
   return {
     environmentThreadDetails: {},
     environmentThreadShells: {
@@ -25,29 +25,29 @@ vi.mock("../../state/threads", async () => {
     },
   };
 });
-vi.mock("../../state/queries", () => ({
+rs.mock("../../state/queries", () => ({
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
   useThreadSearch: () => undefined,
 }));
-vi.mock("../../state/use-composer-drafts", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../../state/use-composer-drafts", () => {
+  const { Atom } = effectReactivity;
   return {
     composerContextImportsAtom: Atom.make({}).pipe(Atom.keepAlive),
-    setComposerContextImporting: vi.fn(),
-    getComposerDraftSnapshot: vi.fn(),
-    setComposerDraftContext: vi.fn(),
+    setComposerContextImporting: rs.fn(),
+    getComposerDraftSnapshot: rs.fn(),
+    setComposerDraftContext: rs.fn(),
     useComposerDraftSelection: () => null,
   };
 });
-vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
-vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
-vi.mock("../../state/server", async () => {
-  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+rs.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+rs.mock("../../state/projects", () => ({ projectEnvironment: { readFile: rs.fn() } }));
+rs.mock("../../state/server", () => {
+  const { Atom: ReactivityAtom } = effectReactivity;
   return {
     environmentServerConfigsAtom: ReactivityAtom.make(new Map()),
     serverEnvironment: {
-      providersValueAtom: vi.fn(),
+      providersValueAtom: rs.fn(),
       refreshProviders: {
         label: "refresh-providers",
         run: () => Effect.succeed({ providers: [] }),
@@ -68,6 +68,7 @@ import {
   setComposerContextImporting,
 } from "../../state/use-composer-drafts";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 it.each([":", "$", ":range", ":timeout"])(
   "%s selects a skill without replacing a later selection",
@@ -77,14 +78,14 @@ it.each([":", "$", ":range", ":timeout"])(
     const draftMessage = `Please check ${prefix}verify`;
     const importFinished = Promise.withResolvers<void>();
     appAtomRegistry.set(composerContextImportsAtom, {});
-    vi.mocked(setComposerContextImporting).mockImplementation((key, pending) => {
+    rs.mocked(setComposerContextImporting).mockImplementation((key, pending) => {
       appAtomRegistry.set(composerContextImportsAtom, pending ? { [key]: true } : {});
       if (!pending) importFinished.resolve();
     });
-    vi.mocked(serverEnvironment.providersValueAtom).mockReturnValue(Atom.make(null));
-    vi.mocked(getComposerDraftSnapshot).mockReturnValue({ text: draftMessage, attachments: [] });
+    rs.mocked(serverEnvironment.providersValueAtom).mockReturnValue(Atom.make(null));
+    rs.mocked(getComposerDraftSnapshot).mockReturnValue({ text: draftMessage, attachments: [] });
     const file = Promise.withResolvers<void>();
-    vi.mocked(projectEnvironment.readFile).mockReturnValue(
+    rs.mocked(projectEnvironment.readFile).mockReturnValue(
       Atom.make(
         Effect.promise(() => file.promise).pipe(
           Effect.as({
@@ -96,7 +97,7 @@ it.each([":", "$", ":range", ":timeout"])(
         ),
       ),
     );
-    const onChangeDraftMessage = vi.fn();
+    const onChangeDraftMessage = rs.fn();
     let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
     function Probe() {
       menu = useComposerCommandMenu({
@@ -116,7 +117,7 @@ it.each([":", "$", ":range", ":timeout"])(
           Parameters<typeof useComposerCommandMenu>[0]["selectedProviderStatus"]
         >,
         onChangeDraftMessage,
-        onOpenModelPicker: vi.fn(),
+        onOpenModelPicker: rs.fn(),
       });
       return null;
     }
@@ -124,7 +125,7 @@ it.each([":", "$", ":range", ":timeout"])(
     await act(async () => root.render(<Probe />));
     const skill = menu?.items.find((item) => item.id === "skill:verify");
     if (!skill) throw new Error("Expected verify in the skill picker");
-    if (variant === ":timeout") vi.useFakeTimers();
+    if (variant === ":timeout") rs.useFakeTimers();
     await act(async () => menu?.onSelect(skill));
     expect(appAtomRegistry.get(composerContextImportsAtom).draft === true).toBe(prefix === ":");
     if (variant === ":range") {
@@ -132,9 +133,9 @@ it.each([":", "$", ":range", ":timeout"])(
     }
     if (variant === ":timeout") {
       try {
-        await act(async () => vi.advanceTimersByTimeAsync(15_000));
+        await act(async () => rs.advanceTimersByTimeAsync(15_000));
       } finally {
-        vi.useRealTimers();
+        rs.useRealTimers();
       }
       expect(appAtomRegistry.get(composerContextImportsAtom).draft).not.toBe(true);
     } else {
@@ -185,9 +186,9 @@ function threadShell(
 
 it("follows the selected command across edits only while it remains eligible", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const onChangeDraftMessage = vi.fn();
-  const onOpenModelPicker = vi.fn();
-  const onFreshSession = vi.fn();
+  const onChangeDraftMessage = rs.fn();
+  const onOpenModelPicker = rs.fn();
+  const onFreshSession = rs.fn();
   let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
   function Probe({ text = "fix this /mod" }: { text?: string }) {
     menu = useComposerCommandMenu({
@@ -262,8 +263,8 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
       pstackSkills: undefined,
       hasThread: true,
       hasCompactableConversation: false,
-      onChangeDraftMessage: vi.fn(),
-      onOpenModelPicker: vi.fn(),
+      onChangeDraftMessage: rs.fn(),
+      onOpenModelPicker: rs.fn(),
     });
     return null;
   }

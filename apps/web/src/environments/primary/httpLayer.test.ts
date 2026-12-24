@@ -1,5 +1,5 @@
 import type { DesktopBridge } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, describe, expect, it, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { HttpClient } from "effect/http";
@@ -15,16 +15,16 @@ function createSignal<A>() {
   return { promise, resolve };
 }
 
-describe("primary environment HTTP layer", { concurrent: false }, () => {
+describe.sequential("primary environment HTTP layer", () => {
   afterEach(() => {
     __resetDesktopPrimaryAuthForTests();
     Reflect.deleteProperty(globalThis, "window");
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it.effect("uses cookie credentials for browser primary environments", () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = rs.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    rs.stubGlobal("fetch", fetchMock);
     Object.defineProperty(globalThis, "window", {
       configurable: true,
       value: {
@@ -47,8 +47,8 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
   it.effect("uses bearer auth without cookies for desktop-managed primaries", () => {
     const requested = createSignal<void>();
     const bearerToken = createSignal<string>();
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = rs.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    rs.stubGlobal("fetch", fetchMock);
     Object.defineProperty(globalThis, "window", {
       configurable: true,
       value: {

@@ -2,18 +2,18 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import "../index.css";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   favicon: undefined as Atom.Atom<string | null> | undefined,
   faviconByCwd: new Map<string, Atom.Atom<string | null>>(),
   refresh: (() => {}) as () => void,
 }));
-vi.mock(import("../state/assets"), () => ({
+rs.mock(import("../state/assets"), () => ({
   projectFaviconUrlAtom: Object.assign(
     (target: { readonly cwd: string }) => {
       const byCwd = state.faviconByCwd.get(target.cwd);

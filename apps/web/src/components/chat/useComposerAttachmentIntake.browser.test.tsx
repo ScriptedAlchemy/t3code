@@ -9,7 +9,7 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { act, render } from "../../../test/render";
 import {
   type ComposerImageAttachment,
@@ -29,12 +29,12 @@ import {
   useComposerAttachmentIntake,
 } from "./useComposerAttachmentIntake";
 
-const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
-vi.mock("../../lib/imageCompression", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../lib/imageCompression")>()),
+const compression = rs.hoisted(() => ({ prepare: rs.fn() }));
+rs.mock("../../lib/imageCompression", () => ({
+  ...rs.requireActual<typeof import("../../lib/imageCompression")>("../../lib/imageCompression"),
   prepareImageForAttachment: compression.prepare,
 }));
-vi.mock("../../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
+rs.mock("../../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: rs.fn() }));
 
 type IntakeInput = Parameters<typeof useComposerAttachmentIntake>[0];
 type Intake = ReturnType<typeof useComposerAttachmentIntake>;
@@ -127,10 +127,10 @@ it.each(["available", "full", "duplicate"] as const)(
       await resumeCompression.promise;
       return compress(file);
     });
-    const setThreadError = vi.fn();
+    const setThreadError = rs.fn();
     let intake!: Intake;
     let holdSend!: ReturnType<typeof useSubmitAfterPreparingImages>;
-    const send = vi.fn();
+    const send = rs.fn();
     await using _screen = await render(
       <>
         <Harness
@@ -379,11 +379,11 @@ it("falls back to local file paths when files exceed attachment limits", async (
   const target = DraftId.make("intake-local-path-fallback");
   const threadId = ThreadId.make("thread");
   const limit = 1024 * 1024;
-  const setThreadError = vi.fn();
-  const addComposerFilesToDraft = vi.fn(() => ({ addedIds: [], committedIds: [] }));
+  const setThreadError = rs.fn();
+  const addComposerFilesToDraft = rs.fn(() => ({ addedIds: [], committedIds: [] }));
   const pathsByFile = new Map<File, string>();
   let reservedCount: number = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
-  const insertLocalFileFallbackPaths = vi.fn<
+  const insertLocalFileFallbackPaths = rs.fn<
     (
       entries: ReadonlyArray<LocalFilePathFallbackEntry>,
       options: {

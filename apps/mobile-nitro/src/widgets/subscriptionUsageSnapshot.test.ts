@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import {
   buildSubscriptionUsageSnapshot,
   createWidgetRefresher,
@@ -79,7 +79,7 @@ describe("subscriptionUsageSnapshot", () => {
   });
 
   it("throttles refreshes per environment by WIDGET_REFRESH_INTERVAL", async () => {
-    const refresh = vi.fn(async (_id: string) => undefined);
+    const refresh = rs.fn(async (_id: string) => undefined);
     const run = createWidgetRefresher(refresh);
 
     await run(["env-1"], 1_000);
@@ -93,12 +93,12 @@ describe("subscriptionUsageSnapshot", () => {
 
 describe("installGatedSubscriptionUsageRefresh", () => {
   it("refreshes quotas only while a usage widget is installed, checking again on each return", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     try {
       let installed = false;
       let active = true;
       let notifyAppState = () => {};
-      const refreshEnvironment = vi.fn(async (_id: string) => undefined);
+      const refreshEnvironment = rs.fn(async (_id: string) => undefined);
       const stop = installGatedSubscriptionUsageRefresh({
         isAppActive: () => active,
         isCatalogReady: () => true,
@@ -119,10 +119,10 @@ describe("installGatedSubscriptionUsageRefresh", () => {
       const setActive = async (next: boolean) => {
         active = next;
         notifyAppState();
-        await vi.advanceTimersByTimeAsync(0);
+        await rs.advanceTimersByTimeAsync(0);
       };
 
-      await vi.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL * 3);
+      await rs.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL * 3);
       expect(refreshEnvironment).toHaveBeenCalledTimes(0);
 
       // Added while the app was in the background: the return refreshes at once.
@@ -130,7 +130,7 @@ describe("installGatedSubscriptionUsageRefresh", () => {
       installed = true;
       await setActive(true);
       expect(refreshEnvironment).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL);
+      await rs.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL);
       expect(refreshEnvironment).toHaveBeenCalledTimes(2);
 
       // Removed, then added again within the cooldown of the last refresh: it still refreshes.
@@ -146,11 +146,11 @@ describe("installGatedSubscriptionUsageRefresh", () => {
       await setActive(false);
       installed = false;
       await setActive(true);
-      await vi.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL * 3);
+      await rs.advanceTimersByTimeAsync(WIDGET_REFRESH_INTERVAL * 3);
       expect(refreshEnvironment).toHaveBeenCalledTimes(3);
       stop();
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 });

@@ -26,7 +26,7 @@ import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts"
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   buildThreadFeed,
@@ -62,6 +62,62 @@ it.each(["info", "warning", "error", undefined] as const)(
     )[0];
     expect(activity?.icon).toBe(level === "info" ? "zap" : "warning");
     expect(activity?.summary).toBe(item.message);
+  },
+);
+
+it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
+  "keeps delivery notices and failed prompts in the mobile feed in %s",
+  (toolCallVisibility) => {
+    const at = "2026-08-29T00:00:00.000Z";
+    const feed = buildThreadFeed([
+      projected(
+        {
+          ...base("steer", at, 1),
+          type: "system_notice",
+          title: "Steer delivery not confirmed",
+          message: "Resend if needed.",
+        },
+        0,
+      ),
+      projected(
+        {
+          ...base("prompt", at, 2),
+          type: "system_notice",
+          title: "Message delivery not confirmed",
+          message: "Resend if needed.",
+        },
+        1,
+      ),
+      projected(
+        {
+          ...base("error", at, 3),
+          type: "error",
+          status: "failed",
+          failure: {
+            class: "transport_error",
+            code: null,
+            retryable: false,
+            message: "Delivery uncertain.",
+          },
+        },
+        2,
+      ),
+    ]);
+    const shown = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    ).flatMap((row) =>
+      row.type === "activity-group"
+        ? row.activities.map((activity) => activity.projectedItem.item.id)
+        : [],
+    );
+    expect(shown).toEqual(["steer", "prompt", "error"]);
   },
 );
 
@@ -3278,7 +3334,7 @@ it("fetches full detail on unexpanded long-press copy for compacted reasoning an
   expect(subagentRow?.fetchesDetail).toBe(true);
   expect(plainRow?.fetchesDetail).toBe(false);
 
-  const fetchReasoning = vi.fn(async () => fullReasoning);
+  const fetchReasoning = rs.fn(async () => fullReasoning);
   const copiedReasoning = await resolveWorkRowCopyText({
     row: reasoningRow!,
     fetchedItem: null,
@@ -3296,7 +3352,7 @@ it("fetches full detail on unexpanded long-press copy for compacted reasoning an
   expect(copiedReasoning).toContain(fullReasoning.text);
   expect(copiedReasoning).not.toContain("Short reasoning preview…");
 
-  const fetchSubagent = vi.fn(async () => fullSubagent);
+  const fetchSubagent = rs.fn(async () => fullSubagent);
   const copiedSubagent = await resolveWorkRowCopyText({
     row: subagentRow!,
     fetchedItem: null,
@@ -3334,7 +3390,7 @@ it("fetches full detail on unexpanded long-press copy for compacted reasoning an
   expect(fallbackOfflineError).toBe(reasoningRow!.getCopyText());
 
   // Already-expanded or non-compacted rows never trigger a fetch.
-  const unusedFetch = vi.fn(async () => fullReasoning);
+  const unusedFetch = rs.fn(async () => fullReasoning);
   expect(
     await resolveWorkRowCopyText({
       row: reasoningRow!,
@@ -3428,7 +3484,7 @@ describe("createWorkRowCopyCoordinator", () => {
 
     let clipboard: string | null = null;
     let copiedRowId: string | null = null;
-    const onCopy = vi.fn((rowId: string, value: string) => {
+    const onCopy = rs.fn((rowId: string, value: string) => {
       copiedRowId = rowId;
       clipboard = value;
     });
@@ -3451,7 +3507,7 @@ describe("createWorkRowCopyCoordinator", () => {
       fetchedItem: null,
       isRead: false,
       onCopy,
-      fetchTurnItem: vi.fn(async () => null),
+      fetchTurnItem: rs.fn(async () => null),
     });
 
     expect(signalA?.aborted).toBe(true);
@@ -3478,7 +3534,7 @@ describe("createWorkRowCopyCoordinator", () => {
 
     let clipboard: string | null = null;
     let copiedRowId: string | null = null;
-    const onCopy = vi.fn((rowId: string, value: string) => {
+    const onCopy = rs.fn((rowId: string, value: string) => {
       copiedRowId = rowId;
       clipboard = value;
     });
@@ -3557,7 +3613,7 @@ describe("createWorkRowCopyCoordinator", () => {
 
     let clipboard: string | null = null;
     let copiedRowId: string | null = null;
-    const onCopy = vi.fn((rowId: string, value: string) => {
+    const onCopy = rs.fn((rowId: string, value: string) => {
       copiedRowId = rowId;
       clipboard = value;
     });
@@ -3579,7 +3635,7 @@ describe("createWorkRowCopyCoordinator", () => {
       fetchedItem: null,
       isRead: false,
       onCopy,
-      fetchTurnItem: vi.fn(async () => null),
+      fetchTurnItem: rs.fn(async () => null),
     });
 
     await Promise.all([copyA, copyB]);
@@ -3612,7 +3668,7 @@ describe("createWorkRowCopyCoordinator", () => {
     const coordinator = createWorkRowCopyCoordinator();
 
     let clipboard: string | null = null;
-    const commitCopy = vi.fn((_rowId: string, value: string) => {
+    const commitCopy = rs.fn((_rowId: string, value: string) => {
       // Simulates a shared clipboard-write observer cancelling pending work-row copies when writing.
       coordinator.cancel();
       clipboard = value;
@@ -3698,11 +3754,11 @@ describe("createWorkRowCopyCoordinator", () => {
     const unsubB = subscribeClipboardWriteStart(() => coordinatorB.cancel());
 
     let clipboard: string | null = null;
-    const onCopyA = vi.fn((_rowId: string, value: string) => {
+    const onCopyA = rs.fn((_rowId: string, value: string) => {
       notifyClipboardWriteStart();
       clipboard = value;
     });
-    const onCopyB = vi.fn((_rowId: string, value: string) => {
+    const onCopyB = rs.fn((_rowId: string, value: string) => {
       notifyClipboardWriteStart();
       clipboard = value;
     });
@@ -3804,7 +3860,7 @@ describe("createWorkRowCopyCoordinator", () => {
         fetchedItem: null,
         isRead: false,
         onCopy: onCopyB,
-        fetchTurnItem: vi.fn(async () => null),
+        fetchTurnItem: rs.fn(async () => null),
       });
       expect(signalA3?.aborted).toBe(true);
       expect(clipboard).toBe(rowBSync.getCopyText());

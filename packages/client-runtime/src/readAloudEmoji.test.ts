@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { prepareReadAloudEmoji } from "./readAloudEmoji.ts";
 
 it("names emoji by their CLDR short names, ignoring skin tones and presentation", async () => {

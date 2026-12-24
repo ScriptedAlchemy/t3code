@@ -2,8 +2,8 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId, type DeviceServiceState } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { useEffect } from "react";
 
 import { act, render } from "../../test/render";
@@ -15,15 +15,15 @@ import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { deviceEnvironment, useDeviceState } from "./device";
 
-vi.mock(import("./presentation"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./presentation"), () => ({
+  ...rs.requireActual<typeof import("./presentation")>("./presentation"),
   environmentSummaries: {
-    ...(await original()).environmentSummaries,
+    ...rs.requireActual<typeof import("./presentation")>("./presentation").environmentSummaries,
     connectedEnvironmentIdsAtom: Atom.make([EnvironmentId.make("device-loading")]),
   },
 }));
-vi.mock(import("./server"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./server"), () => ({
+  ...rs.requireActual<typeof import("./server")>("./server"),
   environmentServerConfigsAtom: Atom.make(
     new Map([
       [
@@ -38,17 +38,17 @@ vi.mock(import("./server"), async (original) => ({
     ]),
   ),
 }));
-vi.mock(import("../hooks/useSettings"), () => ({
+rs.mock(import("../hooks/useSettings"), () => ({
   getClientSettings: (() => ({ browserAutoShowFloatingPreview: true })) as never,
   useClientSettings: ((
     select: (settings: { browserAutoShowFloatingPreview: boolean }) => unknown,
   ) => select({ browserAutoShowFloatingPreview: true })) as never,
 }));
-vi.mock(import("./use-atom-command"), () => {
+rs.mock(import("./use-atom-command"), () => {
   const run = () => Promise.resolve({ _tag: "Success", value: {} });
   return { useAtomCommand: (() => run) as never };
 });
-vi.mock(import("../components/device/DeviceHostUpdates"), () => ({
+rs.mock(import("../components/device/DeviceHostUpdates"), () => ({
   DeviceHostUpdates: () => null,
 }));
 
@@ -96,7 +96,7 @@ it("baselines the first device snapshot without reopening dismissed devices", as
   resetDeviceSessionBaselinesForTests();
   using _baselines = { [Symbol.dispose]: resetDeviceSessionBaselinesForTests };
   const stateAtom = Atom.make<AsyncResult.AsyncResult<DeviceServiceState>>(AsyncResult.initial());
-  using _subscription = vi.spyOn(deviceEnvironment, "state").mockReturnValue(stateAtom);
+  using _subscription = rs.spyOn(deviceEnvironment, "state").mockReturnValue(stateAtom);
   using _store = {
     [Symbol.dispose]: () => usePreviewMiniPlayerStore.getState().removeThread(threadRef),
   };

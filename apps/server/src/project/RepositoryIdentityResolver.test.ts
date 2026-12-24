@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -375,6 +375,42 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         expect(identity?.displayName).toBe("T3Tools/t3code");
         expect(yield* resolver.resolve(cwd)).toEqual(identity);
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect("reads a given Git directory, wherever the folder's .git leads by now", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-directory-test-",
+      });
+      for (const name of ["mine", "theirs"]) {
+        yield* git(root, ["init", name]);
+        yield* git(`${root}/${name}`, [
+          "remote",
+          "add",
+          "origin",
+          `git@github.com:acme/${name}.git`,
+        ]);
+      }
+      const cwd = `${root}/mine`;
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      yield* fileSystem.rename(`${cwd}/.git`, `${root}/store`);
+      yield* fileSystem.writeFileString(`${cwd}/.git`, `gitdir: ${root}/theirs/.git\n`);
+      expect((yield* resolver.resolve(cwd))?.canonicalKey).toBe("github.com/acme/theirs");
+      const read = resolver.resolve(cwd, { gitDirectory: `${root}/store` });
+      expect((yield* read)?.canonicalKey).toBe("github.com/acme/mine");
+      yield* git(root, [
+        "--git-dir=store",
+        "remote",
+        "set-url",
+        "origin",
+        "git@github.com:acme/new.git",
+      ]);
+      expect((yield* read)?.canonicalKey).toBe("github.com/acme/new");
+      // A pointer in the directory's own place is not followed either.
+      const pointer = resolver.resolve(cwd, { gitDirectory: `${cwd}/.git` });
+      expect((yield* Effect.flip(pointer))._tag).toBe("RepositoryIdentityUnavailableError");
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
   it.effect("reports a fork's own remote as origin next to the upstream identity", () =>

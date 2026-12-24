@@ -14,13 +14,13 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
   pullRequests: [] as unknown[],
@@ -33,15 +33,17 @@ const state = vi.hoisted(() => ({
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
-const t3File = vi.hoisted(() => ({
+const t3File = rs.hoisted(() => ({
   disk: "",
   cached: "",
   listeners: new Set<() => void>(),
 }));
 
-vi.mock(import("~/components/files/projectFilesQueryState"), async (importOriginal) => {
-  const actual = await importOriginal();
-  const { useSyncExternalStore } = await import("react");
+rs.mock(import("~/components/files/projectFilesQueryState"), () => {
+  const actual = rs.requireActual<typeof import("~/components/files/projectFilesQueryState")>(
+    "~/components/files/projectFilesQueryState",
+  );
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   return {
     ...actual,
     useProjectFileQuery: ((_environmentId: unknown, _cwd: string, relativePath: string | null) => {
@@ -73,7 +75,7 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
   };
 });
 
-vi.mock(import("~/state/entities"), async (importOriginal) => {
+rs.mock(import("~/state/entities"), () => {
   const threadShell = (ref: unknown) =>
     ref === null || !state.hasServerThread
       ? null
@@ -88,7 +90,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           issues: state.issues,
         };
   return {
-    ...(await importOriginal()),
+    ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
     useProject: ((ref: unknown) =>
       ref === null
         ? null
@@ -119,8 +121,8 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
       )) as never,
   };
 });
-vi.mock(import("~/state/server"), async (importOriginal) => {
-  const actual = await importOriginal();
+rs.mock(import("~/state/server"), () => {
+  const actual = rs.requireActual<typeof import("~/state/server")>("~/state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -129,8 +131,8 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
     },
   };
 });
-vi.mock(import("~/state/session"), async (importOriginal) => {
-  const actual = await importOriginal();
+rs.mock(import("~/state/session"), () => {
+  const actual = rs.requireActual<typeof import("~/state/session")>("~/state/session");
   const session = Atom.make(
     AsyncResult.success({
       authenticated: true,
@@ -152,8 +154,8 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
   };
 });
 // Neither folder is a repository by default, which is what the server reports for both.
-vi.mock(import("~/state/vcs"), async (importOriginal) => {
-  const actual = await importOriginal();
+rs.mock(import("~/state/vcs"), () => {
+  const actual = rs.requireActual<typeof import("~/state/vcs")>("~/state/vcs");
   const notARepo = Atom.make(
     AsyncResult.success({
       isRepo: false,
@@ -468,5 +470,5 @@ it("lists a linked issue when the project root is not a repository", async () =>
 
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
-    .toBeInTheDocument();
+    .toBeAttached();
 });

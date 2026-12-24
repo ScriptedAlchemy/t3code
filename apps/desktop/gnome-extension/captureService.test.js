@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { CaptureService, CLIENT_NAMES } from "./captureService.js";
 
 function fixture(overrides = {}) {

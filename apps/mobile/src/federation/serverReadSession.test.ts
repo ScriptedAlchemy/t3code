@@ -2,7 +2,7 @@ import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { EnvironmentId, type ServerConfig, type ServerFeaturePlugin } from "@t3tools/contracts";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createNativeServerReadSession } from "./serverReadSession";
 
@@ -41,7 +41,7 @@ function fixture() {
   const { promise: requested, resolve: recordRequest } = Promise.withResolvers<AbortSignal>();
   const { promise: result, resolve: reply } = Promise.withResolvers<void>();
   type Transport = Parameters<typeof createNativeServerReadSession>[3];
-  const invoke = vi.fn((...args: Parameters<Transport["invoke"]>) => recordRequest(args[3].signal));
+  const invoke = rs.fn((...args: Parameters<Transport["invoke"]>) => recordRequest(args[3].signal));
   const transport: Transport = {
     snapshot: () => snapshot,
     subscribe: (listener: () => void) => {

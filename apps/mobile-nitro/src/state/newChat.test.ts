@@ -1,27 +1,27 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, rs } from "@rstest/core";
 
-const { enqueueNewChat } = vi.hoisted(() => ({
-  enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
+const { enqueueNewChat } = rs.hoisted(() => ({
+  enqueueNewChat: rs.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
 }));
 
-vi.mock("../platform/native.ts", () => ({ randomUUID: () => "thread" }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
-vi.mock("../features/notifications/pushRegistration.ts", () => ({
+rs.mock("../platform/native.ts", () => ({ randomUUID: () => "thread" }));
+rs.mock("../features/modelPicker/modelOptions.ts", () => ({}));
+rs.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
-vi.mock("../i18n/messages.ts", () => ({ m: String }));
-vi.mock("./preferences.ts", () => ({
+rs.mock("../i18n/messages.ts", () => ({ m: String }));
+rs.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
-vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat }));
-vi.mock("./threads.ts", () => ({
+rs.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+rs.mock("./threadOutbox.ts", () => ({ enqueueNewChat }));
+rs.mock("./threads.ts", () => ({
   composerSettingsAtom: () =>
     Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {

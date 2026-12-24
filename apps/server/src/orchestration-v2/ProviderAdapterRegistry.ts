@@ -196,7 +196,8 @@ function makeRegistry(
     if (!adapter) {
       return yield* new ProviderAdapterRegistryLookupError({ instanceId });
     }
-    return adapter;
+    const continuationKey = continuationKeys?.[instanceId];
+    return continuationKey === undefined ? adapter : { ...adapter, continuationKey };
   });
   return {
     get,

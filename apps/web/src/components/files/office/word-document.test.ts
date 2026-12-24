@@ -1,5 +1,5 @@
 import type { DisplayPage, DisplayPrimitive } from "@betteroffice/docx/layout/render";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { pictureSizes, scaleTiledPictures, withIntrinsicTiles } from "./word-document";
 import { createBitmapImageResolver } from "./word-images";
 
@@ -49,11 +49,11 @@ describe("pictureSizes", () => {
 
 describe("createBitmapImageResolver", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it("keeps a tiled SVG at its own size beside the same SVG drawn sized on one page", async () => {
-    vi.stubGlobal(
+    rs.stubGlobal(
       "OffscreenCanvas",
       class {
         getContext() {
@@ -61,7 +61,7 @@ describe("createBitmapImageResolver", () => {
         }
       },
     );
-    vi.stubGlobal("ImageBitmap", function FakeImageBitmap() {});
+    rs.stubGlobal("ImageBitmap", function FakeImageBitmap() {});
 
     const svgBytes = new TextEncoder().encode('<svg width="24" height="24"/>');
     const resolver = createBitmapImageResolver((token) =>
@@ -99,8 +99,8 @@ describe("createBitmapImageResolver", () => {
       undefined,
     ]);
 
-    const sized = { width: 240, height: 240, close: vi.fn() } as unknown as ImageBitmap;
-    const intrinsic = { width: 24, height: 24, close: vi.fn() } as unknown as ImageBitmap;
+    const sized = { width: 240, height: 240, close: rs.fn() } as unknown as ImageBitmap;
+    const intrinsic = { width: 24, height: 24, close: rs.fn() } as unknown as ImageBitmap;
     resolver.provide([
       { asset: requests[0]!.asset, bitmap: sized },
       { asset: requests[1]!.asset, bitmap: intrinsic },
@@ -125,7 +125,7 @@ describe("createBitmapImageResolver", () => {
   });
 
   it("scales capped tiled SVG fills back to intrinsic dimensions without mutating the page", async () => {
-    vi.stubGlobal(
+    rs.stubGlobal(
       "OffscreenCanvas",
       class {
         getContext() {
@@ -133,7 +133,7 @@ describe("createBitmapImageResolver", () => {
         }
       },
     );
-    vi.stubGlobal("ImageBitmap", function FakeImageBitmap() {});
+    rs.stubGlobal("ImageBitmap", function FakeImageBitmap() {});
 
     const svgBytes = new TextEncoder().encode('<svg width="4000" height="2000"/>');
     const resolver = createBitmapImageResolver((token) =>
@@ -179,7 +179,7 @@ describe("createBitmapImageResolver", () => {
 
     await resolver.resolve(tileSource!);
     const [request] = resolver.vectors(new Map());
-    const capped = { width: 2560, height: 1280, close: vi.fn() } as unknown as ImageBitmap;
+    const capped = { width: 2560, height: 1280, close: rs.fn() } as unknown as ImageBitmap;
     resolver.provide([
       { asset: request!.asset, bitmap: capped, size: { width: 4000, height: 2000 } },
     ]);

@@ -3,13 +3,13 @@ import type { ReviewDiffPreviewSource } from "@t3tools/contracts";
 import { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import { act, render } from "../../../test/render";
 
 type PatchAtom = Atom.Writable<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>;
-const state = vi.hoisted(() => ({ patches: new Map<string, PatchAtom>() }));
-vi.mock("~/state/review", () => ({
+const state = rs.hoisted(() => ({ patches: new Map<string, PatchAtom>() }));
+rs.mock("~/state/review", () => ({
   reviewEnvironment: {
     diffFilePatch: (target: {
       input: { cacheKey: string; request: { file: { path: string } } };
@@ -82,7 +82,7 @@ it("retains automatic and explicitly opened files through metadata insertion, re
     </RegistryContext.Provider>
   );
   await using screen = await render(view(tracked));
-  await userEvent.click(screen.getByRole("button", { name: "Open f" }));
+  await screen.getByRole("button", { name: "Open f" }).click();
   const atom = [...state.patches].find(([key]) => JSON.parse(key)[1] === "f.txt")![1];
   const loaded = AsyncResult.success({
     ...tracked,

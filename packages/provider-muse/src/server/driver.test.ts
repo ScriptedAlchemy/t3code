@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProviderInstanceId,
@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import * as Sink from "effect/Sink";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -24,7 +24,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as sdk from "./sdk.ts";
 import { MuseDriver } from "./driver.ts";
 
-vi.mock("./sdk.ts", { spy: true });
+rs.mock("./sdk.ts", { spy: true });
 
 const layerTest = TestProviderHost.layer({
   runBackgroundWork: false,
@@ -108,7 +108,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
       Effect.gen(function* () {
         const hosts: ReturnType<typeof nativeHost>[] = [];
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        using spawn = vi.spyOn(spawner, "spawn").mockImplementation(() =>
+        using spawn = rs.spyOn(spawner, "spawn").mockImplementation(() =>
           Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
@@ -131,12 +131,12 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
           hosts.push(fake);
           return fake.host;
         };
-        const original = (yield* Effect.promise(() => vi.importActual<typeof sdk>("./sdk.ts")))
+        const original = (yield* Effect.promise(() => rs.importActual<typeof sdk>("./sdk.ts")))
           .createMuseSdkHostEffect;
-        using _hostEffect = vi
+        using _hostEffect = rs
           .spyOn(sdk, "createMuseSdkHostEffect")
           .mockImplementation((options) => original(options, createHost));
-        using _host = vi.spyOn(sdk, "createMuseSdkHost").mockImplementation(createHost);
+        using _host = rs.spyOn(sdk, "createMuseSdkHost").mockImplementation(createHost);
         const instanceId = ProviderInstanceId.make("muse-test");
         const instance = yield* MuseDriver.create({
           instanceId,

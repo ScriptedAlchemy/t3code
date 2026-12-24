@@ -1,10 +1,11 @@
 import type { PreviewViewportSetting } from "@t3tools/contracts";
 import { useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
+import { asLocator, typeKeys, accessibleName } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 function Viewport({ width = 1920, height = 1080 }: { width?: number; height?: number }) {
   const [setting, setSetting] = useState<PreviewViewportSetting>({
@@ -36,18 +37,18 @@ it.each([{ width: 1920, height: 1080, axis: "width", typed: "2560", expected: "2
   async (testCase) => {
     await using screen = await render(<Viewport {...testCase} />);
     const input = screen.getByRole("spinbutton", { name: `Viewport ${testCase.axis}` });
-    await userEvent.clear(input);
-    await userEvent.type(input, testCase.typed);
-    await expect.element(input).toHaveValue(Number(testCase.typed));
+    await asLocator(input).clear();
+    await typeKeys(input, testCase.typed);
+    await expect.element(input).toHaveValue(String(Number(testCase.typed)));
     await screen.getByRole("button", { name: "Leave toolbar" }).click();
     await expect
       .element(screen.getByRole("status", { name: "Saved viewport" }))
-      .toHaveTextContent(testCase.expected);
+      .toContainText(testCase.expected);
   },
 );
 
 it("keeps another client's resize when an untouched field loses focus", async () => {
-  const onChange = vi.fn(async () => {});
+  const onChange = rs.fn(async () => {});
   const toolbar = (width: number, height: number) => (
     <>
       <BrowserDeviceToolbar
@@ -62,10 +63,18 @@ it("keeps another client's resize when an untouched field loses focus", async ()
   );
   await using screen = await render(toolbar(1280, 720));
   const input = screen.getByRole("spinbutton", { name: "Viewport width" });
-  (input.element() as HTMLInputElement).focus();
+  (
+    within(screen.container).getByRole("spinbutton", {
+      name: accessibleName("Viewport width", false),
+    }) as HTMLInputElement
+  ).focus();
   await screen.rerender(toolbar(1024, 768));
-  await expect.element(input).toHaveValue(1024);
-  (screen.getByRole("button", { name: "Leave toolbar" }).element() as HTMLButtonElement).focus();
-  await expect.element(input).toHaveValue(1024);
+  await expect.element(input).toHaveValue("1024");
+  (
+    within(screen.container).getByRole("button", {
+      name: accessibleName("Leave toolbar", false),
+    }) as HTMLButtonElement
+  ).focus();
+  await expect.element(input).toHaveValue("1024");
   expect(onChange).not.toHaveBeenCalled();
 });

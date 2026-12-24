@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import {
   type ManagedPolicySummary,
   ProviderDriverKind,
@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
@@ -67,7 +67,7 @@ it.effect.each([
   },
 ] as const)("$kind generates structured text with its API's request shape", (api) =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+    const upstream = rs.fn<typeof fetch>(async (url, init) => {
       expect(new URL(String(url)).pathname).toBe(api.path);
       expect(init?.redirect).toBe("error");
       expect(new Headers(init?.headers).get(api.auth[0])).toBe(api.auth[1]);
@@ -111,16 +111,17 @@ it.effect.each([
 
 it.effect("refuses a stale feature task immediately before sending a model request", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>();
+    const upstream = rs.fn<typeof fetch>();
     const generators = yield* TextGenerators.TextGenerators.pipe(
       Effect.provide(layer({ apiKey: "secret" })),
     );
     const rejected = new TextGenerationError({ operation: "generateFeature", detail: "stale" });
-    const run = yield* generators.featureRunner(ID, { admit: Effect.fail(rejected) });
-    const failure = yield* run!({ ...request, operation: "generateFeature" }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, upstream),
-      Effect.flip,
-    );
+    const run = yield* generators.featureRunner(ID);
+    const failure = yield* run!({
+      ...request,
+      operation: "generateFeature",
+      beforeDispatch: Effect.fail(rejected),
+    }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip);
     expect(failure).toBe(rejected);
     expect(upstream).not.toHaveBeenCalled();
   }),
@@ -134,11 +135,11 @@ it.effect("decodes a feature's whole JSON reply, never one element of an array",
       { label: "second", score: 12 },
     ];
     const plain = JSON.stringify(array);
-    const upstream = vi.fn<typeof fetch>();
+    const upstream = rs.fn<typeof fetch>();
     const generators = yield* TextGenerators.TextGenerators.pipe(
       Effect.provide(layer({ apiKey: "secret" })),
     );
-    const run = yield* generators.featureRunner(ID, { admit: Effect.void });
+    const run = yield* generators.featureRunner(ID);
     const generate = (outputSchema: Schema.Codec<unknown, unknown>, content: string) => {
       upstream.mockResolvedValueOnce(Response.json({ choices: [{ message: { content } }] }));
       return run!({ ...request, operation: "generateFeature", outputSchema }).pipe(
@@ -168,7 +169,7 @@ it.effect("decodes a feature's whole JSON reply, never one element of an array",
 
 it.effect("a turned-off text generator fails instead of calling its API", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>();
+    const upstream = rs.fn<typeof fetch>();
     const generators = yield* TextGenerators.TextGenerators.pipe(
       Effect.provide(layer({ enabled: false, label: "OpenRouter" })),
     );
@@ -184,7 +185,7 @@ it.effect("a turned-off text generator fails instead of calling its API", () =>
 it.effect("checks unsaved settings, keeping the saved key behind a redaction marker", () =>
   Effect.gen(function* () {
     const seen: Array<{ url: string; auth: string | null }> = [];
-    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+    const upstream = rs.fn<typeof fetch>(async (url, init) => {
       seen.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") });
       return String(url).endsWith("/chat/completions")
         ? Response.json({

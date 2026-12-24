@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   dispatching: {} as Record<string, true>,
   held: {} as Record<string, true>,
   draft: {
@@ -10,16 +10,16 @@ const state = vi.hoisted(() => ({
     attachments: [] as { id: string }[],
     freshContext: undefined as boolean | undefined,
   },
-  confirm: vi.fn(async () => true),
-  remove: vi.fn(async () => true),
-  flush: vi.fn(async () => {}),
+  confirm: rs.fn(async () => true),
+  remove: rs.fn(async () => true),
+  flush: rs.fn(async () => {}),
 }));
-vi.mock("./atom-registry", () => ({
+rs.mock("./atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: string) => (atom === "dispatching" ? state.dispatching : state.held),
   },
 }));
-vi.mock("./use-thread-outbox", () => ({
+rs.mock("./use-thread-outbox", () => ({
   dispatchingQueuedMessageIdsAtom: "dispatching",
   editingQueuedMessageIdsAtom: "editing",
   holdEditingQueuedMessage: (id: string) => {
@@ -29,12 +29,12 @@ vi.mock("./use-thread-outbox", () => ({
     delete state.held[id];
   },
 }));
-vi.mock("./thread-outbox", () => ({
+rs.mock("./thread-outbox", () => ({
   confirmThreadOutboxMessageQueued: state.confirm,
   threadOutboxRevision: () => 1,
 }));
-vi.mock("./thread-outbox-removal", () => ({ removeThreadOutboxMessage: state.remove }));
-vi.mock("./use-composer-drafts", () => ({
+rs.mock("./thread-outbox-removal", () => ({ removeThreadOutboxMessage: state.remove }));
+rs.mock("./use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   getComposerDraftSnapshot: () => state.draft,
   mergeComposerDraftContent: async (_key: string, message: QueuedThreadMessage) => {
@@ -74,7 +74,7 @@ const message: QueuedThreadMessage = {
   ],
 };
 beforeEach(() => {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   state.dispatching = {};
   state.held = {};
   state.draft = { text: "Existing draft", attachments: [], freshContext: undefined };

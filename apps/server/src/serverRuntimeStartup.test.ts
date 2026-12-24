@@ -1,6 +1,6 @@
 import * as PstackPackTestkit from "./pstack/PstackPack.testkit.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {

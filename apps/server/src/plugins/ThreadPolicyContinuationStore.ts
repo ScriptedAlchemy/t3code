@@ -180,6 +180,11 @@ export class ThreadPolicyContinuationStore extends Context.Service<
       threadId: ThreadId,
       reason: "stopped" | "deleted",
     ) => Effect.Effect<void, ContinuationStoreError>;
+    /** Lifts an earlier Stop from a run the user retried, which keeps its ordinal. */
+    readonly reopenRun: (
+      threadId: ThreadId,
+      runOrdinal: number,
+    ) => Effect.Effect<void, ContinuationStoreError>;
     readonly reconcile: Effect.Effect<void, ContinuationStoreError>;
     readonly notifyAvailable: Effect.Effect<void>;
     readonly awaitAvailable: Effect.Effect<void>;
@@ -269,10 +274,13 @@ const make = Effect.gen(function* () {
   const available = yield* Queue.dropping<void>(1);
   const notifyAvailable = Queue.offer(available, undefined).pipe(Effect.asVoid);
 
-  const stopAllowed = sql`candidate.run_ordinal > COALESCE((
+  const stopAllowed = sql`(candidate.run_ordinal > COALESCE((
     SELECT stopped_run_ordinal FROM plugin_thread_policy_stop_fences
     WHERE thread_id = candidate.thread_id
-  ), 0)`;
+  ), 0) OR EXISTS (
+    SELECT 1 FROM plugin_thread_policy_stop_exceptions AS exception
+    WHERE exception.thread_id = candidate.thread_id AND exception.run_ordinal = candidate.run_ordinal
+  ))`;
   const sourceRun = sql`
     SELECT 1 FROM orchestration_v2_projection_threads AS thread
     JOIN projection_projects AS project ON project.project_id = thread.project_id
@@ -314,12 +322,18 @@ const make = Effect.gen(function* () {
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = thread.thread_id AND item.run_id = candidate.run_id
-            AND item.type = 'run_interrupt_request'
+            AND item.type = 'run_interrupt_request' AND item.status <> 'cancelled'
         )
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = thread.thread_id AND (
-            (item.type = 'user_message' AND item.status = 'pending')
+            (item.type = 'user_message' AND item.status = 'pending'
+              -- A message removed from the queue keeps its pending prompt, but nothing will send it.
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs AS removed
+                WHERE removed.run_id = item.run_id AND removed.status = 'cancelled'
+                  AND json_extract(removed.payload_json, '$.startedAt') IS NULL
+              ))
             OR (item.type = 'secret_request' AND json_extract(item.payload_json, '$.secretStatus') = 'pending')
           )
         )
@@ -543,12 +557,19 @@ const make = Effect.gen(function* () {
           };
           const json = yield* encodeObservation(payload);
           const now = DateTime.formatIso(yield* DateTime.now);
-          const stopped = yield* sql<{ stopped_run_ordinal: number }>`
-            SELECT stopped_run_ordinal FROM plugin_thread_policy_stop_fences WHERE thread_id = ${thread.id}
+          const stopped = yield* sql<{ stopped: number }>`
+            SELECT EXISTS (
+              SELECT 1 FROM plugin_thread_policy_stop_fences AS fence
+              WHERE fence.thread_id = ${thread.id} AND fence.stopped_run_ordinal >= ${trigger.run.ordinal}
+                AND NOT EXISTS (
+                  SELECT 1 FROM plugin_thread_policy_stop_exceptions AS exception
+                  WHERE exception.thread_id = fence.thread_id AND exception.run_ordinal = ${trigger.run.ordinal}
+                )
+            ) AS stopped
           `;
           const cancelled =
             trigger.cancelled ||
-            (stopped[0]?.stopped_run_ordinal ?? 0) >= trigger.run.ordinal ||
+            stopped[0]?.stopped === 1 ||
             !sameThreadPolicy(threadPolicyOf(thread), trigger.binding);
           yield* sql`
             INSERT INTO plugin_thread_policy_observations
@@ -827,6 +848,7 @@ const make = Effect.gen(function* () {
           SELECT ${threadId}, COALESCE(MAX(ordinal), 0) FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
           ON CONFLICT (thread_id) DO UPDATE SET stopped_run_ordinal = MAX(stopped_run_ordinal, excluded.stopped_run_ordinal)
         `;
+        yield* sql`DELETE FROM plugin_thread_policy_stop_exceptions WHERE thread_id = ${threadId}`;
         yield* sql`
           UPDATE plugin_thread_policy_observations SET status = 'cancelled', lease_owner = NULL,
             lease_token = NULL, lease_expires_at = NULL, completed_at = ${now}, updated_at = ${now}, last_reason = ${reason}
@@ -835,6 +857,32 @@ const make = Effect.gen(function* () {
         yield* sql.afterCommit(notifyAvailable);
       },
       Effect.mapError(storageError("cancel-thread")),
+    ),
+    reopenRun: Effect.fn("ThreadPolicyContinuationStore.reopenRun")(
+      function* (threadId, runOrdinal) {
+        // The fence is one ordinal, so lowering it would also reopen a later run Stop reached.
+        // When one of those started, exempt only the retried run; the next Stop clears it.
+        const later = sql`
+          SELECT 1 FROM orchestration_v2_projection_runs AS later
+          WHERE later.thread_id = fence.thread_id AND later.ordinal > ${runOrdinal}
+            AND later.ordinal <= fence.stopped_run_ordinal
+            AND json_extract(later.payload_json, '$.startedAt') IS NOT NULL
+        `;
+        yield* sql`
+          INSERT INTO plugin_thread_policy_stop_exceptions (thread_id, run_ordinal)
+          SELECT fence.thread_id, ${runOrdinal} FROM plugin_thread_policy_stop_fences AS fence
+          WHERE fence.thread_id = ${threadId} AND fence.stopped_run_ordinal >= ${runOrdinal}
+            AND EXISTS (${later})
+          ON CONFLICT DO NOTHING
+        `;
+        yield* sql`
+          UPDATE plugin_thread_policy_stop_fences AS fence
+          SET stopped_run_ordinal = ${runOrdinal - 1}
+          WHERE fence.thread_id = ${threadId} AND fence.stopped_run_ordinal >= ${runOrdinal}
+            AND NOT EXISTS (${later})
+        `;
+      },
+      Effect.mapError(storageError("reopen-run")),
     ),
     notifyAvailable,
     awaitAvailable: Queue.take(available),

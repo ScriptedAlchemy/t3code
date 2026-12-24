@@ -6,7 +6,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -14,14 +14,14 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { moveDraftToProject } from "./moveDraftToProject";
 
-const destinationWorkspace = vi.hoisted(() => ({
+const destinationWorkspace = rs.hoisted(() => ({
   read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
 }));
-const voiceInput = vi.hoisted(() => ({ ownerKey: null as string | null }));
-vi.mock("../speech/voiceInputSession", () => ({
+const voiceInput = rs.hoisted(() => ({ ownerKey: null as string | null }));
+rs.mock("../speech/voiceInputSession", () => ({
   hasActiveVoiceInput: (ownerKey: string) => voiceInput.ownerKey === ownerKey,
 }));
-vi.mock("./retargetDraftWorkspace", () => ({
+rs.mock("./retargetDraftWorkspace", () => ({
   retargetDraftWorkspace: () => destinationWorkspace.read ?? Promise.resolve({}),
 }));
 

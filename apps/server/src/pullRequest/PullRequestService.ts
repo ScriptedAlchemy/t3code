@@ -160,6 +160,8 @@ const VIEWER_CACHE_TTL = Duration.minutes(10);
 const STALE_DETAIL_WINDOW = Duration.minutes(10);
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
+/** One plain list per project, so polling every project does not evict its own entries. */
+const PROJECT_LIST_CACHE_CAPACITY = 512;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
 const DIFF_CACHE_CAPACITY = 128;
@@ -203,11 +205,18 @@ const routingCredential = Context.Reference<{
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
+interface ObservedChangeRequestActivity extends ProviderChangeRequestActivity {
+  /** Local time the provider read began. Unlike `remarksReadAt`, never a watch watermark. */
+  readonly activityObservedAt?: number;
+}
+
 export class PullRequestService extends Context.Service<
   PullRequestService,
   {
+    /** `folders` leaves out every tracked folder but these, as if the project had no others. */
     readonly list: (
       input: PullRequestListInput,
+      folders?: ReadonlyArray<string>,
     ) => Effect.Effect<PullRequestListResult, PullRequestError>;
     readonly listStats: (
       input: PullRequestListStatsInput,
@@ -300,12 +309,32 @@ export class PullRequestService extends Context.Service<
     readonly activity: (
       input: PullRequestRef,
       mode?: "conversation" | ProviderRemarkCursor,
-    ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
+    ) => Effect.Effect<ObservedChangeRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     /** Resolves the project when run, so a caller's shared project reads cover it. */
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /**
+     * The repositories a project's folders lead to now, read past every cache. Asks no code host.
+     * `checkouts` are the folders to go by and the Git directory each was proven to be a checkout
+     * of. The answer is read there, so it cannot be about another repository than the proof was.
+     */
+    readonly repositoryFolders: (
+      projectId: ProjectId,
+      checkouts?: ReadonlyMap<
+        string,
+        { readonly key: string; readonly gitDirectory: string | undefined }
+      >,
+    ) => Effect.Effect<
+      {
+        readonly repositories: ReadonlyArray<RepositoryFolders>;
+        /** Whether `page` was listed from exactly these. It may go by remembered repositories. */
+        readonly wasListed: (page: PullRequestListResult) => boolean;
+        readonly listOpen?: Effect.Effect<PullRequestListResult, PullRequestError>;
+      },
+      PullRequestError
+    >;
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
@@ -433,7 +462,25 @@ interface IndexedProjectRepo {
   readonly canonicalKey: string | null;
 }
 
+/** A repository as the list names it, and every folder of the project that is a checkout of it. */
+interface RepositoryFolders {
+  readonly host: string;
+  readonly repository: string;
+  readonly folders: ReadonlyArray<string>;
+}
+
+interface WorkspaceProjectFilter extends Pick<
+  PullRequestListInput,
+  "projectId" | "projectIds" | "host"
+> {
+  /** Leaves out every tracked folder but these. */
+  readonly folders?: ReadonlyArray<string> | undefined;
+}
+
 interface WorkspaceProjects {
+  readonly repositoryFolders: ReadonlyArray<RepositoryFolders>;
+  /** Repositories whose identity could not be read, so no other field accounts for them. */
+  readonly unresolved: ReadonlyArray<PullRequestListProjectError>;
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly supported: ReadonlyArray<SupportedProject>;
@@ -1101,11 +1148,16 @@ const make = Effect.gen(function* () {
   });
 
   const listWorkspaceProjects = (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
       if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      const key = JSON.stringify([
+        filter.projectId,
+        filter.projectIds,
+        filter.host,
+        filter.folders,
+      ]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(
@@ -1200,7 +1252,9 @@ const make = Effect.gen(function* () {
   });
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
+    /** Reads each folder's repository instead of taking a remembered one. */
+    look?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"],
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
@@ -1220,13 +1274,26 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const unresolved: Array<PullRequestListProjectError> = [];
+    const identityOf = (project: { readonly id: ProjectId; readonly title: string }, cwd: string) =>
+      (look ?? repositoryIdentities.resolve)(cwd).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            unresolved.push({
+              projectId: project.id,
+              projectTitle: project.title,
+              message: error.message,
+            });
+            return null;
+          }),
+        ),
+      );
     const withIdentities = yield* Effect.forEach(
       rawShells,
       (project) =>
-        project.repositoryIdentity != null
+        project.repositoryIdentity != null && look === undefined
           ? Effect.succeed(project)
-          : repositoryIdentities.resolve(project.workspaceRoot).pipe(
-              Effect.orElseSucceed(() => null),
+          : identityOf(project, project.workspaceRoot).pipe(
               Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
             ),
       { concurrency: REPOSITORY_CONCURRENCY },
@@ -1237,10 +1304,15 @@ const make = Effect.gen(function* () {
       withIdentities,
       (project) =>
         Effect.forEach(
-          project.trackedFolders ?? [],
+          look && filter.folders
+            ? filter.folders
+                .filter((path) => path !== project.workspaceRoot)
+                .map((path) => ({ path }))
+            : (project.trackedFolders ?? []).filter(
+                ({ path }) => filter.folders?.includes(path) !== false,
+              ),
           (folder) =>
-            repositoryIdentities.resolve(folder.path).pipe(
-              Effect.orElseSucceed(() => null),
+            identityOf(project, folder.path).pipe(
               Effect.map((repositoryIdentity) =>
                 repositoryIdentity === null
                   ? []
@@ -1261,7 +1333,7 @@ const make = Effect.gen(function* () {
     const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
     const projectIdsByRepoKey = new Map<string, ProjectId[]>();
     const reposByProjectId = new Map<ProjectId, Array<IndexedProjectRepo>>();
-    const seen = new Set<string>();
+    const repositoryFolders = new Map<string, RepositoryFolders & { readonly folders: string[] }>();
     for (const project of expanded) {
       if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
       if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
@@ -1308,8 +1380,12 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const listed = repositoryFolders.get(key);
+      if (listed !== undefined) {
+        listed.folders.push(project.workspaceRoot);
+        continue;
+      }
+      repositoryFolders.set(key, { host, repository, folders: [project.workspaceRoot] });
       if (api === null) {
         const counted = unimplemented.get(host);
         if (counted === undefined) unimplemented.set(host, { kind, projectCount: 1 });
@@ -1380,13 +1456,18 @@ const make = Effect.gen(function* () {
           (projectId) =>
             fullWorkspaceProjectSignatures.has(projectId) && !returnedIds.has(projectId),
         );
-      const reposChanged = rawShells.some((project) => !projectReposMatchIndex(project.id));
+      const reposChanged =
+        // Leaving folders out says nothing about what the project has.
+        filter.folders === undefined &&
+        rawShells.some((project) => !projectReposMatchIndex(project.id));
       if (topologyChanged || reposChanged) {
         clearFullWorkspaceRepoIndex();
       }
     }
     return {
       projects: expanded,
+      repositoryFolders: [...repositoryFolders.values()],
+      unresolved,
       supported,
       unimplemented,
       viewerRoots,
@@ -1523,6 +1604,82 @@ const make = Effect.gen(function* () {
 
   const canonicalRef = <I extends PullRequestRef>(input: I) =>
     resolveCanonicalRef(input).pipe(Effect.map(({ ref }) => ref));
+
+  /** What each list was made from, which a cached one alone no longer tells. */
+  const listedFrom = new WeakMap<PullRequestListResult, ReadonlyArray<RepositoryFolders>>();
+  // Keep at most one page per project. A changed proof or remote cannot hit an old page.
+  const provenPages = new Map<
+    ProjectId,
+    { key: string; page: Effect.Effect<PullRequestListResult, PullRequestError> }
+  >();
+  const provenPage = (projectId: ProjectId, workspace: WorkspaceProjects, key: string) =>
+    Effect.suspend(() => {
+      const existing = provenPages.get(projectId);
+      if (existing?.key === key) return existing.page;
+      return Effect.cachedWithTTL(
+        listUncached({ projectId, state: "open" }, undefined, workspace),
+        (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
+      ).pipe(
+        Effect.flatMap((page) => {
+          provenPages.delete(projectId);
+          if (provenPages.size >= PROJECT_LIST_CACHE_CAPACITY)
+            provenPages.delete(provenPages.keys().next().value!);
+          provenPages.set(projectId, { key, page });
+          return page;
+        }),
+      );
+    });
+  const repositoryFolders: PullRequestService["Service"]["repositoryFolders"] = (
+    projectId,
+    checkouts,
+  ) =>
+    readWorkspaceProjects(
+      { projectId, ...(checkouts && { folders: [...checkouts.keys()] }) },
+      Effect.fnUntraced(function* (folder: string) {
+        if (checkouts === undefined)
+          return yield* repositoryIdentities.resolve(folder, { refresh: true });
+        const gitDirectory = checkouts.get(folder)?.gitDirectory;
+        return gitDirectory === undefined
+          ? null
+          : yield* repositoryIdentities.resolve(folder, { gitDirectory });
+      }),
+    ).pipe(
+      Effect.map((workspace) => {
+        const { repositoryFolders, unresolved } = workspace;
+        const wasListed = (page: PullRequestListResult) =>
+          unresolved.length === 0 &&
+          JSON.stringify(listedFrom.get(page)) === JSON.stringify(repositoryFolders);
+        return {
+          repositories: repositoryFolders,
+          // A miss must not start an app lookup, which may include withheld repositories.
+          ...(checkouts && {
+            listOpen: projects.topologyRevision.pipe(
+              Effect.flatMap((revision) =>
+                Cache.getSuccess(
+                  projectListCache,
+                  listKey({ projectId, state: "open" }, undefined, revision),
+                ),
+              ),
+              Effect.flatMap((cached) =>
+                Option.isSome(cached) && cached.value.errors.length === 0 && wasListed(cached.value)
+                  ? Effect.succeed(cached.value)
+                  : provenPage(
+                      projectId,
+                      workspace,
+                      JSON.stringify([
+                        listingsEpoch,
+                        [...checkouts],
+                        repositoryFolders,
+                        unresolved.length,
+                      ]),
+                    ),
+              ),
+            ),
+          }),
+          wasListed,
+        };
+      }),
+    );
 
   // A failed read keeps the tools: their calls report the failure.
   const servesProject: PullRequestService["Service"]["servesProject"] = (projectId) =>
@@ -1739,6 +1896,7 @@ const make = Effect.gen(function* () {
       url: input.item.url,
       author: input.item.author,
       headBranch: input.item.headBranch,
+      ...(input.item.headSha ? { headSha: input.item.headSha } : {}),
       baseBranch: input.item.baseBranch,
       state: input.item.state,
       isDraft: input.item.isDraft,
@@ -1765,18 +1923,24 @@ const make = Effect.gen(function* () {
     };
   };
 
-  const listUncached: PullRequestService["Service"]["list"] = Effect.fn(
-    "PullRequestService.listUncached",
-  )(function* (input) {
+  const listUncached = Effect.fn("PullRequestService.listUncached")(function* (
+    input: PullRequestListInput,
+    folders?: ReadonlyArray<string>,
+    proven?: WorkspaceProjects,
+  ): Effect.fn.Return<PullRequestListResult, PullRequestError> {
     const involvement = input.involvement ?? "all";
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
     const {
       supported: projects,
+      unresolved: unidentified,
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+      repositoryFolders: from,
+    } = proven ?? (yield* listWorkspaceProjects({ ...input, folders }));
+    // A continuation repeats only what it carries on, as for hosts it cannot read.
+    const unresolved = continuation === null ? unidentified : [];
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -1822,23 +1986,25 @@ const make = Effect.gen(function* () {
     const readable = selected.filter(({ host }) => viewers[host] !== undefined);
     const unreadable = selected
       .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository, host }) => ({
-        projectId: project.id,
-        projectTitle: project.title,
-        message: repositoryReadError(
-          repository,
-          viewerResults.find((result) => result.host === host)?.error,
-        ),
-      }));
+      .map(({ project, repository, host }) => {
+        const error = viewerResults.find((result) => result.host === host)?.error;
+        return {
+          projectId: project.id,
+          projectTitle: project.title,
+          message: repositoryReadError(repository, error),
+          ...(error == null || error.reason === "failed" ? {} : { reason: error.reason }),
+        };
+      });
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
         viewers: viewers as PullRequestListResult["viewers"],
         providers,
         entries: [],
-        errors: unreadable,
+        errors: [...unresolved, ...unreadable],
         truncated: false,
         nextCursors: {},
       };
+      listedFrom.set(listResult, from);
       const errors = viewerResults.flatMap((result) =>
         result.error === null || !selected.some(({ host }) => host === result.host)
           ? []
@@ -2102,14 +2268,16 @@ const make = Effect.gen(function* () {
       }
     }
 
-    return {
+    const listResult: PullRequestListResult = {
       viewers: viewers as PullRequestListResult["viewers"],
       providers,
       entries,
-      errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
+      errors: [...unresolved, ...unreadable, ...batches.flatMap((batch) => batch.errors)],
       truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
       nextCursors,
     };
+    listedFrom.set(listResult, from);
+    return listResult;
   });
 
   const viewerOf = (project: SupportedProject): Effect.Effect<string | null> =>
@@ -2460,7 +2628,11 @@ const make = Effect.gen(function* () {
             },
             mode,
           )
-          .pipe(Effect.mapError(toPullRequestError("activity"))),
+          .pipe(
+            Effect.mapError(toPullRequestError("activity")),
+            observeRead,
+            Effect.map(({ value, observedAt }) => ({ ...value, activityObservedAt: observedAt })),
+          ),
       ),
     );
 
@@ -3795,57 +3967,69 @@ const make = Effect.gen(function* () {
           stackUncached(input, options),
         );
 
-  const listCache = yield* Cache.makeWith(
-    (key: string) => {
-      const [
-        ,
-        state,
-        involvement,
-        filters,
-        projectId,
-        projectIds,
-        host,
-        limit,
-        query,
-        cursorEntries,
-      ] = JSON.parse(key) as [
-        number,
-        string,
-        string | null,
-        ReadonlyArray<string | ReadonlyArray<string> | null> | null,
-        string | null,
-        ReadonlyArray<string> | null,
-        string | null,
-        number | null,
-        string | null,
-        ReadonlyArray<[string, string]> | null,
-      ];
-      return listUncached({
-        state,
-        ...(involvement === null ? {} : { involvement }),
-        ...(filters === null ? {} : { filters: filtersOfKey(filters) }),
-        ...(projectId === null ? {} : { projectId }),
-        ...(projectIds === null ? {} : { projectIds }),
-        ...(host === null ? {} : { host }),
-        ...(limit === null ? {} : { limit }),
-        ...(query === null ? {} : { query }),
-        ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
-      } as PullRequestListInput);
-    },
-    {
-      capacity: LIST_CACHE_CAPACITY,
-      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
-      timeToLive: (exit, key) =>
-        Exit.isSuccess(exit) &&
-        (exit.value.errors.length === 0 ||
-          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
-          ? LIST_CACHE_TTL
-          : Duration.zero,
-    },
-  );
-  const list: PullRequestService["Service"]["list"] = (input) => {
-    const key = JSON.stringify([
-      listingsEpoch,
+  const makeListCache = (capacity: number) =>
+    Cache.makeWith(
+      (key: string) => {
+        const [
+          ,
+          state,
+          involvement,
+          filters,
+          projectId,
+          projectIds,
+          host,
+          limit,
+          query,
+          folders,
+          cursorEntries,
+        ] = JSON.parse(key) as [
+          number,
+          string,
+          string | null,
+          ReadonlyArray<string | ReadonlyArray<string> | null> | null,
+          string | null,
+          ReadonlyArray<string> | null,
+          string | null,
+          number | null,
+          string | null,
+          ReadonlyArray<string> | null,
+          ReadonlyArray<[string, string]> | null,
+        ];
+        const input = {
+          state,
+          ...(involvement === null ? {} : { involvement }),
+          ...(filters === null ? {} : { filters: filtersOfKey(filters) }),
+          ...(projectId === null ? {} : { projectId }),
+          ...(projectIds === null ? {} : { projectIds }),
+          ...(host === null ? {} : { host }),
+          ...(limit === null ? {} : { limit }),
+          ...(query === null ? {} : { query }),
+          ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
+        } as PullRequestListInput;
+        return listUncached(input, folders ?? undefined);
+      },
+      {
+        capacity,
+        // A continuation that failed somewhere is retried with the same cursors, so it must read again.
+        timeToLive: (exit, key) =>
+          Exit.isSuccess(exit) &&
+          (exit.value.errors.length === 0 ||
+            (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+            ? LIST_CACHE_TTL
+            : Duration.zero,
+      },
+    );
+  const listCache = yield* makeListCache(LIST_CACHE_CAPACITY);
+  // Kept apart so that polling many projects cannot evict what the user is browsing, or itself.
+  const projectListCache = yield* makeListCache(PROJECT_LIST_CACHE_CAPACITY);
+  const listKey = (
+    input: PullRequestListInput,
+    folders: ReadonlyArray<string> | undefined,
+    topologyRevision: number,
+  ) =>
+    JSON.stringify([
+      // A folder the project no longer tracks must not keep serving its repository's rows.
+      [listingsEpoch, topologyRevision],
       input.state,
       input.involvement ?? null,
       input.filters === undefined
@@ -3864,15 +4048,27 @@ const make = Effect.gen(function* () {
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
       input.query?.normalize("NFC") ?? null,
+      folders ?? null,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
     ]);
+  const list: PullRequestService["Service"]["list"] = (input, folders) => {
+    const { projectId, state: _state, ...narrowing } = input;
+    const cache =
+      projectId !== undefined && Object.values(narrowing).every((value) => value === undefined)
+        ? projectListCache
+        : listCache;
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
-      Effect.catchCauseIf(
-        (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listCache, key),
+    return projects.topologyRevision.pipe(
+      Effect.map((revision) => listKey(input, folders, revision)),
+      Effect.flatMap((key) =>
+        Cache.get(cache, key).pipe(
+          Effect.catchCauseIf(
+            (cause) => Cause.hasInterruptsOnly(cause),
+            (_cause) => Cache.get(cache, key),
+          ),
+        ),
       ),
     );
   };
@@ -5343,6 +5539,7 @@ const make = Effect.gen(function* () {
     activity: credentialCached(activity),
     changes,
     servesProject,
+    repositoryFolders,
     addressedProject,
     preview: credentialCached(preview),
     threadComments,

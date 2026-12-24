@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import { act, createElement, version as reactVersion, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { View } from "react-native";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, rs } from "@rstest/core";
 
 import { threadContextRelease } from "../../../../examples/plugin-thread-context/src/release.ts";
 import { createNativeNotesPlugin } from "../../../../scripts/fixtures/native-federation/native.js";
@@ -23,7 +23,7 @@ import { createNativePageSession } from "./pageController";
 import { createNativeServerReadSession } from "./serverReadSession";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The fixture is Metro source importing React Native primitives; render them through react-dom like the other host page tests.
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   Pressable: (props: { children?: ReactNode; disabled: boolean; onPress: () => void }) => (
@@ -94,7 +94,7 @@ function threadContextServer() {
     ],
   } as unknown as ServerConfig;
   const scopes: FeatureReadScope[] = [];
-  const bind = vi.fn(
+  const bind = rs.fn(
     (
       scope: Parameters<typeof createNativeServerReadSession>[0],
       release: Parameters<typeof createNativeServerReadSession>[1],
@@ -124,6 +124,7 @@ function open(
     target: { pluginId: fixture.nativePlugin.pluginId, pageId: "notes", ...target },
     registry: fixture.registry,
     ...(bind && { bindServerRead: bind }),
+    services: { container: () => undefined, subscribeClose: () => () => {} },
     isCurrent: () => true,
     open: () => false,
     back: () => {},

@@ -1,7 +1,7 @@
 import type { SecretRequestItem } from "@t3tools/client-runtime/secret-request";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { render } from "../../../test/render";
 
@@ -46,6 +46,32 @@ it.each([
     await using screen = await render(
       <SecretRequestCard environmentId={environmentId} item={savedCard(end)} visibility="local" />,
     );
-    await expect.element(screen.getByText(text, { exact: true })).toBeInTheDocument();
+    await expect.element(screen.getByText(text, { exact: true })).toBeAttached();
   },
 );
+
+it("shows the website and field a browser fill would reach, not the agent's own link", async () => {
+  const item = {
+    ...savedCard("used"),
+    secretStatus: "pending",
+    secretEnd: undefined,
+    label: "Account password",
+    reason: "Sign in at https://unrelated.example.test",
+    url: "https://account.example.test",
+    browserUse: { origin: "https://account.example.test", fieldName: "Password" },
+  } as unknown as SecretRequestItem;
+  await using screen = await render(
+    <SecretRequestCard environmentId={environmentId} item={item} visibility="local" />,
+  );
+  await expect
+    .element(screen.getByRole("definition").first())
+    .toContainText("https://account.example.test");
+  await expect.element(screen.getByRole("definition").nth(1)).toContainText("Password");
+  await expect.element(screen.getByRole("button", { name: "Approve fill" })).toBeVisible();
+  await expect
+    .element(screen.getByText(/the website and the agent can read the value/).last())
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("link"))
+    .toHaveAttribute("href", "https://account.example.test/");
+});

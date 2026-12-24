@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@t3tools/contracts";
 import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@t3tools/shared/composerContextClipboard";
@@ -9,14 +9,14 @@ import { writePngToClipboard, writeTextToClipboard } from "./useCopyToClipboard"
 
 describe("writeTextToClipboard", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it("keeps caller-built rich HTML when attaching a context fragment", async () => {
-    const write = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("window", {});
-    vi.stubGlobal("navigator", { clipboard: { write, writeText: vi.fn() } });
-    vi.stubGlobal(
+    const write = rs.fn().mockResolvedValue(undefined);
+    rs.stubGlobal("window", {});
+    rs.stubGlobal("navigator", { clipboard: { write, writeText: rs.fn() } });
+    rs.stubGlobal(
       "ClipboardItem",
       class {
         constructor(readonly data: Record<string, Blob>) {}
@@ -41,13 +41,13 @@ describe("writeTextToClipboard", () => {
 
 describe("writePngToClipboard", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it("starts the write before the image is ready, so the click still counts", async () => {
-    const write = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("navigator", { clipboard: { write } });
-    vi.stubGlobal(
+    const write = rs.fn().mockResolvedValue(undefined);
+    rs.stubGlobal("navigator", { clipboard: { write } });
+    rs.stubGlobal(
       "ClipboardItem",
       class {
         constructor(readonly data: Record<string, Promise<Blob>>) {}
@@ -333,16 +333,16 @@ describe("resolveActiveReferenceCopyTarget", () => {
 
 describe("copyActiveReference", () => {
   afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    rs.restoreAllMocks();
+    rs.unstubAllGlobals();
   });
 
   it("shows a replacement success toast only when notifySuccess is enabled", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("window", {});
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-    const addSpy = vi.spyOn(toastManager, "add").mockReturnValue("toast-1");
-    const closeSpy = vi.spyOn(toastManager, "close").mockImplementation(() => undefined);
+    const writeText = rs.fn().mockResolvedValue(undefined);
+    rs.stubGlobal("window", {});
+    rs.stubGlobal("navigator", { clipboard: { writeText } });
+    const addSpy = rs.spyOn(toastManager, "add").mockReturnValue("toast-1");
+    const closeSpy = rs.spyOn(toastManager, "close").mockImplementation(() => undefined);
 
     const target = resolveActiveReferenceCopyTarget({
       activeSurface: { id: "browser:tab-1", kind: "preview", resourceId: "tab-1" },

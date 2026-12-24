@@ -7,7 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
 import {
@@ -71,12 +71,12 @@ function makeHarness(idleTtlMs = PREVIEW_SESSION_SYNC_IDLE_TTL_MS) {
 
 afterEach(() => {
   resetPreviewStateForTests();
-  vi.useRealTimers();
+  rs.useRealTimers();
 });
 
 describe("createPreviewSessionSyncAtom", () => {
   it("avoids redundant preview.list refreshes across thread switches while still applying live events", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     const h = makeHarness();
 
     const unmountA = h.registry.mount(h.syncAtom(scopedThreadKey(THREAD_A)));
@@ -89,7 +89,7 @@ describe("createPreviewSessionSyncAtom", () => {
     await Promise.resolve();
     expect(h.listCount(THREAD_B.threadId)).toBe(1);
 
-    await vi.advanceTimersByTimeAsync(30_000);
+    await rs.advanceTimersByTimeAsync(30_000);
 
     const agentTab = makeSnapshot(THREAD_A.threadId, "tab_agent");
     h.registry.set(
@@ -138,8 +138,8 @@ describe("createPreviewSessionSyncAtom", () => {
   });
 
   it("refetches once after the idle TTL expires and the thread is visited again", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
+    rs.useFakeTimers();
+    rs.setSystemTime(0);
     const h = makeHarness(10_000);
 
     const unmountA = h.registry.mount(h.syncAtom(scopedThreadKey(THREAD_A)));
@@ -147,7 +147,7 @@ describe("createPreviewSessionSyncAtom", () => {
     expect(h.listCount(THREAD_A.threadId)).toBe(1);
 
     unmountA();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await rs.advanceTimersByTimeAsync(60_000);
     await Promise.resolve();
 
     const tabAfterExpiry = makeSnapshot(THREAD_A.threadId, "tab_after_expiry");

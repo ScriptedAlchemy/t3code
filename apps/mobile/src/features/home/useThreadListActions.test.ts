@@ -1,3 +1,5 @@
+import * as actualReact from "react" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 import { makeThreadShellFixture } from "../../test-fixtures";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -11,9 +13,9 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   connectedEnvironmentIds: [] as EnvironmentId[],
   pendingOrder: null as object | null,
   dropBusy: false,
@@ -42,52 +44,53 @@ const state = vi.hoisted(() => ({
   heldActions: new Map<string, Promise<void>>(),
 }));
 
-vi.mock("gt-react-native", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react-native")>();
+rs.mock("gt-react-native", () => {
+  const gt = actualGtReactNative;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("react", () => ({
+rs.mock("react", () => ({
+  ...actualReact,
   useCallback: (callback: unknown) => callback,
   useRef: (current: unknown) => ({ current }),
 }));
-vi.mock("../../lib/useStableCallback", () => ({
+rs.mock("../../lib/useStableCallback", () => ({
   useStableCallback: (callback: unknown) => callback,
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Alert: {
     alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
       state.alerts.push({ title, buttons }),
   },
 }));
-vi.mock("expo-haptics", () => ({
+rs.mock("expo-haptics", () => ({
   impactAsync: async () => {},
   ImpactFeedbackStyle: { Light: "light" },
 }));
-vi.mock("../../components/ui/Dialog", () => ({
+rs.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
   confirm: (dialog: { onConfirm: () => void; onCancel?: () => void }) => state.dialogs.push(dialog),
 }));
-vi.mock("../archive/useArchivedThreadSnapshots", () => ({
+rs.mock("../archive/useArchivedThreadSnapshots", () => ({
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
     state.archivedRefreshes.push(environmentId);
     state.onArchivedRefresh?.();
   },
 }));
-vi.mock("../../state/session", () => ({
+rs.mock("../../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
   readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) !== true,
 }));
-vi.mock("../../state/presentation", () => ({
+rs.mock("../../state/presentation", () => ({
   connectedEnvironmentIdsAtom: "connected-environments",
 }));
-vi.mock("../../state/server", () => ({
+rs.mock("../../state/server", () => ({
   environmentServerConfigsAtom: "server-configs",
 }));
-vi.mock("../../state/atom-registry", async () => {
-  const registry = (await import("effect/reactivity")).AtomRegistry.make();
+rs.mock("../../state/atom-registry", () => {
+  const registry = effectReactivity.AtomRegistry.make();
   const stub = {
     set: (_atom: string, value: boolean) => {
       state.dropBusy = value;
@@ -134,11 +137,11 @@ vi.mock("../../state/atom-registry", async () => {
     },
   };
 });
-vi.mock("../../state/use-atom-command", () => ({
+rs.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
 }));
-vi.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
-vi.mock("../../state/thread-order", () => ({
+rs.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
+rs.mock("../../state/thread-order", () => ({
   threadDropBusyAtom: "thread-drop-busy",
   getPendingThreadOrder: () => state.pendingOrder,
   beginPendingThreadOrder: () => {
@@ -154,7 +157,7 @@ vi.mock("../../state/thread-order", () => ({
     };
   },
 }));
-vi.mock("../../state/threads", () => ({
+rs.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellsAtom: "thread-shells" },
   showLatestThreadRows: () => {
     state.holdingRows = state.heldReplay;
@@ -211,6 +214,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
 import { useThreadListActions } from "./useThreadListActions";
+import * as actualGtReactNative from "gt-react-native" with { rstest: "importActual" };
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
 const otherEnvironmentId = EnvironmentId.make("other");
@@ -263,19 +267,22 @@ beforeEach(() => {
 
 afterEach(() => {
   dismissThreadUndoNotice();
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
+  rs.useRealTimers();
+  rs.unstubAllEnvs();
 });
 
 describe("thread list operation permissions", () => {
-  it.each(mutationCases)("%s requires the target environment's permission", async (handler) => {
-    await useThreadListActions()[handler](
-      makeThread({ environmentId: otherEnvironmentId }),
-      "2099-01-01T00:00:00.000Z",
-    );
+  it.each(mutationCases)(
+    "%s requires the target environment's permission",
+    async (handler, _action) => {
+      await useThreadListActions()[handler](
+        makeThread({ environmentId: otherEnvironmentId }),
+        "2099-01-01T00:00:00.000Z",
+      );
 
-    expect(state.requests).toEqual([]);
-  });
+      expect(state.requests).toEqual([]);
+    },
+  );
 
   it("rechecks permission after a retained delete confirmation, then clears the draft", async () => {
     const draft = { text: "unsent", attachments: [] };
@@ -459,10 +466,10 @@ describe("thread action undo", () => {
 
   // regression: #21401 restore archive and thread action undo
   it("expires undo after five seconds", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     await useThreadListActions().unpinThread(makeThread());
     const undo = readThreadUndoNotice()!.undo;
-    vi.advanceTimersByTime(5_000);
+    rs.advanceTimersByTime(5_000);
     expect(readThreadUndoNotice()).toBeNull();
     await undo();
     expect(state.requests.map(({ action }) => action)).toEqual(["unpin"]);

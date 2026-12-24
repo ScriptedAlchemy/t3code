@@ -2,12 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-const execute = vi.hoisted(() => vi.fn());
-const startEffects = vi.hoisted(() => vi.fn());
-vi.mock("node:child_process", () => ({ execFile: execute }));
-vi.mock("./NativeCaptureFeedback.ts", () => ({ startNativeCaptureFeedback: startEffects }));
-vi.mock("electron", () => ({
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
+const execute = rs.hoisted(() => rs.fn());
+const startEffects = rs.hoisted(() => rs.fn());
+rs.mock("node:child_process", () => ({ execFile: execute }));
+rs.mock("./NativeCaptureFeedback.ts", () => ({ startNativeCaptureFeedback: startEffects }));
+rs.mock("electron", () => ({
   nativeImage: {
     createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 2, height: 1 }) }),
   },

@@ -1,6 +1,6 @@
 import { TerminalWriteInput } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createTerminalInputWriter } from "./terminalInputWriter";
 
@@ -155,8 +155,8 @@ describe("createTerminalInputWriter", () => {
   it("only reports an interrupted split write once a chunk was dispatched", async () => {
     const write = createTerminalInputWriter();
     const { sent, sends, send } = heldSend();
-    const interrupted = vi.fn();
-    const recover = vi.fn(async () => true);
+    const interrupted = rs.fn();
+    const recover = rs.fn(async () => true);
 
     void write("first", send);
     const unstarted = write("p".repeat(70_000), async () => "not-dispatched", recover, interrupted);

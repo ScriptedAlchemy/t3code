@@ -1,5 +1,6 @@
 interface WakeSession {
   readonly id: string;
+  readonly ownerNodeId: string | null;
   readonly providerInstanceId: string;
   readonly lastRunOrdinal: number | null;
 }
@@ -21,7 +22,10 @@ export function chooseWakeDelivery(input: {
     active.providerInstanceId === input.selectedInstance
       ? active
       : input.sessions
-          .filter((session) => session.providerInstanceId === input.selectedInstance)
+          .filter(
+            (session) =>
+              session.providerInstanceId === input.selectedInstance && session.ownerNodeId === null,
+          )
           .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0))[0];
   return destination?.id === input.source ? "buffered" : "text";
 }

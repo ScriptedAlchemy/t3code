@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
 
@@ -45,10 +45,12 @@ function setup() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal("Element", ScrollElement);
-  vi.stubGlobal("getComputedStyle", (element: ScrollElement) => element);
+  rs.stubGlobal("Element", ScrollElement);
+  rs.stubGlobal("getComputedStyle", (element: ScrollElement) => element);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  rs.unstubAllGlobals();
+});
 
 describe("timeline scroll targets", () => {
   it.each([

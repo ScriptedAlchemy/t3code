@@ -1,27 +1,30 @@
 import { AsyncResult } from "effect/reactivity";
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, rs } from "@rstest/core";
 import type { ServerConfig } from "@t3tools/contracts";
 
 import type { ZipTreeRow } from "./zipTree";
 
-const files = vi.hoisted(() => new Map<string, Uint8Array>());
-const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
-const server = vi.hoisted(() => ({
+const files = rs.hoisted(() => new Map<string, Uint8Array>());
+const fetchArchive = rs.hoisted(() =>
+  rs.fn<() => Promise<Pick<Response, "ok" | "headers" | "body">>>(),
+);
+const navigation = rs.hoisted(() => ({ remove: null as (() => void) | null }));
+const server = rs.hoisted(() => ({
   capabilities: { repositoryIdentity: false } as ServerConfig["environment"]["capabilities"],
-  refresh: vi.fn(async () => "file:///first.zip"),
+  refresh: rs.fn(async () => "file:///first.zip"),
 }));
 
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));
-vi.mock("../../state/assets", () => ({
+rs.mock("../../state/assets", () => ({
   useRefreshAssetUrl: () => server.refresh,
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
 }));
 
-vi.mock("react-native", () => {
+rs.mock("react-native", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
   return {
     View: Slot,
@@ -29,7 +32,7 @@ vi.mock("react-native", () => {
     ScrollView: Slot,
     ActivityIndicator: () => null,
     Platform: { OS: "ios" },
-    Keyboard: { dismiss: vi.fn() },
+    Keyboard: { dismiss: rs.fn() },
     Pressable: (props: {
       readonly children?: ReactNode;
       readonly accessibilityLabel?: string;
@@ -57,7 +60,7 @@ vi.mock("react-native", () => {
     ),
   };
 });
-vi.mock("@legendapp/list/react-native", () => ({
+rs.mock("@legendapp/list/react-native", () => ({
   LegendList: (props: {
     readonly data: ZipTreeRow[];
     readonly ListHeaderComponent: ReactNode;
@@ -74,7 +77,7 @@ vi.mock("@legendapp/list/react-native", () => ({
     </div>
   ),
 }));
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Directory: class {
     create() {}
   },
@@ -94,16 +97,16 @@ vi.mock("expo-file-system", () => ({
     }
   },
 }));
-vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
-vi.mock("expo-crypto", () => ({ randomUUID: vi.fn() }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("expo/fetch", () => ({ fetch: fetchArchive }));
+rs.mock("expo-crypto", () => ({ randomUUID: rs.fn() }));
+rs.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ canGoBack: () => false }),
   usePreventRemove: (enabled: boolean, remove: () => void) => {
     navigation.remove = enabled ? remove : null;
   },
 }));
-vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
-vi.mock("../../components/ui/AppBar", () => {
+rs.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
+rs.mock("../../components/ui/AppBar", () => {
   interface Item {
     readonly id: string;
     readonly title?: string;
@@ -127,24 +130,24 @@ vi.mock("../../components/ui/AppBar", () => {
     }) => <div>{props.menus?.map((menu) => renderItems(menu.items))}</div>,
   };
 });
-vi.mock("../../components/ui/useBarInset", () => ({
+rs.mock("../../components/ui/useBarInset", () => ({
   useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
 }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
-vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
-vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
-vi.mock("../../lib/copyTextWithHaptic", () => ({}));
-vi.mock("./SourceFileSurface", () => ({
+rs.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+rs.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
+rs.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
+rs.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+rs.mock("../../lib/copyTextWithHaptic", () => ({}));
+rs.mock("./SourceFileSurface", () => ({
   SourceFileSurface: (props: { readonly contents: string }) => <pre>{props.contents}</pre>,
 }));
-vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
-vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
-vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
-vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
-vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
-vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
+rs.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
+rs.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
+rs.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
+rs.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
+rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     appearance: { codeWordBreak: false },
     themeVariables: { "--color-icon": "#000000" },
@@ -158,9 +161,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 
 function setup() {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // boundedZip yields on setTimeout once a slow runner spends 50ms reading, so settle drives both.
-  vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate", "setTimeout", "clearTimeout"] });
+  rs.useFakeTimers({ toFake: ["setImmediate", "clearImmediate", "setTimeout", "clearTimeout"] });
   files.clear();
   navigation.remove = null;
   server.capabilities = { repositoryIdentity: false };
@@ -181,8 +184,8 @@ function setup() {
   onTestFinished(() => {
     act(() => root.unmount());
     files.clear();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
+    rs.useRealTimers();
+    rs.unstubAllGlobals();
   });
   const props: ComponentProps<typeof ZipArchiveView> = {
     name: "archive.zip",
@@ -205,7 +208,7 @@ function setup() {
       await act(async () => root.render(<ZipArchiveView {...input} />));
     },
     settle: async (assert: () => void) => {
-      await act(async () => vi.runAllTimersAsync());
+      await act(async () => rs.runAllTimersAsync());
       assert();
     },
   };
@@ -218,8 +221,7 @@ it("opens an oversized ZIP chat attachment after the user confirms", async () =>
     attachmentUploads: true,
     fileAttachments: { maxUploadBytes: 1024 },
   };
-  const { fetch } = await import("expo/fetch");
-  vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
+  fetchArchive.mockImplementation(async () => ({
     ok: true,
     headers: new Headers(),
     body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
@@ -244,7 +246,7 @@ it("opens an oversized ZIP chat attachment after the user confirms", async () =>
     expect(screen.container.textContent).toContain("This file is too large to preview."),
   );
   expect(screen.container.textContent).toContain("51.0 MB");
-  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  expect(fetchArchive).not.toHaveBeenCalled();
   const load = Array.from(screen.container.querySelectorAll("button")).find(
     (button) => button.textContent === "Load anyway",
   );

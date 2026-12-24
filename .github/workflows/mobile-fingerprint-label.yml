@@ -19,7 +19,8 @@ permissions:
 jobs:
   label:
     name: Sync native change label
-    # A cancelled run was superseded by a newer push, whose run labels instead.
+    # A cancelled run was superseded by a newer one, which labels instead. Adding
+    # any label but `run-ci` completes the check as `skipped`, with no result.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success'

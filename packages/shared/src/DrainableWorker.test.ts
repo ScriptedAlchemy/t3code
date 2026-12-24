@@ -1,5 +1,5 @@
-import { it } from "@effect/vitest";
-import { describe, expect } from "vite-plus/test";
+import { it } from "effect-rstest";
+import { describe, expect } from "@rstest/core";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

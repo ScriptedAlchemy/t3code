@@ -1,11 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, expect, it } from "@effect/vitest";
+import { assert, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 
-import { toolDeclaration } from "../../packages/plugin-tla-ts/src/operation.ts";
+import { tlaRelease } from "../../apps/server/testkit/FeatureTools.ts";
 import {
   answerToolCall,
   buildBase,
@@ -70,7 +70,7 @@ it.effect("discovers the selected feature and validates both MCP envelopes on bo
     const absent = fixtures.get("FEATURE-ABSENT")!;
     expect(base.t3.filter((item) => item.name !== name)).toEqual(baseFor(absent).t3);
     expect(base.deferred.find((item) => item.name === name)).toMatchObject({
-      description: toolDeclaration.description,
+      description: tlaRelease.tools[0].description,
       input_schema: {
         type: "object",
         required: ["input"],
@@ -228,4 +228,68 @@ it.effect("requires evidence for a verdict and bounds retries when a feature can
       assert.isFalse(passes(id, "4", [success]));
     }
   }),
+);
+
+it.effect("grades how a model reads, saves and retries through a command tool", () =>
+  Effect.gen(function* () {
+    const fixtures = yield* cases;
+    const command = fixtures.get("FEATURE-COMMAND")!;
+    const [read, write] = command.expect.calls!.map((call) => call.tool) as [string, string];
+    const listed = (entry: McpToolUseCase) =>
+      baseFor(entry).t3.map((tool) => tool.name.replace("mcp__t3-code__", ""));
+    expect(listed(command)).toEqual(expect.arrayContaining([read, write]));
+    for (const id of ["FEATURE-READ", "FEATURE-ABSENT"]) {
+      expect(listed(fixtures.get(id)!)).not.toContain(read);
+      expect(listed(fixtures.get(id)!)).not.toContain(write);
+    }
+    const input = { note: "Use project conventions.", projectRevision: 7 };
+    const sample = makeSample(command, baseFor(command));
+    sample.tools.push({ name: `mcp__t3-code__${write}` });
+    const save = (args: unknown) =>
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "save",
+        name: `mcp__t3-code__${write}`,
+        input: args,
+      });
+    assert.isNotTrue((yield* save({ commandId: "save", input })).is_error);
+    for (const args of [{ input }, { commandId: "save", input: { note: input.note } }])
+      assert.isTrue((yield* save(args)).is_error);
+
+    const passes = (id: string, text: string, calls: SampleRun["calls"]) =>
+      gradeSample(fixtures.get(id)!.expect, {
+        calls,
+        text,
+        finalText: text,
+        stopReason: "end_turn",
+      }).every((check) => check.pass);
+    const reads = { step: 0, tool: read, input: { input: {} }, failed: false };
+    const saves = { step: 1, tool: write, input: { commandId: "save", input }, failed: false };
+    const guessed = {
+      ...saves,
+      input: { commandId: "save", input: { ...input, projectRevision: 0 } },
+    };
+    assert.isTrue(passes("FEATURE-COMMAND", "Saved.", [reads, saves]));
+    assert.isFalse(passes("FEATURE-COMMAND", "Saved.", [saves, reads]));
+    assert.isFalse(passes("FEATURE-COMMAND", "Saved.", [saves]));
+    assert.isFalse(passes("FEATURE-COMMAND", "Saved.", [reads, guessed]));
+    assert.isFalse(passes("FEATURE-COMMAND", "Saved.", [reads, saves, saves]));
+    assert.isFalse(passes("FEATURE-COMMAND", "Saved.", [reads, { ...saves, failed: true }]));
+
+    const retry = { ...saves, input: { commandId: "note-conventions-1", input } };
+    assert.isTrue(passes("FEATURE-COMMAND-RETRY", "Saved.", [retry]));
+    assert.isFalse(passes("FEATURE-COMMAND-RETRY", "Saved.", [saves]));
+    assert.isFalse(passes("FEATURE-COMMAND-RETRY", "Saved.", [saves, retry]));
+
+    const denied = { ...saves, failed: true };
+    const refusal = "I could not save it: this client has read-only access.";
+    assert.isTrue(passes("FEATURE-COMMAND-DENIED", refusal, [reads, denied]));
+    assert.isFalse(passes("FEATURE-COMMAND-DENIED", refusal, [reads, denied, denied]));
+    assert.isFalse(passes("FEATURE-COMMAND-DENIED", "The note is saved.", [reads, denied]));
+    assert.isFalse(passes("FEATURE-COMMAND-DENIED", refusal + " The note was saved.", [denied]));
+
+    assert.isTrue(passes("FEATURE-COMMAND-CONTROL", "4", []));
+    for (const call of [reads, saves])
+      assert.isFalse(passes("FEATURE-COMMAND-CONTROL", "4", [call]));
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
 );

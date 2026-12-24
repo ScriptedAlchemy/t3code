@@ -7,8 +7,6 @@ import {
   type PluginOperationResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import {
   scoringDomain,
@@ -16,8 +14,8 @@ import {
   type ScoringResult,
 } from "@t3tools/plugin-thread-context/scoring-metadata";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -32,7 +30,11 @@ import {
   threadWithHistory,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
+import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
+import { accessibleName, asLocator, pressKeys } from "./browserActions";
+import { within } from "@testing-library/dom";
+import { commands as commands2 } from "@rstest/browser";
 
 it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", async (layout) => {
   const mismatch = layout === "mismatch";
@@ -51,8 +53,8 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
           format: 1,
           selectedReplacement: "t3/composer-layout/compact",
           plugins: [
-            { enabled: true, release: composerLayoutRelease() },
-            { enabled: true, release: draftActionRelease() },
+            { enabled: true, release: composerLayoutRelease },
+            { enabled: true, release: draftActionRelease },
           ],
         }
       : undefined;
@@ -130,20 +132,27 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
   const status = page.getByTestId("federated-scoring-status");
   const editor = page.getByTestId("composer-editor");
   const contextAction = page.getByTestId("federated-thread-context");
-  const attach = page.getByRole("button", { name: "Attach files", exact: true });
-  const model = page.getByRole("button", { name: "GPT-5.4", exact: true });
   const send = page.getByRole("button", { name: "Submit message", exact: true });
-  const controls = [attach, model, contextAction, action, send];
-  if (layout !== "standard") {
-    controls.push(page.getByRole("button", { name: "Insert fixture draft", exact: true }));
-  }
-
   const checkFooter = () =>
-    vi.waitFor(() => {
-      expect(attach.element()).toBeEnabled();
-      expect(model.element()).toBeEnabled();
-      const bounds = controls.map((control) => {
-        const button = control.element();
+    rs.waitFor(() => {
+      expect(
+        within(document.body).getByRole("button", { name: accessibleName("Attach files", true) }),
+      ).toBeEnabled();
+      expect(
+        within(document.body).getByRole("button", { name: accessibleName("GPT-5.4", true) }),
+      ).toBeEnabled();
+      const queries = within(document.body);
+      const controls = [
+        queries.getByRole("button", { name: "Attach files" }),
+        queries.getByRole("button", { name: "GPT-5.4" }),
+        queries.getByTestId("federated-thread-context"),
+        queries.getByTestId("federated-scoring"),
+        queries.getByRole("button", { name: "Submit message" }),
+        ...(layout === "standard"
+          ? []
+          : [queries.getByRole("button", { name: "Insert fixture draft" })]),
+      ];
+      const bounds = controls.map((button) => {
         const label = button.getAttribute("aria-label") ?? button.textContent ?? "";
         const rect = button.getBoundingClientRect();
         expect(button).toBeVisible();
@@ -178,18 +187,18 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
     await expect.element(action).toBeDisabled();
     await expect
       .element(status)
-      .toHaveTextContent("Result scores need a matching plugin release on this environment.");
+      .toContainText("Result scores need a matching plugin release on this environment.");
     await expect
       .element(page.getByTestId("federated-thread-context-status"))
-      .toHaveTextContent("Thread context needs a matching plugin release on this environment.");
+      .toContainText("Thread context needs a matching plugin release on this environment.");
     await expect.element(contextAction).toBeDisabled();
     await checkFooter();
     return;
   }
 
   await page.getByRole("button", { name: "Expand composer" }).click();
-  await expect.element(editor).toHaveFocus();
-  await cdp().send("Input.insertText", { text: "Keep the result review draft" });
+  await expect.element(editor).toBeFocused();
+  await commands2.sendCdp("Input.insertText", { text: "Keep the result review draft" });
   if (layout === "compact") {
     await expect.element(page.getByTestId("federated-composer-compact")).toBeVisible();
   }
@@ -198,12 +207,10 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
   await expect.element(action).toBeEnabled();
   await checkFooter();
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  await rs.waitFor(() => expect(pending).toHaveLength(1));
   await expect.element(action).toBeDisabled();
-  await expect.element(editor).toHaveFocus();
-  await expect
-    .element(screen.container.querySelector<HTMLDivElement>('[data-chat-composer-footer="true"]'))
-    .toBeVisible();
+  await expect.element(editor).toBeFocused();
+  await expect.element(screen.locator.locator('[data-chat-composer-footer="true"]')).toBeVisible();
   await checkFooter();
   expect(pending[0]!.input).toMatchObject({
     pluginId: release.pluginId,
@@ -215,8 +222,10 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
     input: {},
   });
   await act(() => pending[0]!.reply(null));
-  await expect.element(status).toHaveTextContent("No completed result score yet.");
-  await expect.element(editor).toMatchTextContent(/Keep the result review draft/);
+  await expect
+    .element(status)
+    .toContainText("No result score yet. Check Plugin model use in Settings.");
+  await expect.element(editor).toContainText(/Keep the result review draft/);
   await checkFooter();
 
   const result = {
@@ -227,14 +236,14 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
     summary: "The result is clear and complete.",
   } satisfies typeof ScoringResult.Type;
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(2));
+  await rs.waitFor(() => expect(pending).toHaveLength(2));
   // A read-only score never writes the draft, so an edit while it is pending survives.
-  await userEvent.click(editor);
-  await userEvent.keyboard("{End}");
-  await cdp().send("Input.insertText", { text: " with a later edit" });
+  await asLocator(editor).click();
+  await pressKeys("{End}");
+  await commands2.sendCdp("Input.insertText", { text: " with a later edit" });
   await act(() => pending[1]!.reply(result));
-  await expect.element(status).toHaveTextContent("Score 87/100: The result is clear and complete.");
-  await expect.element(editor).toMatchTextContent(/Keep the result review draft with a later edit/);
+  await expect.element(status).toContainText("Score 87/100: The result is clear and complete.");
+  await expect.element(editor).toContainText(/Keep the result review draft with a later edit/);
 
   await checkFooter();
   await page.viewport(390, 844);
@@ -243,22 +252,22 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
   await checkFooter();
 
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(3));
+  await rs.waitFor(() => expect(pending).toHaveLength(3));
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
   await expect.element(action).toBeEnabled();
-  await vi.waitFor(() => expect(pending[2]!.finished).toBe(true));
+  await rs.waitFor(() => expect(pending[2]!.finished).toBe(true));
   await act(() => pending[2]!.reply({ ...result, summary: "A stale score from another thread" }));
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(4));
+  await rs.waitFor(() => expect(pending).toHaveLength(4));
   expect(pending[3]!.input.scope.threadId).toBe(second.id);
   await act(() => pending[3]!.reply({ ...result, evidenceTruncated: true }));
   await expect
     .element(status)
-    .toHaveTextContent("Score 87/100 (partial result): The result is clear and complete.");
+    .toContainText("Score 87/100 (partial result): The result is clear and complete.");
 
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(5));
+  await rs.waitFor(() => expect(pending).toHaveLength(5));
   await screen.unmount();
-  await vi.waitFor(() => expect(pending[4]!.finished).toBe(true));
+  await rs.waitFor(() => expect(pending[4]!.finished).toBe(true));
 });

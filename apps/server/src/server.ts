@@ -42,6 +42,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
@@ -127,6 +128,8 @@ import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as RetiredInference from "./retiredInference.ts";
@@ -156,6 +159,7 @@ import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
+import * as BrowserCredentialTargets from "./preview/BrowserCredentialTargets.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
@@ -262,6 +266,7 @@ import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as CloudCliState from "./cloud/CliState.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
+import * as ServerRestart from "./cloud/serverRestart.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HistoryReads from "./diagnostics/HistoryReads.ts";
@@ -845,9 +850,7 @@ const layerServerRestart = Layer.effect(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
-    // As in runServerCommand, only the desktop app passes a bootstrap token; `serve --mode desktop` by hand has no supervisor.
-    const desktopLaunched = config.mode === "desktop" && config.desktopBootstrapToken !== undefined;
-    if (!desktopLaunched && !launcher.managed) return null;
+    if (!ServerRestart.hasSupervisor(config, launcher.managed)) return null;
     // Stop as a SIGTERM would: runMain's listener interrupts the server, so its shutdown path runs.
     return Effect.sync(() => void process.emit("SIGTERM"));
   }),
@@ -857,7 +860,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   FeatureRuntime.layer.pipe(
     Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
     Layer.provide(layerIssueService),
+    Layer.provide(layerPullRequestService),
     Layer.provide(ProjectionStoreV2.layer),
+    Layer.tap((context) =>
+      PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+    ),
   ),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -981,11 +988,21 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(SecretCheck.layer),
     Layer.provideMerge(
       Layer.unwrap(
-        Effect.map(ServerConfig.ServerConfig, ({ stateDir }) =>
-          Layer.merge(
-            ProviderPluginInstaller.layer(stateDir),
-            FeaturePluginInstaller.layer(stateDir),
-          ),
+        Effect.map(
+          Effect.all([ServerConfig.ServerConfig, PeekabooAccess.PeekabooAccess]),
+          ([{ stateDir, providerActivation, featureActivation }, access]) =>
+            PluginCatalog.layer(stateDir, {
+              companionDisabled: access.companionDisabled,
+              provider: providerActivation,
+              feature: featureActivation,
+            }).pipe(
+              Layer.provideMerge(
+                Layer.merge(
+                  ProviderPluginInstaller.layer(stateDir),
+                  FeaturePluginInstaller.layer(stateDir),
+                ),
+              ),
+            ),
         ),
       ),
     ),
@@ -1031,6 +1048,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   );
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+  // One registry for the approval broker, the browser host and the preview tools.
+  Layer.provideMerge(BrowserCredentialTargets.layer),
   Layer.provideMerge(layerPtyAdapter),
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(
@@ -1060,6 +1079,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(FeatureHostLayers.layerEvents.pipe(Layer.provide(layerPersistence))),
+  Layer.provideMerge(PeekabooAccess.layer),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(
@@ -1235,7 +1255,12 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
-  Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
+  Layer.provide(
+    Layer.merge(
+      ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate)),
+      ServerRestart.layer.pipe(Layer.provide(layerServerRestart)),
+    ),
+  ),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
@@ -1294,8 +1319,16 @@ const layerMakeServer = Layer.unwrap(
       Effect.gen(function* () {
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+        const plugins = yield* Effect.serviceOption(ProviderPluginSource.ProviderPluginSource);
         yield* startup.awaitCommandReady.pipe(
-          Effect.andThen(receiver.announceServerReady),
+          Effect.andThen(
+            receiver.announceServerReady(
+              Option.match(plugins, {
+                onNone: () => [],
+                onSome: ({ waiting }) => waiting.map(({ pluginId }) => pluginId),
+              }),
+            ),
+          ),
           Effect.ignore,
           Effect.forkScoped,
         );

@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import { MspError } from "@muse-code/sdk";
 import {
   EnvironmentId,
@@ -815,6 +815,72 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("confirms only the injected Muse command once before a clean turn end", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      const messageId = yield* turn.steer("Focus on the parser");
+      const { commandId } = yield* fake.takeCall("turn/steer");
+      const item = {
+        kind: "userMessage",
+        turnId: nativeId,
+        text: "Focus on the parser",
+        status: "completed",
+        revision: 1,
+        steered: true,
+        commandId,
+        itemId: "user-1",
+      };
+      yield* fake.emit("item/completed", {
+        item: { ...item, commandId: "other", itemId: "other" },
+      });
+      yield* fake.emit("item/completed", { item });
+      yield* fake.emit("item/updated", { item: { ...item, revision: 2 } });
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+        [[messageId, "completed"]],
+      );
+      assert.lengthOf(
+        fake.calls.filter((c) => c.method === "turn/steer"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect.each([
+    { steered: false, retracted: false },
+    { steered: true, retracted: true },
+  ])(
+    "does not count a Muse user item as injected (steered $steered, retracted $retracted)",
+    ({ steered, retracted }) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* turn.steer("Hold off");
+        const { commandId } = yield* fake.takeCall("turn/steer");
+        yield* fake.emit("item/completed", {
+          item: {
+            kind: "userMessage",
+            turnId: nativeId,
+            itemId: "other",
+            commandId,
+            revision: 1,
+            status: "completed",
+            text: "Hold off",
+            steered,
+            retracted,
+          },
+        });
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        yield* turn.awaitTerminal();
+        assert.isEmpty(harness.eventsOf("steer.updated"));
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("steers only the active native turn and waits for confirmed interruption", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
@@ -833,6 +899,33 @@ describe("MuseAdapter", () => {
       yield* Fiber.join(interrupt);
       assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect.each(["refuses", "accepts, then its reply is lost"] as const)(
+    "says whether a steer can be sent again when Muse %s it",
+    (outcome) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { thread } = yield* openMuse(fake);
+        const { turn } = yield* startTurn(thread, fake);
+        fake.queueResponse(
+          "turn/steer",
+          outcome === "refuses"
+            ? new MspError({
+                code: -32030,
+                message: "The turn already ended",
+                data: { kind: "commandRejected" },
+              })
+            : new Error("The connection closed"),
+        );
+        const error = yield* turn.steer("Focus on the parser").pipe(Effect.flip);
+        if (outcome === "refuses") assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+        else
+          assert.deepInclude(error, {
+            _tag: "ProviderAdapterSteerRunError",
+            deliveryUnknown: true,
+          });
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("resumes the requested native session and reads the same session snapshot", () =>

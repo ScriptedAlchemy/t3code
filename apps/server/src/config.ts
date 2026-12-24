@@ -11,6 +11,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import type {
+  DesktopPackagedPluginDefaults,
   FeatureInstallPointer,
   OtlpEndpointSource,
   ProviderInstallPointer,
@@ -106,8 +107,11 @@ export class ServerConfig extends Context.Service<
     readonly noBrowser: boolean;
     readonly startupPresentation: StartupPresentation;
     readonly desktopBootstrapToken: string | undefined;
-    readonly featureActivation?: FeatureInstallPointer | "none" | undefined;
-    readonly providerActivation?: ProviderInstallPointer | "none" | undefined;
+    readonly packagedPluginDefaults?: DesktopPackagedPluginDefaults;
+    readonly featureActivation?: FeatureInstallPointer | "none" | "unreadable" | undefined;
+    readonly providerActivation?: ProviderInstallPointer | "none" | "unreadable" | undefined;
+    /** Left out by an earlier server of the same desktop launch, so this one leaves them out too. */
+    readonly heldProviderPlugins?: ReadonlyArray<string>;
     readonly desktopBootstrapSecret?: string | undefined;
     readonly desktopReadinessSecret?: string | undefined;
     readonly shellEnvironmentPrepared?: boolean | undefined;
@@ -313,6 +317,12 @@ export const resolveStaticDir = Effect.fn(function* () {
   }
   return undefined;
 });
+
+/** An installed feature that supplies the pstack pack instead of the bundled one. */
+export const pstackPluginId = Effect.map(
+  HostProcess.Environment,
+  (environment) => environment.T3CODE_PSTACK_PLUGIN?.trim() || undefined,
+);
 
 export const resolvePstackSourceRoot = Effect.fn("ServerConfig.resolvePstackSourceRoot")(
   function* () {

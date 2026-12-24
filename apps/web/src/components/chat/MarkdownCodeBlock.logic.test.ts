@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { markdownTree } from "../../markdown/wordsHast";
 import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";

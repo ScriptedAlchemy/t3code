@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import {
   CommandId,
   EnvironmentId,
@@ -20,12 +20,12 @@ import { projectKnowledgeComposerReference } from "../lib/projectKnowledgeCompos
 import { Sheet as AndroidSheet } from "./ui/Sheet.android";
 import type { SheetProps } from "./ui/Sheet.types";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   uuidSequence: 0,
   deliveryCapabilities: {} as Record<string, boolean | undefined>,
   curation: false,
   deliveries: null as unknown,
-  readDeliveries: vi.fn(),
+  readDeliveries: rs.fn(),
   focused: true,
   androidSheet: false,
   draft: {} as { text: string; context?: { records: unknown[] } },
@@ -33,22 +33,22 @@ const state = vi.hoisted(() => ({
   listInputs: [] as unknown[],
   search: null as unknown,
   source: null as unknown,
-  searchRequest: vi.fn(),
-  prepare: vi.fn(),
-  mutate: vi.fn(),
-  insert: vi.fn(),
-  setText: vi.fn(),
-  confirm: vi.fn(),
+  searchRequest: rs.fn(),
+  prepare: rs.fn(),
+  mutate: rs.fn(),
+  insert: rs.fn(),
+  setText: rs.fn(),
+  confirm: rs.fn(),
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: () => new Error("Request failed"),
 }));
-vi.mock("../lib/uuid", () => ({
+rs.mock("../lib/uuid", () => ({
   uuidv4: () => "00000000-0000-4000-8000-" + (++state.uuidSequence).toString(16).padStart(12, "0"),
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => state.focused }));
-vi.mock("uniwind", () => ({ useResolveClassNames: () => ({}) }));
-vi.mock("react-native-screens", () => ({
+rs.mock("@react-navigation/native", () => ({ useIsFocused: () => state.focused }));
+rs.mock("uniwind", () => ({ useResolveClassNames: () => ({}) }));
+rs.mock("react-native-screens", () => ({
   FormSheet: ({
     children,
     isOpen,
@@ -71,14 +71,14 @@ vi.mock("react-native-screens", () => ({
       </div>
     ) : null,
 }));
-vi.mock("./ui/AppBar", () => ({
+rs.mock("./ui/AppBar", () => ({
   AppBar: ({ onBack }: { onBack: () => void }) => <button onClick={onBack}>Header Back</button>,
 }));
-vi.mock("../state/session", () => ({ useEnvironmentScope: () => true }));
-vi.mock("react-native-safe-area-context", () => ({
+rs.mock("../state/session", () => ({ useEnvironmentScope: () => true }));
+rs.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Platform: { OS: "android" },
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -113,7 +113,7 @@ vi.mock("react-native", () => ({
     />
   ),
 }));
-vi.mock("./ui/AppText", () => ({
+rs.mock("./ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   AppTextInput: ({
     accessibilityLabel,
@@ -131,7 +131,7 @@ vi.mock("./ui/AppText", () => ({
     />
   ),
 }));
-vi.mock("./ui/Button", () => ({
+rs.mock("./ui/Button", () => ({
   Button: ({
     label,
     onPress,
@@ -146,7 +146,7 @@ vi.mock("./ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("./ui/Sheet", () => ({
+rs.mock("./ui/Sheet", () => ({
   Sheet: (props: SheetProps) =>
     state.androidSheet ? (
       <AndroidSheet {...props} />
@@ -157,9 +157,9 @@ vi.mock("./ui/Sheet", () => ({
       </div>
     ),
 }));
-vi.mock("./ui/Dialog", () => ({ confirm: (request: unknown) => state.confirm(request) }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: (value: unknown) => value }));
-vi.mock("../state/server", () => ({
+rs.mock("./ui/Dialog", () => ({ confirm: (request: unknown) => state.confirm(request) }));
+rs.mock("@effect/atom-react", () => ({ useAtomValue: (value: unknown) => value }));
+rs.mock("../state/server", () => ({
   serverEnvironment: {
     configValueAtom: (environmentId: string) => ({
       environment: {
@@ -173,7 +173,7 @@ vi.mock("../state/server", () => ({
     }),
   },
 }));
-vi.mock("../state/projectKnowledge", () => ({
+rs.mock("../state/projectKnowledge", () => ({
   projectKnowledge: {
     readDeliveries: (request: unknown) => {
       state.readDeliveries(request);
@@ -193,7 +193,7 @@ vi.mock("../state/projectKnowledge", () => ({
     mutate: { permissionAtom: () => true },
   },
 }));
-vi.mock("../state/query", () => ({
+rs.mock("../state/query", () => ({
   useEnvironmentQuery: (data: unknown) => ({
     data,
     error: null,
@@ -201,37 +201,37 @@ vi.mock("../state/query", () => ({
     refresh: () => {},
   }),
 }));
-vi.mock("../state/use-atom-command", () => ({
+rs.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) =>
     (command as { kind?: string }).kind === "prepare" ? state.prepare : state.mutate,
 }));
-vi.mock("../state/use-composer-drafts", () => ({
+rs.mock("../state/use-composer-drafts", () => ({
   useComposerDraft: () => state.draft,
   getComposerDraftSnapshot: () => state.draft,
   insertComposerDraftContext: (...args: unknown[]) => state.insert(...args),
   setComposerDraftText: (...args: unknown[]) => state.setText(...args),
 }));
-vi.mock("../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => () => {} }));
-vi.mock("../features/files/SourceFileSurface", () => ({ SourceFileSurface: () => null }));
-vi.mock("../features/review/ReviewCommentCard", () => ({
+rs.mock("../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => () => {} }));
+rs.mock("../features/files/SourceFileSurface", () => ({ SourceFileSurface: () => null }));
+rs.mock("../features/review/ReviewCommentCard", () => ({
   ReviewCommentCard: () => null,
   useReviewCommentColors: () => ({}),
 }));
-vi.mock("../features/review/reviewDiffRendering", () => ({ REVIEW_MONO_FONT_FAMILY: "monospace" }));
-vi.mock("../lib/composerImages", () => ({
+rs.mock("../features/review/reviewDiffRendering", () => ({ REVIEW_MONO_FONT_FAMILY: "monospace" }));
+rs.mock("../lib/composerImages", () => ({
   composerAttachmentInlineUri: () => undefined,
   isFileBackedComposerAttachment: () => false,
 }));
-vi.mock("../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => vi.fn() }));
-vi.mock("../features/files/SourceFileSurface", () => ({ SourceFileSurface: () => null }));
-vi.mock("../lib/contextImageGallery", () => ({ contextImageGallery: () => [] }));
-vi.mock("./ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
-vi.mock("./ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
-vi.mock("./ComposerContextAttachment", () => ({ ComposerContextAttachment: () => null }));
-vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => rs.fn() }));
+rs.mock("../features/files/SourceFileSurface", () => ({ SourceFileSurface: () => null }));
+rs.mock("../lib/contextImageGallery", () => ({ contextImageGallery: () => [] }));
+rs.mock("./ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+rs.mock("./ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
+rs.mock("./ComposerContextAttachment", () => ({ ComposerContextAttachment: () => null }));
+rs.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeId: "default", themeAppearance: "dark" }),
 }));
-vi.mock("../features/terminal/terminalTheme", () => ({ getMobileTerminalTheme: () => ({}) }));
+rs.mock("../features/terminal/terminalTheme", () => ({ getMobileTerminalTheme: () => ({}) }));
 import { ComposerContextSheet } from "./ComposerContextSheet";
 import { ProjectKnowledgeEntry, requestProjectMemory } from "./ProjectKnowledgeEntry";
 
@@ -314,7 +314,7 @@ function setup(entries: Array<typeof scope> = [scope], curation = false) {
   state.insert.mockReset().mockReturnValue(true);
   state.setText.mockReset();
   state.confirm.mockReset();
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
   const renderEntries = () =>
@@ -349,7 +349,7 @@ function setup(entries: Array<typeof scope> = [scope], curation = false) {
     unmount: () => act(() => root.unmount()),
     [Symbol.dispose]: () => {
       act(() => root.unmount());
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     },
   };
 }

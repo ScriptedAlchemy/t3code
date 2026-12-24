@@ -47,6 +47,8 @@ export interface CachedFile {
   readonly size: number;
   readonly mtimeMs: number;
   readonly provider: UsageProviderKind;
+  /** The plugin reader that parsed this file. Absent for readers that ship with the host. */
+  readonly readerId?: string;
   readonly records: readonly UsageRecord[];
   /** Unterminated tail records stay separate because incremental parsing rereads them. */
   readonly tailRecords: readonly UsageRecord[];
@@ -79,6 +81,7 @@ interface SerializedFile {
   readonly s: number;
   readonly m: number;
   readonly p: UsageProviderKind;
+  readonly ri?: string;
   readonly r: readonly SerializedRecord[];
   readonly t: readonly SerializedRecord[];
   readonly mr: number;
@@ -149,6 +152,7 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
     s: entry.size,
     m: entry.mtimeMs,
     p: entry.provider,
+    ...(entry.readerId === undefined ? {} : { ri: entry.readerId }),
     r: entry.records.map(serializeRecord),
     t: entry.tailRecords.map(serializeRecord),
     mr: entry.malformedRecords.length,
@@ -222,6 +226,7 @@ function isRecordArray(value: unknown): value is readonly unknown[] {
 
 export function decodeScanCache(
   document: unknown,
+  /** The host's own readers. A plugin's state is checked only when that plugin resumes from it. */
   formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
 ): ScanCache {
   const cache: ScanCache = new Map();
@@ -366,8 +371,8 @@ export function decodeScanCache(
     const entry = raw as Partial<SerializedFile>;
     if (typeof entry.s !== "number" || typeof entry.m !== "number") continue;
     if (entry.p === undefined) continue;
+    const readerId = typeof entry.ri === "string" ? entry.ri : undefined;
     const format = formats.get(entry.p);
-    if (format === undefined) continue;
     if (!isRecordArray(entry.r) || !isRecordArray(entry.t)) continue;
     const malformedCount = entry.mr === undefined ? 0 : entry.mr;
     if (!Number.isSafeInteger(malformedCount) || malformedCount < 0) continue;
@@ -399,19 +404,20 @@ export function decodeScanCache(
     ) {
       continue;
     }
+    // Corrupt, or saved by a plugin before entries named their reader. Never resume from it, but keep
+    // the records: they may be the only copy of a deleted transcript's usage.
+    const unusableState = readerId === undefined && isValidState.get(entry.p)?.(entry.cs) === false;
     // Keep history for deleted rollouts, but re-parse incompatible reducer state:
     // v13 1h cache writes, v14 Codex ledgers, v15 rewound Codex counters,
     // v17 time-keyed Grok turns, v18 Grok modelCalls, v19 Claude thinking tokens,
     // v21 Grok negative model costs.
     const legacy =
+      unusableState ||
       (entry.p === "claude" && version < 19) ||
       (entry.p === "grok" && version < 21) ||
-      (format.state !== undefined &&
+      (format?.state !== undefined &&
         (version < 6 ||
           (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
-    // A corrupt state disqualifies the entry: resuming with it would attach
-    // appended usage to the wrong model or replay fork-copied history.
-    if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
     // Before v16 a Codex baseline can lack the time of its latest move, or carry an older one,
     // and that time keeps a re-emitted older snapshot from billing twice. A grown file re-parses
     // whole instead of resuming.
@@ -426,6 +432,7 @@ export function decodeScanCache(
       size: legacy || undated ? -1 : entry.s,
       mtimeMs: entry.m,
       provider,
+      ...(readerId === undefined ? {} : { readerId }),
       records,
       tailRecords,
       malformedRecords: malformedRecords ?? [],

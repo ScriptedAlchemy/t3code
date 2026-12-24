@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { DraftInput } from "../components/ui/draft-input";
+import { page } from "@rstest/browser";
 
 describe("settings draft commits", () => {
   it("preserves an external update when an untouched field loses focus", async () => {
@@ -16,7 +16,7 @@ describe("settings draft commits", () => {
 
     saved = "/projects";
     await screen.rerender(<DraftInput value={saved} onCommit={commit} />);
-    await userEvent.tab();
+    await page.keyboard.tab();
 
     expect(saved).toBe("/projects");
   });

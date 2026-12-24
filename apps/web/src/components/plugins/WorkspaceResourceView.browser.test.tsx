@@ -1,8 +1,8 @@
 import { PreviewTabId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import type { WorkspaceObservation, WorkspaceResource } from "@t3tools/plugin-api/ui";
 import { StrictMode } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import "~/index.css";
 
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
@@ -16,6 +16,8 @@ import {
 } from "./WorkspaceResourceView";
 import { WorkspaceHostContext, type WorkspaceHost } from "./workspaceHostContext";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 function createHost() {
   const scope = {
@@ -42,15 +44,15 @@ function createFrameFixture() {
     threadId: host.scope.threadId,
     tabId: "test-tab",
   } satisfies WorkspaceResource;
-  const stop = vi.fn();
-  const source = vi.fn<WorkspaceFrameSource>((canvas, { onFrame }) => {
+  const stop = rs.fn();
+  const source = rs.fn<WorkspaceFrameSource>((canvas, { onFrame }) => {
     const context = canvas.getContext("2d")!;
     context.fillStyle = "#24a050";
     context.fillRect(0, 0, 1, 1);
     onFrame();
     return stop;
   });
-  const observations = vi.fn<(observation: WorkspaceObservation | null) => void>();
+  const observations = rs.fn<(observation: WorkspaceObservation | null) => void>();
   const view = ({
     live,
     hidden = false,
@@ -92,7 +94,7 @@ it("retains paused source bytes, updates without stealing focus, and withdraws o
     path: "example.ts",
   } satisfies WorkspaceResource;
   const current = { scope, connection, resourceAllowed, canAttach: true };
-  const observations = vi.fn<(observation: WorkspaceObservation | null) => void>();
+  const observations = rs.fn<(observation: WorkspaceObservation | null) => void>();
   const original = "const original = 1;\n";
   const changed = "const changed = 2;\n";
   const view = (text: string, live = false, host: WorkspaceHost = initialHost) => (
@@ -123,7 +125,7 @@ it("retains paused source bytes, updates without stealing focus, and withdraws o
 
   await screen.rerender(view(changed));
   await expect.element(originalLine).toBeVisible();
-  await expect.element(changedLine).not.toBeInTheDocument();
+  await expect.element(changedLine).not.toBeAttached();
   expect(captures.resolve(first, current)).toMatchObject({ text: original });
 
   await screen.rerender(view(original, true));
@@ -134,10 +136,12 @@ it("retains paused source bytes, updates without stealing focus, and withdraws o
 
   const composer = screen.getByRole("textbox", { name: "Composer" });
   await composer.click();
-  await expect.element(composer).toHaveFocus();
+  await expect.element(composer).toBeFocused();
   await screen.rerender(view(changed, true));
   await expect.element(changedLine).toBeVisible();
-  expect(document.activeElement).toBe(composer.element());
+  expect(document.activeElement).toBe(
+    within(screen.container).getByRole("textbox", { name: accessibleName("Composer", false) }),
+  );
   const latest = observations.mock.lastCall![0]!;
   expect(captures.resolve(latest, current)).toMatchObject({ text: changed });
   expect(captures.resolve(first, current)).toEqual({
@@ -149,7 +153,7 @@ it("retains paused source bytes, updates without stealing focus, and withdraws o
   await expect
     .element(screen.getByText("This resource is outside the active workspace."))
     .toBeVisible();
-  await expect.element(changedLine).not.toBeInTheDocument();
+  await expect.element(changedLine).not.toBeAttached();
   expect(observations).toHaveBeenLastCalledWith(null);
   expect(captures.resolve(latest, current)).toEqual({
     status: "refused",
@@ -158,15 +162,16 @@ it("retains paused source bytes, updates without stealing focus, and withdraws o
 
   await screen.rerender(view(changed, true, { ...initialHost, connection: null }));
   await expect.element(screen.getByText("This workspace is disconnected.")).toBeVisible();
-  await expect.element(changedLine).not.toBeInTheDocument();
+  await expect.element(changedLine).not.toBeAttached();
 });
 
 it("stops and resumes live frame work when the document or panel is hidden", async () => {
   const { source, stop, observations, view } = createFrameFixture();
   await using screen = await render(view({ live: true }));
-  await vi.waitFor(() => expect(source).toHaveBeenCalledTimes(1));
-  const image = screen.getByRole("img", { name: "Browser frame" });
-  const canvas = image.element().querySelector("canvas")!;
+  await rs.waitFor(() => expect(source).toHaveBeenCalledTimes(1));
+  const canvas = within(screen.container)
+    .getByRole("img", { name: accessibleName("Browser frame", false) })
+    .querySelector("canvas")!;
   expect(readPixel(canvas)).toEqual([36, 160, 80, 255]);
 
   const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
@@ -185,17 +190,21 @@ it("stops and resumes live frame work when the document or panel is hidden", asy
     });
 
   await setVisibility("hidden");
-  await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  await rs.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
   expect(readPixel(canvas)).toEqual([36, 160, 80, 255]);
   await setVisibility("visible");
-  await vi.waitFor(() => expect(source).toHaveBeenCalledTimes(2));
+  await rs.waitFor(() => expect(source).toHaveBeenCalledTimes(2));
 
   await screen.rerender(view({ live: true, hidden: true }));
-  await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
+  await rs.waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
   expect(readPixel(canvas)).toEqual([36, 160, 80, 255]);
   await screen.rerender(view({ live: true }));
-  await vi.waitFor(() => expect(source).toHaveBeenCalledTimes(3));
-  expect(image.element().querySelector("canvas")).toBe(canvas);
+  await rs.waitFor(() => expect(source).toHaveBeenCalledTimes(3));
+  expect(
+    within(screen.container)
+      .getByRole("img", { name: accessibleName("Browser frame", false) })
+      .querySelector("canvas"),
+  ).toBe(canvas);
   expect(observations).toHaveBeenCalled();
   expect(observations.mock.calls.every(([observation]) => observation === null)).toBe(true);
 });
@@ -213,11 +222,17 @@ it("holds and captures the first paused frame without restarting on a new source
   const captured = captures.resolve(observation, current);
   expect(captured).toMatchObject({ image: { blob: expect.any(Blob) } });
 
-  const replacement = vi.fn<WorkspaceFrameSource>(() => () => {});
+  const replacement = rs.fn<WorkspaceFrameSource>(() => () => {});
   await screen.rerender(view({ live: false, replacement }));
   expect(source).toHaveBeenCalledTimes(1);
   expect(replacement).not.toHaveBeenCalled();
-  expect(readPixel(image.element().querySelector("canvas")!)).toEqual([36, 160, 80, 255]);
+  expect(
+    readPixel(
+      within(screen.container)
+        .getByRole("img", { name: accessibleName("Browser frame", false) })
+        .querySelector("canvas")!,
+    ),
+  ).toEqual([36, 160, 80, 255]);
   expect(captures.resolve(observation, current)).toBe(captured);
 });
 
@@ -287,17 +302,22 @@ it("retains the URL label and timestamp of the pixels painted before pause", asy
   const paintedAt = "2026-12-20T12:00:00.000Z";
   const first = "Browser frame: https://example.test/a";
   const next = "Browser frame: https://example.test/b";
-  vi.setSystemTime(paintedAt);
-  using _time = { [Symbol.dispose]: () => vi.useRealTimers() };
+  rs.setSystemTime(new Date(paintedAt));
+  using _time = { [Symbol.dispose]: () => rs.useRealTimers() };
   await using screen = await render(view({ live: true, label: first }));
   await expect.element(screen.getByText("Live screen")).toBeVisible();
 
-  vi.setSystemTime("2026-12-20T12:01:00.000Z");
+  rs.setSystemTime(new Date("2026-12-20T12:01:00.000Z"));
   await screen.rerender(view({ live: true, label: next }));
   await screen.rerender(view({ live: false, label: next }));
   await expect.element(screen.getByText("Paused frame")).toBeVisible();
-  const image = screen.getByRole("img", { name: first });
-  expect(readPixel(image.element().querySelector("canvas")!)).toEqual([36, 160, 80, 255]);
+  expect(
+    readPixel(
+      within(screen.container)
+        .getByRole("img", { name: accessibleName(first, false) })
+        .querySelector("canvas")!,
+    ),
+  ).toEqual([36, 160, 80, 255]);
   const observation = observations.mock.lastCall![0]!;
   expect(observation.label).toBe(first);
   expect(captures.resolve(observation, current)).toMatchObject({
@@ -334,7 +354,7 @@ it("reveals the citation on a fresh viewer and keeps a manual scroll across sour
   await getSyntaxHighlighterPromise("text");
   await using screen = await render(view(contents));
   const scroller = () => screen.container.querySelector(".file-preview-virtualizer")!;
-  await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+  await rs.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
   scroller().scrollTop = 0;
   await expect.element(screen.getByText("line 1", { exact: true })).toBeVisible();
   await screen.rerender(view(`updated\n${contents}`));
@@ -348,7 +368,7 @@ it("captures the exact selection and expands to whole lines only when Quote is i
   const current = { scope, connection, resourceAllowed, canAttach: true };
   const resource = { kind: "file", ...scope, path: "selection.txt" } as const;
   const text = "first line\nsecond line\n";
-  const observations = vi.fn<(observation: WorkspaceObservation | null) => void>();
+  const observations = rs.fn<(observation: WorkspaceObservation | null) => void>();
   await getSyntaxHighlighterPromise("text");
   await using screen = await render(
     <WorkspaceHostContext value={host}>

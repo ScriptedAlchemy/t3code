@@ -14,26 +14,26 @@ import {
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../test/render";
 
-const testState = vi.hoisted(() => ({
+const testState = rs.hoisted(() => ({
   scopes: new Set<string>(),
   snapshot: null as EnvironmentCloudLinkStateResult | null,
   renderedSnapshot: null as EnvironmentCloudLinkStateResult | null,
   relayProviderKind: null as RelayManagedEndpointProviderKind | null,
-  getToken: vi.fn<() => Promise<string | null>>(),
-  link: vi.fn(),
-  unlink: vi.fn(),
-  preferences: vi.fn(),
-  refreshDiscovery: vi.fn(),
-  refreshLink: vi.fn(),
-  toast: vi.fn(),
+  getToken: rs.fn<() => Promise<string | null>>(),
+  link: rs.fn(),
+  unlink: rs.fn(),
+  preferences: rs.fn(),
+  refreshDiscovery: rs.fn(),
+  refreshLink: rs.fn(),
+  toast: rs.fn(),
 }));
 
-vi.mock(import("@effect/atom-react"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@effect/atom-react"), () => ({
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (() => ({
     environments: new Map(
       testState.relayProviderKind === null
@@ -47,16 +47,22 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
     ),
   })) as never,
 }));
-vi.mock(import("@clerk/react"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@clerk/react"), () => ({
+  ...rs.requireActual<typeof import("@clerk/react")>("@clerk/react"),
   useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
 }));
-vi.mock(import("../components/ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("../components/ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } as never };
 });
-vi.mock(import("../state/relay"), async (original) => {
-  const actual = await original();
+rs.mock(import("../state/relay"), () => {
+  const actual = rs.requireActual<typeof import("../state/relay")>("../state/relay");
   return {
     ...actual,
     relayEnvironmentDiscovery: {
@@ -65,23 +71,23 @@ vi.mock(import("../state/relay"), async (original) => {
     } as never,
   };
 });
-vi.mock(import("../state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/session"), () => ({
+  ...rs.requireActual<typeof import("../state/session")>("../state/session"),
   readEnvironmentScope: (_environmentId, scope) => testState.scopes.has(scope),
   readEnvironmentCanConfigureRelay: () => testState.scopes.has(AuthRelayConfigureScope),
 }));
-vi.mock(import("../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../state/use-atom-command")>("../state/use-atom-command"),
   useAtomCommand: ((command: unknown) => command) as never,
 }));
-vi.mock(import("./linkEnvironmentAtoms"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./linkEnvironmentAtoms"), () => ({
+  ...rs.requireActual<typeof import("./linkEnvironmentAtoms")>("./linkEnvironmentAtoms"),
   linkEnvironment: testState.link as never,
   unlinkEnvironment: testState.unlink as never,
   updateEnvironmentPreferences: testState.preferences as never,
 }));
-vi.mock(import("./cloudLinkState"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./cloudLinkState"), () => ({
+  ...rs.requireActual<typeof import("./cloudLinkState")>("./cloudLinkState"),
   readCachedCloudLinkState: () => testState.snapshot,
   useCloudLinkState: ((environmentId: EnvironmentId | null) => ({
     target: environmentId === null ? null : { environmentId },
@@ -91,13 +97,21 @@ vi.mock(import("./cloudLinkState"), async (original) => ({
     refresh: testState.refreshLink,
   })) as never,
 }));
-vi.mock(import("./publicConfig"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./publicConfig"), () => ({
+  ...rs.requireActual<typeof import("./publicConfig")>("./publicConfig"),
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
+
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "../components/ui/toast" with { rstest: "importActual" };
 
 const target = { environmentId: EnvironmentId.make("service") };
 const linkedState: EnvironmentCloudLinkStateResult = {
@@ -164,7 +178,7 @@ function setup() {
   }
   testState.refreshLink.mockReset();
   testState.toast.mockReset();
-  return vi.spyOn(console, "error").mockImplementation(() => undefined);
+  return rs.spyOn(console, "error").mockImplementation(() => undefined);
 }
 
 describe("useCloudLinkController", () => {

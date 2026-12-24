@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { showContextMenuFallback } from "./contextMenuFallback";
 
@@ -186,19 +186,19 @@ function findButton(label: string): FakeElement | undefined {
 }
 
 beforeEach(() => {
-  vi.stubGlobal("document", new FakeDocument());
-  vi.stubGlobal("HTMLElement", FakeElement);
-  vi.stubGlobal("window", {
+  rs.stubGlobal("document", new FakeDocument());
+  rs.stubGlobal("HTMLElement", FakeElement);
+  rs.stubGlobal("window", {
     innerWidth: 1280,
     innerHeight: 800,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: rs.fn(),
+    removeEventListener: rs.fn(),
   });
-  vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
+  rs.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
     callback(0);
     return 0;
   });
-  vi.stubGlobal(
+  rs.stubGlobal(
     "MouseEvent",
     class extends FakeDomEvent {
       constructor(type: string, init: Record<string, unknown> = {}) {
@@ -206,7 +206,7 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal(
+  rs.stubGlobal(
     "KeyboardEvent",
     class extends FakeDomEvent {
       constructor(type: string, init: Record<string, unknown> = {}) {
@@ -217,13 +217,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  rs.unstubAllGlobals();
 });
 
 describe("showContextMenuFallback", () => {
   it("ignores a click from the gesture that opened the menu", async () => {
     let enablePointerSelection: ((time: number) => void) | undefined;
-    vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
+    rs.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
       enablePointerSelection = callback;
       return 0;
     });

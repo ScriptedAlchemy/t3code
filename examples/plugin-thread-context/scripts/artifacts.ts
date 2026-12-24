@@ -19,6 +19,7 @@ const artifactDirectories = {
   "thread-policy-node": "thread-policy/node",
   "thread-routing-node": "thread-routing/node",
   "thread-continuation-node": "thread-continuation/node",
+  "policy-recovery-node": "policy-recovery/node",
   "context-notes-node": "context/notes-node",
   "context-policy-node": "context/policy-node",
 };
@@ -101,15 +102,17 @@ export const acquireThreadContextArtifacts = (
 
 export const acquirePreviewArtifacts = (port: number) => acquireArtifacts(port, "preview/node");
 
-/** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
-export async function serveThreadContextArtifacts(port = 3103) {
+export const serveThreadContextArtifacts = (
+  port = 3103,
+  target: keyof typeof artifactDirectories = "node",
+) => serveArtifacts(acquireThreadContextArtifacts(port, target));
+
+/** Promise adapter for the packaged-app scripts; every server resource belongs to this scope. */
+async function serveArtifacts(acquire: ReturnType<typeof acquireArtifacts>) {
   const scope = await Effect.runPromise(Scope.make());
   try {
     const artifact = await Effect.runPromise(
-      acquireThreadContextArtifacts(port).pipe(
-        Scope.provide(scope),
-        Effect.provide(NodeServices.layer),
-      ),
+      acquire.pipe(Scope.provide(scope), Effect.provide(NodeServices.layer)),
     );
     return { ...artifact, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
   } catch (cause) {

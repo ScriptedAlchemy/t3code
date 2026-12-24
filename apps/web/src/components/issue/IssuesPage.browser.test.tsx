@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 
@@ -21,10 +21,10 @@ const selectedIssue = {
   scope: "owner/repo",
   key: "7",
 } as const;
-const state = vi.hoisted(() => ({
-  navigate: vi.fn(),
+const state = rs.hoisted(() => ({
+  navigate: rs.fn(),
   loadPage:
-    vi.fn<
+    rs.fn<
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
@@ -34,20 +34,20 @@ const state = vi.hoisted(() => ({
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
 
-vi.mock(import("@tanstack/react-router"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@tanstack/react-router"), () => ({
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
   useNavigate: (() => state.navigate) as never,
   useSearch: (() => state.search ?? selectedIssue) as never,
 }));
-vi.mock(import("~/state/server"), async (original) => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("~/state/server"), () => {
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("~/state/server")>("~/state/server"),
     primaryServerKeybindingsAtom: Atom.make(DEFAULT_RESOLVED_KEYBINDINGS) as never,
   };
 });
-vi.mock(import("~/state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/environments"), () => ({
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironments: (() => ({
     environments: [
       {
@@ -59,12 +59,12 @@ vi.mock(import("~/state/environments"), async (original) => ({
   })) as never,
   useIssuesSupported: () => true,
 }));
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/entities"), () => ({
+  ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   useProjects: () => [],
 }));
-vi.mock(import("~/state/issues"), async (original) => {
-  const actual = await original();
+rs.mock(import("~/state/issues"), () => {
+  const actual = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   return {
     ...actual,
     issueEnvironment: {
@@ -99,9 +99,11 @@ vi.mock(import("~/state/issues"), async (original) => {
     }),
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => {
-  const { useAtomCommand } = await original();
-  const { issueEnvironment } = await import("~/state/issues");
+rs.mock(import("~/state/use-atom-command"), () => {
+  const { useAtomCommand } = rs.requireActual<typeof import("~/state/use-atom-command")>(
+    "~/state/use-atom-command",
+  );
+  const { issueEnvironment } = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   return {
     useAtomCommand: (command, options) =>
       Object.is(command, issueEnvironment.listPage)
@@ -116,6 +118,8 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { IssuesPage } from "./IssuesPage";
+
+import { within } from "@testing-library/dom";
 
 function setup() {
   state.navigate.mockReset();
@@ -190,7 +194,13 @@ describe("IssuesPage selection", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF)
         .isOpen;
 
-    await act(() => (row.element() as HTMLButtonElement).click());
+    await act(() =>
+      (
+        within(screen.container).getByRole("button", {
+          name: /Selected issue/,
+        }) as HTMLButtonElement
+      ).click(),
+    );
     state.search = selectedIssue;
     await screen.rerender(ui());
     await expect.element(row).toHaveAttribute("aria-current", "true");
@@ -211,17 +221,22 @@ describe("IssuesPage selection", () => {
   it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
     using setupState = setup();
     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    using _clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const writeText = rs.fn().mockResolvedValue(undefined);
+    using _clipboard = rs.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const ui = () => (
       <RegistryContext value={setupState.registry}>
         <IssuesPage />
       </RegistryContext>
     );
     await using screen = await render(ui());
-    const row = screen.getByRole("button", { name: /Selected issue/ });
-    await act(() => (row.element() as HTMLButtonElement).click());
+    await act(() =>
+      (
+        within(screen.container).getByRole("button", {
+          name: /Selected issue/,
+        }) as HTMLButtonElement
+      ).click(),
+    );
 
     await act(() => {
       document.dispatchEvent(

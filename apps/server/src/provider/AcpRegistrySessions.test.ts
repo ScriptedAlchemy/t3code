@@ -5,7 +5,7 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   AcpRegistryOperationError,
   EventId,

@@ -5,7 +5,7 @@ import {
   type ThreadPolicyRebindResult,
 } from "@t3tools/contracts";
 import type { FeatureThreadPolicyResult } from "@t3tools/plugin-api/feature-client";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";

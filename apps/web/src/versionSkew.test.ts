@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
-vi.mock("./branding", () => branding);
+const branding = rs.hoisted(() => ({ APP_VERSION: "0.0.34" }));
+rs.mock("./branding", () => branding);
 import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
 
 const MISMATCH_HINT =

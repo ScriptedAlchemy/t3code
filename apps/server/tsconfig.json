@@ -9,6 +9,7 @@
     "stories",
     "replays",
     "testkit",
+    "rstack.config.ts",
     "vite.config.ts",
     "scripts",
     "benchmarks",

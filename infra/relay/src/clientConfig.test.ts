@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import { PublishClientConfig, reconcileEnvFile, tokenDigest } from "./clientConfig.ts";

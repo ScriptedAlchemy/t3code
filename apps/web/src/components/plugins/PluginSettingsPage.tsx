@@ -6,7 +6,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { PluginPageSettings } from "@t3tools/plugin-api/ui";
+import { PluginHostProvider, type PluginPageSettings } from "@t3tools/plugin-api/ui";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";
 import { Suspense, useLayoutEffect, useRef } from "react";
@@ -32,38 +32,24 @@ import {
   pluginSettingsSearch,
   resolvePluginSetting,
   retainedPluginThread,
-  useSettingsPages,
 } from "./pluginPageSettings";
 
 interface PluginSettingsPageProps {
-  readonly id: string | undefined;
   /** The thread the user came from; it is carried back only while it is still live in the target. */
   readonly threadId?: ThreadId | undefined;
   /** The search hit that opened the page. Only a project target may receive it. */
   readonly resultKey?: string | undefined;
-  readonly environmentId?: EnvironmentId | undefined;
-  readonly projectId?: ProjectId | undefined;
 }
 
-export function PluginSettingsPage({
-  environmentId,
-  projectId,
-  ...props
-}: PluginSettingsPageProps) {
-  return environmentId && projectId ? (
-    <DirectProjectPage {...props} environmentId={environmentId} projectId={projectId} />
-  ) : (
-    <ScopedSettingsPage {...props} projectId={projectId} />
-  );
-}
-
-function DirectProjectPage({
+/** Turns a direct link's environment and project into the Settings scope that names them. */
+export function DirectProjectPage({
   id,
   threadId,
   resultKey,
   environmentId,
   projectId,
 }: PluginSettingsPageProps & {
+  readonly id: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
 }) {
@@ -92,18 +78,21 @@ function DirectProjectPage({
   );
 }
 
-function ScopedSettingsPage({ id, projectId, threadId, resultKey }: PluginSettingsPageProps) {
-  const page = useSettingsPages().find((entry) => entry.id === id);
+/** One settings page a plugin declares, for the environment or project Settings has selected. */
+export function PluginSettingsPage({
+  page,
+  projectId,
+  threadId,
+  resultKey,
+}: PluginSettingsPageProps & {
+  readonly page: RegisteredSettingsPage;
+  readonly projectId?: ProjectId | undefined;
+}) {
   const { targets } = useSettingsScope();
   const target = targets.length === 1 ? targets[0]! : null;
-  if (!page || (projectId && target?.projectId !== projectId))
-    return (
-      <SettingsPageContainer>
-        <PageUnavailable />
-      </SettingsPageContainer>
-    );
+  if (projectId && target?.projectId !== projectId) return <PageUnavailable />;
   return (
-    <SettingsPageContainer>
+    <>
       {target === null && page.fields.length > 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
           <T>Choose one environment or project to change these settings.</T>
@@ -122,7 +111,7 @@ function ScopedSettingsPage({ id, projectId, threadId, resultKey }: PluginSettin
         threadId={threadId}
         resultKey={target?.projectId ? resultKey : undefined}
       />
-    </SettingsPageContainer>
+    </>
   );
 }
 
@@ -231,19 +220,23 @@ function SettingsPageBody({
         return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
       },
     });
+  const pageScope = Object.freeze({ ...scope, ...(thread && { threadId: thread }) });
   const content = (
-    <page.Component
-      scope={Object.freeze({ ...scope, ...(thread && { threadId: thread }) })}
-      settings={settings}
-      openPluginView={openPluginView}
-      {...(resultKey !== undefined && { resultKey })}
-    />
+    <PluginHostProvider surface={{ scope: pageScope }}>
+      <page.Component
+        scope={pageScope}
+        settings={settings}
+        openPluginView={openPluginView}
+        {...(resultKey !== undefined && { resultKey })}
+      />
+    </PluginHostProvider>
   );
   return (
     <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
       <Suspense>
         {target ? (
           <HostFeatureClientProvider
+            pluginId={page.pluginId}
             scope={{
               environmentId: target.environmentId,
               projectId: target.projectId,

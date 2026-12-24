@@ -1,5 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
@@ -8,6 +10,7 @@ import {
   ProviderSessionId,
   RuntimeRequestId,
   WS_METHODS,
+  type AuthEnvironmentScope,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type PluginOperationInput,
@@ -33,8 +36,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -49,6 +53,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
+import { environmentSession } from "~/state/session";
 import { getRouter } from "~/router";
 import { environmentThreadDetails, environmentThreadShells } from "~/state/threads";
 import { closeThreadPopout, openThreadPopout } from "~/threadPopoutStore";
@@ -64,6 +69,8 @@ import {
 } from "./fakeEnvironment";
 import { act, render, stubGlobal } from "./render";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "~/components/files/fileSurfaceChrome";
+import { accessibleName, pressKeys } from "./browserActions";
+import { within } from "@testing-library/dom";
 
 function pending(id: string): OrchestrationV2RuntimeRequest {
   return {
@@ -92,7 +99,7 @@ const release = {
   pluginId: "example/navigation",
   releaseId: "v1",
   ...uiHostCompatibility,
-  contributions: [overview, source],
+  contributions: [overview, source, squad],
   artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
 } as const;
 const pageId = release.pluginId + "/" + overview.localId;
@@ -173,8 +180,8 @@ it("opens the root approval from a grandchild in a project page and workspace pa
     format: 1,
     plugins: [{ enabled: true, release: navigationRelease }],
   });
-  const panelResult = vi.fn();
-  const pageResult = vi.fn();
+  const panelResult = rs.fn();
+  const pageResult = rs.fn();
   function Squad({ actions, activity }: WorkspacePanelProps) {
     const actors = useSyncExternalStore(activity.subscribe, activity.getSnapshot).actors;
     const nested = actors.find((actor) => actor.sourceThreadId === grandchild.id);
@@ -238,14 +245,20 @@ it("opens the root approval from a grandchild in a project page and workspace pa
     name: "Review grandchild approval from project",
   });
   await expect.element(projectOpen).toBeEnabled();
-  await act(() => projectOpen.element().focus());
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() =>
+  await act(() =>
+    within(screen.container)
+      .getByRole("button", {
+        name: accessibleName("Review grandchild approval from project", false),
+      })
+      .focus(),
+  );
+  await pressKeys("{Enter}");
+  await rs.waitFor(() =>
     expect(pageResult).toHaveBeenCalledExactlyOnceWith({ status: "completed" }),
   );
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${root.id}`);
   const approval = screen.getByRole("group", { name: "Command approval" });
-  await expect.element(approval).toHaveFocus();
+  await expect.element(approval).toBeFocused();
   await expect.element(approval.getByText(/Provider process is gone/)).toBeVisible();
 
   const rootRef = { environmentId: ENVIRONMENT_ID, threadId: root.id };
@@ -261,12 +274,18 @@ it("opens the root approval from a grandchild in a project page and workspace pa
     name: "Review grandchild approval from workspace",
   });
   await expect.element(panelOpen).toBeEnabled();
-  await act(() => panelOpen.element().focus());
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() =>
+  await act(() =>
+    within(screen.container)
+      .getByRole("button", {
+        name: accessibleName("Review grandchild approval from workspace", false),
+      })
+      .focus(),
+  );
+  await pressKeys("{Enter}");
+  await rs.waitFor(() =>
     expect(panelResult).toHaveBeenCalledExactlyOnceWith({ status: "completed" }),
   );
-  await expect.element(approval).toHaveFocus();
+  await expect.element(approval).toBeFocused();
   await act(() => router.history.back());
   await expect.element(projectOpen).toBeEnabled();
   expect(router.history.location.href).toBe(projectRoute);
@@ -313,7 +332,8 @@ async function openResult(scenario: string) {
     ),
   );
   const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
-  const presented = vi.fn<(props: PluginPageProps, client: FeatureClient) => void>();
+  const presented = rs.fn<(props: PluginPageProps, client: FeatureClient) => void>();
+  const panelled = rs.fn<(props: WorkspacePanelProps) => void>();
   function Overview(props: PluginPageProps) {
     const client = useFeatureClient();
     const [selected, setSelected] = useState(false);
@@ -348,6 +368,13 @@ async function openResult(scenario: string) {
       contributions: [
         { ...overview, Component: Overview },
         { ...source, search },
+        {
+          ...squad,
+          Component: (props: WorkspacePanelProps) => {
+            panelled(props);
+            return <h2>Squad map</h2>;
+          },
+        },
       ],
     },
   });
@@ -385,7 +412,18 @@ async function openResult(scenario: string) {
   } as const;
   const path = router.history.location.href;
   const selection = screen.getByRole("button", { name: "Select location" });
-  return { app: stack.move(), heading, selection, path, router, presented, scope, destination };
+  return {
+    app: stack.move(),
+    screen,
+    heading,
+    selection,
+    path,
+    router,
+    presented,
+    panelled,
+    scope,
+    destination,
+  };
 }
 
 it("revokes a page and retained client at the same URL when the effective checkout changes", async () => {
@@ -486,18 +524,18 @@ it("checks the cited line and revision, then returns focus to the invoking selec
     });
   });
   await selection.click();
-  const invoker = selection.element();
+  const invoker = within(document.body).getByRole("button", { name: /Select location/i });
   const open = presented.mock.lastCall![0].actions!.openSource!;
   await expect(open({ ...location, sha256: "c".repeat(64) })).resolves.toEqual({
     status: "refused",
     reason: "source-changed",
   });
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
   await expect(open(location)).resolves.toEqual({ status: "completed" });
   const dialog = page.getByRole("dialog", { name: /Read-only.*src\/sample\.txt:2/ });
   await expect.element(dialog).toBeVisible();
-  const row = dialog
-    .element()
+  const row = within(document.body)
+    .getByRole("dialog", { name: /Read-only.*src\/sample\.txt:2/ })
     .querySelector("diffs-container")
     ?.shadowRoot?.querySelector(`[data-line="2"][${FILE_LINK_REVEAL_ATTRIBUTE}]`);
   expect(row?.textContent).toContain("second");
@@ -508,8 +546,8 @@ it("checks the cited line and revision, then returns focus to the invoking selec
       includeSourceIdentity: true,
     })),
   );
-  await userEvent.keyboard("{Escape}");
-  await expect.element(dialog).not.toBeInTheDocument();
+  await pressKeys("{Escape}");
+  await expect.element(dialog).not.toBeAttached();
   expect(document.activeElement).toBe(invoker);
   expect(router.history.location.href).toBe(path);
   await expect.element(selection).toHaveAttribute("aria-pressed", "true");
@@ -537,7 +575,7 @@ it("focuses only the exact owner across windows and returns to the same search r
       frame.remove();
     },
   };
-  using _window = vi.spyOn(window, "open").mockReturnValue(frame.contentWindow);
+  using _window = rs.spyOn(window, "open").mockReturnValue(frame.contentWindow);
   await act(() => openThreadPopout(target, () => import("~/components/threadPopoutChat")));
   const current = presented.mock.lastCall![0].actions!.openRuntimeRequest;
   {
@@ -561,7 +599,7 @@ it("focuses only the exact owner across windows and returns to the same search r
     false,
   );
   await act(() => publishFeaturePlugins([]));
-  await expect.element(heading).not.toBeInTheDocument();
+  await expect.element(heading).not.toBeAttached();
   await expect(current(destination)).resolves.toMatchObject({ status: "refused" });
 });
 
@@ -576,7 +614,7 @@ it("travels to a project with no threads and returns to its originating result",
   await expect(navigation.openProject(quietProject.id, pageId)).resolves.toEqual({
     status: "completed",
   });
-  await expect.element(heading).not.toBeInTheDocument();
+  await expect.element(heading).not.toBeAttached();
   const projectScope = { environmentId: ENVIRONMENT_ID, projectId: quietProject.id };
   expect(router.state.location.search).toEqual(projectScope);
   expect(presented.mock.lastCall![0].scope).toEqual(projectScope);
@@ -587,6 +625,61 @@ it("travels to a project with no threads and returns to its originating result",
   await act(() => router.history.back());
   await expect.element(heading).toBeVisible();
   expect(router.history.location.href).toBe(path);
+});
+
+it.for([
+  { origin: "panel", change: "removes the destination" },
+  { origin: "page", change: "revokes access" },
+  { origin: "page", change: "leaves for a thread" },
+] as const)("ends travel from a $origin when someone $change on the way", async (row) => {
+  const { app, screen, router, presented, panelled, scope } = await openResult(
+    row.change.replaceAll(" ", "-"),
+  );
+  await using _app = app;
+  const thread = `/${ENVIRONMENT_ID}/${scope.threadId}`;
+  if (row.origin === "panel") {
+    await act(() => router.navigate({ href: thread }));
+    await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
+    const panelId = release.pluginId + "/" + squad.localId;
+    const ref = { environmentId: ENVIRONMENT_ID, threadId: scope.threadId };
+    await act(() => useRightPanelStore.getState().openPluginPanel(ref, panelId, squad.title));
+    await expect.element(screen.getByRole("heading", { name: "Squad map" })).toBeVisible();
+  }
+  const latest = () =>
+    (row.origin === "panel" ? panelled : presented).mock.lastCall?.[0].projectNavigation;
+  await rs.waitFor(() => expect(latest()?.getSnapshot()).toHaveLength(2));
+  const origin = router.history.location.href;
+  const access = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  const grant = (scopes: ReadonlyArray<AuthEnvironmentScope>) => {
+    const session = AsyncResult.getOrThrow(appAtomRegistry.get(access));
+    appAtomRegistry
+      .ensureNode(access)
+      .setInitialValue(AsyncResult.success({ ...session, scopes: [...scopes] }));
+  };
+  // The session outlives this test's environment.
+  app.defer(() => grant(AuthStandardClientScopes));
+  // The route has moved and the page is loading, but the travel has not been confirmed.
+  let reached: string | undefined;
+  const stop = router.subscribe("onBeforeLoad", ({ toLocation }) => {
+    stop();
+    reached = toLocation.pathname;
+    if (row.change === "removes the destination")
+      appAtomRegistry
+        .ensureNode(environmentProjects.projectAtom({ ...scope, projectId: quietProject.id }))
+        .setInitialValue(null);
+    else if (row.change === "revokes access")
+      grant(AuthStandardClientScopes.filter((held) => held !== AuthOrchestrationReadScope));
+    else void router.navigate({ href: thread });
+  });
+  await expect(act(() => latest()!.openProject(quietProject.id, pageId))).resolves.toEqual({
+    status: "refused",
+    reason: "inactive",
+  });
+  expect(reached).toBe(`/extensions/${pageId}`);
+  if (row.change === "removes the destination") expect(router.history.location.href).toBe(origin);
+  else if (row.change === "revokes access")
+    expect(router.history.location.pathname).not.toBe(`/extensions/${pageId}`);
+  else expect(router.history.location.pathname).toBe(thread);
 });
 
 it("registers extension settings pages, palette commands and sidebar collections", async () => {
@@ -644,15 +737,15 @@ it("registers extension settings pages, palette commands and sidebar collections
       return Effect.succeed(applyServerSettingsPatch(settings, patch));
     }),
   );
-  const executed = vi.fn<(invocation: UiCommandInvocation) => void>();
-  const available = vi.fn(() => true);
-  const presented = vi.fn<(props: PluginPageProps) => void>();
-  const select = vi.fn(({ threads }: SidebarCollectionInput) => ({
+  const executed = rs.fn<(invocation: UiCommandInvocation) => void>();
+  const available = rs.fn(() => true);
+  const presented = rs.fn<(props: PluginPageProps) => void>();
+  const select = rs.fn(({ threads }: SidebarCollectionInput) => ({
     hiddenKeys: threads
       .filter((thread) => thread.threadId === hidden.id)
       .map((thread) => thread.key),
   }));
-  const builtIn = vi.fn();
+  const builtIn = rs.fn();
   const unbind = registerCommands(
     { "chat.new": builtIn },
     {
@@ -710,17 +803,17 @@ it("registers extension settings pages, palette commands and sidebar collections
     }),
   );
   await expect.element(screen.getByText(kept.title).first()).toBeVisible();
-  await expect.element(screen.getByText(hidden.title)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(hidden.title)).not.toBeAttached();
 
   const editor = page.getByTestId("composer-editor");
   await editor.click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(expect.objectContaining({ type: "thread.visit" })),
   );
   const beforeTyping = [...dispatchedCommands()];
   select.mockClear();
-  await userEvent.keyboard("Typing without a shortcut 7");
-  await expect.element(editor).toHaveTextContent("Typing without a shortcut 7");
+  await pressKeys("Typing without a shortcut 7");
+  await expect.element(editor).toContainText("Typing without a shortcut 7");
   expect(available).not.toHaveBeenCalled();
   expect(executed).not.toHaveBeenCalled();
   expect(select).not.toHaveBeenCalled();
@@ -729,7 +822,7 @@ it("registers extension settings pages, palette commands and sidebar collections
 
   const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
   const chord = `{${mod}>}{Shift>}7{/Shift}{/${mod}}`;
-  await userEvent.keyboard(chord);
+  await pressKeys(chord);
   expect(builtIn).toHaveBeenCalledOnce();
   expect(available).not.toHaveBeenCalled();
   expect(executed).not.toHaveBeenCalled();
@@ -738,17 +831,16 @@ it("registers extension settings pages, palette commands and sidebar collections
   openCommandPalette({ query: "Check draft" });
   await page.getByRole("option", { name: /Check draft/ }).click();
   const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: kept.id };
-  await vi.waitFor(() => expect(executed).toHaveBeenCalledTimes(1));
+  await rs.waitFor(() => expect(executed).toHaveBeenCalledTimes(1));
   expect(executed.mock.lastCall![0].scope).toEqual(scope);
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  await userEvent.keyboard(chord);
-  await vi.waitFor(() => expect(executed).toHaveBeenCalledTimes(2));
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  await pressKeys(chord);
+  await rs.waitFor(() => expect(executed).toHaveBeenCalledTimes(2));
 
   await act(() => router.navigate({ to: "/settings" }));
-  const extensions = page.getByRole("group", { name: "Extensions" });
-  await extensions.getByRole("button", { name: "Draft preferences" }).click();
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  await page.getByRole("link", { name: "Draft preferences" }).click();
   await expect.element(page.getByRole("heading", { name: "Draft preferences page" })).toBeVisible();
-  await expect.element(extensions).toBeVisible();
   const settings = presented.mock.lastCall![0].settings!;
   expect(presented.mock.lastCall![0].scope).toEqual({ environmentId: ENVIRONMENT_ID });
   expect(settings.get("strict")).toEqual({ value: false, source: "default" });
@@ -765,7 +857,7 @@ it("registers extension settings pages, palette commands and sidebar collections
   await act(() => installUiComposition(createComposerUiRegistry({ format: 1, plugins: [] })));
   await expect
     .element(page.getByRole("heading", { name: "Draft preferences page" }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await expect(settings.set("strict", false)).resolves.toBe(false);
-  await expect.element(screen.getByText(hidden.title).first()).toBeInTheDocument();
+  await expect.element(screen.getByText(hidden.title).first()).toBeAttached();
 });

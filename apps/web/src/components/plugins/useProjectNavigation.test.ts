@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createHostFeatureClient } from "~/federation/featureClient";
 import { validatePluginPageSearch, type ProjectNavigationProject } from "./pluginPageNavigation";
@@ -54,7 +54,7 @@ function useTestTransport() {
   } as unknown as (typeof EnvironmentRegistry.EnvironmentRegistry)["Service"];
   const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry));
   const provide = Runtime.provideAtomRuntime;
-  return vi
+  return rs
     .spyOn(Runtime, "provideAtomRuntime")
     .mockImplementation((atoms, original) => provide(atoms, runtime as unknown as typeof original));
 }
@@ -109,7 +109,7 @@ function setup() {
   });
   const listeners = new Set<() => void>();
   const arrived: Array<boolean> = [];
-  const { controller, mount } = bindProjectNavigation({
+  const { controller, admitProject, mount } = bindProjectNavigation({
     environmentId,
     entry,
     readProjects: () => state.projects,
@@ -133,13 +133,13 @@ function setup() {
     Object.assign(state, next);
     for (const listener of listeners) listener();
   };
-  return { controller, mount, router, arrived, state, change };
+  return { controller, admitProject, mount, router, arrived, state, change };
 }
 
 describe("project navigation", () => {
   it("reads only a listed destination for this release without moving the page or copying a thread", async () => {
     using _transport = useTestTransport();
-    using rpc = vi
+    using rpc = rs
       .spyOn(FeatureOperations, "invokeFeatureOperation")
       .mockReturnValue(Effect.succeed({ ok: true, value: "streets" }));
     const { controller, mount, router, change, state } = setup();
@@ -191,7 +191,7 @@ describe("project navigation", () => {
     async (reason) => {
       using _transport = useTestTransport();
       const started = Promise.withResolvers<AbortSignal>();
-      using _rpc = vi.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(
+      using _rpc = rs.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(
         Effect.callback((_resume, signal) => {
           started.resolve(signal);
         }),
@@ -268,6 +268,27 @@ describe("project navigation", () => {
       status: "refused",
       reason: "stale-observation",
     });
+  });
+
+  it("admits only a listed project for one host action, until that project is replaced", () => {
+    const { controller, admitProject, mount, change, state } = setup();
+    expect(admitProject("empty")).toEqual({ status: "refused", reason: "inactive" });
+    const unmount = mount();
+    controller.getSnapshot();
+    for (const id of ["foreign", "unlisted"])
+      expect(admitProject(id)).toEqual({ status: "refused", reason: "scope-mismatch" });
+    const admitted = admitProject("empty");
+    if (admitted.status !== "admitted") throw new Error("The listed project was refused.");
+    expect(admitted.isCurrent()).toBe(true);
+    change({ projects: [...state.projects] });
+    expect(admitted.isCurrent()).toBe(true);
+    change({ projects: [project("origin"), project("empty", { workspaceRoot: "/replaced" })] });
+    expect(admitted.isCurrent()).toBe(false);
+    expect(admitProject("empty")).toEqual({ status: "refused", reason: "stale-observation" });
+    controller.getSnapshot();
+    expect(admitProject("empty").status).toBe("admitted");
+    unmount();
+    expect(admitProject("empty")).toEqual({ status: "refused", reason: "inactive" });
   });
 
   it("refuses an inactive origin, a destination outside its scope and an unavailable page", async () => {

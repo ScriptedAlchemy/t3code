@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@t3tools/contracts";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 
@@ -146,7 +146,20 @@ describe("project removal confirmation", () => {
       snapshotSequence: 7,
     });
     expect(plan.confirmationMessage).toBe(
-      'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
+      'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nAny data plugins saved for this checkout is deleted too. Files on disk are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
+    );
+  });
+
+  it("says before removing a whole project that its plugin data goes too", () => {
+    const plan = planProjectRemoval({
+      members: [local],
+      groupMemberCount: 1,
+      hasOtherMembers: false,
+      displayName: "Repo",
+      threads: [],
+    });
+    expect(plan.confirmationMessage).toContain(
+      "\nAny data plugins saved for this project is deleted too. Files on disk are kept.\n",
     );
   });
 });

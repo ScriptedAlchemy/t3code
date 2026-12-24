@@ -16,80 +16,80 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 
-const mocks = vi.hoisted(() => ({
-  restoreModelOptions: vi.fn((value: unknown) => value),
-  projects: vi.fn(),
-  status: vi.fn(),
-  refs: vi.fn(),
-  readFile: vi.fn(),
-  session: vi.fn(),
-  presentation: vi.fn(),
-  registry: vi.fn(),
-  drafts: vi.fn(),
-  snapshot: vi.fn(),
-  createDraft: vi.fn(),
-  retargetDraft: vi.fn(),
-  writeSettings: vi.fn(),
-  writeText: vi.fn(),
-  serverConfig: vi.fn(),
-  openScratch: vi.fn(),
-  prepareTriage: vi.fn(),
-  repositoryChoices: vi.fn(),
-  refreshRepositoryChoices: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  restoreModelOptions: rs.fn((value: unknown) => value),
+  projects: rs.fn(),
+  status: rs.fn(),
+  refs: rs.fn(),
+  readFile: rs.fn(),
+  session: rs.fn(),
+  presentation: rs.fn(),
+  registry: rs.fn(),
+  drafts: rs.fn(),
+  snapshot: rs.fn(),
+  createDraft: rs.fn(),
+  retargetDraft: rs.fn(),
+  writeSettings: rs.fn(),
+  writeText: rs.fn(),
+  serverConfig: rs.fn(),
+  openScratch: rs.fn(),
+  prepareTriage: rs.fn(),
+  repositoryChoices: rs.fn(),
+  refreshRepositoryChoices: rs.fn(),
   appActive: new Set<() => void>(),
 }));
-vi.mock("../../state/atom-registry", () => ({
+rs.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: Atom.Atom<unknown>) => mocks.registry().get(atom),
     set: (atom: Atom.Writable<unknown, unknown>, value: unknown) =>
       mocks.registry().set(atom, value),
   },
 }));
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useThreadShells: () => [],
   useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
   useServerConfigs: () => new Map(),
 }));
-vi.mock("../../state/vcs", () => ({
+rs.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },
 }));
-vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
-vi.mock("../../state/projects", () => ({
+rs.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
+rs.mock("../../state/projects", () => ({
   projectEnvironment: { readFile: mocks.readFile, openScratch: {} },
 }));
-vi.mock("../../state/session", () => ({
+rs.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: mocks.session },
 }));
-vi.mock("../../state/presentation", () => ({
+rs.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: mocks.presentation,
 }));
-vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
-vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
-vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 }));
-vi.mock("../../state/preferences", () => ({
+rs.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
+rs.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
+rs.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
+rs.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 }));
+rs.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: Atom.make(AsyncResult.success({ planModeEnabled: false })),
 }));
-vi.mock("../../state/project-grouping", () => ({
+rs.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
-vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
-vi.mock("../../state/use-remote-environment-registry", () => ({
+rs.mock("../../components/ui/Dialog", () => ({ alert: rs.fn() }));
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
+rs.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
+rs.mock("../../state/use-remote-environment-registry", () => ({
   useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
   useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
-  setPendingConnectionError: vi.fn(),
+  setPendingConnectionError: rs.fn(),
 }));
-vi.mock("../../state/use-model-option-memory", () => ({
-  rememberModelOptions: vi.fn(),
+rs.mock("../../state/use-model-option-memory", () => ({
+  rememberModelOptions: rs.fn(),
   withRememberedModelOptions: mocks.restoreModelOptions,
 }));
-vi.mock("../../state/use-composer-drafts", () => ({
+rs.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
   useComposerDraft: mocks.drafts,
   getComposerDraftSnapshot: mocks.snapshot,
@@ -100,32 +100,32 @@ vi.mock("../../state/use-composer-drafts", () => ({
   setComposerDraftText: mocks.writeText,
   useStickyComposerModelSelection: () => null,
   isNewTaskDraftKey: (key: string) => key.startsWith("new-task:"),
-  clearComposerDraft: vi.fn(),
-  appendComposerDraftAttachments: vi.fn(),
-  removeComposerDraftAttachment: vi.fn(),
-  replaceComposerDraftAttachments: vi.fn(),
-  setStickyComposerModelSelection: vi.fn(),
-  setComposerDraftContext: vi.fn(),
-  scheduleUnusedComposerAttachmentCleanup: vi.fn(),
+  clearComposerDraft: rs.fn(),
+  appendComposerDraftAttachments: rs.fn(),
+  removeComposerDraftAttachment: rs.fn(),
+  replaceComposerDraftAttachments: rs.fn(),
+  setStickyComposerModelSelection: rs.fn(),
+  setComposerDraftContext: rs.fn(),
+  scheduleUnusedComposerAttachmentCleanup: rs.fn(),
   isComposerDraftEmpty: (draft: ComposerDraft) =>
     draft.text === "" && draft.attachments.length === 0,
 }));
 
-vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
-vi.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
-vi.mock("../../state/workspace", () => ({
+rs.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
+rs.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
+rs.mock("../../state/workspace", () => ({
   useConnectionsReady: () => true,
   useWorkspaceEnvironments: () => [],
 }));
-vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
-vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
-vi.mock("../../lib/appState", () => ({
+rs.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
+rs.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
+rs.mock("../../lib/appState", () => ({
   subscribeAppActive: (onActive: () => void) => {
     mocks.appActive.add(onActive);
     return () => mocks.appActive.delete(onActive);
   },
 }));
-vi.mock("../../state/use-worktree-repository-choices", () => ({
+rs.mock("../../state/use-worktree-repository-choices", () => ({
   useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
 }));
 
@@ -148,8 +148,8 @@ function project(environment: string, id: string): EnvironmentProject {
 
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.useFakeTimers();
-  vi.clearAllMocks();
+  rs.useFakeTimers();
+  rs.clearAllMocks();
   mocks.appActive.clear();
   mocks.repositoryChoices.mockReturnValue({
     choices: [],
@@ -292,12 +292,12 @@ function setup() {
       await act(async () => emitters.get(cwd)!(branch, isRepo));
     },
     async expireIdle() {
-      await act(async () => vi.advanceTimersByTime(11_000));
+      await act(async () => rs.advanceTimersByTime(11_000));
     },
     [Symbol.dispose]() {
       act(() => root.unmount());
       registry.dispose();
-      vi.useRealTimers();
+      rs.useRealTimers();
     },
   };
 }

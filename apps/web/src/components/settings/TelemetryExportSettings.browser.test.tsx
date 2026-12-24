@@ -1,10 +1,10 @@
 import { render } from "../../../test/render";
 import { DEFAULT_SERVER_SETTINGS, type ServerObservability } from "@t3tools/contracts";
 import { setLocale } from "gt-react";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = vi.hoisted(() => ({
+const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = rs.hoisted(() => ({
   state: {
     observability: {} as typeof DEFAULT_SERVER_SETTINGS.observability,
     serverConfig: { environment: { capabilities: {} } } as {
@@ -12,29 +12,31 @@ const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = v
       observability?: ServerObservability;
     },
   },
-  updateSettings: vi.fn(async () => ({ _tag: "Success" as const, value: undefined })),
-  checkOtlpEndpoint: vi.fn(async (_request: unknown) => ({
+  updateSettings: rs.fn(async () => ({ _tag: "Success" as const, value: undefined })),
+  checkOtlpEndpoint: rs.fn(async (_request: unknown) => ({
     _tag: "Success" as const,
     value: { _tag: "Accepted" as const, latencyMs: 12 },
   })),
   checkOtlpEndpointCommand: { permissionAtom: () => null },
 }));
 
-vi.mock(import("@effect/atom-react"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@effect/atom-react"), () => ({
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (() => true) as never,
 }));
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: unknown) =>
     command === "updateSettings"
       ? updateSettings
       : command === checkOtlpEndpointCommand
         ? checkOtlpEndpoint
-        : vi.fn()) as never,
+        : rs.fn()) as never,
 }));
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -44,8 +46,8 @@ vi.mock(import("../../state/server"), async (original) => {
     } as unknown as typeof actual.serverEnvironment,
   };
 });
-vi.mock(import("./SettingsScopeContext"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./SettingsScopeContext"), () => ({
+  ...rs.requireActual<typeof import("./SettingsScopeContext")>("./SettingsScopeContext"),
   useSettingsScope: (() => ({
     scope: { kind: "environment" },
     environment: {
@@ -55,12 +57,14 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     },
   })) as never,
 }));
-vi.mock(import("./useScopedSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./useScopedSettings"), () => ({
+  ...rs.requireActual<typeof import("./useScopedSettings")>("./useScopedSettings"),
   useScopedSettings: ((select: (settings: typeof state) => unknown) => select(state)) as never,
 }));
 
 import { StatBlock } from "./DiagnosticsSettings";
+
+import { within } from "@testing-library/dom";
 
 it("names diagnostics stat details buttons in the selected language", async () => {
   await using _screen = await render(
@@ -70,8 +74,8 @@ it("names diagnostics stat details buttons in the selected language", async () =
 
   const details = page.getByRole("button", { name: /Arbeitsspeicher/ });
   await expect.element(details).toHaveAccessibleName("Details zu Arbeitsspeicher");
-  const button = details.element();
+  const button = within(document.body).getByRole("button", { name: /Arbeitsspeicher/ });
   await setLocale("en");
   await expect.element(details).toHaveAccessibleName("Arbeitsspeicher details");
-  expect(details.element()).toBe(button);
+  expect(within(document.body).getByRole("button", { name: /Arbeitsspeicher/ })).toBe(button);
 });

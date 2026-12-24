@@ -241,6 +241,12 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     runId: RunId,
     scopeId: CheckpointScopeId,
   }),
+  // Its own `threadId` is made up, so a version that cannot read this job blocks no thread on it.
+  Schema.Struct({
+    type: Schema.Literal("unattended-prompt.report"),
+    threadId: ThreadId,
+    runId: RunId,
+  }),
   Schema.Struct({
     type: Schema.Literal("scheduled-tasks.cleanup"),
   }),
@@ -253,10 +259,13 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("attachment.cleanup"),
     attachmentIds: Schema.Array(Schema.String),
-    skipReferenced: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("thread-content.purge"),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("plugin-data.purge"),
+    projectId: ProjectId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread-title.generate"),
@@ -304,11 +313,13 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-session.detach",
   "provider-thread.rollback",
   "checkpoint.capture",
+  "unattended-prompt.report",
   "scheduled-tasks.cleanup",
   "terminal.cleanup",
   "preview.cleanup",
   "attachment.cleanup",
   "thread-content.purge",
+  "plugin-data.purge",
   "thread-title.generate",
   "delegated-tasks.stop",
   "project-knowledge.extract",
@@ -356,6 +367,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
+  "unattended-prompt.report": "maintenance",
   "thread-title.generate": "titles",
   "project-knowledge.extract": "maintenance",
   "project-knowledge.scrub-deliveries": "maintenance",
@@ -369,6 +381,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "preview.cleanup": "housekeeping",
   "attachment.cleanup": "housekeeping",
   "thread-content.purge": "housekeeping",
+  "plugin-data.purge": "housekeeping",
 };
 
 const EFFECT_TYPES_BY_LANE: Record<
@@ -487,6 +500,8 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId?: MessageId,
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  /** Whether an interrupt for this thread has still to reach its provider. */
+  readonly hasUnsettledInterrupt: (threadId: ThreadId) => Effect.Effect<boolean, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -503,6 +518,8 @@ export interface EffectOutboxV2Shape {
           readonly threadIds?: ReadonlyArray<ThreadId>;
           /** Cancel pending backoffs until due and policy waits until reclaimed. */
           readonly deferredOnly?: true;
+          /** Leave steers sent to the thread's other runs. */
+          readonly steerRunId?: RunId;
         }
       | { readonly providerStartRunId: RunId }
     ),
@@ -515,6 +532,14 @@ export interface EffectOutboxV2Shape {
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
+  /** Discover owners without decoding another thread's potentially damaged request. */
+  readonly listUnsettledSteerThreadIds: () => Effect.Effect<
+    ReadonlyArray<ThreadId>,
+    EffectOutboxError
+  >;
+  readonly listUnsettledSteers: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -619,6 +644,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         { discard: true },
       );
+    // A clean shutdown on an older server cancelled a steer before its first claim,
+    // leaving the optimistic completion in the transcript. Never revive user cancellations.
+    const recoverableSteer = sql`effect_type = 'provider-turn.steer' AND (
+      status IN ('pending', 'running') OR (
+        status = 'cancelled' AND attempt_count = 0
+        AND last_error = 'Cancelled because the server shut down before the provider work completed.'
+      )
+    )`;
     const effectPayload = sql`CASE
       WHEN json_valid(orchestration_v2_effect_outbox.payload_json)
       THEN orchestration_v2_effect_outbox.payload_json ELSE '{}' END`;
@@ -1063,6 +1096,51 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
+      listUnsettledSteerThreadIds: Effect.fn("EffectOutbox.listUnsettledSteerThreadIds")(() =>
+        sql<{ readonly thread_id: ThreadId }>`
+          SELECT DISTINCT thread_id FROM orchestration_v2_effect_outbox
+          WHERE ${recoverableSteer}
+        `.pipe(
+          Effect.map((rows) => rows.map((row) => row.thread_id)),
+          Effect.mapError(
+            (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
+          ),
+        ),
+      ),
+      listUnsettledSteers: Effect.fn("EffectOutbox.listUnsettledSteers")(
+        function* (threadId) {
+          const rows = yield* sql<EffectRow>`
+            SELECT * FROM orchestration_v2_effect_outbox
+            WHERE ${recoverableSteer} AND thread_id = ${threadId}
+            ORDER BY created_at ASC, effect_id ASC
+          `;
+          return yield* decodeRows("list-unsettled-steers", rows);
+        },
+        Effect.mapError((cause) =>
+          isEffectOutboxError(cause)
+            ? cause
+            : new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
+        ),
+      ),
+      hasUnsettledInterrupt: Effect.fn("EffectOutbox.hasUnsettledInterrupt")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-turn.interrupt'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "find-unsettled-interrupt", cause }),
+            ),
+          ),
+      ),
       notifyAvailable,
       awaitAvailable: (lane) => Queue.take(available[lane]),
       listByCommandId: (commandId) =>
@@ -1112,7 +1190,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               ? sql`effect_type = 'provider-turn.start'
                   AND json_extract(${effectPayload}, '$.runId') = ${input.providerStartRunId}`
               : sql`effect_type IN ${sql.in(input.effectTypes)}
-                  AND ${input.preservePolicyAdmission ? sql`(${policyAdmissionState(true)}) IS NULL` : sql`1 = 1`}`;
+                  AND ${input.preservePolicyAdmission ? sql`(${policyAdmissionState(true)}) IS NULL` : sql`1 = 1`}
+                  AND ${
+                    input.steerRunId === undefined
+                      ? sql`1 = 1`
+                      : sql`(effect_type <> 'provider-turn.steer'
+                          OR json_extract(${effectPayload}, '$.providerTurnId') IN (
+                            SELECT turn.provider_turn_id
+                            FROM orchestration_v2_projection_run_attempts AS attempt
+                            JOIN orchestration_v2_projection_provider_turns AS turn
+                              ON turn.run_attempt_id = attempt.attempt_id
+                            WHERE attempt.run_id = ${input.steerRunId}
+                          ))`
+                  }`;
           const now = DateTime.formatIso(yield* DateTime.now);
           const deferredOnly = "deferredOnly" in input && input.deferredOnly === true;
           const rows = yield* sql<{ readonly effect_id: string }>`
@@ -1203,7 +1293,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           WHERE status IN ('pending', 'running')
             AND (${policyAdmissionState(true)}) IS NULL
             AND (
-              effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
+              -- Only settleSteersAfterProcessLoss can retire a steer, in the same
+              -- transaction as its outcome. Leave failed settlements recoverable.
+              (effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)} AND effect_type <> 'provider-turn.steer')
               OR (
                 effect_type = 'plugin.task' AND json_valid(payload_json)
                 AND json_extract(payload_json, '$.policy.recovery') = 'process-bound'

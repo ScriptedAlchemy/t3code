@@ -1,4 +1,6 @@
-import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "effect-rstest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -25,6 +27,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -40,7 +43,11 @@ import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import { awaitProviderTurn, awaitRunStatus } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -533,6 +540,331 @@ it.effect("captures project, environment and distribution defaults at creation",
           [distributionProject]: { defaultThreadPolicySelection: "distribution" },
         },
       }),
+    ),
+    Effect.scoped,
+  ),
+);
+
+/** A server started over the caller's settings, and over a saved database when it names one. */
+const layerOver = (
+  name: string,
+  serverSettings: ServerSettings.ServerSettingsService["Service"],
+  database: typeof SqlitePersistence.layerMemory = SqlitePersistence.layerMemory,
+) =>
+  ProviderReplayHarness.layerWithRegistry(
+    { name },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    {
+      databaseLayer: database,
+      runEffectWorker: false,
+      serverSettings: Layer.succeed(ServerSettings.ServerSettingsService, serverSettings),
+    },
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ThreadPolicyRegistry.layer,
+        database,
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(environmentId),
+        }),
+      ),
+    ),
+  );
+
+const layerSettingsFile = ServerSettings.layer.pipe(
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-policy-defaults-" })),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+);
+
+const withFirstMessage = (command: ReturnType<typeof create>) => ({
+  ...command,
+  initialMessage: {
+    messageId: MessageId.make(`${command.threadId}:message`),
+    text: "Only runs under the chosen policy",
+    attachments: [],
+  },
+});
+
+it.effect("a rejected settings file blocks new threads only when it hides the policy choice", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const fs = yield* FileSystem.FileSystem;
+    const { settingsPath } = yield* ServerConfig.ServerConfig;
+    const reject = Effect.fn("reject")(function* (contents: string) {
+      yield* fs.writeFileString(settingsPath, contents);
+      const rejected = yield* settings.updateSettings({ pstackEnabled: true }).pipe(Effect.flip);
+      assert.equal(rejected.operation, "read-file");
+    });
+    const saved = JSON.stringify({
+      defaultThreadPolicySelection: selection,
+      projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: budgetSelection } },
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* activate();
+      yield* createProject(projectId);
+      const command = withFirstMessage(create("policy-unreadable"));
+      const incoming = orchestrator.admitDelegation({
+        policy: { type: "project-default", projectId },
+        request: delegationRequest(ThreadId.make("linked-sender"), "premium-model", "low"),
+      });
+      const bindingOf = (threadId: ThreadId) =>
+        orchestrator
+          .getScopedThreadPolicy(policyRead(threadId), readScopes)
+          .pipe(Effect.map(({ binding }) => binding));
+
+      yield* fs.writeFileString(settingsPath, saved);
+      const existing = create("policy-existing");
+      yield* orchestrator.dispatch(existing);
+
+      for (const [contents, fault] of [
+        [saved.slice(0, -1), "it is not a valid JSON object"],
+        [
+          JSON.stringify({
+            defaultThreadPolicySelection: selection,
+            projectSettingsOverrides: {
+              [projectId]: {
+                defaultThreadPolicySelection: { ...budgetSelection, configVersion: "s3cret" },
+              },
+            },
+          }),
+          `projectSettingsOverrides.${projectId}.defaultThreadPolicySelection is not valid`,
+        ],
+      ] as const) {
+        yield* reject(contents);
+        const refusal = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+        const denial = yield* incoming.pipe(Effect.flip);
+        assert.equal(refusal._tag, "ThreadPolicyRefusal");
+        assert.equal(denial.reason, "unavailable");
+        for (const { message } of [refusal, denial]) {
+          assert.include(message, `settings.json was rejected because ${fault}`);
+          assert.notMatch(message, /plugin|s3cret|worker-model/);
+        }
+        assert.isNull(yield* orchestrator.getThreadShell(command.threadId));
+        assert.equal(yield* fs.readFileString(settingsPath), contents);
+      }
+      yield* orchestrator.dispatch(create("policy-unreadable-explicit", selection));
+
+      // A thread already bound to a policy stays usable under it.
+      yield* orchestrator.dispatch(
+        send(existing.threadId, "policy-existing", { type: "defer_start" }),
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("policy-existing:stop"),
+        threadId: existing.threadId,
+      });
+      const kept = yield* orchestrator.getThreadProjection(existing.threadId);
+      assert.lengthOf(kept.messages, 1);
+      assert.notInclude(["queued", "running"], kept.runs[0]?.status);
+      assert.deepEqual(yield* bindingOf(existing.threadId), { ...budgetSelection, revision: 1 });
+
+      const project = (value: unknown) => ({
+        projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: value } },
+      });
+      for (const [name, choice, binding, delegation] of [
+        ["none", {}, BUILTIN_CHAT_POLICY_BINDING, "admitted"],
+        [
+          "environment",
+          { defaultThreadPolicySelection: budgetSelection },
+          { ...budgetSelection, revision: 1 },
+          "denied",
+        ],
+        ["project", project(budgetSelection), { ...budgetSelection, revision: 1 }, "denied"],
+        [
+          "project-chat",
+          { defaultThreadPolicySelection: budgetSelection, ...project(null) },
+          BUILTIN_CHAT_POLICY_BINDING,
+          "admitted",
+        ],
+      ] as const) {
+        const contents = JSON.stringify({ enableProviderUpdateChecks: "yes", ...choice });
+        yield* reject(contents);
+        const inherited = create(`policy-unrelated-${name}`);
+        yield* orchestrator.dispatch(inherited);
+        assert.deepEqual(yield* bindingOf(inherited.threadId), binding, name);
+        const admission = yield* incoming.pipe(
+          Effect.as("admitted"),
+          Effect.catch(({ reason }) => Effect.succeed(reason)),
+        );
+        assert.equal(admission, delegation, name);
+        assert.equal(yield* fs.readFileString(settingsPath), contents);
+      }
+
+      // No watcher runs here, so the repair is seen only by reading the file.
+      yield* fs.writeFileString(settingsPath, saved);
+      yield* orchestrator.dispatch(command);
+      assert.deepEqual(yield* bindingOf(command.threadId), { ...budgetSelection, revision: 1 });
+      assert.equal((yield* incoming.pipe(Effect.flip)).reason, "denied");
+    }).pipe(Effect.provide(layerOver("thread-policy-unreadable", settings)), Effect.scoped);
+  }).pipe(Effect.provide(layerSettingsFile), Effect.scoped),
+);
+
+it.effect(
+  "a thread keeps the default it was created with through later changes and a restart",
+  () =>
+    Effect.gen(function* () {
+      const base = yield* ServerSettings.ServerSettingsService;
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-restart-" });
+      const database = SqlitePersistence.layerFromPath(`${directory}/state.sqlite`).pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.orDie,
+      );
+      const projectSelection = { ...selection, config: { label: "Project" } };
+      const setProject = (defaultThreadPolicySelection?: ThreadPolicySelection | null) =>
+        base.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]:
+              defaultThreadPolicySelection === undefined ? null : { defaultThreadPolicySelection },
+          },
+        });
+      // The default changes again right after creation reads it.
+      let afterRead: Effect.Effect<unknown, never> = Effect.void;
+      const settings = {
+        ...base,
+        getThreadPolicyDefault: (id: ProjectId | null) =>
+          base.getThreadPolicyDefault(id).pipe(Effect.tap(() => afterRead)),
+      };
+      const bindings = Effect.fn("bindings")(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        return yield* Effect.forEach(
+          ["policy-before", "policy-inherits", "policy-overridden", "policy-chat", "policy-reset"],
+          (id) =>
+            orchestrator
+              .getScopedThreadPolicy(policyRead(ThreadId.make(id)), readScopes)
+              .pipe(Effect.map(({ history }) => history.entries.map((entry) => entry.binding))),
+        );
+      });
+      const expected = [
+        [BUILTIN_CHAT_POLICY_BINDING],
+        [{ ...selection, revision: 1 }],
+        [{ ...projectSelection, revision: 1 }],
+        [BUILTIN_CHAT_POLICY_BINDING],
+        [{ ...selection, revision: 1 }],
+      ];
+
+      const accepted = yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* activate();
+        yield* createProject(projectId);
+        yield* orchestrator.dispatch(create("policy-before"));
+        yield* base.updateSettings({ defaultThreadPolicySelection: selection });
+        afterRead = base
+          .updateSettings({ defaultThreadPolicySelection: budgetSelection })
+          .pipe(Effect.orDie);
+        const first = yield* orchestrator.dispatch(withFirstMessage(create("policy-inherits")));
+        afterRead = Effect.void;
+        yield* base.updateSettings({ defaultThreadPolicySelection: selection });
+        yield* setProject(projectSelection);
+        yield* orchestrator.dispatch(create("policy-overridden"));
+        yield* setProject(null);
+        yield* orchestrator.dispatch(create("policy-chat"));
+        yield* setProject();
+        yield* orchestrator.dispatch(create("policy-reset"));
+        yield* base.updateSettings({ defaultThreadPolicySelection: null });
+        assert.deepEqual(yield* bindings(), expected);
+        return first;
+      }).pipe(Effect.provide(layerOver("thread-policy-kept", settings, database)), Effect.scoped);
+
+      yield* base.updateSettings({ defaultThreadPolicySelection: budgetSelection });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        // The plugin did not come back, so resolving either policy would refuse.
+        yield* (yield* ThreadPolicyRegistry.ThreadPolicyRegistry).finish;
+        afterRead = Effect.die("A replay must not read the default");
+        const replay = yield* orchestrator.dispatch(withFirstMessage(create("policy-inherits")));
+        assert.isTrue(replay.replayed);
+        assert.equal(replay.sequence, accepted.sequence);
+        assert.deepEqual(yield* bindings(), expected);
+      }).pipe(Effect.provide(layerOver("thread-policy-kept", settings, database)), Effect.scoped);
+    }).pipe(
+      Effect.provide(Layer.merge(ServerSettings.layerTest(), NodeServices.layer)),
+      Effect.scoped,
+    ),
+);
+
+it.effect(
+  "an unusable default refuses before any work, and the same command works once fixed",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* activate();
+        yield* createProject(projectId);
+        const candidates = {
+          "invalid-config": { ...selection, config: { label: 4 } },
+          incompatible: { ...selection, configVersion: 2 },
+          unavailable: { ...selection, kind: { ...selection.kind, localId: "missing" } },
+        };
+        for (const [reason, unusable] of Object.entries(candidates)) {
+          yield* settings.updateSettings({ defaultThreadPolicySelection: unusable });
+          const command = withFirstMessage(create(`policy-default-${reason}`));
+          assert.equal(yield* refusalOf(orchestrator.dispatch(command)), reason);
+          assert.isNull(yield* orchestrator.getThreadShell(command.threadId));
+          yield* settings.updateSettings({ defaultThreadPolicySelection: selection });
+          yield* orchestrator.dispatch(command);
+          const projection = yield* orchestrator.getThreadProjection(command.threadId);
+          assert.lengthOf(projection.messages, 1);
+          assert.lengthOf(projection.runs, 1);
+        }
+      }).pipe(Effect.provide(layerOver("thread-policy-unusable", settings)), Effect.scoped);
+    }).pipe(Effect.provide(ServerSettings.layerTest())),
+);
+
+it.effect("mobile and linked threads inherit the default; work with its own owner does not", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* activate();
+    yield* createProject(projectId);
+    const linkOrigin = { sessionId: "linked-session", label: "Linked environment" };
+    const delegatedFrom = {
+      environmentId: EnvironmentId.make("linked-environment"),
+      threadId: ThreadId.make("linked-parent"),
+      title: "Parent",
+    };
+    const inherits = [
+      { ...create("policy-mobile"), creationSource: "mobile" as const },
+      { ...create("policy-linked"), linkOrigin },
+      // Without a link, a claimed parent cannot opt the thread out.
+      { ...create("policy-claimed-parent"), delegatedFrom },
+    ];
+    const owned = [
+      {
+        ...create("policy-imported"),
+        importedNativeThread: {
+          ref: {
+            driver: ProviderDriverKind.make("codex"),
+            nativeId: "native-import",
+            strength: "strong" as const,
+          },
+        },
+      },
+      { ...create("policy-delegated"), linkOrigin, delegatedFrom },
+      {
+        ...create("policy-workflow"),
+        workflowRun: { environmentId, runId: "run", workflow: "Review", step: "Inspect" },
+      },
+    ];
+    for (const [commands, binding] of [
+      [inherits, { ...selection, revision: 1 }],
+      [owned, BUILTIN_CHAT_POLICY_BINDING],
+    ] as const)
+      for (const command of commands) {
+        yield* orchestrator.dispatch(command);
+        const policy = yield* orchestrator.getScopedThreadPolicy(
+          policyRead(command.threadId),
+          readScopes,
+        );
+        assert.deepEqual(policy.binding, binding, command.threadId);
+      }
+  }).pipe(
+    Effect.provide(
+      layerRuntime("thread-policy-owners", { defaultThreadPolicySelection: selection }),
     ),
     Effect.scoped,
   ),

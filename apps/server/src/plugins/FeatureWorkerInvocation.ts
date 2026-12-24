@@ -4,22 +4,32 @@ import type {
   PluginOperationScope,
 } from "@t3tools/contracts";
 import { FeatureProjectWorkerError } from "@t3tools/plugin-api/feature-project-workers";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
   FeatureServiceError,
   type FeatureServiceInvocation,
 } from "@t3tools/plugin-api/feature-services";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import type * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import type * as ProjectRepositories from "./FeatureProjectRepositories.ts";
-import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
+import type { ProjectWorkersError, QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 
 type Json = typeof PluginOperationJson.Type;
 
-export interface ThreadWorkerQueryInput {
+interface WorkerDiagnostics {
+  readonly onWorkerReply?: (tooLarge: boolean) => void;
+}
+
+export interface ThreadWorkerQueryInput extends WorkerDiagnostics {
   readonly query: QueryProjectWorker;
   readonly scope: PluginOperationScope;
+  readonly projectFolder?: boolean;
   readonly workspaceRoot: string;
   readonly worktreePath: string | null;
   /** Fails unless the project and thread rows still name the checkout this invocation admitted. */
@@ -28,7 +38,18 @@ export interface ThreadWorkerQueryInput {
   readonly repositories: ProjectRepositories.FeatureProjectRepositories["Service"];
 }
 
+// Report only the size diagnostic, after the same checkout checks as a successful
+// reply. A plugin can translate the public error before it reaches the host.
+const isResourceError = Schema.is(FeatureResourceError);
+const deliver = (input: WorkerDiagnostics, result: Result.Result<Json, ProjectWorkersError>) => {
+  const cause = Result.isFailure(result) ? result.failure.cause : undefined;
+  input.onWorkerReply?.(isResourceError(cause) && cause.code === "output-limit");
+  return Effect.fromResult(result);
+};
+
 const unavailable = () => new FeatureProjectWorkerError({ reason: "unavailable" });
+/** A folder of the caller's own that failed its check. Only the first read of it may say so. */
+const isUnproven = (error: { readonly reason: string }) => error.reason === "unproven-checkout";
 
 /**
  * Binds a query to the thread's checkout, or to one repository registered for this thread.
@@ -36,45 +57,68 @@ const unavailable = () => new FeatureProjectWorkerError({ reason: "unavailable" 
  * while the worker ran never yields its result.
  */
 export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
-  Effect.fn("FeatureInvocation.queryProjectWorker")(function* (
-    workerId: string,
-    resourceId: string,
-    value: Json,
-    repositoryId?: string,
-  ) {
-    const { query, scope, checkouts, repositories } = input;
-    const admitted = input.verifyScope.pipe(Effect.mapError(unavailable));
-    if (repositoryId === undefined) {
+  Effect.fn("FeatureInvocation.queryProjectWorker")(
+    function* (workerId: string, resourceId: string, value: Json, repositoryId?: string) {
+      const { query, scope, checkouts, repositories } = input;
+      const admitted = input.verifyScope.pipe(Effect.mapError(unavailable));
+      const refused = admitted.pipe(
+        Effect.andThen(Effect.fail(new FeatureProjectWorkerError({ reason: "unproven-checkout" }))),
+      );
+      if (repositoryId === undefined) {
+        yield* admitted;
+        const grant = input.projectFolder
+          ? yield* repositories
+              .workspaceAccess(scope.projectId, input.worktreePath)
+              .pipe(Effect.catchIf(isUnproven, () => refused))
+          : undefined;
+        const checkout = yield* checkouts
+          .capture(input.worktreePath ?? input.workspaceRoot)
+          .pipe(
+            Effect.catchIf(isUnproven, () =>
+              repositories
+                .ownsThreadCheckout(
+                  { projectId: scope.projectId, workspaceRoot: input.workspaceRoot },
+                  input.worktreePath,
+                )
+                .pipe(Effect.flatMap((owned) => (owned ? refused : Effect.fail(unavailable())))),
+            ),
+          );
+        const result = yield* Effect.result(
+          query(scope.projectId, input.worktreePath, workerId, resourceId, value),
+        );
+        yield* checkouts.verify(checkout);
+        if (grant) yield* grant.verify;
+        yield* admitted;
+        return yield* deliver(input, result);
+      }
+      // Without a well-formed id the host would list every repository, which selects none.
+      if (typeof repositoryId !== "string") return yield* unavailable();
+      const select = admitted.pipe(
+        Effect.andThen(
+          repositories.threadRepositories({
+            scope,
+            repositoryId,
+            threadCheckoutOnly: false,
+            projectFolder: input.projectFolder === true,
+          }),
+        ),
+      );
+      const [repository] = yield* select.pipe(Effect.catchIf(isUnproven, () => refused));
+      if (repository === undefined) return yield* unavailable();
+      const result = yield* Effect.result(
+        query(scope.projectId, input.worktreePath, workerId, resourceId, value, repository.root),
+      );
+      const [after] = yield* select;
       yield* admitted;
-      const checkout = yield* checkouts.capture(input.worktreePath ?? input.workspaceRoot);
-      const result = yield* query(scope.projectId, input.worktreePath, workerId, resourceId, value);
-      yield* admitted;
-      yield* checkouts.verify(checkout);
-      return result;
-    }
-    // Without a well-formed id the host would list every repository, which selects none.
-    if (typeof repositoryId !== "string") return yield* unavailable();
-    const select = admitted.pipe(
-      Effect.andThen(
-        repositories.threadRepositories({ scope, repositoryId, threadCheckoutOnly: false }),
-      ),
-    );
-    const [repository] = yield* select;
-    if (repository === undefined) return yield* unavailable();
-    const result = yield* query(
-      scope.projectId,
-      input.worktreePath,
-      workerId,
-      resourceId,
-      value,
-      repository.root,
-    );
-    const [after] = yield* select;
-    if (after?.root !== repository.root) return yield* unavailable();
-    return result;
-  }, Effect.mapError(unavailable));
+      if (after?.root !== repository.root) return yield* unavailable();
+      return yield* deliver(input, result);
+    },
+    Effect.mapError((error) =>
+      error._tag === "FeatureProjectWorkerError" ? error : unavailable(),
+    ),
+  );
 
-export interface ProjectWorkerQueryInput {
+export interface ProjectWorkerQueryInput extends WorkerDiagnostics {
   readonly query: QueryProjectWorker;
   /** The project row this invocation admitted. */
   readonly project: ProjectStore.ProjectRow;
@@ -85,6 +129,8 @@ export interface ProjectWorkerQueryInput {
   readonly verifyProject: Effect.Effect<ProjectStore.ProjectRow, FeatureServiceError>;
   readonly checkouts: CheckoutIdentity.FeatureCheckoutIdentity["Service"];
   readonly repositories: ProjectRepositories.FeatureProjectRepositories["Service"];
+  /** Set for a release that declares `projectFolder`. */
+  readonly withholdOthers?: boolean;
 }
 
 type ProjectWorkerQueries = Required<
@@ -95,6 +141,7 @@ type ProjectWorkerQueries = Required<
 >;
 
 const serviceUnavailable = () => new FeatureServiceError({ reason: "unavailable" });
+const isServiceError = Schema.is(FeatureServiceError);
 
 /**
  * Project-scoped worker reads for an operation without a thread. Authority comes from the project
@@ -107,28 +154,58 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
     repositoryId?: string,
   ) {
     const before = yield* verifyProject;
-    const listed = yield* repositories.projectRepositories(before, repositoryId);
-    yield* verifyProject;
+    const listed = yield* repositories.projectRepositories(
+      before,
+      repositoryId,
+      input.withholdOthers,
+    );
+    const after = yield* verifyProject;
+    if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
+      return yield* serviceUnavailable();
+    }
     return listed;
   });
+  const refused = verifyProject.pipe(
+    Effect.andThen(Effect.fail(new FeatureServiceError({ reason: "unproven-checkout" }))),
+  );
+  const sealed = Effect.mapError((error: { readonly _tag: string }) =>
+    isServiceError(error) ? error : serviceUnavailable(),
+  );
   const queryProjectRoot = Effect.fn("FeatureServiceInvocation.queryProjectRoot")(function* (
     workerId: string,
     resourceId: string,
     value: Json,
   ) {
     yield* verifyProject;
-    const checkout = yield* checkouts.capture(project.workspaceRoot);
-    const result = yield* query(project.projectId, null, workerId, resourceId, value);
-    yield* verifyProject;
+    const grant = input.withholdOthers
+      ? yield* repositories
+          .workspaceAccess(project.projectId, null)
+          .pipe(Effect.catchIf(isUnproven, () => refused))
+      : undefined;
+    const checkout = yield* checkouts
+      .capture(project.workspaceRoot)
+      .pipe(Effect.catchIf(isUnproven, () => refused));
+    const result = yield* Effect.result(
+      query(project.projectId, null, workerId, resourceId, value),
+    );
     yield* checkouts.verify(checkout);
-    return result;
-  }, Effect.mapError(serviceUnavailable));
+    if (grant) yield* grant.verify;
+    yield* verifyProject;
+    return yield* deliver(input, result);
+  }, sealed);
   const readProjectRepositories = readRepositories().pipe(
     Effect.map((listed) =>
       Object.freeze(
-        listed.map(({ id, name }) =>
-          // A name that looks like a path would disclose the checkout location.
-          Object.freeze({ id, name: /[/\\]/.test(name) ? "Repository" : name }),
+        Object.assign(
+          listed.map(({ id, name, checkoutUnavailable }) =>
+            // A name that looks like a path would disclose the checkout location.
+            Object.freeze({
+              id,
+              name: /[/\\]/.test(name) ? "Repository" : name,
+              ...(checkoutUnavailable && { checkoutUnavailable }),
+            }),
+          ),
+          listed.incomplete ? { incomplete: true } : {},
         ),
       ),
     ),
@@ -138,21 +215,105 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
     function* (workerId: string, resourceId: string, value: Json, repositoryId: string) {
       // Without a well-formed id the host would list every repository, which selects none.
       if (typeof repositoryId !== "string") return yield* serviceUnavailable();
-      const [repository] = yield* readRepositories(repositoryId);
+      const [repository] = yield* readRepositories(repositoryId).pipe(
+        Effect.catchIf(isUnproven, () => refused),
+      );
       if (repository === undefined) return yield* serviceUnavailable();
-      const result = yield* query(
-        project.projectId,
-        null,
-        workerId,
-        resourceId,
-        value,
-        repository.root,
+      const result = yield* Effect.result(
+        query(project.projectId, null, workerId, resourceId, value, repository.root),
       );
       const [after] = yield* readRepositories(repositoryId);
       if (after?.root !== repository.root) return yield* serviceUnavailable();
-      return result;
+      return yield* deliver(input, result);
+    },
+    sealed,
+  );
+  return { queryProjectRoot, readProjectRepositories, queryProjectRepository };
+};
+
+/**
+ * The host lists the folder itself: a worker reads by path, so it would see what T3 withholds.
+ */
+export const makeProjectFolderRead = (
+  input: Pick<ProjectWorkerQueryInput, "verifyProject" | "repositories">,
+): Required<Pick<FeatureServiceInvocation["Service"], "readProjectFolder">> => ({
+  readProjectFolder: Effect.gen(function* () {
+    const observedAt = DateTime.formatIso(yield* DateTime.now);
+    const before = yield* input.verifyProject;
+    const { files, repositories, truncated, partial } =
+      yield* input.repositories.projectFolder(before);
+    const after = yield* input.verifyProject;
+    if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
+      return yield* serviceUnavailable();
+    }
+    return Object.freeze({
+      files: Object.freeze(files.map((file) => Object.freeze(file))),
+      repositories: Object.freeze(repositories.map((entry) => Object.freeze(entry))),
+      truncated,
+      partial,
+      observedAt,
+    });
+  }).pipe(Effect.mapError(serviceUnavailable)),
+});
+
+type ProjectWorktreeQueries = Required<
+  Pick<FeatureServiceInvocation["Service"], "readProjectWorktrees" | "queryProjectWorktree">
+>;
+
+/**
+ * Reads of Git worktrees linked to the project's repositories, with the same checks around each
+ * read as `makeProjectWorkerQueries`. A folder untracked during a read withdraws its worktrees.
+ */
+export const makeProjectWorktreeQueries = (
+  input: Omit<ProjectWorkerQueryInput, "checkouts">,
+): ProjectWorktreeQueries => {
+  const { query, project, verifyProject, repositories } = input;
+  const readWorktrees = Effect.fn("FeatureServiceInvocation.readWorktrees")(function* (
+    worktreeId?: string,
+  ) {
+    const before = yield* verifyProject;
+    const inventory = yield* repositories.projectWorktrees(before, worktreeId);
+    const after = yield* verifyProject;
+    if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
+      return yield* serviceUnavailable();
+    }
+    return inventory;
+  });
+  const readProjectWorktrees = Effect.gen(function* () {
+    const observedAt = DateTime.formatIso(yield* DateTime.now);
+    const { worktrees, truncated, partial } = yield* readWorktrees();
+    return Object.freeze({
+      worktrees: Object.freeze(
+        worktrees.map(({ id, repositoryId, name, branch, head, branchUnknown }) =>
+          Object.freeze({
+            id,
+            repositoryId,
+            name,
+            branch,
+            head,
+            ...(branchUnknown && { branchUnknown }),
+          }),
+        ),
+      ),
+      truncated,
+      partial,
+      observedAt,
+    });
+  }).pipe(Effect.mapError(serviceUnavailable));
+  const queryProjectWorktree = Effect.fn("FeatureServiceInvocation.queryProjectWorktree")(
+    function* (workerId: string, resourceId: string, value: Json, worktreeId: string) {
+      // Without a well-formed id the host would list every worktree, which selects none.
+      if (typeof worktreeId !== "string") return yield* serviceUnavailable();
+      const [worktree] = (yield* readWorktrees(worktreeId)).worktrees;
+      if (worktree === undefined) return yield* serviceUnavailable();
+      const result = yield* Effect.result(
+        query(project.projectId, null, workerId, resourceId, value, worktree.root),
+      );
+      const [after] = (yield* readWorktrees(worktreeId)).worktrees;
+      if (after?.root !== worktree.root) return yield* serviceUnavailable();
+      return yield* deliver(input, result);
     },
     Effect.mapError(serviceUnavailable),
   );
-  return { queryProjectRoot, readProjectRepositories, queryProjectRepository };
+  return { readProjectWorktrees, queryProjectWorktree };
 };

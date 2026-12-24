@@ -28,7 +28,10 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import type * as FeatureHostLayers from "../plugins/FeatureHostLayers.ts";
+import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -191,7 +194,7 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
   },
 ) {
   override get message(): string {
-    return `Project ${this.projectId} (${this.title}) is not empty. Pass --force to remove it and its threads.`;
+    return `Project ${this.projectId} (${this.title}) is not empty. Pass --force to remove it, its threads, and any data plugins saved for it.`;
   }
 }
 
@@ -261,8 +264,19 @@ const projectCommandUuid = SecureRandom.SecureRandom.pipe(
   ),
 );
 
-const makeProjectCliRuntimeLayer = (layerProjectService: typeof RuntimeLayer.layerProjectService) =>
+const makeProjectCliRuntimeLayer = (
+  layerProjectService: typeof RuntimeLayer.layerProjectService,
+  layerFeatureEvents: typeof FeatureHostLayers.layerEvents,
+) =>
   layerProjectService.pipe(
+    // Deleting a thread also erases what plugins keep for it, as it does on a running server.
+    Layer.provide(
+      layerFeatureEvents.pipe(
+        // Removing a project never controls the Mac, so this grants no Peekaboo access.
+        Layer.provide(PeekabooAccess.layerTest(undefined)),
+        Layer.provide(ServerEnvironment.layerIdentity),
+      ),
+    ),
     Layer.provideMerge(ProjectEnrichmentService.layer),
     Layer.provideMerge(RepositoryIdentityResolver.layer),
     Layer.provideMerge(
@@ -437,8 +451,13 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
             >[0]),
         });
       }, Effect.mapError(projectCommandErrorFromServerAnswer)),
-      locally: Effect.promise(() => import("../orchestration-v2/runtimeLayer.ts")).pipe(
-        Effect.flatMap(({ layerProjectService }) =>
+      locally: Effect.promise(() =>
+        Promise.all([
+          import("../orchestration-v2/runtimeLayer.ts"),
+          import("../plugins/FeatureHostLayers.ts"),
+        ]),
+      ).pipe(
+        Effect.flatMap(([{ layerProjectService }, { layerEvents }]) =>
           Effect.gen(function* () {
             const projects = yield* ProjectService.ProjectService;
             return yield* run({
@@ -448,7 +467,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
             });
           }).pipe(
             Effect.provide(
-              makeProjectCliRuntimeLayer(layerProjectService).pipe(
+              makeProjectCliRuntimeLayer(layerProjectService, layerEvents).pipe(
                 Layer.provide(ServerConfig.layer(config)),
                 Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
               ),
@@ -601,11 +620,15 @@ const projectRemoveCommand = Command.make("remove", {
     Argument.withDescription("Project id or workspace root to remove."),
   ),
   force: Flag.Boolean("force").pipe(
-    Flag.withDescription("Delete the project and all of its threads."),
+    Flag.withDescription(
+      "Delete the project, all of its threads, and any data plugins saved for it.",
+    ),
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Remove a project."),
+  Command.withDescription(
+    "Remove a project and any data plugins saved for it. Files on disk are kept.",
+  ),
   Command.withHandler((flags) =>
     runProjectMutation(
       flags,
@@ -622,6 +645,9 @@ const projectRemoveCommand = Command.make("remove", {
           snapshot,
           identifier: flags.project,
         });
+        yield* Console.error(
+          "Removing a project also deletes any data plugins saved for it. Files on disk are kept.",
+        );
         yield* dispatch({
           type: "project.delete",
           commandId: CommandId.make(yield* projectCommandUuid),

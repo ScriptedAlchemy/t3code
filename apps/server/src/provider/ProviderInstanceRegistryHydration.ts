@@ -15,11 +15,13 @@ import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as ManagedProviders from "../policy/managedProviders.ts";
+import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
 import * as Settings from "../serverSettings.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
@@ -147,6 +149,10 @@ export const layerSettingsWatcher = (
       const mutator = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
       const serverSettings = yield* Settings.ServerSettingsService;
       let secretProviders = initialSettings && vaultConfigs(initialSettings);
+      const plugins = yield* Effect.serviceOption(ProviderPluginSource.ProviderPluginSource);
+      const rememberAccounts = Option.getOrUndefined(plugins)?.rememberAccounts ?? Effect.void;
+      // A plugin can bring in its own keys while it loads.
+      yield* rememberAccounts;
       yield* settingsChanges.pipe(
         Stream.runForEach(() =>
           // The subscription predates the seed read, so a queued change can be
@@ -154,6 +160,7 @@ export const layerSettingsWatcher = (
           serverSettings.getSettings.pipe(
             Effect.flatMap((current) =>
               Effect.gen(function* () {
+                yield* rememberAccounts;
                 yield* mutator.refreshRuntimeConfigs;
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.
@@ -182,7 +189,7 @@ export const layer: Layer.Layer<
 > = Layer.unwrap(
   Effect.gen(function* () {
     const serverSettings = yield* Settings.ServerSettingsService;
-    const { drivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+    const { drivers, held } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
     yield* seedDevReplayInstance().pipe(
       Effect.catchCause((cause) => Effect.logWarning("Dev replay agent unavailable", cause)),
     );
@@ -209,7 +216,8 @@ export const layer: Layer.Layer<
         Effect.option,
       ),
       blockedReason: (driver) =>
-        ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver),
+        ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver) ??
+        held?.reason(driver),
       lockedFields: (driver) =>
         serverSettings.managedPolicy?.limits?.providers?.lockedInstanceFields?.[driver] ?? [],
     }).pipe(

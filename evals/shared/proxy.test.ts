@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { morphConfig } from "./proxy.ts";
 
@@ -24,9 +24,9 @@ it.live.each(["v1", "v2", "environment"] as const)(
           ),
         );
       }
-      vi.stubEnv("XDG_CONFIG_HOME", configHome);
-      vi.stubEnv("MORPH_API_KEY", source === "environment" ? "eval-environment-key" : undefined);
-      vi.stubEnv(
+      rs.stubEnv("XDG_CONFIG_HOME", configHome);
+      rs.stubEnv("MORPH_API_KEY", source === "environment" ? "eval-environment-key" : undefined);
+      rs.stubEnv(
         "MORPH_BASE_URL",
         source === "environment" ? "https://environment.invalid/v1/" : undefined,
       );
@@ -41,7 +41,7 @@ it.live.each(["v1", "v2", "environment"] as const)(
           },
         });
       } finally {
-        vi.unstubAllEnvs();
+        rs.unstubAllEnvs();
       }
     }).pipe(Effect.provide(NodeServices.layer)),
 );

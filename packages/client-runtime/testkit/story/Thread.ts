@@ -18,7 +18,7 @@ import {
   type OrchestrationV2ThreadStreamItem as OrchestrationV2ThreadStreamItemType,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { expect } from "@effect/vitest";
+import { expect } from "effect-rstest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

@@ -1,3 +1,4 @@
+import { UNCONFIRMED_DELIVERY_TITLES } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -1754,7 +1755,12 @@ function workShownAsFinalAnswerOnly(
   return (
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
-    (item?.type === "system_notice" && item.policyApproval?.status === "pending") ||
+    // A warning from an older feed may lack the projected item that identifies the notice.
+    (!item && work.itemType === "system_notice" && work.sourceActivityKind === "runtime.warning") ||
+    (item?.type === "system_notice" &&
+      (item.policyApproval?.status === "pending" ||
+        item.title === UNCONFIRMED_DELIVERY_TITLES.steer ||
+        item.title === UNCONFIRMED_DELIVERY_TITLES.message)) ||
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||

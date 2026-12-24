@@ -1,32 +1,32 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 type MockQuickAction = { id: string; title: string; params?: { href?: string } };
 
-const quickActionsState = vi.hoisted(() => ({
+const quickActionsState = rs.hoisted(() => ({
   initial: null as MockQuickAction | null,
   listeners: [] as Array<(action: MockQuickAction) => void>,
-  consumeLaunchIntent: vi.fn<() => Promise<boolean>>(async () => true),
+  consumeLaunchIntent: rs.fn<() => Promise<boolean>>(async () => true),
   readyQueue: [] as Array<() => void>,
   navigationReady: false,
 }));
 
-vi.mock("expo-quick-actions", () => ({
+rs.mock("expo-quick-actions", () => ({
   get initial() {
     return quickActionsState.initial;
   },
-  addListener: vi.fn((listener: (action: MockQuickAction) => void) => {
+  addListener: rs.fn((listener: (action: MockQuickAction) => void) => {
     quickActionsState.listeners.push(listener);
     return {
-      remove: vi.fn(() => {
+      remove: rs.fn(() => {
         const index = quickActionsState.listeners.indexOf(listener);
         if (index !== -1) quickActionsState.listeners.splice(index, 1);
       }),
     };
   }),
-  setItems: vi.fn(() => Promise.resolve()),
+  setItems: rs.fn(() => Promise.resolve()),
 }));
-vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
-vi.mock("../../lib/rootNavigation", () => ({
+rs.mock("react-native", () => ({ Platform: { OS: "android" } }));
+rs.mock("../../lib/rootNavigation", () => ({
   whenRootNavigationReady: (callback: () => void) => {
     if (quickActionsState.navigationReady) {
       callback();
@@ -35,31 +35,32 @@ vi.mock("../../lib/rootNavigation", () => ({
     quickActionsState.readyQueue.push(callback);
   },
 }));
-vi.mock("../../native/androidLaunchIntent", () => ({
+rs.mock("../../native/androidLaunchIntent", () => ({
   consumeAndroidLaunchIntent: () => quickActionsState.consumeLaunchIntent(),
 }));
-vi.mock("../../connection/catalog", () => ({
+rs.mock("../../connection/catalog", () => ({
   environmentCatalog: { catalogValueAtom: {} },
 }));
-vi.mock("../../persistence/imperative", () => ({
-  loadRecentThreadShortcuts: vi.fn(() => Promise.resolve([])),
-  saveRecentThreadShortcuts: vi.fn(() => Promise.resolve()),
+rs.mock("../../persistence/imperative", () => ({
+  loadRecentThreadShortcuts: rs.fn(() => Promise.resolve([])),
+  saveRecentThreadShortcuts: rs.fn(() => Promise.resolve()),
 }));
-vi.mock("../../state/atom-registry", () => ({
+rs.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
-    get: vi.fn(),
-    set: vi.fn(),
-    subscribe: vi.fn(() => vi.fn()),
+    get: rs.fn(),
+    set: rs.fn(),
+    subscribe: rs.fn(() => rs.fn()),
   },
 }));
-vi.mock("../../state/threads", () => ({ environmentThreadShells: {} }));
-vi.mock("./appShortcuts", async () => {
-  const actual = await vi.importActual<typeof import("./appShortcuts")>("./appShortcuts");
+rs.mock("../../state/threads", () => ({ environmentThreadShells: {} }));
+rs.mock("./appShortcuts", () => {
+  const actual = actualAppShortcuts;
   return actual;
 });
 
 import type { RecentThreadShortcut } from "../../persistence/imperative";
 import { createRecentThreadShortcuts, installAppShortcuts } from "./appShortcutsRuntime";
+import * as actualAppShortcuts from "./appShortcuts" with { rstest: "importActual" };
 
 const thread = (threadId: string, title = threadId): RecentThreadShortcut => ({
   environmentId: "env",
@@ -68,10 +69,10 @@ const thread = (threadId: string, title = threadId): RecentThreadShortcut => ({
 });
 
 function setup(load: () => Promise<ReadonlyArray<RecentThreadShortcut>>) {
-  const save = vi.fn<(list: ReadonlyArray<RecentThreadShortcut>) => Promise<void>>(() =>
+  const save = rs.fn<(list: ReadonlyArray<RecentThreadShortcut>) => Promise<void>>(() =>
     Promise.resolve(),
   );
-  const publish = vi.fn<(list: ReadonlyArray<RecentThreadShortcut>) => Promise<void>>(() =>
+  const publish = rs.fn<(list: ReadonlyArray<RecentThreadShortcut>) => Promise<void>>(() =>
     Promise.resolve(),
   );
   return { save, publish, recents: createRecentThreadShortcuts({ load, save, publish }) };
@@ -118,7 +119,7 @@ describe("installAppShortcuts", () => {
       return true;
     });
 
-    const navigate = vi.fn();
+    const navigate = rs.fn();
     const disposeFirst = installAppShortcuts(navigate);
     expect(quickActionsState.consumeLaunchIntent).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
@@ -144,8 +145,8 @@ describe("installAppShortcuts", () => {
     };
     quickActionsState.navigationReady = true;
     quickActionsState.consumeLaunchIntent.mockRejectedValue(new Error("native bridge failed"));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const navigate = vi.fn();
+    const warn = rs.spyOn(console, "warn").mockImplementation(() => {});
+    const navigate = rs.fn();
 
     try {
       const dispose = installAppShortcuts(navigate);
@@ -166,7 +167,7 @@ describe("installAppShortcuts", () => {
       title: "Disposed thread",
       params: { href: "/threads/env/disposed" },
     };
-    const navigate = vi.fn();
+    const navigate = rs.fn();
 
     const disposeBeforeReady = installAppShortcuts(navigate);
     disposeBeforeReady();
@@ -197,7 +198,7 @@ describe("installAppShortcuts", () => {
       params: { href: "/threads/env/stale" },
     };
 
-    const navigate = vi.fn();
+    const navigate = rs.fn();
     const emitShortcut = (action: MockQuickAction) => {
       for (const listener of quickActionsState.listeners) listener(action);
     };
@@ -261,7 +262,7 @@ describe("installAppShortcuts", () => {
           rejectInFlight = reject;
         }),
     );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = rs.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const disposeReject = installAppShortcuts(navigate);
       emitShortcut({

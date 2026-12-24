@@ -3,8 +3,8 @@ import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import type { Editor } from "@tiptap/core";
 import { createRef, type ReactNode } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import { act, render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
@@ -12,9 +12,13 @@ import { makeThreadFixture } from "../../test-fixtures";
 import { ChatComposer, type ChatComposerHandle, type ChatComposerProps } from "./ChatComposer";
 import { useComposerSelection } from "./useComposerSelection";
 
-vi.mock(import("../../state/primaryEnvironment"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+import { pressKeys } from "../../../test/browserActions";
+
+rs.mock(import("../../state/primaryEnvironment"), () => {
+  const actual = rs.requireActual<typeof import("../../state/primaryEnvironment")>(
+    "../../state/primaryEnvironment",
+  );
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     ...actual,
     primaryEnvironmentIdAtom: Atom.make(null),
@@ -24,9 +28,9 @@ vi.mock(import("../../state/primaryEnvironment"), async (original) => {
 });
 
 // Model chips resolve against the environment's server config.
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const noConfig = Atom.make(null);
   const testConfig = Atom.make({
     availableEditors: [],
@@ -50,17 +54,17 @@ vi.mock(import("../../state/server"), async (original) => {
   };
 });
 
-vi.mock("./ComposerCommandMenuLayer", () => ({
+rs.mock("./ComposerCommandMenuLayer", () => ({
   ComposerCommandMenuLayer: ({ children }: { children: ReactNode }) => children,
   DeferredComposerCommandMenuLayer: ({ children }: { children: ReactNode }) => children,
 }));
 
-vi.mock("./ComposerControlsBar", () => ({ ComposerControlsBar: () => null }));
-vi.mock("./ComposerFooterControls", () => ({ ComposerFooterPrimaryActions: () => null }));
-vi.mock("./useProviderWorkspaceSnapshotRefresh", () => ({
+rs.mock("./ComposerControlsBar", () => ({ ComposerControlsBar: () => null }));
+rs.mock("./ComposerFooterControls", () => ({ ComposerFooterPrimaryActions: () => null }));
+rs.mock("./useProviderWorkspaceSnapshotRefresh", () => ({
   useProviderWorkspaceSnapshotRefresh: () => ({ refresh: () => {}, scanning: false }),
 }));
-vi.mock("./useComposerMenuItems", () => ({
+rs.mock("./useComposerMenuItems", () => ({
   useComposerMenuItems: () => ({
     items: [
       {
@@ -256,16 +260,16 @@ it("inserts the picked model as a chip without switching the thread's model", as
   const element = screen.container.querySelector<HTMLElement & { editor: Editor }>(".tiptap");
   if (!element) throw new Error("Composer did not mount");
   await act(() => composerRef.current?.focusAt(7));
-  await userEvent.keyboard("@gpt");
+  await pressKeys("@gpt");
   expect(props.promptRef.current).toBe("before @gpt after");
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   await expect.poll(() => props.promptRef.current).toBe("before model:codex/gpt-5.4 after");
   await expect
     .element(screen.getByRole("button", { name: "Model GPT-5.4. Show details" }))
     .toBeVisible();
   expect(element).not.toHaveTextContent("model:");
-  await userEvent.keyboard("X");
-  await expect.element(element).toHaveTextContent("before GPT-5.4 Xafter");
+  await pressKeys("X");
+  await expect.element(element).toContainText("before GPT-5.4 Xafter");
   const draft = useComposerDraftStore.getState().getComposerDraft(props.composerDraftTarget);
   expect(draft?.prompt).toBe("before model:codex/gpt-5.4 Xafter");
   expect(draft?.modelSelectionByProvider).toEqual({});

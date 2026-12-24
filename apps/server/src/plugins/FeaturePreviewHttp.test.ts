@@ -5,7 +5,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import {
   AuthOrchestrationReadScope,
   AuthSessionId,
@@ -93,6 +93,8 @@ function fixture(
             click: unexpected,
             stop: unexpected,
             stopThread: unexpected,
+            endPlugin: unexpected,
+            readiness: unexpected,
             frame:
               options.frame ??
               (() =>

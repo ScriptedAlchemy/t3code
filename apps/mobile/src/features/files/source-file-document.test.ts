@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { prepareSourceFileDocument, selectableSourceHtml } from "./source-file-document";
 
 it("preserves source whitespace and markup as literal selectable text", () => {

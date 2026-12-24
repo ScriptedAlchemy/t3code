@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
@@ -162,7 +162,10 @@ describe("feature checkout identity replacement", () => {
       const otherPointer = yield* fs.readFileString(paths.join(otherLinked, ".git"));
       yield* fs.writeFileString(paths.join(linked, ".git"), otherPointer);
 
-      yield* service.capture(linked);
+      // The other repository never named this folder, so it is not a checkout to capture either.
+      expect(yield* Effect.flip(service.capture(linked))).toMatchObject({
+        reason: "unproven-checkout",
+      });
       yield* expectReplacementRefused(identity);
     }).pipe(Effect.provide(layerTest)),
   );

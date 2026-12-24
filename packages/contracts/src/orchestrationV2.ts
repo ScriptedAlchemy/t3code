@@ -1,3 +1,4 @@
+import { BrowserCredentialBinding } from "./browserCredential.ts";
 import { ConversationSummaryId } from "./conversationSummaries.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
@@ -61,6 +62,7 @@ import {
   ThreadPolicyConfiguration,
   ThreadPolicyApproval,
   ThreadPolicyApprovalListInput,
+  ThreadPolicyApprovalMessageInput,
   ThreadPolicyApprovalRecoveryResult,
   ThreadPolicyApprovalRespondRequest,
   ThreadPolicyApprovalRespondResult,
@@ -298,6 +300,12 @@ export const OrchestrationV2ContextTransferResolution = Schema.Union([
   Schema.Struct({
     strategy: Schema.Literal("portable_context"),
     contextHandoffId: ContextHandoffId,
+    recovery: Schema.optional(
+      Schema.Struct({
+        historyRevision: Schema.String,
+        nativeThreadId: Schema.optional(Schema.String),
+      }),
+    ),
   }),
   Schema.Struct({
     strategy: Schema.Literal("delta_context"),
@@ -959,6 +967,8 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /** Why a queued run cannot start yet: owned work waits for the request in `policyWork`. */
+  queueWaitReason: Schema.optional(Schema.Literal("request-queued")),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
@@ -1173,6 +1183,19 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * How a cancel already sent the stop it still owes, so the follower repeats that request and
+   * the linked environment recognises it. It belongs to the stop `stopCount` names (0 when
+   * absent); a later Stop raises the count and is sent under its own key.
+   */
+  cancelStop: Schema.optional(
+    Schema.Struct({
+      stopCount: NonNegativeInt,
+      key: Schema.String,
+      /** The cancel named only the task's run there, not its whole thread. */
+      runOnly: Schema.Boolean,
+    }),
+  ),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -1433,6 +1456,16 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   providerSessionId: Schema.NullOr(ProviderSessionId),
   appThreadId: Schema.NullOr(ThreadId),
   ownerNodeId: Schema.NullOr(NodeId),
+  // The origin survives copies and forks. While replacing, an early snapshot of a
+  // different native ID is empty until turn start commits its history transfer.
+  nativeHistory: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        origin: Schema.NullOr(Schema.String),
+        replacing: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   nativeThreadRef: Schema.NullOr(OrchestrationV2ProviderRef),
   nativeConversationHeadRef: Schema.NullOr(OrchestrationV2ProviderRef),
   status: Schema.Literals(["not_loaded", "idle", "active", "archived", "closed", "error"]),
@@ -1737,6 +1770,7 @@ export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, Ass
 export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({
+  restartCut: Schema.optional(Schema.Literal(true)),
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
@@ -1744,6 +1778,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+  /** Who wrote a queued message an agent has since edited. Its author is that agent now. */
+  authorBeforeAgentEdit: Schema.optional(Schema.Struct(OrchestrationV2CreationFields)),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /**
    * The message is the script a provider-native workflow run executes, not prose. Clients show
@@ -1771,6 +1807,18 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   ),
 });
 export type OrchestrationV2ConversationMessage = typeof OrchestrationV2ConversationMessage.Type;
+
+/**
+ * The message a policy approval holds. Only its own read returns it: notices, snapshots, history
+ * and events carry the plugin's summary, so the text stays out of streams other readers receive.
+ */
+export const ThreadPolicyApprovalMessage = Schema.Struct({
+  createdBy: Schema.Literals(["user", "agent"]),
+  text: Schema.String,
+  context: Schema.optionalKey(OrchestrationMessageContext),
+  attachments: Schema.Array(ChatAttachment),
+});
+export type ThreadPolicyApprovalMessage = typeof ThreadPolicyApprovalMessage.Type;
 
 export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -2126,8 +2174,11 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  browserUse: Schema.optional(BrowserCredentialBinding),
   secretStatus: OrchestrationV2SecretRequestStatus,
   secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
+  /** The value was sent to a web page, but it is unknown whether the page kept it. */
+  fillUncertain: Schema.optionalKey(Schema.Boolean),
 } as const;
 
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
@@ -2231,6 +2282,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       ...OrchestrationV2CreationFields,
       type: Schema.Literal("user_message"),
+      /** Keep the prompt in the transcript but never replay it as history after recovery. */
+      restartCut: Schema.optional(Schema.Literal(true)),
       messageId: MessageId,
       scheduledTaskId: Schema.optional(ScheduledTaskId),
       senderThreadId: Schema.optional(ThreadId),
@@ -2239,6 +2292,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
       freshContext: OrchestrationV2Run.fields.freshContext,
       inputIntent: OrchestrationV2UserMessageInputIntent,
+      /** Only true permits sending. False on a receipt distinguishes it from legacy optimistic completion. */
+      steerUnsent: Schema.optional(Schema.Boolean),
       text: Schema.String,
       /** Same as the text of message `messageId`. */
       textOmitted: DedupedBodyMarker,
@@ -2355,6 +2410,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("run_interrupt_request"),
       message: Schema.String,
+      /** The user's Stop, which ends the thread's work. A plain interrupt lets its queue go on. */
+      stopsThread: Schema.optionalKey(Schema.Literal(true)),
       /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
       unresponsiveAt: Schema.optionalKey(timestamp),
     }),
@@ -2448,6 +2505,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("subagent"),
+      /** Keep the prompt in the transcript but never replay it as history after recovery. */
+      restartCut: Schema.optional(Schema.Literal(true)),
       subagentId: NodeId,
       origin: Schema.Literals(["provider_native", "app_owned"]),
       driver: ProviderDriverKind,
@@ -4070,6 +4129,11 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    /** Who edited, stamped by the server. What a client sends here is replaced or dropped. */
+    createdBy: Schema.optional(OrchestrationV2Actor),
+    creationSource: Schema.optional(OrchestrationV2CreationSource),
+    senderThreadId: Schema.optional(ThreadId),
+    linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),
@@ -4361,6 +4425,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped"])),
     /** The stop generation this report acknowledges; absent for the original unnumbered stop. */
     stopCount: Schema.optional(NonNegativeInt),
+    /** How a cancel sent its stop, kept as `remoteChild.cancelStop` while that stop is owed. */
+    cancelStop: Schema.optional(Schema.Struct({ key: Schema.String, runOnly: Schema.Boolean })),
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on
@@ -4432,8 +4498,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    browserUse: Schema.optional(BrowserCredentialBinding),
     secretStatus: OrchestrationV2SecretRequestStatus,
     secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
+    fillUncertain: Schema.optionalKey(Schema.Boolean),
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({
@@ -4522,6 +4590,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   rebindThreadPolicy: "orchestration.rebindThreadPolicy",
   recoverThreadPolicy: "orchestration.recoverThreadPolicy",
   listThreadPolicyApprovals: "orchestration.listThreadPolicyApprovals",
+  getThreadPolicyApprovalMessage: "orchestration.getThreadPolicyApprovalMessage",
   respondThreadPolicyApproval: "orchestration.respondThreadPolicyApproval",
   recoverThreadPolicyApproval: "orchestration.recoverThreadPolicyApproval",
   getWorkflowScript: "orchestration.getWorkflowScript",
@@ -5345,6 +5414,10 @@ export const OrchestrationV2RpcSchemas = {
   listThreadPolicyApprovals: {
     input: ThreadPolicyApprovalListInput,
     output: Schema.Array(ThreadPolicyApproval),
+  },
+  getThreadPolicyApprovalMessage: {
+    input: ThreadPolicyApprovalMessageInput,
+    output: Schema.NullOr(ThreadPolicyApprovalMessage),
   },
   respondThreadPolicyApproval: {
     input: ThreadPolicyApprovalRespondRequest,

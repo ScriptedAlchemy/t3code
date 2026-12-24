@@ -6,23 +6,25 @@ import * as Cause from "effect/Cause";
 import type { Effect } from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { useEffect } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 
 type Result =
   | { _tag: "Success"; value: DeviceDetail }
   | { _tag: "Failure"; cause: Cause.Cause<Error> };
-const { read, action, subscribe } = vi.hoisted(() => ({
-  read: vi.fn<() => Promise<Result>>(),
-  action: vi.fn<() => Promise<Result>>(),
+const { read, action, subscribe } = rs.hoisted(() => ({
+  read: rs.fn<() => Promise<Result>>(),
+  action: rs.fn<() => Promise<Result>>(),
   subscribe:
-    vi.fn<(_target: unknown, onChange: (app: { id: string } | null) => void) => () => void>(),
+    rs.fn<(_target: unknown, onChange: (app: { id: string } | null) => void) => () => void>(),
 }));
 // Stubs only the transport; the device atoms' real scheduler and lanes decide ordering.
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
-  const runtime = await original();
-  const Effects = await import("effect/Effect");
+rs.mock(import("@t3tools/client-runtime/state/runtime"), () => {
+  const runtime = rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  );
+  const Effects = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
   const createEnvironmentRpcCommand = (
     _runtime: unknown,
     options: {
@@ -54,8 +56,8 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
   };
   return { ...runtime, createEnvironmentRpcCommand: createEnvironmentRpcCommand as never };
 });
-vi.mock(import("./deviceHubApi"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./deviceHubApi"), () => ({
+  ...rs.requireActual<typeof import("./deviceHubApi")>("./deviceHubApi"),
   subscribeDeviceForeground: subscribe as never,
 }));
 
@@ -114,7 +116,7 @@ function setup() {
   const readAtom = deviceDetailReadAtom({ environmentId, hostId: "remote", deviceId: "phone" });
   const hide = async (screen: { rerender: (element: React.ReactElement) => Promise<unknown> }) => {
     await screen.rerender(view(false));
-    await vi.waitFor(() => expect(registry.getNodes().has(readAtom)).toBe(false));
+    await rs.waitFor(() => expect(registry.getNodes().has(readAtom)).toBe(false));
   };
   return { view, hide };
 }
@@ -122,7 +124,7 @@ function setup() {
 it("serializes rapid actions and retains confirmed settings while pending or after failure", async () => {
   const { view } = setup();
   await using _screen = await render(view(true));
-  await vi.waitFor(() => expect(controls.detail?.settings.appearance).toBe("light"));
+  await rs.waitFor(() => expect(controls.detail?.settings.appearance).toBe("light"));
   const response = deferred();
   action.mockReturnValueOnce(response.promise);
   let pending!: Promise<boolean>;

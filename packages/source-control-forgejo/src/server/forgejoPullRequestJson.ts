@@ -153,6 +153,7 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     url: pr.html_url,
     author: forgejoActor(pr.user),
     headBranch: forgejoHeadBranch(pr),
+    ...(pr.head.sha.trim() === "" ? {} : { headSha: pr.head.sha }),
     baseBranch: pr.base.ref,
     headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,
     state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open",

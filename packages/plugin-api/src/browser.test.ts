@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   createBrowserController,
@@ -66,7 +66,7 @@ const module = {
 
 describe("browser controller ownership", () => {
   it("publishes immutable observations across disposal and resumption", async () => {
-    const reload = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const reload = rs.fn(async () => ({ status: "dispatched" }) as const);
     const owner = createBrowserController(snapshot, { reload, navigate: reload });
     const observed: BrowserSnapshot[] = [];
     const unwatch = owner.controller.subscribe(() => observed.push(owner.controller.getSnapshot()));
@@ -99,7 +99,7 @@ describe("browser controller ownership", () => {
 
   it("keeps browser ordering separate and revokes unloaded, re-registered and failed instances", async () => {
     const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
-    const reload = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const reload = rs.fn(async () => ({ status: "dispatched" }) as const);
     const owner = createBrowserController(snapshot, { reload, navigate: reload });
     const unregister = registry.register(release, module);
     expect(registry.getSnapshot().browserToolbar.map((entry) => entry.id)).toEqual([
@@ -136,14 +136,14 @@ describe("browser controller ownership", () => {
   it("coalesces redacted lifecycle changes and drops queued events after revocation", async () => {
     const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
     const unregister = registry.register(release, module);
-    const action = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const action = rs.fn(async () => ({ status: "dispatched" }) as const);
     const owner = createBrowserController(snapshot, { reload: action, navigate: action });
     const target = scopeBrowserController(
       owner.controller,
       registry,
       registry.getSnapshot().browserToolbar[0]!,
     );
-    const listener = vi.fn();
+    const listener = rs.fn();
     const stop = observeBrowserTarget(target, listener);
     owner.publish({ ...snapshot, title: "Private title", displayUrl: "https://private.example/" });
     await Promise.resolve();
@@ -182,10 +182,10 @@ describe("browser controller ownership", () => {
   });
 
   it("keeps one pending delivery for a slow observer", async () => {
-    const action = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const action = rs.fn(async () => ({ status: "dispatched" }) as const);
     const owner = createBrowserController(snapshot, { reload: action, navigate: action });
     const pending = Promise.withResolvers<void>();
-    const listener = vi.fn(() => pending.promise);
+    const listener = rs.fn(() => pending.promise);
     const stop = observeBrowserTarget(owner.controller, listener);
     owner.publish({ ...snapshot, loading: true });
     await Promise.resolve();
@@ -210,7 +210,7 @@ describe("browser controller ownership", () => {
     const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
     const unregister = registry.register(release, module);
     // The host hands control to another viewer before its reload settles.
-    const reload = vi.fn(async () => {
+    const reload = rs.fn(async () => {
       owner.publish({ ...snapshot, control: "other" });
       return { status: "dispatched" } as const;
     });
@@ -221,7 +221,7 @@ describe("browser controller ownership", () => {
       registry.getSnapshot().browserToolbar[0]!,
     );
     const gates: Array<PromiseWithResolvers<void>> = [];
-    const listener = vi.fn((_event: BrowserTargetObservation) => {
+    const listener = rs.fn((_event: BrowserTargetObservation) => {
       if (gates.length === 0) void target.actions.reload();
       gates.push(Promise.withResolvers<void>());
       return gates.at(-1)!.promise;
@@ -247,7 +247,7 @@ describe("browser controller ownership", () => {
     expect(listener).toHaveBeenCalledTimes(2);
     stop();
 
-    const sync = vi.fn();
+    const sync = rs.fn();
     const stopSync = observeBrowserTarget(owner.controller, sync);
     owner.publish({ ...snapshot, control: "agent" });
     await drain();
@@ -257,7 +257,7 @@ describe("browser controller ownership", () => {
     stopSync();
 
     const rejected = Promise.withResolvers<void>();
-    const failing = vi.fn(() => rejected.promise);
+    const failing = rs.fn(() => rejected.promise);
     observeBrowserTarget(owner.controller, failing);
     owner.publish({ ...snapshot, loading: true });
     await drain();
@@ -272,14 +272,14 @@ describe("browser controller ownership", () => {
   });
 
   it("bounds listener registrations and isolates failing observers", async () => {
-    const action = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const action = rs.fn(async () => ({ status: "dispatched" }) as const);
     const owner = createBrowserController(snapshot, { reload: action, navigate: action });
-    const failure = vi.fn(() => {
+    const failure = rs.fn(() => {
       throw new Error("observer failed");
     });
     const observe = (listener: () => void) => observeBrowserTarget(owner.controller, listener);
     const stopFailed = observe(failure);
-    const healthy = vi.fn();
+    const healthy = rs.fn();
     const stops = Array.from({ length: 7 }, () => observe(healthy));
     expect(() => observe(healthy)).toThrow(RangeError);
     owner.publish({ ...snapshot, loading: true });
@@ -321,7 +321,7 @@ describe("browser controller ownership", () => {
     expect(browserToolbar).toEqual([]);
     expect(browserMenu.map((item) => item.id)).toEqual(["example/browser/menu"]);
     expect(browserPanels.map((item) => item.id)).toEqual(["example/browser/panel"]);
-    const run = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const run = rs.fn(async () => ({ status: "dispatched" }) as const);
     const owner = createBrowserController(snapshot, { navigate: run, reload: run });
     const menu = scopeBrowserController(owner.controller, registry, browserMenu[0]!);
     const panel = scopeBrowserController(owner.controller, registry, browserPanels[0]!);
@@ -377,8 +377,8 @@ describe("host-owned browser action results", () => {
 
   it("reports every action result to the host, whatever the plugin does with it", async () => {
     const results: Array<{ result: BrowserActionResult; contributionId: string }> = [];
-    const navigate = vi.fn(async () => ({ status: "dispatched" }) as const);
-    const reload = vi.fn(async () => ({ status: "refused", reason: "not-controlling" }) as const);
+    const navigate = rs.fn(async () => ({ status: "dispatched" }) as const);
+    const reload = rs.fn(async () => ({ status: "refused", reason: "not-controlling" }) as const);
     const actions = reportBrowserActions(
       unscoped({ navigate, reload }),
       (result, contributionId) => results.push({ result, contributionId }),
@@ -417,7 +417,7 @@ describe("host-owned browser action results", () => {
     const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
     let unregister = registry.register(release, module);
     let gate = Promise.withResolvers<void>();
-    const run = vi.fn(async () => {
+    const run = rs.fn(async () => {
       await gate.promise;
       return dispatched;
     });
@@ -504,7 +504,7 @@ describe("host-owned browser action results", () => {
         navigate: () => gate.promise,
         reload: async () => failure,
       });
-      const reported = vi.fn();
+      const reported = rs.fn();
       const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
       const pending = actions.navigate(snapshot.displayUrl);
 
@@ -532,7 +532,7 @@ describe("host-owned browser action results", () => {
         navigate: () => gate.promise,
         reload: () => gate.promise,
       });
-      const reported = vi.fn();
+      const reported = rs.fn();
       const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
       const pending = actions.navigate(snapshot.displayUrl);
 
@@ -566,7 +566,7 @@ describe("host-owned browser action results", () => {
         navigate: () => gate.promise,
         reload: () => gate.promise,
       });
-      const reported = vi.fn();
+      const reported = rs.fn();
       const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
       const pending = actions.navigate("https://example.com/requested");
 
@@ -598,7 +598,7 @@ describe("host-owned browser action results", () => {
         navigate: () => gate.promise,
         reload: () => gate.promise,
       });
-      const reported = vi.fn();
+      const reported = rs.fn();
       const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
       const pending = actions.navigate("https://EXAMPLE.COM:443");
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import wasmDataUrl from "./vendor/ghostty-vt.wasm?inline";
 import pinnedVersion from "../../../../../native/libghostty-vt/VERSION?raw";

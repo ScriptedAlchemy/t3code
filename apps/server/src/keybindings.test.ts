@@ -5,8 +5,8 @@ import {
   KeybindingsConfig,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
-import { assertFailure } from "@effect/vitest/utils";
+import { assert, it } from "effect-rstest";
+import { assertFailure } from "effect-rstest/utils";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

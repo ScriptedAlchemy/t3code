@@ -1,12 +1,12 @@
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { act, render } from "../../test/render";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useRightPanelSurfaceClose } from "./useRightPanelSurfaceClose";
 
-const fixture = vi.hoisted(() => ({
+const fixture = rs.hoisted(() => ({
   confirm: (_labels: readonly string[]): Promise<boolean> => Promise.resolve(false),
   allowed: new Set<string>(),
   sessions: new Map<string, string>(),
@@ -14,43 +14,43 @@ const fixture = vi.hoisted(() => ({
   previewSessions: {} as Record<string, unknown>,
   shells: new Map<string, unknown>(),
 }));
-vi.mock("../lib/terminalCloseConfirm", () => ({
+rs.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
 }));
-vi.mock("../components/ChatView.logic", () => ({
+rs.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));
-vi.mock("../previewStateStore", () => ({
+rs.mock("../previewStateStore", () => ({
   readThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
   useThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
   setActivePreviewTab: () => {},
   beginPreviewSessionClose: () => {},
   cancelPreviewSessionClose: () => {},
 }));
-vi.mock("../browser/previewRuntime", () => ({ rendersServerTabNatively: () => false }));
-vi.mock("../state/primaryEnvironment", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../browser/previewRuntime", () => ({ rendersServerTabNatively: () => false }));
+rs.mock("../state/primaryEnvironment", () => {
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return { primaryEnvironmentIdAtom: Atom.make(null) };
 });
-vi.mock("../state/session", () => ({
+rs.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => fixture.allowed.has(id),
   readEnvironmentScope: (id: string) => fixture.allowed.has(id),
 }));
-vi.mock("../state/entities", () => ({
+rs.mock("../state/entities", () => ({
   useThreadWorkspace: () => null,
   useProject: () => null,
   readThreadShell: (ref: ScopedThreadRef) => fixture.shells.get(ref.threadId) ?? null,
   waitForThreadShellRemoval: async () => true,
 }));
-vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
-vi.mock("../composerDraftStore", async () => {
-  const Schema = await import("effect/Schema");
+rs.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
+rs.mock("../composerDraftStore", () => {
+  const Schema = rs.requireActual<typeof import("effect/Schema")>("effect/Schema");
   return {
     useComposerDraftStore: () => null,
     DraftId: Schema.String.pipe(Schema.brand("DraftId")),
   };
 });
-vi.mock("../state/use-atom-command", () => ({
+rs.mock("../state/use-atom-command", () => ({
   useAtomCommand:
     (_command: unknown, label: string) =>
     async (request: {
@@ -64,11 +64,11 @@ vi.mock("../state/use-atom-command", () => ({
     },
 }));
 // The commands are replaced above; importing their runtime would connect a client.
-vi.mock("../state/terminal", () => ({ terminalEnvironment: { open: {}, close: {}, write: {} } }));
-vi.mock("../state/preview", () => ({ previewEnvironment: { close: {} } }));
-vi.mock("../state/threads", () => ({ threadEnvironment: { delete: {} } }));
-vi.mock("../state/shell", () => ({ environmentShell: { stateValueAtom: () => null } }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+rs.mock("../state/terminal", () => ({ terminalEnvironment: { open: {}, close: {}, write: {} } }));
+rs.mock("../state/preview", () => ({ previewEnvironment: { close: {} } }));
+rs.mock("../state/threads", () => ({ threadEnvironment: { delete: {} } }));
+rs.mock("../state/shell", () => ({ environmentShell: { stateValueAtom: () => null } }));
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   isAtomCommandInterrupted: () => false,
 }));
 

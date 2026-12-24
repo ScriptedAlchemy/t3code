@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
@@ -12,7 +12,9 @@ import {
 } from "@t3tools/plugin-api/feature-services";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 
 import { createWebServiceContainer, type WebServiceOwner } from "./webServices";
 
@@ -35,12 +37,12 @@ const token = {
 const providerId = "example/provider";
 const consumerId = "example/consumer";
 
-function fixture(onAcquire: Effect.Effect<void> = Effect.void) {
+function fixture(onAcquire: Effect.Effect<void> = Effect.void, input = threadLabel.input) {
   const events: string[] = [];
   let instances = 0;
   const provider = implementFeatureService({
     localId: "label",
-    definition: threadLabel,
+    definition: { ...threadLabel, input },
     acquire: Effect.gen(function* () {
       const instance = ++instances;
       events.push(`acquire:${instance}`);
@@ -201,6 +203,35 @@ it.effect("interrupts an unfinished acquisition and finalizes what it registered
     // Releasing the gate afterwards cannot revive the interrupted acquisition.
     yield* Deferred.succeed(gate, undefined);
     yield* Effect.yieldNow;
+    expect(events).toEqual(["acquire:1", "dispose:1"]);
+  }),
+);
+
+it.effect("never starts a handler whose provider closed while its input was decoded", () =>
+  Effect.gen(function* () {
+    const decoding = yield* Deferred.make<void>();
+    const gate = yield* Deferred.make<void>();
+    const { events, container } = fixture(
+      Effect.void,
+      Schema.NumberFromString.pipe(
+        Schema.decode({
+          decode: SchemaGetter.transformEffect((value: number) =>
+            Deferred.succeed(decoding, undefined).pipe(
+              Effect.andThen(Deferred.await(gate)),
+              Effect.as(value),
+            ),
+          ),
+          encode: SchemaGetter.passthrough(),
+        }),
+      ),
+    );
+    const release = container.retain(owner("thread-a"));
+    yield* acquired(container, owner("thread-a"));
+    const call = yield* invokeAs(container, owner("thread-a")).pipe(Effect.flip, Effect.forkChild);
+    yield* Deferred.await(decoding);
+    release();
+    yield* Deferred.succeed(gate, undefined);
+    expect(yield* Fiber.join(call)).toMatchObject({ reason: "unavailable" });
     expect(events).toEqual(["acquire:1", "dispose:1"]);
   }),
 );
@@ -389,15 +420,16 @@ it.effect.each(["fail", "interrupt"] as const)("isolates %s by owner", (mode) =>
     const b = owner("same", sessionB);
     const releaseA = container.retain(a);
     yield* acquired(container, a);
-    expect(events).toEqual([
+    // Unrelated providers start in any order, so only dependents and one plugin's own steps are ordered.
+    expect(events.filter((event) => event !== "start:healthy")).toEqual([
       "start:first",
       "start:second",
       "stop:second",
       "stop:first",
       "start:optional",
       "absent",
-      "start:healthy",
     ]);
+    expect(events).toContain("start:healthy");
     expect(container.withheld(a)).toEqual(new Set(["middle", consumerId]));
     expect(yield* invokeAs(container, a).pipe(Effect.flip)).toMatchObject({
       reason: "unavailable",
@@ -416,6 +448,7 @@ it.effect.each(["fail", "interrupt"] as const)("isolates %s by owner", (mode) =>
     releaseA();
     expect(container.withheld(a)).toBeNull();
     expect(yield* invokeAs(container, b)).toMatchObject({ next: 42 });
+    const beforeRelease = events.length;
     releaseB();
     yield* Effect.promise(() => container.dispose());
     expect(events.filter((event) => event.startsWith("call"))).toEqual([
@@ -424,16 +457,10 @@ it.effect.each(["fail", "interrupt"] as const)("isolates %s by owner", (mode) =>
       "call:middle",
       "call:middle",
     ]);
-    expect(events.filter((event) => event.startsWith("stop"))).toEqual([
-      "stop:second",
-      "stop:first",
-      "stop:healthy",
-      "stop:optional",
-      "stop:healthy",
-      "stop:optional",
-      "stop:middle",
-      "stop:second",
-      "stop:first",
-    ]);
+    const stopped = events.slice(beforeRelease).filter((event) => event.startsWith("stop"));
+    expect(stopped.slice(-2)).toEqual(["stop:second", "stop:first"]);
+    expect(new Set(stopped.slice(0, -2))).toEqual(
+      new Set(["stop:healthy", "stop:optional", "stop:middle"]),
+    );
   }),
 );

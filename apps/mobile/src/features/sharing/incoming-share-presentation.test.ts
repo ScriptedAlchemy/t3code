@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import {
   EMPTY_INCOMING_SHARE_PRESENTATION_STATE,

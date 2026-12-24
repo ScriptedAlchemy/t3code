@@ -1,5 +1,5 @@
 import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 

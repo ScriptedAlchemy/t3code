@@ -1,16 +1,13 @@
-import { beforeEach } from "vite-plus/test";
-import { commands } from "vite-plus/test/browser";
+import { beforeEach, expect } from "@rstest/core";
+import * as domMatchers from "@testing-library/jest-dom/matchers";
+import type { TestingLibraryMatchers } from "@testing-library/jest-dom/matchers";
+import { commands } from "@rstest/browser";
 
-declare module "vite-plus/test/browser" {
-  interface BrowserCommands {
-    /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
-    resetPointer: () => Promise<void>;
-    /** Defined in vite.config.ts. Presses the primary button where the mouse is, without releasing. */
-    pointerDown: () => Promise<void>;
-    /** Defined in vite.config.ts. Releases the primary button. */
-    pointerUp: () => Promise<void>;
-  }
+declare module "@rstest/core" {
+  interface Matchers<T> extends TestingLibraryMatchers<unknown, T> {}
 }
+
+expect.extend(domMatchers);
 
 // Files in one browser session share an origin, so storage a previous file persisted (a collapsed
 // sidebar folder, say, or a cached server config) would seed this file's stores when they load.

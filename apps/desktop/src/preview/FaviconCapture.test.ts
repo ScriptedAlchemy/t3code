@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { MAX_FAVICON_RESPONSE_BYTES, captureFavicon } from "./FaviconCapture.ts";
 
@@ -126,14 +126,14 @@ function makeWebContents(options?: {
   readonly fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   readonly rasterize?: (code: string) => Promise<unknown>;
 }) {
-  const fetch = vi.fn(
+  const fetch = rs.fn(
     options?.fetch ??
       (async () =>
         new Response(new Uint8Array(SOURCE_PNG), {
           headers: { "content-type": "image/png" },
         })),
   );
-  const executeJavaScriptInIsolatedWorld = vi.fn(
+  const executeJavaScriptInIsolatedWorld = rs.fn(
     async (_worldId: number, scripts: ReadonlyArray<{ readonly code: string }>) =>
       options?.rasterize ? options.rasterize(scripts[0]?.code ?? "") : PNG,
   );
@@ -199,7 +199,7 @@ describe("captureFavicon", () => {
   });
 
   it("rejects and cancels an oversized streamed response", async () => {
-    const cancel = vi.fn();
+    const cancel = rs.fn();
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(MAX_FAVICON_RESPONSE_BYTES));

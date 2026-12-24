@@ -1,6 +1,6 @@
 import type { AuthConnectDevice } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { mergeUnseenConnectDevices, unseenConnectDevices } from "./connectDeviceNotices.ts";
 

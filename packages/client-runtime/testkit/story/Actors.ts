@@ -7,7 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { expect } from "@effect/vitest";
+import { expect } from "effect-rstest";
 
 import {
   BearerConnectionCredential,
