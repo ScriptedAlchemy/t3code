@@ -125,8 +125,9 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
   );
   const database = path.join(root, "statev2.sqlite");
   const workspace = path.join(root, "workspace");
+  const relocated = path.join(root, "relocated");
   const neighbor = path.join(root, "neighbor");
-  for (const folder of [workspace, neighbor]) {
+  for (const folder of [workspace, relocated, neighbor]) {
     yield* fs.makeDirectory(folder);
     yield* fs.writeFileString(path.join(folder, "source.txt"), "first index");
   }
@@ -243,9 +244,12 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
     });
     return { take, read };
   });
-  const replaceSource = Effect.fn("ProjectWorkerProof.replaceSource")(function* (text: string) {
-    yield* fs.writeFileString(path.join(workspace, "source.next"), text);
-    yield* fs.rename(path.join(workspace, "source.next"), path.join(workspace, "source.txt"));
+  const replaceSource = Effect.fn("ProjectWorkerProof.replaceSource")(function* (
+    text: string,
+    folder = workspace,
+  ) {
+    yield* fs.writeFileString(path.join(folder, "source.next"), text);
+    yield* fs.rename(path.join(folder, "source.next"), path.join(folder, "source.txt"));
   });
   const assertExited = (stage: string, pid: number) =>
     assert(stage, () => NodeAssert.throws(() => process.kill(pid, 0), { code: "ESRCH" }));
@@ -351,6 +355,7 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
 
   const after = yield* Effect.gen(function* () {
     const stores = yield* openHost(false);
+    const workers = Context.get(stores, FeatureProjectWorkers.FeatureProjectWorkers);
     const plugin = yield* loadPlugin(stores);
     const restored = yield* plugin.take();
     const persisted = yield* plugin.read();
@@ -365,11 +370,57 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       NodeAssert.equal(persisted.revision, before.revision);
       NodeAssert.equal(persisted.index.text, before.text);
     });
+
+    // Only the project's root changes: Windows cannot reliably rename a folder being watched.
+    yield* changeProject({
+      ...projectBase(projectId, "move:project"),
+      type: "project.meta-updated",
+      payload: { projectId, workspaceRoot: relocated, updatedAt: iso },
+    }).pipe(Effect.provide(stores));
+    const retired = yield* plugin.take();
+    yield* assert("moved-project-stops-old-worker", () => {
+      NodeAssert.equal(retired.kind, "stopped");
+      NodeAssert.equal(retired.projectId, projectId);
+      NodeAssert.equal(retired.pid, restored.pid);
+      NodeAssert.equal(retired.generation, restored.generation);
+    });
+    yield* assertExited("moved-project-process-cleanup", restored.pid);
+    const moved = yield* plugin.take();
+    const oldCacheExists = yield* fs.exists(restored.cacheDirectory);
+    const newCacheExists = yield* fs.exists(moved.cacheDirectory);
+    yield* assert("moved-project-starts-new-worker", () => {
+      NodeAssert.equal(moved.kind, "indexed");
+      NodeAssert.equal(moved.projectId, projectId);
+      NodeAssert.notEqual(moved.pid, restored.pid);
+      NodeAssert.notEqual(moved.generation, restored.generation);
+      NodeAssert.notEqual(moved.cacheDirectory, restored.cacheDirectory);
+      NodeAssert.equal(oldCacheExists, false);
+      NodeAssert.equal(newCacheExists, true);
+      NodeAssert.equal(moved.restored, false);
+      NodeAssert.equal(moved.text, "first index");
+      NodeAssert.equal(moved.version, 1);
+      NodeAssert.equal(moved.replayed, false);
+      NodeAssert.equal(moved.revision, restored.revision + 1);
+      const statuses = workers.statuses();
+      NodeAssert.equal(statuses.length, 1);
+      NodeAssert.equal(statuses[0]?.status, "running");
+      NodeAssert.equal(statuses[0]?.generation, moved.generation);
+    });
+    yield* replaceSource("index after move", relocated);
+    const followed = yield* plugin.take();
+    yield* assert("watch-after-move", () => {
+      NodeAssert.equal(followed.kind, "indexed");
+      NodeAssert.equal(followed.pid, moved.pid);
+      NodeAssert.equal(followed.text, "index after move");
+      NodeAssert.equal(followed.version, moved.version + 1);
+      NodeAssert.equal(followed.revision, moved.revision + 1);
+    });
+
     yield* createProject(dynamicProjectId, neighbor).pipe(Effect.provide(stores));
     const dynamic = yield* plugin.take();
     yield* assert("dynamic-project-start", () => {
       NodeAssert.equal(dynamic.projectId, dynamicProjectId);
-      NodeAssert.notEqual(dynamic.cacheDirectory, restored.cacheDirectory);
+      NodeAssert.notEqual(dynamic.cacheDirectory, followed.cacheDirectory);
       NodeAssert.equal(dynamic.replayed, false);
       NodeAssert.equal(dynamic.revision, 1);
     });
@@ -384,11 +435,11 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       NodeAssert.equal(stopped.projectId, dynamicProjectId);
       NodeAssert.throws(() => process.kill(dynamic.pid, 0), { code: "ESRCH" });
     });
-    return restored;
+    return followed;
   }).pipe(Effect.scoped);
   yield* assertExited("server-stop-process-cleanup", after.pid);
   yield* Console.log(
-    "Emitted project worker: existing and dynamic projects indexed; a killed worker resumed from its cursor; the plugin unloaded and reloaded while the host stayed open; CAS cursor and cache survived SQLite reopen; crash, unload, deletion and server stop left no worker processes.",
+    "Emitted project worker: existing and dynamic projects indexed; a killed worker resumed from its cursor; the plugin unloaded and reloaded while the host stayed open; CAS cursor and cache survived SQLite reopen; a moved project got a new worker and lost its old cache; crash, unload, move, deletion and server stop left no worker processes.",
   );
 });
 
@@ -398,7 +449,7 @@ const command = Command.make(
   () => checkFeatureProjectWorkerRuntime,
 ).pipe(
   Command.withDescription(
-    "Verify emitted project workers, crash recovery, unload on a running host, durable index caches and process cleanup.",
+    "Verify emitted project workers, crash recovery, unload on a running host, project moves, durable index caches and process cleanup.",
   ),
 );
 if (import.meta.main) {

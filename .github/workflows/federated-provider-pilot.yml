@@ -383,7 +383,7 @@ jobs:
           vp run --filter @t3tools/plugin-thread-context build:project-reads
           node apps/server/scripts/check-feature-project-reads-runtime.ts
 
-      - name: Verify emitted worker crash recovery, unload, restart and process cleanup
+      - name: Verify emitted worker crash recovery, unload, restart, project move and process cleanup
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-project-worker-runtime.ts
 
