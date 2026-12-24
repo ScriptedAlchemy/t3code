@@ -167,6 +167,27 @@ describe("model roles", () => {
     expect(pickModelRoleSeat(moved!, undefined)).toMatchObject({
       note: expect.stringContaining("on a"),
     });
+
+    // Another harness can run the same model but name its reasoning option differently.
+    const [first] = effort("low", "medium", "high").optionDescriptors;
+    const renamed = provider("other", [], {
+      driver: "pi",
+      models: [
+        {
+          slug: "opus",
+          name: "opus",
+          isCustom: false,
+          capabilities: { optionDescriptors: [{ ...first, id: "thinking" }] },
+        },
+      ],
+    });
+    const pick = (providers: ServerProvider[]) =>
+      resolveModelRoles([pool], environment(providers, { settings: saved(seats) }))[0]?.seats[0];
+    expect(pick([renamed])).toMatchObject({
+      selection: { instanceId: "other", options: [{ id: "thinking", value: "high" }] },
+    });
+    expect(pick([renamed, ...live])).toMatchObject({ selection: { instanceId: "a" } });
+
     const [excluded] = resolveModelRoles(
       [pool],
       environment(live, {

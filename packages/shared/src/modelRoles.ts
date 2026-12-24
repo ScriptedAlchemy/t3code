@@ -243,22 +243,39 @@ function resolveChosen(
     if ("selection" in result) return { kind: "model", selection: result.selection };
     reason = result.problems.join(" ");
   }
-  const elsewhere = copySorted(
-    usable.filter(
+  const wantedOptions = chosen.options ?? [];
+  const effort = wantedOptions.flatMap(({ value }) =>
+    MODEL_ROLE_EFFORTS.filter((level) => level === value),
+  )[0];
+  const elsewhere = usable
+    .filter(
       (offer) =>
         offer.provider.instanceId !== chosen.instanceId &&
         sameModel(offer.model.slug, chosen.model),
-    ),
+    )
+    .map((offer) => {
+      const descriptors = offer.model.capabilities?.optionDescriptors ?? [];
+      // Another provider can name its options differently, so keep only the choices it understands.
+      const same = wantedOptions.filter(
+        (option) => invalidOptionSelections([option], descriptors).length === 0,
+      );
+      // The reasoning level carries over even under another name.
+      const kept = [
+        ...same,
+        ...(effort === undefined ? [] : effortOption(effort, descriptors)).filter(
+          ({ id }) => !same.some((option) => option.id === id),
+        ),
+      ];
+      return { offer, kept, same: same.length };
+    });
+  // A removed provider leaves no driver to compare, so the shared options show the closest one.
+  const closest = copySorted(
+    elsewhere,
     (left, right) =>
-      Number(right.provider.driver === provider?.driver) -
-      Number(left.provider.driver === provider?.driver),
+      Number(right.offer.provider.driver === provider?.driver) -
+        Number(left.offer.provider.driver === provider?.driver) || right.same - left.same,
   );
-  for (const offer of elsewhere) {
-    const descriptors = offer.model.capabilities?.optionDescriptors ?? [];
-    // Another provider can name its options differently, so keep only the choices it understands.
-    const kept = (chosen.options ?? []).filter(
-      (option) => invalidOptionSelections([option], descriptors).length === 0,
-    );
+  for (const { offer, kept } of closest) {
     const result = select(offer, kept);
     if ("selection" in result)
       return {
