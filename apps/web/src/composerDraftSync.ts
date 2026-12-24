@@ -4,6 +4,7 @@ import {
   type MessageId,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as Hash from "effect/Hash";
 import { create } from "zustand";
 
@@ -81,6 +82,10 @@ function sentVersions(versions: ReadonlyArray<SavedDraftVersion>) {
   }
   return sent;
 }
+
+/** For a pass over every draft, which would otherwise search all versions once per draft. */
+const byDraft = (versions: ReadonlyArray<SavedDraftVersion>) =>
+  Arr.groupBy(versions, ({ draftKey }) => draftKey);
 
 /** Keeps the drafts of this page and the versions in the browser's storage in step. */
 export function createDraftSync(host: {
@@ -345,9 +350,9 @@ export function createDraftSync(host: {
     const versions = readVersions();
     const sent = sentVersions(versions);
     const offered: Record<string, SavedDraftVersion> = {};
-    for (const key of keysOf(versions)) {
+    for (const [key, own] of Object.entries(byDraft(versions))) {
       const version = versionToOffer(
-        visibleIn(versions, key, sent),
+        visibleIn(own, key, sent),
         shownDrafts.get(key)?.id,
         Date.now(),
       );
@@ -394,13 +399,14 @@ export function createDraftSync(host: {
     const contents = readContents();
     const sent = sentVersions(versions);
     const isInUse = isComposerInUse();
+    const versionsByDraft = byDraft(versions);
     for (const key of new Set([
       ...Object.keys(contents),
       ...shownDrafts.keys(),
-      ...keysOf(versions),
+      ...Object.keys(versionsByDraft),
     ])) {
       const content = contents[key];
-      const visible = visibleIn(versions, key, sent);
+      const visible = visibleIn(versionsByDraft[key] ?? [], key, sent);
       const step = nextStep({
         shown: shownDrafts.get(key) ?? { id: null },
         content,
