@@ -674,9 +674,13 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    const contextBlockReason = composerContextSendBlockReason(draft.context, m);
+    const contextBlockReason = composerContextSendBlockReason(draft.context, draft.text, m, {
+      environmentId: selectedProject.environmentId,
+      projectId: selectedProject.id,
+      threadId: null,
+    });
     if (contextBlockReason) {
-      Dialog.alert(gt`Too much context`, contextBlockReason);
+      Dialog.alert(gt`Some context is unavailable`, contextBlockReason);
       return null;
     }
     const strandedThread = threadContextsOutsideEnvironment({

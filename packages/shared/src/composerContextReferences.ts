@@ -8,6 +8,7 @@ import {
   type ElementContextDetails,
   type EnvironmentId,
   type KnownComposerContextRecord,
+  type PluginContextScope,
   type ScopedThreadRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -268,6 +269,38 @@ export function collectComposerContextReferences(
   return occurrences;
 }
 
+export function pluginContextMatchesScope(scope: PluginContextScope, target: PluginContextScope) {
+  return (
+    scope.environmentId === target.environmentId &&
+    (scope.projectId === null || scope.projectId === target.projectId) &&
+    (scope.threadId === null || scope.threadId === target.threadId)
+  );
+}
+
+/** Inline plugin records have no live codec binding on these send paths. */
+export function hasUnavailablePluginContext(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> = [],
+  target?: PluginContextScope,
+): boolean {
+  const available = new Set<ComposerContextId>();
+  for (const record of records) {
+    if (record.kind !== "plugin" || !("scope" in record) || !record.scope) continue;
+    if (record.required || (target && !pluginContextMatchesScope(record.scope, target))) {
+      return true;
+    }
+    if (record.payload !== undefined) available.add(record.contextId);
+  }
+  if (!text.includes("](t3-context://v1/plugin/")) return false;
+  const examples = codeRanges(text, true);
+  return collectComposerContextReferences(text).some(
+    (ref) =>
+      ref.kind === "plugin" &&
+      !available.has(ref.contextId) &&
+      !examples.some((range) => range.start <= ref.start && ref.end <= range.end),
+  );
+}
+
 export const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT =
   "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
 
@@ -479,7 +512,8 @@ function formatEnvelopeEntry(
   knowledgeText?: string,
 ): string {
   const open = `<${CONTEXT_ENTRY_TAG} kind="${escapeAttribute(kind)}" id="${escapeAttribute(contextId)}"`;
-  if (!record) return `${open} unavailable="true"/>`;
+  // Neither opaque plugin data nor a saved preview is freshly authorized provider input.
+  if (!record || record.kind === "plugin") return `${open} unavailable="true"/>`;
   const body =
     record.kind === "project-knowledge" && knowledgeText !== undefined
       ? knowledgeText

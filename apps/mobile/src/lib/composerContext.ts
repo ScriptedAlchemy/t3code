@@ -20,11 +20,13 @@ import {
   type ServerProviderSkill,
   type EnvironmentContextRecord,
   type EnvironmentId,
+  type PluginContextScope,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  hasUnavailablePluginContext,
   isImageReferencesOnly,
   sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
@@ -49,8 +51,13 @@ export function assistantCitationDraftWithinLimit(text: string): boolean {
 
 export function composerContextSendBlockReason(
   context?: OrchestrationMessageContext,
+  text = "",
   m: M = mSource,
+  target?: PluginContextScope,
 ): string | null {
+  if (hasUnavailablePluginContext(text, context?.records, target)) {
+    return m(msg("Remove some context from the draft and try again."));
+  }
   if (!context) return null;
   if (context.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
     return m(

@@ -198,6 +198,36 @@ describe("ReviewCommentContextRecord", () => {
 });
 
 describe("prepared plugin context", () => {
+  it("keeps scoped drafts distinct from web receipts and rejects malformed envelopes", () => {
+    const receipt = { ...base, kind: "plugin", label: "Build", payload: { generation: "active" } };
+    const draft = {
+      ...receipt,
+      contextId: "build",
+      pluginId: "example/build",
+      codecId: "excerpt",
+      schemaVersion: 1,
+      required: true,
+      scope: { environmentId: "local", projectId: "project", threadId: null },
+      scopePolicy: "block",
+      sources: [{ sourceId: "build", sourceRevision: "r1" }],
+      payload: { lines: ["done"] },
+      prepared: { releaseId: "v1", text: "Previous send", sources: [] },
+    };
+    const context = { version: 1, records: [draft, receipt] };
+    expect(decodeContext(context)).toEqual(context);
+    for (const invalid of [
+      { required: "yes" },
+      { schemaVersion: 0 },
+      { payload: undefined },
+      { payload: "x".repeat(64_001) },
+      { sources: [{ sourceId: "build" }] },
+      { scopePolicy: "drop" },
+      { scope: undefined },
+    ]) {
+      expect(Option.isNone(decodeRecord({ ...draft, ...invalid }))).toBe(true);
+    }
+  });
+
   it("requires a revision for every source in the immutable sent snapshot", () => {
     const valid = Schema.is(PluginContextPrepared);
     const source = { sourceId: "message/1", sourceRevision: "rev-1" };

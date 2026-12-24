@@ -4,6 +4,7 @@ import {
   MessageId,
   ThreadId,
   type OrchestrationMessageContext,
+  type PluginContextRecord,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
 import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
@@ -62,6 +63,47 @@ const annotation = {
 };
 
 describe("mobile composer context", () => {
+  it("blocks required plugin drafts even with a preview and verifies optional bindings", () => {
+    const record: PluginContextRecord = {
+      version: 1,
+      kind: "plugin",
+      contextId: terminal.contextId,
+      label: "Build",
+      pluginId: "example/build",
+      codecId: "excerpt",
+      schemaVersion: 1,
+      required: true,
+      scope: { environmentId: EnvironmentId.make("local"), projectId: null, threadId: null },
+      scopePolicy: "retain",
+      sources: [{ sourceId: "build", sourceRevision: "r1" }],
+      payload: { text: "opaque input" },
+    };
+    const text = formatComposerContextReference(record);
+    const preview = { releaseId: "v1", text: "Previous send", sources: [] };
+    for (const value of [record, { ...record, prepared: preview }]) {
+      expect(composerContextSendBlockReason({ version: 1, records: [value] })).not.toBeNull();
+    }
+    const optional = { version: 1 as const, records: [{ ...record, required: false }] };
+    expect(composerContextSendBlockReason(optional, text, undefined, record.scope)).toBeNull();
+    expect(
+      composerContextSendBlockReason(optional, text, undefined, {
+        ...record.scope,
+        environmentId: EnvironmentId.make("other"),
+      }),
+    ).not.toBeNull();
+    expect(composerContextSendBlockReason(undefined, text)).not.toBeNull();
+    const collision = { version: 1 as const, records: [terminal] };
+    expect(composerContextSendBlockReason(collision, text)).not.toBeNull();
+    expect(composerContextSendBlockReason(undefined, "ordinary text")).toBeNull();
+    const projected = projectComposerContextForProvider({
+      text,
+      records: [{ ...record, required: false, prepared: preview }],
+    });
+    expect(projected).toContain('unavailable="true"');
+    expect(projected).not.toContain("opaque input");
+    expect(projected).not.toContain("Previous send");
+  });
+
   it("blocks a context payload that exceeds the aggregate wire budget", () => {
     const record = {
       ...annotation,

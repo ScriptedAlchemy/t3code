@@ -10,6 +10,7 @@ import {
   composerDraftHasUserContent,
   composerTargetKey,
   type DraftId,
+  transitionPluginDraft,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
@@ -35,6 +36,10 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     return false;
   }
   const projectRef = scopeProjectRef(project.environmentId, project.id);
+  const draft = store.getComposerDraft(draftId);
+  if (draft && !transitionPluginDraft(draft, { ...projectRef, threadId: session.threadId })) {
+    return false;
+  }
   carryFanoutSelections(session, project.environmentId);
   store.setLogicalProjectDraftThreadId(
     deriveLogicalProjectKeyFromSettings(

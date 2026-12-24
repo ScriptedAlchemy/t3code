@@ -180,6 +180,7 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  hasUnavailablePluginContext,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -742,6 +743,14 @@ export function useComposerSend(input: ComposerSendInput) {
           knowledgeContexts: draftAfterHold.knowledgeContexts ?? [],
         };
       }
+    }
+    if (
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.extensionContexts
+        ?.length ||
+      hasUnavailablePluginContext(promptAtSend)
+    ) {
+      setThreadError(activeThread.id, unavailableContext());
+      return;
     }
     const startDraftAttachmentUploads = (
       attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,

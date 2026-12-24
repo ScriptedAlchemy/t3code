@@ -229,6 +229,7 @@ import {
 } from "../../lib/terminalContext";
 import {
   formatComposerContextReference,
+  hasUnavailablePluginContext,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -3186,6 +3187,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
         : undefined;
     if (
+      attachmentDraft.extensionContexts?.length ||
+      hasUnavailablePluginContext(promptRef.current) ||
       extensionContext !== getComposerDraft(attachmentDraftTarget)?.extensionContext ||
       (extensionContext &&
         (!extensionScope ||
