@@ -1,3 +1,6 @@
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
+import { fileContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform } from "~/lib/utils";
 import { toFeatureUiRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
@@ -51,6 +54,7 @@ import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  type ComposerFileAttachment,
   composerTargetKey,
   DraftId,
   readComposerDraftPrompt,
@@ -83,8 +87,13 @@ import { pressKeys, asLocator } from "./browserActions";
 import { commands as commands2 } from "@rstest/browser";
 
 function acceptAttachmentUploads(): Disposable {
+  let upload = 0;
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
-    Effect.succeed({ attachmentId: "composer-ui-image", relativeUrl: "/upload", expiresAt: 0 }),
+    Effect.succeed({
+      attachmentId: ++upload === 1 ? "composer-ui-image" : `composer-ui-image-${upload}`,
+      relativeUrl: "/upload",
+      expiresAt: 0,
+    }),
   );
   const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
     Effect.succeed({ relativeUrl: "/composer-ui-image", expiresAt: 0 }),
@@ -239,6 +248,85 @@ it.each(["pending", "cancelled"] as const)(
     );
   },
 );
+
+it("dispatches only the files left attached by the emitted replacement editor", async () => {
+  createTestFederationHost();
+  const installed = await initializeFederatedUiPlugins({
+    format: 1,
+    selectedEditor: "t3/composer-layout/plain-editor",
+    plugins: [{ enabled: true, release: composerLayoutRelease }],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("composer-editor-file-replacement", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+  });
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const target = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const makeFile = (id: string): ComposerFileAttachment => ({
+    type: "file",
+    id,
+    name: `${id}.txt`,
+    mimeType: "text/plain",
+    sizeBytes: 3,
+    file: new File(["abc"], `${id}.txt`, { type: "text/plain" }),
+  });
+  const removed = makeFile("removed");
+  const retained = makeFile("retained");
+  const standalone = makeFile("standalone");
+  const removedReference = formatInlineContextReference(fileContextReference(removed));
+  const retainedReference = formatInlineContextReference(fileContextReference(retained));
+  const store = useComposerDraftStore.getState();
+  store.addFiles(target, [removed, retained, standalone]);
+  store.setPrompt(target, `Read ${removedReference} ${retainedReference} ${retainedReference}`);
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot owns the real router.
+    router: false,
+  });
+  const editor = page.getByTestId("federated-plain-editor");
+  const editedText = `Read ${retainedReference}`;
+  await editor.fill(editedText);
+  await expect.element(editor).toHaveValue(editedText);
+  expect(store.getComposerDraft(target)?.files.map((file) => file.id)).toEqual([
+    retained.id,
+    standalone.id,
+  ]);
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await rs.waitFor(() => {
+    const dispatch = dispatchedCommands().find((command) => command.type === "message.dispatch");
+    expect(dispatch).toMatchObject({ text: editedText });
+    if (dispatch?.type !== "message.dispatch") throw new Error("Expected message dispatch");
+    expect(dispatch.attachments.map((attachment) => attachment.name)).toEqual([
+      retained.name,
+      standalone.name,
+    ]);
+    expect(dispatch.context?.records).toEqual([
+      expect.objectContaining({
+        kind: "file",
+        contextId: fileContextReference(retained).contextId,
+      }),
+      expect.objectContaining({
+        kind: "file",
+        contextId: fileContextReference(standalone).contextId,
+      }),
+    ]);
+    const projected = projectComposerContextForProvider({
+      text: dispatch.text,
+      records: dispatch.context?.records ?? [],
+    });
+    expect(projected).toContain("retained.txt");
+    expect(projected).not.toMatch(/removed\.txt|standalone\.txt|unavailable="true"/);
+  });
+});
 
 it("uses the built-in editor for structured drafts and when the selected editor unloads", async () => {
   createTestFederationHost();
