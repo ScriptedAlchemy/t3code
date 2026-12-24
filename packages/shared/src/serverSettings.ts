@@ -467,6 +467,7 @@ export function applyServerSettingsPatch(
     setProviderModelOrder,
     setPluginModelRoles,
     setPluginModelPreferences,
+    setPluginModelExclusions,
     providerModelPreferences,
     automaticGitFetchInterval,
     providerHealthRefreshInterval,
@@ -758,6 +759,11 @@ export function applyServerSettingsPatch(
       : {}),
     ...(setPluginModelRoles !== undefined
       ? { pluginModelRoles: mergeSettingsEntries(current.pluginModelRoles, setPluginModelRoles) }
+      : {}),
+    ...(setPluginModelExclusions !== undefined
+      ? {
+          pluginModelExclusions: { ...current.pluginModelExclusions, ...setPluginModelExclusions },
+        }
       : {}),
     ...(setPluginModelPreferences !== undefined
       ? {

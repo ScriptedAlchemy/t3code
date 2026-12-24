@@ -1,5 +1,4 @@
 import {
-  type PluginModelRole,
   type PluginModelRoleSeat,
   type ServerFeaturePlugin,
   type ServerProvider,
@@ -7,6 +6,7 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import {
   MODEL_ROLE_EFFORTS,
+  modelExclusion,
   pickModelRoleSeat,
   resolveModelRoles,
   type ModelRoleEffort,
@@ -15,6 +15,7 @@ import {
   type ResolvedModelRoleSeat,
 } from "@t3tools/shared/modelRoles";
 import { msg, type Msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
+import * as Equal from "effect/Equal";
 import { EllipsisIcon, GaugeIcon, PlusIcon } from "lucide-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -31,7 +32,15 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import {
@@ -39,6 +48,7 @@ import {
   MAX_MODEL_ROLE_SEATS,
   type ModelRoleSeats,
   moveSeat,
+  parseExclusions,
   previousRoles,
   rolesAtEffort,
   seatsToSave,
@@ -56,7 +66,10 @@ import { useUpdateEnvironmentSettings } from "./useScopedSettings";
 
 const ROLE_PATHS = ["pluginModelRoles"];
 const RULES_PATHS = ["pluginModelPreferences"];
+const EXCLUSION_PATHS = ["pluginModelExclusions"];
 const MAX_RULES_LENGTH = 4096;
+const MAX_SHOWN_EXCLUSIONS = 6;
+const NO_EXCLUSIONS: ReadonlyArray<string> = [];
 
 const EFFORT_LABELS: Record<ModelRoleEffort, string | Msg> = {
   low: msg({ context: "reasoning level" })`Low`,
@@ -92,7 +105,10 @@ export function PluginModelRoles({
     // Clients don't know which instances lack an adapter; the server still checks each task.
     capableInstanceIds: new Set(providers.map(({ instanceId }) => instanceId)),
     settings: saved,
+    // What a new thread runs on. The server uses the thread's own model.
+    parentSelection: saved.defaultModelSelection ?? undefined,
   });
+  const exclusions = saved.pluginModelExclusions[plugin.pluginId] ?? NO_EXCLUSIONS;
   const entries = providerInstanceEntriesFor(providers, environmentSettings, null);
   const modelOptions = getCustomModelOptionsByInstance(environmentSettings, providers);
 
@@ -161,8 +177,9 @@ export function PluginModelRoles({
       description={
         <T>
           Choose what this plugin's agents run on. Changes apply to new tasks on <Var>{label}</Var>.
-          Roles with one model per task use the first that works, unless the agent picks another. If
-          several of your accounts offer a default model, the thread's own account is used first.
+          Roles with one model per task use the first that works, unless the agent picks another.
+          Automatic follows the models you have: the thread's model first, then your starred models
+          and each provider's default, with a different maker for each seat.
         </T>
       }
       headerAction={
@@ -214,7 +231,7 @@ export function PluginModelRoles({
             className="wrap-anywhere"
             title={role.role.title}
             description={role.role.description}
-            status={<RoleSummary kind={role.role.kind} chosen={role.chosen} />}
+            status={<RoleSummary role={role} />}
             resetAction={
               role.chosen ? (
                 <SettingResetButton
@@ -238,6 +255,7 @@ export function PluginModelRoles({
                     providers={providers}
                     entries={entries}
                     modelOptions={modelOptions}
+                    exclusions={exclusions}
                     disabled={locked}
                     onChange={change}
                   />
@@ -247,6 +265,12 @@ export function PluginModelRoles({
           />
         );
       })}
+      <PluginModelExclusions
+        key={`${environmentId}:exclusions:${exclusions.join("\n")}`}
+        value={exclusions}
+        providers={providers}
+        onSave={(entries) => update({ setPluginModelExclusions: { [plugin.pluginId]: entries } })}
+      />
       <PluginModelRules
         key={`${environmentId}:${saved.pluginModelPreferences[plugin.pluginId] ?? ""}`}
         value={saved.pluginModelPreferences[plugin.pluginId] ?? ""}
@@ -256,18 +280,26 @@ export function PluginModelRoles({
   );
 }
 
-function RoleSummary({
-  kind,
-  chosen,
-}: {
-  readonly kind: PluginModelRole["kind"];
-  readonly chosen: boolean;
-}) {
+function RoleSummary({ role }: { readonly role: ResolvedModelRole }) {
   const gt = useGT();
-  return [
-    kind === "panel" ? gt`All models together` : gt`One model per task`,
-    ...(chosen ? [] : [gt`Plugin default`]),
-  ].join(" · ");
+  const missing = role.chosen ? 0 : role.role.defaults.length - role.seats.length;
+  return (
+    <>
+      {role.role.kind === "panel" ? gt`All models together` : gt`One model per task`}
+      {role.chosen ? null : ` · ${gt`Plugin default`}`}
+      {missing > 0 ? (
+        <span className="block">
+          {gt`${plural(
+            { count: missing },
+            {
+              one: part`Uses ${{ count: missing }} more model when you have one from another maker.`,
+              other: part`Uses ${{ count: missing }} more models when you have some from other makers.`,
+            },
+          )}`}
+        </span>
+      ) : null}
+    </>
+  );
 }
 
 function ModelRoleSeat({
@@ -279,6 +311,7 @@ function ModelRoleSeat({
   providers,
   entries,
   modelOptions,
+  exclusions,
   disabled,
   onChange,
 }: {
@@ -290,20 +323,31 @@ function ModelRoleSeat({
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
   readonly modelOptions: ReturnType<typeof getCustomModelOptionsByInstance>;
+  readonly exclusions: ReadonlyArray<string>;
   readonly disabled: boolean;
   readonly onChange: (draft: ReadonlyArray<DraftSeat>) => void;
 }) {
   const gt = useGT();
   const current = draft[index] ?? null;
-  const selection = current?.kind === "model" ? current.selection : null;
+  const automatic = current?.kind === "auto" ? current : null;
+  // An automatic seat shows the model it runs on now.
+  const selection =
+    current?.kind === "model"
+      ? current.selection
+      : automatic && seat.kind === "model"
+        ? seat.selection
+        : null;
   const entry = entries.find(({ instanceId }) => instanceId === selection?.instanceId);
   const modelName = (instanceId: string, slug: string) =>
     providers
       .find((provider) => provider.instanceId === instanceId)
       ?.models.find((model) => model.slug === slug)?.name ?? slug;
   // The picker shows another model's name for one it doesn't list, such as one the user hid.
-  const triggerLabel =
-    selection === null
+  const triggerLabel = automatic
+    ? selection
+      ? gt`Automatic: ${{ model: modelName(selection.instanceId, selection.model) }}`
+      : gt({ context: "T3 chooses the model" })`Automatic`
+    : selection === null
       ? seat.kind === "unavailable"
         ? seat.wanted
         : gt`Same model as the thread`
@@ -339,11 +383,27 @@ function ModelRoleSeat({
           )}
           triggerAriaLabel={`${name}: ${triggerLabel ?? (selection ? modelName(selection.instanceId, selection.model) : "")}`}
           {...(triggerLabel !== undefined && { triggerLabel })}
+          getModelDisabledReason={(instanceId, slug) => {
+            const model = providers
+              .find((provider) => provider.instanceId === instanceId)
+              ?.models.find((candidate) => candidate.slug === slug);
+            const entry = model && modelExclusion(exclusions, instanceId, model);
+            return entry === undefined ? null : gt`Ruled out by "${{ entry }}" under Never use`;
+          }}
           onInstanceModelChange={(instanceId, model) =>
             replace({ kind: "model", selection: createModelSelection(instanceId, model) })
           }
         />
-        {selection && entry && seat.kind === "model" ? (
+        {automatic ? (
+          <AutomaticEffort
+            effort={automatic.effort}
+            label={gt`Reasoning for ${{ seat: name }}`}
+            disabled={disabled}
+            onChange={(effort) =>
+              replace(effort === undefined ? { kind: "auto" } : { kind: "auto", effort })
+            }
+          />
+        ) : selection && entry && seat.kind === "model" && seat.problem === undefined ? (
           <div className="order-last w-full empty:hidden @min-[32rem]/settings-row:order-none @min-[32rem]/settings-row:w-auto">
             <TraitsPicker
               provider={entry.driverKind}
@@ -384,6 +444,9 @@ function ModelRoleSeat({
             >
               <T>Use the thread's model</T>
             </MenuItem>
+            <MenuItem disabled={automatic !== null} onClick={() => replace({ kind: "auto" })}>
+              <T>Choose automatically</T>
+            </MenuItem>
             {draft.length > 1 ? (
               <>
                 <MenuItem
@@ -423,13 +486,20 @@ function ModelRoleSeat({
           <PlusIcon />
         </Button>
       </div>
-      {seat.kind === "unavailable" ? (
+      {seat.kind !== "inherit" && seat.problem !== undefined ? (
         <SeatProblem
           problem={seat.problem}
           provider={entry?.displayName ?? selection?.instanceId ?? ""}
-          model={selection ? modelName(selection.instanceId, selection.model) : seat.wanted}
+          model={
+            selection
+              ? modelName(selection.instanceId, selection.model)
+              : seat.kind === "unavailable"
+                ? seat.wanted
+                : ""
+          }
           role={role}
           index={index}
+          entries={entries}
           modelName={modelName}
         />
       ) : null}
@@ -443,6 +513,7 @@ function SeatProblem({
   model,
   role,
   index,
+  entries,
   modelName,
 }: {
   readonly problem: ModelRoleSeatProblem;
@@ -450,6 +521,7 @@ function SeatProblem({
   readonly model: string;
   readonly role: ResolvedModelRole;
   readonly index: number;
+  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
   readonly modelName: (instanceId: string, slug: string) => string;
 }) {
   const gt = useGT();
@@ -462,20 +534,141 @@ function SeatProblem({
     "model-missing": gt`${{ provider }} no longer offers this model.`,
     "options-changed": gt`${{ model }} no longer has the options you saved. Choose it again.`,
     "default-not-offered": gt`None of your providers offer ${{ model }}.`,
-    "default-ambiguous": gt`Several of your models match ${{ model }}. Choose one.`,
+    excluded: gt`Never use rules out ${{ model }}.`,
+    "no-other-maker": gt`You have no model from another maker for this seat.`,
     "default-not-usable": gt`No provider you can use now runs ${{ model }}.`,
   }[problem];
   const pick = pickModelRoleSeat(role, index + 1);
+  const target = pick.type === "picked" ? pick.target : undefined;
   const instead =
-    pick.type === "picked" && pick.target.kind === "model"
+    target?.kind === "model"
       ? gt`T3 Code uses ${{
-          model: modelName(pick.target.selection.instanceId, pick.target.selection.model),
+          model: modelName(target.selection.instanceId, target.selection.model),
+        }} on ${{
+          provider:
+            entries.find(({ instanceId }) => instanceId === target.selection.instanceId)
+              ?.displayName ?? target.selection.instanceId,
         }} instead.`
       : gt`T3 Code uses the thread's model instead.`;
   return (
     <p className="text-pretty text-xs text-warning">
       {reason} {instead}
     </p>
+  );
+}
+
+/** A reasoning level for whichever model fills the seat, so the model's own control can't be used. */
+function AutomaticEffort({
+  effort,
+  label,
+  disabled,
+  onChange,
+}: {
+  readonly effort: ModelRoleEffort | undefined;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onChange: (effort: ModelRoleEffort | undefined) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const name = (level: ModelRoleEffort | undefined) =>
+    level === undefined
+      ? gt({ context: "reasoning level of the model itself" })`Default`
+      : m(EFFORT_LABELS[level]);
+  return (
+    <div className="order-last w-full @min-[32rem]/settings-row:order-none @min-[32rem]/settings-row:w-auto">
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              aria-label={`${label}: ${name(effort)}`}
+            />
+          }
+        >
+          <GaugeIcon />
+          {name(effort)}
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuRadioGroup value={effort ?? "default"}>
+            {[undefined, ...MODEL_ROLE_EFFORTS].map((level) => (
+              <MenuRadioItem
+                key={level ?? "default"}
+                value={level ?? "default"}
+                closeOnClick
+                onClick={() => onChange(level)}
+              >
+                {name(level)}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuPopup>
+      </Menu>
+    </div>
+  );
+}
+
+/** Models the server never runs this plugin's roles on, unlike the rules agents only read. */
+function PluginModelExclusions({
+  value,
+  providers,
+  onSave,
+}: {
+  readonly value: ReadonlyArray<string>;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly onSave: (entries: ReadonlyArray<string>) => void;
+}) {
+  const gt = useGT();
+  const locked =
+    useSettingsControlLock({ serverScoped: true, managedPaths: EXCLUSION_PATHS }).reason !==
+    undefined;
+  const names = [
+    ...new Set(
+      providers
+        .filter(({ enabled }) => enabled)
+        .flatMap(({ instanceId, models }) =>
+          models.flatMap((model) =>
+            modelExclusion(value, instanceId, model) === undefined ? [] : [model.name],
+          ),
+        ),
+    ),
+  ];
+  const more = names.length - MAX_SHOWN_EXCLUSIONS;
+  const shown = names.slice(0, MAX_SHOWN_EXCLUSIONS).join(", ");
+  return (
+    <SettingsRow
+      serverScoped
+      managedPaths={EXCLUSION_PATHS}
+      className="wrap-anywhere"
+      title={gt`Never use`}
+      description={gt`T3 Code enforces this list: no role runs on a matching model, even one you chose above. Write one entry per line. An entry matches part of a model's name, its ID or its provider's ID.`}
+      status={
+        value.length === 0
+          ? undefined
+          : names.length === 0
+            ? gt`Matches none of your models now.`
+            : more > 0
+              ? gt`Rules out now: ${{ models: shown }} and ${{ count: more }} more`
+              : gt`Rules out now: ${{ models: shown }}`
+      }
+    >
+      <div className="mt-3 max-w-2xl pb-3">
+        <Textarea
+          dir="auto"
+          rows={3}
+          defaultValue={value.join("\n")}
+          disabled={locked}
+          spellCheck={false}
+          aria-label={gt`Never use`}
+          onBlur={(event) => {
+            const entries = parseExclusions(event.target.value);
+            if (!Equal.equals(entries, value)) onSave(entries);
+          }}
+        />
+      </div>
+    </SettingsRow>
   );
 }
 
@@ -494,7 +687,7 @@ function PluginModelRules({
       serverScoped
       managedPaths={RULES_PATHS}
       title={gt`Your rules`}
-      description={gt`Agents follow these when they suggest models for this plugin. They don't change the models you chose above.`}
+      description={gt`Advice for agents when they suggest models for this plugin. T3 Code does not enforce it. To rule out a model, use Never use.`}
     >
       <div className="mt-3 max-w-2xl pb-3">
         <Textarea
@@ -504,7 +697,7 @@ function PluginModelRules({
           defaultValue={value}
           disabled={locked}
           aria-label={gt`Your rules`}
-          placeholder={gt`For example: never use preview models. Keep reviews on two different providers.`}
+          placeholder={gt`For example: keep reviews on two different makers, and use cheaper models for small jobs.`}
           onBlur={(event) => {
             const rules = event.target.value.trim();
             if (rules !== value) onSave(rules);

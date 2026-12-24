@@ -9,7 +9,6 @@ import type {
 } from "@t3tools/contracts";
 import {
   effortOption,
-  MODEL_ROLE_EFFORTS,
   type ModelRoleEffort,
   type ResolvedModelRole,
 } from "@t3tools/shared/modelRoles";
@@ -40,11 +39,13 @@ const THREAD_MODEL: PluginModelRoleSeat = { kind: "inherit" };
 export function draftSeats(role: ResolvedModelRole, saved: SavedRoles): ReadonlyArray<DraftSeat> {
   if (role.chosen) return saved[role.id]!;
   return role.seats.map((seat) =>
-    seat.kind === "model"
-      ? { kind: "model", selection: seat.selection }
-      : seat.kind === "inherit"
-        ? THREAD_MODEL
-        : null,
+    seat.kind === "inherit"
+      ? THREAD_MODEL
+      : seat.auto !== undefined
+        ? { kind: "auto", ...seat.auto }
+        : seat.kind === "model"
+          ? { kind: "model", selection: seat.selection }
+          : null,
   );
 }
 
@@ -67,11 +68,7 @@ function withEffort(
   effort: ModelRoleEffort,
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
 ): ModelSelection {
-  // The highest level up to the wanted one, or else the lowest one above it.
-  const [option] =
-    MODEL_ROLE_EFFORTS.slice(MODEL_ROLE_EFFORTS.indexOf(effort))
-      .map((level) => effortOption(level, descriptors))
-      .find((found) => found !== undefined) ?? [];
+  const [option] = effortOption(effort, descriptors);
   if (option === undefined) return selection;
   const options = selection.options ?? [];
   return {
@@ -97,7 +94,9 @@ export function rolesAtEffort(
     const next = draft.map((seat) =>
       seat?.kind === "model"
         ? { ...seat, selection: withEffort(seat.selection, effort, descriptorsOf(seat.selection)) }
-        : seat,
+        : seat?.kind === "auto"
+          ? { ...seat, effort }
+          : seat,
     );
     if (Equal.equals(next, draft)) continue;
     changes[role.id] = seatsToSave(role.role.kind, next);
@@ -105,6 +104,16 @@ export function rolesAtEffort(
   }
   return { changes, incomplete };
 }
+
+/** One entry per line, as the user typed them, without blanks and repeats. */
+export const parseExclusions = (text: string) => [
+  ...new Set(
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== ""),
+  ),
+];
 
 /** Undoes a save of these roles; null returns one to the plugin's defaults. */
 export const previousRoles = (roleIds: ReadonlyArray<string>, saved: SavedRoles) =>

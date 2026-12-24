@@ -41,6 +41,10 @@ describe("setting one reasoning level", () => {
           { kind: "model", selection: selection("narrow", "high") },
           { kind: "model", selection: selection("plain") },
         ]),
+        // An automatic seat must stay automatic, or it stops following the user's providers.
+        role("auto", "panel", [
+          { kind: "model", selection: selection("wide", "high"), auto: { effort: "high" } },
+        ]),
         role("same", "pool", [{ kind: "model", selection: selection("wide", "low") }]),
       ],
       {},
@@ -53,6 +57,7 @@ describe("setting one reasoning level", () => {
             : [],
     );
     expect(changes).toEqual({
+      auto: [{ kind: "auto", effort: "low" }],
       panel: [
         { kind: "model", selection: selection("wide", "low") },
         { kind: "inherit" },

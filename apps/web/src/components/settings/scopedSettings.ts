@@ -63,6 +63,7 @@ interface ScopedSettingsEnvironment {
 const ENTRY_PATCH_SETTINGS: Readonly<Record<string, keyof ServerSettings>> = {
   setPluginModelRoles: "pluginModelRoles",
   setPluginModelPreferences: "pluginModelPreferences",
+  setPluginModelExclusions: "pluginModelExclusions",
 };
 const SERVER_KEYS = new Set<string>([
   ...Object.keys(ServerSettings.fields),

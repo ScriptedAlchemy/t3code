@@ -2,13 +2,12 @@
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 
-/** The only source of the pack. It is developed and published in ScriptedAlchemy/t3-plugins. */
 export const PSTACK_PLUGIN_ID = "t3/pstack";
-export const PSTACK_SKILL_PREFIX = "pstack:";
+export const PSTACK_SKILL_PREFIX = "pstack";
 export const PSTACK_LAYOUT_VERSION = 4;
 
 /**
- * What the pstack plugin answers. It only reads its own pack: T3 picks the directory, writes the
+ * What a plugin skill pack operation answers. It only reads its own pack: T3 picks the directory, writes the
  * files, and checks them against the declared hash before publishing.
  */
 export const PSTACK_PROVIDER_OPERATION = { localId: "pstack-pack", version: "1" } as const;

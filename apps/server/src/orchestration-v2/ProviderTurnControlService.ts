@@ -1,4 +1,3 @@
-import * as ServerSettings from "../serverSettings.ts";
 import { referencesPstack } from "../pstack/composer.ts";
 import * as PstackPack from "../pstack/PstackPack.ts";
 import {
@@ -192,13 +191,11 @@ export const layer: Layer.Layer<
   | ProviderSessionManager.ProviderSessionManagerV2
   | PstackPack.PstackPack
   | ProjectKnowledge.ProjectKnowledge
-  | ServerSettings.ServerSettingsService
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const pstack = yield* PstackPack.PstackPack;
-    const settings = yield* ServerSettings.ServerSettingsService;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
@@ -923,14 +920,7 @@ export const layer: Layer.Layer<
               : yield* getThread,
           );
           let composer = { text: message.text, records: message.context?.records ?? [] };
-          if (
-            referencesPstack(composer, message) &&
-            (yield* settings.getSettings.pipe(
-              Effect.map((current) => current.pstackEnabled),
-              // Expansion reports settings failures without preventing message delivery.
-              Effect.orElseSucceed(() => true),
-            ))
-          ) {
+          if (referencesPstack(composer, message)) {
             const thread = yield* getThread;
             composer = yield* pstack.expandComposer(
               {

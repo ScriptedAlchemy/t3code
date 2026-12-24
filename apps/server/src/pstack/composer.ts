@@ -8,7 +8,7 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { PSTACK_SKILL_PREFIX } from "./providerContract.ts";
+import type { ResolvedModelRole } from "../provider/modelRoles.ts";
 
 type ComposerMessage = Pick<
   OrchestrationV2ConversationMessage,
@@ -20,41 +20,24 @@ const isUserAuthored = (message: ComposerMessage) =>
   message.notification === undefined &&
   message.delegatedCompletion === undefined;
 
-function hasPstackComposerInvocation(
-  input: { readonly text: string; readonly records: ReadonlyArray<ComposerContextRecord> },
-  message: ComposerMessage,
-): boolean {
-  if (!isUserAuthored(message)) return false;
-  if (
-    input.records.some(
-      (record) =>
-        record.kind === "skill" && "name" in record && record.name.startsWith(PSTACK_SKILL_PREFIX),
-    )
-  )
-    return true;
-  if (/^\s*\/?pstack:[a-zA-Z0-9:_-]+(?=\s|$)/.test(input.text)) return true;
-  for (const match of input.text.matchAll(SKILL_MENTION_PATTERN)) {
-    if (match[2]?.startsWith(PSTACK_SKILL_PREFIX)) return true;
-  }
-  return false;
-}
-
-export function planPstackComposer(
+export function planPluginSkills(
   input: {
     readonly text: string;
     readonly records: ReadonlyArray<ComposerContextRecord>;
   },
   message: ComposerMessage,
 ) {
-  if (!hasPstackComposerInvocation(input, message)) return undefined;
+  if (!isUserAuthored(message)) return undefined;
   const mentions = [...input.text.matchAll(SKILL_MENTION_PATTERN)]
-    .filter((match) => match[2]?.startsWith(PSTACK_SKILL_PREFIX))
+    .filter((match) => match[2]?.includes(":"))
     .map((match) => ({
       name: match[2]!,
       start: match.index + (match[1]?.length ?? 0),
       end: match.index + match[0].length,
     }));
-  const leading = /^(\s*)\/?(pstack:[a-zA-Z0-9:_-]+)(?=\s|$)/.exec(input.text);
+  const leading = /^(\s*)\/?([a-z][a-z0-9-]*:[a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)*)(?=\s|$)/.exec(
+    input.text,
+  );
   if (leading)
     mentions.unshift({
       name: leading[2]!,
@@ -68,7 +51,7 @@ export function planPstackComposer(
     (record) =>
       record.kind === "skill" &&
       "name" in record &&
-      record.name.startsWith(PSTACK_SKILL_PREFIX) &&
+      record.name.includes(":") &&
       referenced.has(record.contextId),
   );
   const recordsById = new Map(
@@ -102,16 +85,57 @@ export function planPstackComposer(
   };
 }
 
-/** An invocation, or a user naming pstack without one, for example "use pstack principles". */
-export function referencesPstack(
-  input: { readonly text: string; readonly records: ReadonlyArray<ComposerContextRecord> },
+/** A user naming pstack without invoking a skill, for example "use pstack principles". */
+export function mentionsPstack(
+  input: Parameters<typeof planPluginSkills>[0],
   message: ComposerMessage,
-): boolean {
+) {
   return (
-    hasPstackComposerInvocation(input, message) ||
-    (isUserAuthored(message) &&
-      /\bpstack\b/i.test(input.text) &&
-      // A native goal's text becomes its objective, so it carries no locator.
-      parseGoalCommand(input) === null)
+    isUserAuthored(message) && /\bpstack\b/i.test(input.text) && parseGoalCommand(input) === null
   );
+}
+
+export function referencesPstack(
+  input: Parameters<typeof planPluginSkills>[0],
+  message: ComposerMessage,
+) {
+  return planPluginSkills(input, message) !== undefined || mentionsPstack(input, message);
+}
+
+export function formatPstackLocator(packDir: string): string {
+  return [
+    "<t3_pstack>",
+    `T3 Code's pstack plugin supplies pstack. <pstack>: ${packDir}`,
+    "Read <pstack>/skills/<name>/SKILL.md for a pstack skill; its principles are the principle-* skills. Running a workflow with T3's model roles needs $pstack:<skill>.",
+    "</t3_pstack>",
+  ].join("\n");
+}
+
+export function formatSkillPackBlock(input: {
+  readonly prefix: string;
+  readonly skillNames: ReadonlyArray<string>;
+  readonly packDir: string;
+  readonly roles: ReadonlyArray<ResolvedModelRole>;
+}): string {
+  const { prefix, skillNames, packDir, roles } = input;
+  return [
+    `<t3_${prefix}>`,
+    `${prefix} skill: ${skillNames.join(", ")}`,
+    `<${prefix}>: ${packDir}`,
+    ...skillNames.map((name) => `Read <${prefix}>/skills/${name}/SKILL.md and follow it.`),
+    ...(roles.length === 0
+      ? []
+      : [
+          "Use each role ID as delegate_task target.role. For a panel, start one task per seat with its 1-based target.seat. For a pool, omit target.seat.",
+          ...roles.flatMap(({ id, role, seats }) => [
+            `- ${role.title}: ${id} (${role.kind === "panel" ? `panel, ${seats.length} ${seats.length === 1 ? "seat" : "seats"}` : "pool"})`,
+            ...seats.flatMap((seat, index) =>
+              seat.kind === "unavailable"
+                ? [`  Seat ${index + 1} (${seat.wanted}) is unavailable: ${seat.reason}`]
+                : [],
+            ),
+          ]),
+        ]),
+    `</t3_${prefix}>`,
+  ].join("\n");
 }

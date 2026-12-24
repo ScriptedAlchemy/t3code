@@ -2523,7 +2523,7 @@ export const layerServerConfigWsRpc = (options: {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const config = yield* ServerConfig.ServerConfig;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const pstack = yield* PstackPack.PstackPack;
+      const skillPacks = yield* PstackPack.PstackPack;
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const secretProviderCatalog = yield* SecretProviderCatalog.SecretProviderCatalog;
@@ -2620,7 +2620,7 @@ export const layerServerConfigWsRpc = (options: {
           settingsClient,
           secretProviderCatalog,
         );
-        const pstackSkills = yield* pstack.catalog;
+        const pstackSkills = yield* skillPacks.catalog;
         const distributionDefaultAvailable =
           yield* featureRuntime.distributionThreadPolicyDefaultAvailable;
         const discovery = yield* resolveOpenDiscoveryForConfig({
@@ -3106,7 +3106,7 @@ export const layerServerConfigWsRpc = (options: {
                           settingsClient,
                           secretProviderCatalog,
                         ),
-                        pstackSkills: yield* pstack.catalog,
+                        pstackSkills: yield* skillPacks.catalog,
                       };
                     return {
                       version: 1,
@@ -3124,7 +3124,7 @@ export const layerServerConfigWsRpc = (options: {
                 ),
               );
 
-              const pstackSkillUpdates = pstack.catalogUpdates.pipe(
+              const pluginSkillUpdates = skillPacks.catalogUpdates.pipe(
                 Stream.map((pstackSkills) => ({
                   type: "pstackSkillsUpdated" as const,
                   pstackSkills,
@@ -3157,7 +3157,7 @@ export const layerServerConfigWsRpc = (options: {
                   keybindingsUpdates,
                   Stream.merge(
                     featurePluginUpdates,
-                    Stream.merge(pstackSkillUpdates, providerPluginUpdates),
+                    Stream.merge(pluginSkillUpdates, providerPluginUpdates),
                   ),
                 ),
                 Stream.merge(
