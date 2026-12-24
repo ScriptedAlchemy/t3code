@@ -7,7 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "effect-rstest";
 
 import { make } from "./DesktopBackendRecovery.ts";
 import { recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";

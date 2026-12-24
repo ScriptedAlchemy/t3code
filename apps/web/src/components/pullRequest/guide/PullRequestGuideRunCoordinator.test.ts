@@ -8,16 +8,17 @@ import {
 } from "@t3tools/contracts";
 import { Effect } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { guideRunKey, useGuideRunStore } from "./guideRunStore";
 import { startGuideRunNotifications } from "./PullRequestGuideRunCoordinator";
+import * as actual1Pullrequests from "~/state/pullRequests" with { rstest: "importActual" };
 
-const guides = vi.hoisted(() => ({
+const guides = rs.hoisted(() => ({
   family: null as unknown as (key: string) => unknown,
 }));
-vi.mock(import("~/state/pullRequests"), async (original) => {
-  const actual = await original();
+rs.mock("~/state/pullRequests", () => {
+  const actual = actual1Pullrequests;
   return {
     ...actual,
     pullRequestEnvironment: {
@@ -46,14 +47,14 @@ const idle = { guide: null, run: null } as unknown as PullRequestReviewGuideResu
 function setup() {
   useGuideRunStore.setState({ watches: {} });
   const registry = AtomRegistry.make();
-  const refresh = vi.spyOn(registry, "refresh");
+  const refresh = rs.spyOn(registry, "refresh");
   const refreshed = () =>
     refresh.mock.calls.flatMap(([atom]) =>
       [1, 2].filter((number) => atom === guideAtom(`${environmentId}:${number}`)).map(String),
     );
   const stop = startGuideRunNotifications(
     registry,
-    { navigate: vi.fn() } as unknown as AnyRouter,
+    { navigate: rs.fn() } as unknown as AnyRouter,
     mSource,
   );
   const watch = (number: number, since = 0) =>
@@ -69,21 +70,21 @@ function setup() {
 }
 
 it("polls each watched run once, however often the watches change", () => {
-  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-  vi.useFakeTimers();
+  using _timers = { [Symbol.dispose]: () => rs.useRealTimers() };
+  rs.useFakeTimers();
   const { registry, refreshed, stop, watch } = setup();
   registry.set(guideAtom(`${environmentId}:1`), AsyncResult.success(running));
   registry.set(guideAtom(`${environmentId}:2`), AsyncResult.success(running));
   watch(1);
   watch(2);
-  vi.advanceTimersByTime(5_000);
+  rs.advanceTimersByTime(5_000);
   expect(refreshed().toSorted()).toEqual(["1", "2"]);
   stop();
 });
 
 it("does not report the previous run's failure when a Running answer starts a watch", () => {
-  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-  vi.useFakeTimers();
+  using _timers = { [Symbol.dispose]: () => rs.useRealTimers() };
+  rs.useFakeTimers();
   const { registry, stop } = setup();
   const atom = guideAtom(`${environmentId}:1`);
   const key = guideRunKey(environmentId, reference(1));
@@ -113,8 +114,8 @@ it("does not report the previous run's failure when a Running answer starts a wa
 });
 
 it("lets a status read slower than the poll interval finish", async () => {
-  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-  vi.useFakeTimers();
+  using _timers = { [Symbol.dispose]: () => rs.useRealTimers() };
+  rs.useFakeTimers();
   let reads = 0;
   let interrupted = 0;
   const replies: Array<(result: PullRequestReviewGuideResult) => void> = [];
@@ -136,19 +137,19 @@ it("lets a status read slower than the poll interval finish", async () => {
   const family = guides.family;
   guides.family = () => slowAtom;
   using _family = { [Symbol.dispose]: () => (guides.family = family) };
-  vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
-  using _document = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  rs.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+  using _document = { [Symbol.dispose]: () => rs.unstubAllGlobals() };
   const { stop, watch } = setup();
   const key = guideRunKey(environmentId, reference(1));
   watch(1);
   // The first poll starts a read that is still pending when the second poll fires.
-  await vi.advanceTimersByTimeAsync(10_000);
+  await rs.advanceTimersByTimeAsync(10_000);
   expect(interrupted).toBe(0);
   replies[0]?.({
     guide: null,
     run: { _tag: "Failed", failedAt: "2026-12-01T00:00:00.000Z", detail: "boom" },
   } as unknown as PullRequestReviewGuideResult);
-  await vi.advanceTimersByTimeAsync(0);
+  await rs.advanceTimersByTimeAsync(0);
   expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
   stop();
 });

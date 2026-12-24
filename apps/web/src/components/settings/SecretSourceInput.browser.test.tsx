@@ -1,10 +1,10 @@
 import { SecretProviderId } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { render, type Screen } from "../../../test/render";
 import { SecretSourceInput } from "./SecretSourceInput";
+import { asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
 
 const personal = SecretProviderId.make("personal");
 const work = SecretProviderId.make("work");
@@ -20,15 +20,15 @@ const sources = [
 const reference = (screen: Screen) => screen.getByRole("textbox", { name: "API key reference" });
 
 async function commitReference(screen: Screen, value: string) {
-  await userEvent.clear(reference(screen));
-  await userEvent.type(reference(screen), value);
-  await userEvent.keyboard("{Enter}");
+  await asLocator(reference(screen)).clear();
+  await typeKeys(reference(screen), value);
+  await pressKeys("{Enter}");
 }
 
 describe("SecretSourceInput", () => {
   it("rejects a reference 1Password cannot read", async () => {
-    const onSecretChange = vi.fn();
-    const onValidityChange = vi.fn();
+    const onSecretChange = rs.fn();
+    const onValidityChange = rs.fn();
     await using screen = await render(
       <>
         <p id="api-key-hint">Used for completions.</p>
@@ -56,7 +56,7 @@ describe("SecretSourceInput", () => {
       );
     await expect
       .element(screen.getByRole("alert"))
-      .toHaveTextContent("Use a 1Password reference like op://vault/item/field.");
+      .toContainText("Use a 1Password reference like op://vault/item/field.");
     await commitReference(screen, "op://Private/OpenAI/replacement");
     expect(onValidityChange).toHaveBeenLastCalledWith(true);
     expect(onSecretChange).toHaveBeenCalledExactlyOnceWith({

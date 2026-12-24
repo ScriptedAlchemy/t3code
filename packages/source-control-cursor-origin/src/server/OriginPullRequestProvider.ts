@@ -103,6 +103,7 @@ function toProviderChangeRequest(pullRequest: OriginPullRequest, avatars?: Origi
     url: pullRequest.webUrl,
     author: originActor(pullRequest.author, avatars),
     headBranch: pullRequest.head.ref,
+    ...(pullRequest.head.sha ? { headSha: pullRequest.head.sha } : {}),
     baseBranch: pullRequest.base.ref,
     state: originState(pullRequest),
     isDraft: pullRequest.draft === true,

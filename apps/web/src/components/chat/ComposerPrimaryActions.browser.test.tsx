@@ -1,14 +1,14 @@
 import "~/index.css";
 
 import { createRef, type ComponentProps } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { act, fakeTimers, render } from "../../../test/render";
 
-vi.mock("~/hooks/useSettings", () => ({
+rs.mock("~/hooks/useSettings", () => ({
   useEnvironmentIdentificationMode: () => "none",
   useClientSettings: () => false,
 }));
-vi.mock("../SidebarStageBackdrop", () => ({
+rs.mock("../SidebarStageBackdrop", () => ({
   StageBackdropButtonArt: () => null,
   useSidebarStageBackdropVariant: () => null,
 }));
@@ -18,6 +18,8 @@ import {
   ComposerPrimaryActions,
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 function setup() {
   return {
@@ -34,11 +36,11 @@ function setup() {
     isEnvironmentUnavailable: false,
     isPreparingWorktree: false,
     hasSendableContent: false,
-    onPreviousPendingQuestion: vi.fn(),
-    onInterrupt: vi.fn(),
-    onResume: vi.fn(),
-    onSubmitMessage: vi.fn(),
-    onImplementPlanInNewThread: vi.fn(),
+    onPreviousPendingQuestion: rs.fn(),
+    onInterrupt: rs.fn(),
+    onResume: rs.fn(),
+    onSubmitMessage: rs.fn(),
+    onImplementPlanInNewThread: rs.fn(),
   } satisfies ComponentProps<typeof ComposerPrimaryActions>;
 }
 
@@ -46,7 +48,7 @@ it.each(["resume", "draft", "question"] as const)(
   "keeps repeat Stop clicks from reaching the action that replaces it (%s)",
   async (mode) => {
     const props = setup();
-    const submit = vi.fn();
+    const submit = rs.fn();
     const pendingAction =
       mode === "question"
         ? {
@@ -70,19 +72,23 @@ it.each(["resume", "draft", "question"] as const)(
     );
     await using screen = await render(view());
     using _timers = fakeTimers();
-    const stop = screen
-      .getByRole("button", { name: "Stop generation" })
-      .element() as HTMLButtonElement;
+    const stop = within(screen.container).getByRole("button", {
+      name: accessibleName("Stop generation", false),
+    }) as HTMLButtonElement;
     const { x, y, width, height } = stop.getBoundingClientRect();
     const target = () =>
       document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button");
     await act(() => stop.click());
     await act(() =>
       (
-        screen.getByRole("button", { name: "Stopping", exact: true }).element() as HTMLButtonElement
+        within(screen.container).getByRole("button", {
+          name: accessibleName("Stopping", true),
+        }) as HTMLButtonElement
       ).click(),
     );
-    expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
+    expect(
+      within(screen.container).getByRole("button", { name: accessibleName("Stopping", true) }),
+    ).toBeDisabled();
     expect(props.onInterrupt).toHaveBeenCalledTimes(1);
     await screen.rerender(
       view({
@@ -93,23 +99,46 @@ it.each(["resume", "draft", "question"] as const)(
       }),
     );
     const action = { resume: "Resume thread", draft: "Submit message", question: "Submit" }[mode];
-    expect(screen.getByRole("button", { name: "Stop generation" }).query()).toBeNull();
-    expect(target()).toBe(screen.getByRole("button", { name: action, exact: true }).element());
+    expect(
+      within(screen.container).queryByRole("button", {
+        name: accessibleName("Stop generation", false),
+      }),
+    ).toBeNull();
+    expect(target()).toBe(
+      within(screen.container).getByRole("button", { name: accessibleName(action, true) }),
+    );
     await act(() => {
       for (let i = 0; i < 20; i++) target()?.click();
     });
-    await act(() => vi.advanceTimersByTime(499));
+    await act(() => rs.advanceTimersByTime(499));
     await act(() => target()?.click());
     expect(props.onResume).not.toHaveBeenCalled();
     expect(props.onSubmitMessage).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
-    await act(() => vi.advanceTimersByTime(1));
+    await act(() => rs.advanceTimersByTime(1));
     await act(() => target()?.click());
     expect(
       { resume: props.onResume, draft: props.onSubmitMessage, question: submit }[mode],
     ).toHaveBeenCalledTimes(1);
     await screen.rerender(view());
-    expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
+    expect(
+      within(screen.container).getByRole("button", {
+        name: accessibleName("Stop generation", false),
+      }),
+    ).toBeEnabled();
+  },
+);
+
+it.each([
+  ["Refine", true],
+  ["Implement", false],
+] as const)(
+  "hands the %s click to the composer, which tells panels who sent it",
+  async (name, promptHasText) => {
+    const props = { ...setup(), showPlanFollowUpPrompt: true, promptHasText };
+    await using screen = await render(<ComposerPrimaryActions {...props} />);
+    await screen.getByRole("button", { name, exact: true }).click();
+    expect(props.onSubmitMessage).toHaveBeenCalledOnce();
   },
 );
 
@@ -119,7 +148,9 @@ it("shows a shortcut stop as Stopping without guarding the action that replaces 
   await using screen = await render(<ComposerPrimaryActions {...props} stopRef={stopRef} />);
   await act(() => stopRef.current?.requestStop());
   await act(() => stopRef.current?.requestStop());
-  expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
+  expect(
+    within(screen.container).getByRole("button", { name: accessibleName("Stopping", true) }),
+  ).toBeDisabled();
   expect(props.onInterrupt).toHaveBeenCalledTimes(1);
   await screen.rerender(
     <ComposerPrimaryActions
@@ -131,7 +162,11 @@ it("shows a shortcut stop as Stopping without guarding the action that replaces 
     />,
   );
   await act(() =>
-    (screen.getByRole("button", { name: "Resume thread" }).element() as HTMLButtonElement).click(),
+    (
+      within(screen.container).getByRole("button", {
+        name: accessibleName("Resume thread", false),
+      }) as HTMLButtonElement
+    ).click(),
   );
   expect(props.onResume).toHaveBeenCalledTimes(1);
 });
@@ -142,22 +177,32 @@ it("allows retry after ten seconds and protects a late stop", async () => {
   using _timers = fakeTimers();
   await act(() =>
     (
-      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
+      within(screen.container).getByRole("button", {
+        name: accessibleName("Stop generation", false),
+      }) as HTMLButtonElement
     ).click(),
   );
-  await act(() => vi.advanceTimersByTime(9_999));
-  expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
-  await act(() => vi.advanceTimersByTime(1));
+  await act(() => rs.advanceTimersByTime(9_999));
+  expect(
+    within(screen.container).getByRole("button", { name: accessibleName("Stopping", true) }),
+  ).toBeDisabled();
+  await act(() => rs.advanceTimersByTime(1));
   await act(() =>
     (
-      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
+      within(screen.container).getByRole("button", {
+        name: accessibleName("Stop generation", false),
+      }) as HTMLButtonElement
     ).click(),
   );
   await screen.rerender(
     <ComposerPrimaryActions {...props} isRunning={false} canInterrupt={false} canResume />,
   );
   await act(() =>
-    (screen.getByRole("button", { name: "Resume thread" }).element() as HTMLButtonElement).click(),
+    (
+      within(screen.container).getByRole("button", {
+        name: accessibleName("Resume thread", false),
+      }) as HTMLButtonElement
+    ).click(),
   );
   expect(props.onInterrupt).toHaveBeenCalledTimes(2);
   expect(props.onResume).not.toHaveBeenCalled();
@@ -168,18 +213,26 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
   await using screen = await render(<ComposerPrimaryActions {...props} runId="first" />);
   await act(() =>
     (
-      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
+      within(screen.container).getByRole("button", {
+        name: accessibleName("Stop generation", false),
+      }) as HTMLButtonElement
     ).click(),
   );
   await screen.rerender(<ComposerPrimaryActions {...props} runId={null} />);
-  expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
+  expect(
+    within(screen.container).getByRole("button", { name: accessibleName("Stopping", true) }),
+  ).toBeDisabled();
   await screen.rerender(<ComposerPrimaryActions {...props} runId="second" />);
-  expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
+  expect(
+    within(screen.container).getByRole("button", {
+      name: accessibleName("Stop generation", false),
+    }),
+  ).toBeEnabled();
 });
 
 it("swaps the collapsed composer's send button for Stop while a turn can be stopped", async () => {
-  const onInterrupt = vi.fn();
-  const onSend = vi.fn();
+  const onInterrupt = rs.fn();
+  const onSend = rs.fn();
   const collapsed = (overrides: { canInterrupt?: boolean; hasSendableContent?: boolean } = {}) => (
     <CollapsedComposerStopAction
       canOperateThread
@@ -200,19 +253,27 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   using _timers = fakeTimers();
   await act(() =>
     (
-      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
+      within(screen.container).getByRole("button", {
+        name: accessibleName("Stop generation", false),
+      }) as HTMLButtonElement
     ).click(),
   );
   expect(onInterrupt).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
+  expect(
+    within(screen.container).getByRole("button", { name: accessibleName("Stopping", true) }),
+  ).toBeDisabled();
   await screen.rerender(collapsed({ canInterrupt: false }));
-  const send = screen.getByRole("button", { name: "Send message" }).element() as HTMLButtonElement;
+  const send = within(screen.container).getByRole("button", {
+    name: accessibleName("Send message", false),
+  }) as HTMLButtonElement;
   await act(() => send.click());
-  await act(() => vi.advanceTimersByTime(499));
+  await act(() => rs.advanceTimersByTime(499));
   await act(() => send.click());
   expect(onSend).not.toHaveBeenCalled();
-  await act(() => vi.advanceTimersByTime(1));
+  await act(() => rs.advanceTimersByTime(1));
   await act(() => send.click());
   expect(onSend).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "Send message" }).element()).toBe(send);
+  expect(
+    within(screen.container).getByRole("button", { name: accessibleName("Send message", false) }),
+  ).toBe(send);
 });

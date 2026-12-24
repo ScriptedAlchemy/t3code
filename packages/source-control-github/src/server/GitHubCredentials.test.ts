@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -142,10 +142,10 @@ const spawnNotFound = (module: "ChildProcess" | "FileSystem") =>
 
 describe("GitHubCredentials", () => {
   beforeEach(() => {
-    for (const name of TOKEN_VARIABLES) vi.stubEnv(name, "");
+    for (const name of TOKEN_VARIABLES) rs.stubEnv(name, "");
   });
   afterEach(() => {
-    vi.unstubAllEnvs();
+    rs.unstubAllEnvs();
   });
 
   it.effect("reports a missing gh executable only for a child-process not-found", () => {
@@ -190,7 +190,7 @@ describe("GitHubCredentials", () => {
   });
 
   it.effect("lets an environment token win over a pinned account, as gh does", () => {
-    vi.stubEnv("GH_TOKEN", "from-env");
+    rs.stubEnv("GH_TOKEN", "from-env");
     const { layer, calls } = harness({ "github.com": { account: "work" } });
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
@@ -288,7 +288,7 @@ describe("GitHubCredentials", () => {
   });
 
   it.effect("uses a token saved in Settings before GH_TOKEN and gh", () => {
-    vi.stubEnv("GH_TOKEN", "env-token");
+    rs.stubEnv("GH_TOKEN", "env-token");
     const { layer, calls } = harness({}, [], { "github.com": "saved-token" });
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
@@ -324,8 +324,8 @@ describe("GitHubCredentials", () => {
   it.effect.each(ENTERPRISE_TOKEN_VARIABLES)(
     "keeps %s away from a host other than GH_HOST",
     (name) => {
-      vi.stubEnv("GH_HOST", "ghe.corp.example");
-      vi.stubEnv(name, "enterprise-secret");
+      rs.stubEnv("GH_HOST", "ghe.corp.example");
+      rs.stubEnv(name, "enterprise-secret");
       const { layer } = harness();
       return Effect.gen(function* () {
         const credentials = yield* GitHubCredentials.GitHubCredentials;
@@ -338,7 +338,7 @@ describe("GitHubCredentials", () => {
   );
 
   it.effect("never hands a token to a host that is not a plain hostname", () => {
-    vi.stubEnv("GH_TOKEN", "env-token");
+    rs.stubEnv("GH_TOKEN", "env-token");
     const { layer, calls } = harness();
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;

@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 
-const fileSystemMocks = vi.hoisted(() => {
+const fileSystemMocks = rs.hoisted(() => {
   const files = new Map<string, string>();
   let failNextWrite = false;
   let failRelocationTo = "";
@@ -116,7 +116,7 @@ const fileSystemMocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Directory: fileSystemMocks.Directory,
   File: fileSystemMocks.File,
   Paths: { document: "/documents" },
@@ -139,7 +139,7 @@ const VALID_DRAFT = {
 
 afterEach(() => {
   fileSystemMocks.setEntries([]);
-  vi.restoreAllMocks();
+  rs.restoreAllMocks();
 });
 
 describe("incoming share storage", () => {

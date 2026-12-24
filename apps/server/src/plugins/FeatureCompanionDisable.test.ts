@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
 import {

@@ -1,47 +1,47 @@
 import { EnvironmentId, ThreadId, type AuthSessionState } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { createElement, isValidElement, type ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   sessions: new Map<string, Pick<AuthSessionState, "authenticated" | "scopes">>(),
-  mint: vi.fn(),
-  download: vi.fn(),
-  png: vi.fn(),
-  showMenu: vi.fn(),
-  openFile: vi.fn(),
-  clipboard: vi.fn(),
-  copyText: vi.fn(),
+  mint: rs.fn(),
+  download: rs.fn(),
+  png: rs.fn(),
+  showMenu: rs.fn(),
+  openFile: rs.fn(),
+  clipboard: rs.fn(),
+  copyText: rs.fn(),
   menuFinished: null as (() => void) | null,
 }));
 
-vi.mock("gt-react", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react")>();
+rs.mock("gt-react", () => {
+  const gt = actualGtReact;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("react")>()),
+rs.mock("react", () => ({
+  ...actualReact,
   useCallback: <A,>(callback: A) => callback,
   useRef: <A,>(current: A) => ({ current }),
   useState: <A,>(initial: A) => [initial, () => {}],
 }));
-vi.mock("../../hooks/useCopyToClipboard", () => ({ writeTextToClipboard: state.copyText }));
-vi.mock("../../localApi", () => ({
+rs.mock("../../hooks/useCopyToClipboard", () => ({ writeTextToClipboard: state.copyText }));
+rs.mock("../../localApi", () => ({
   readLocalApi: () => ({ contextMenu: { show: state.showMenu } }),
 }));
-vi.mock("../../state/assets", () => ({ assetEnvironment: { createUrl: {} } }));
-vi.mock("../../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
-vi.mock("../../state/session", () => ({
+rs.mock("../../state/assets", () => ({ assetEnvironment: { createUrl: {} } }));
+rs.mock("../../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
+rs.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
   readPreparedConnection: () => ({ httpBaseUrl: "https://host.test" }),
 }));
-vi.mock("../../state/query", () => ({
+rs.mock("../../state/query", () => ({
   useEnvironmentQuery: (environmentId: string) => ({
     data: state.sessions.get(environmentId) ?? null,
     error: null,
   }),
 }));
-vi.mock("../../rpc/atomRegistry", () => ({
+rs.mock("../../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (environmentId: string) => {
       const session = state.sessions.get(environmentId);
@@ -49,13 +49,13 @@ vi.mock("../../rpc/atomRegistry", () => ({
     },
   },
 }));
-vi.mock("./mediaContent", () => ({ downloadMedia: state.download, readMediaPng: state.png }));
-vi.mock("../ui/tooltip", () => ({
+rs.mock("./mediaContent", () => ({ downloadMedia: state.download, readMediaPng: state.png }));
+rs.mock("../ui/tooltip", () => ({
   Tooltip: "Tooltip",
   TooltipTrigger: "TooltipTrigger",
   TooltipPopup: "TooltipPopup",
 }));
-vi.mock("../ui/toast", () => ({
+rs.mock("../ui/toast", () => ({
   stackedThreadToast: <A,>(toast: A) => toast,
   toastManager: {
     add: (toast: { type: string }) => {
@@ -67,6 +67,8 @@ vi.mock("../ui/toast", () => ({
 }));
 
 import { MediaActions, useMediaActions, type MediaActionSource } from "./MediaActions";
+import * as actualGtReact from "gt-react" with { rstest: "importActual" };
+import * as actualReact from "react" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("media-environment");
 const threadId = ThreadId.make("media-thread");
@@ -125,11 +127,13 @@ beforeEach(() => {
   state.clipboard.mockReset().mockImplementation(async (items: TestClipboardItem[]) => {
     await Promise.all(items.flatMap((item) => Object.values(item.items)));
   });
-  vi.stubGlobal("ClipboardItem", TestClipboardItem);
-  vi.stubGlobal("navigator", { clipboard: { write: state.clipboard } });
+  rs.stubGlobal("ClipboardItem", TestClipboardItem);
+  rs.stubGlobal("navigator", { clipboard: { write: state.clipboard } });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  rs.unstubAllGlobals();
+});
 
 it("saves the original image and copies the decoded preview", async () => {
   const { save, copyImage } = useMediaActions({
@@ -147,8 +151,8 @@ it("saves the original image and copies the decoded preview", async () => {
 });
 
 it("copies through the desktop main process, which works while the window is unfocused", async () => {
-  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  const writeClipboardPng = rs.fn().mockResolvedValue(undefined);
+  rs.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
   const { copyImage } = useMediaActions({
     kind: "image",
     name: "image.png",

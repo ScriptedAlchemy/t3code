@@ -5,13 +5,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, expect, it } from "@effect/vitest";
+import { assert, expect, it } from "effect-rstest";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import {
   renderBootServicePlist,
@@ -82,11 +82,11 @@ const writeFakeRuntime = (
   });
 
 const runLauncher = async (root: string) => {
-  vi.stubEnv("T3CODE_HOME", root);
+  rs.stubEnv("T3CODE_HOME", root);
   try {
     await main();
   } finally {
-    vi.unstubAllEnvs();
+    rs.unstubAllEnvs();
   }
 };
 
@@ -212,11 +212,11 @@ setInterval(() => {}, 1_000);
       const capacityResult = Promise.withResolvers<void>();
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          vi.useFakeTimers({
+          rs.useFakeTimers({
             toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
           });
         }),
-        () => Effect.sync(() => vi.useRealTimers()),
+        () => Effect.sync(() => rs.useRealTimers()),
       );
       let spawnCount = 0;
       const launcher = new Launcher(
@@ -274,7 +274,7 @@ setInterval(() => {}, 1_000);
         yield* Effect.promise(() => stopping);
         yield* Effect.promise(() => running);
         assert.equal(spawnCount, 0);
-        assert.equal(vi.getTimerCount(), 0);
+        assert.equal(rs.getTimerCount(), 0);
         return;
       }
       yield* Effect.promise(() => Promise.race([blocked.promise, ready.promise, running]));
@@ -294,7 +294,7 @@ setInterval(() => {}, 1_000);
       }
       low = false;
       recovered = true;
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(30_000));
+      yield* Effect.promise(() => rs.advanceTimersByTimeAsync(30_000));
       yield* Effect.promise(() => Promise.race([ready.promise, running]));
       // Stopping drains the queue, including the backup drop that follows the "committed" reply.
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
@@ -453,11 +453,11 @@ setInterval(() => {}, 1_000);
             },
           }),
         );
-        vi.stubEnv("PATH", bin);
-        vi.stubEnv("HOME", home);
+        rs.stubEnv("PATH", bin);
+        rs.stubEnv("HOME", home);
         // environment.d changes what services inherit, not where the manager reads units.
-        vi.stubEnv("XDG_CONFIG_HOME", path.join(home, "service-config"));
-        vi.stubEnv("T3_BOOT_SERVICE_UNIT", "t3code.service");
+        rs.stubEnv("XDG_CONFIG_HOME", path.join(home, "service-config"));
+        rs.stubEnv("T3_BOOT_SERVICE_UNIT", "t3code.service");
 
         yield* Effect.promise(() =>
           expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
@@ -537,8 +537,8 @@ process.exit(0);
         path.join(root, "runtime", "launcher", ".install-complete"),
         "1.0.0\n",
       );
-      vi.stubEnv("HOME", root);
-      vi.stubEnv("T3_BOOT_SERVICE_UNIT", "t3code.plist");
+      rs.stubEnv("HOME", root);
+      rs.stubEnv("T3_BOOT_SERVICE_UNIT", "t3code.plist");
 
       yield* Effect.promise(() =>
         expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
@@ -1056,9 +1056,9 @@ if (context.update?.status === "pending") {
       const observationsPath = path.join(root, "environment-observations.jsonl");
       const envPath = path.join(root, SERVICE_ENV_FILE);
       yield* fs.writeFileString(envPath, "T3CODE_TEST_SERVICE_TOKEN=initial\n");
-      vi.stubEnv("T3CODE_HOME", root);
-      vi.stubEnv("T3CODE_TEST_SERVICE_TOKEN", "inherited");
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      rs.stubEnv("T3CODE_HOME", root);
+      rs.stubEnv("T3CODE_TEST_SERVICE_TOKEN", "inherited");
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.unstubAllEnvs()));
       yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
       yield* fs.writeFileString(databasePath, "before trial");
       const encodedDatabasePath = JSON.stringify(databasePath);

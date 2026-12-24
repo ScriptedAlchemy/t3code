@@ -1,4 +1,5 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
+import type { ThreadId } from "@t3tools/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
@@ -332,4 +333,105 @@ describe("Regressions: Restart Continuation", () => {
       );
     },
   );
+
+  /** Leaves a restart's continuation opening its session on a new provider thread, not yet started. */
+  const unstartedContinuation = (t: ThreadId) => {
+    let home = "codex:home:/before";
+    const story = Story.make({
+      name: "restart-unstarted-continuation",
+      continueThreadsAfterServerUpdate: true,
+      providers: {
+        codex: {
+          driver: "codex",
+          scriptEnsureThread: true,
+          get continuationKey() {
+            return home;
+          },
+        },
+      },
+    });
+    const loads = Story.call(Provider.ensureThread, { threadId: t });
+    const restart = [
+      Story.advance("1 second"),
+      Story.reconcile("startup", { abortInFlightCalls: true }),
+    ];
+    const setup = [
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "investigate memory leak")),
+      loads,
+      Story.succeed(Provider.ensureThread),
+      ...Story.turnStarts(t, "investigate memory leak"),
+      Story.emit(Provider.assistantMessage(t, "Found leak in cache.ts")),
+      // The provider's home moved, so the continuation needs a new provider thread and a handoff.
+      Story.projection(t, () => {
+        home = "codex:home:/after";
+      }),
+      ...restart,
+      loads,
+      Story.projection(t, (p) => {
+        const run = p.runs.at(-1);
+        assert.equal(run?.status, "starting");
+        assert.equal(run?.restartContinuationOfRunId, p.runs[0]?.id);
+        assert.isNotNull(run?.contextHandoffId);
+        const providerThread = p.providerThreads.find((row) => row.id === run?.providerThreadId);
+        assert.isNull(providerThread?.nativeThreadRef);
+      }),
+    ];
+    return { story, loads, restart, setup };
+  };
+
+  it.effect("[#528] sends an unstarted continuation again with its earlier context", () => {
+    const t1 = Thread.ref("unstarted-continuation");
+    const { story, loads, restart, setup } = unstartedContinuation(t1);
+    return story(
+      setup,
+      [...restart, loads],
+      [...restart, loads],
+      [...restart, loads],
+      // A quit during the last allowed resend is not another crash. The harness sends it at once.
+      Story.reconcile("shutdown", { abortInFlightCalls: true }),
+      loads,
+      Story.succeed(Provider.ensureThread),
+      Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*Continue where you left off/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "completed"]),
+      restart,
+      Story.runs(t1, ["cancelled", "completed"]),
+    );
+  });
+
+  it.effect("[#528] does not resend a continuation the provider may already have", () => {
+    const t1 = Thread.ref("prompted-continuation");
+    const { story, loads, restart, setup } = unstartedContinuation(t1);
+    return story(
+      setup,
+      Story.succeed(Provider.ensureThread),
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      restart,
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.runs.slice(0, 2).map((run) => run.status),
+          ["cancelled", "cancelled"],
+        );
+        assert.equal(p.runs[2]?.restartContinuationOfRunId, p.runs[1]?.id);
+      }),
+      loads,
+      Story.succeed(Provider.ensureThread),
+    );
+  });
+
+  it.effect("[#528] stops resending a continuation whose start keeps crashing the server", () => {
+    const t1 = Thread.ref("crashing-continuation");
+    const { story, loads, restart, setup } = unstartedContinuation(t1);
+    return story(
+      setup,
+      [...restart, loads],
+      [...restart, loads],
+      [...restart, loads],
+      restart,
+      Story.runs(t1, ["cancelled", "cancelled"]),
+      restart,
+      Story.runs(t1, ["cancelled", "cancelled"]),
+    );
+  });
 });

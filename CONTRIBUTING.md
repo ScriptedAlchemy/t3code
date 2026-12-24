@@ -113,6 +113,10 @@ again.
 
 ### Keep your PR mergeable
 
+A maintainer can apply the `run-ci` label to test the current commit. Opening, reopening or
+pushing to a PR leaves CI idle. Remove and reapply the label to check a newer commit. Required
+checks can remain pending until you do. Preview deployments have their own labels.
+
 A PR that conflicts with its base branch gets a `needs-rebase` label. If it still conflicts after 7
 days with no activity, it is closed.
 

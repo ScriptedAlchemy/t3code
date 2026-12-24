@@ -43,7 +43,7 @@ import * as WorktreeBranches from "./orchestration-v2/WorktreeBranches.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import { withTurnStartLease } from "./workspace/workspaceLease.ts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   CheckpointScopeId,
   EventId,
@@ -453,7 +453,13 @@ const cleanupFixture = (
               thread.deletedAt === null &&
               (input?.includeArchived === true || thread.archivedAt === null) &&
               thread.worktreePath !== null
-                ? [{ threadId: thread.id, worktreePath: thread.worktreePath }]
+                ? [
+                    {
+                      threadId: thread.id,
+                      projectId: thread.projectId,
+                      worktreePath: thread.worktreePath,
+                    },
+                  ]
                 : [],
             ),
           ),

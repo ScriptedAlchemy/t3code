@@ -1,7 +1,9 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -14,9 +16,12 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type ThreadPolicyApproval,
+  threadPolicySummaryOf,
   TurnItemId,
 } from "@t3tools/contracts";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -33,6 +38,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import {
+  AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -168,14 +174,18 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly sharedSecrets?: ServerSecretStore.ServerSecretStore["Service"];
+    /** The same server again: its environment id lives in this config's folder. */
+    readonly configContext?: Context.Context<ServerConfig.ServerConfig>;
   } = {},
 ) {
   const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const configContext = yield* Layer.build(
-    ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3code-agent-awareness-relay-test-",
-    }).pipe(Layer.provide(NodeServices.layer)),
-  );
+  const configContext =
+    options.configContext ??
+    (yield* Layer.build(
+      ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3code-agent-awareness-relay-test-",
+      }).pipe(Layer.provide(NodeServices.layer)),
+    ));
   const layerConfig = Layer.succeedContext(configContext);
   const layerSecretStore = ServerSecretStore.layer.pipe(
     Layer.provide(layerConfig),
@@ -521,6 +531,153 @@ describe("AgentAwarenessRelay", () => {
       assert.isTrue(publications[0]?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
       assert.equal(publications[0]?.state?.phase, "waiting_for_input");
     }),
+  );
+
+  it.effect("publishes when a plugin approval starts waiting and when it is declined", () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe(NOW);
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      const noticeId = "turn-item:policy-approval";
+      // A plugin approval emits only this notice, never a runtime request event.
+      const sendNotice = (status?: ThreadPolicyApproval["status"]) =>
+        Queue.offer(events, {
+          id: EventId.make(`event:policy-approval:${status ?? "none"}`),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(noticeId),
+            type: "system_notice",
+            threadId: THREAD_ID,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "Approval requested",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            message: "Run the proposed review.",
+            ...(status === undefined
+              ? {}
+              : {
+                  policyApproval: {
+                    id: "proposal",
+                    scope: {
+                      environmentId: EnvironmentId.make("environment"),
+                      projectId: PROJECT_ID,
+                      threadId: THREAD_ID,
+                    },
+                    sourceCommandId: CommandId.make("command"),
+                    binding: threadPolicySummaryOf(BUILTIN_CHAT_POLICY_BINDING),
+                    digest: "digest",
+                    summary: "Run the proposed review.",
+                    requestedAt: NOW,
+                    expiresAt: "2026-09-05T12:00:00.000Z",
+                    status,
+                  },
+                }),
+          },
+        }).pipe(Effect.andThen(Queue.take(pulls)), Effect.andThen(relay.drain));
+
+      yield* Ref.set(
+        currentShell,
+        shell({
+          status: "idle",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make(noticeId),
+            kind: "permission",
+            createdAt: now,
+            blocking: false,
+            userOnly: true,
+          },
+        }),
+      );
+      yield* sendNotice();
+      assert.lengthOf(publications, 0);
+      yield* sendNotice("pending");
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase ?? null),
+        ["waiting_for_approval"],
+      );
+
+      yield* Ref.set(currentShell, shell({ status: "idle", pendingRuntimeRequest: null }));
+      yield* sendNotice("declined");
+      // The relay confirms a clear after a short hold.
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase ?? null),
+        ["waiting_for_approval", null],
+      );
+    }),
+  );
+
+  it.effect.each([
+    { result: "completed", announced: true },
+    { result: "failed", announced: true },
+    { result: "completed", announced: false },
+  ] as const)(
+    "does not repeat a $result result when a later approval ends (announced here: $announced)",
+    ({ result, announced }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)));
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        const publish = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+          Effect.gen(function* () {
+            yield* Ref.set(currentShell, shell({ status: result, ...overrides }));
+            yield* relay.publishThread(THREAD_ID);
+            // Results and clears are confirmed after a short hold.
+            yield* TestClock.adjust("5 seconds");
+            yield* relay.drain;
+          });
+        const phases = () => publications.map(({ state }) => state?.phase ?? null);
+        const at = (time: string) => DateTime.makeUnsafe(`2026-09-04T${time}.000Z`);
+        const finished = {
+          latestRunId: RunId.make("run-1"),
+          latestRunCompletedAt: announced ? at("12:00:01") : at("11:59:00"),
+        };
+        const before = announced ? [result] : [];
+
+        yield* publish({ ...finished, updatedAt: finished.latestRunCompletedAt });
+        assert.deepEqual(phases(), before);
+        yield* publish({
+          ...finished,
+          updatedAt: at("12:10:00"),
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("turn-item:policy-approval"),
+            kind: "permission",
+            createdAt: at("12:10:00"),
+            blocking: false,
+            userOnly: true,
+          },
+        });
+        assert.deepEqual(phases(), [...before, "waiting_for_approval"]);
+
+        yield* publish({ ...finished, updatedAt: at("12:20:00") });
+        assert.deepEqual(phases(), [...before, "waiting_for_approval", null]);
+        yield* publish({ ...finished, title: "Renamed", updatedAt: at("12:21:00") });
+        assert.deepEqual(phases(), [...before, "waiting_for_approval", null]);
+
+        yield* publish({
+          latestRunId: RunId.make("run-2"),
+          latestRunCompletedAt: at("12:30:00"),
+          updatedAt: at("12:30:00"),
+        });
+        assert.deepEqual(phases(), [...before, "waiting_for_approval", null, result]);
+      }),
   );
 
   it.effect("reads a tool completion only when it can end background work", () =>
@@ -1119,6 +1276,314 @@ it.effect("sends an unconfirmed completed update after a restart", () =>
 
 it.effect("sends an unconfirmed failed update after a restart", () =>
   runTerminalRestartCase("failed"),
+);
+
+type Shell = OrchestrationV2ThreadShell | null;
+
+/** One server that restarts: each `run` starts it on `shells[0]`, publishes the rest, then stops. */
+const makeRestartingServer = Effect.gen(function* () {
+  const configContext = yield* Layer.build(
+    ServerConfig.layerTest(process.cwd(), {
+      prefix: "t3code-agent-awareness-approval-restart-test-",
+    }).pipe(Layer.provide(NodeServices.layer)),
+  );
+  const { secrets } = yield* makeTestRelay({ configContext });
+  // The relay above only linked the environment; the first real start has no record yet.
+  yield* secrets.remove(AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET);
+  const run = (shells: ReadonlyArray<Shell>, respond?: () => Response) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("1 minute");
+      const [first = null] = shells;
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        configContext,
+        sharedSecrets: secrets,
+        catchUpThreads: first === null ? [] : [first],
+        ...(respond === undefined ? {} : { respond }),
+      });
+      // Startup waits a second; results and clears are confirmed after a five second hold.
+      const settle = TestClock.adjust("1 second").pipe(
+        Effect.andThen(relay.drain),
+        Effect.andThen(TestClock.adjust("5 seconds")),
+        Effect.andThen(relay.drain),
+      );
+      yield* Ref.set(currentShell, first);
+      yield* relay.start();
+      yield* settle;
+      for (const next of shells.slice(1)) {
+        yield* Ref.set(currentShell, next);
+        yield* relay.publishThread(THREAD_ID);
+        yield* settle;
+      }
+      const phases = publications.map(({ state }) => state?.phase ?? null);
+      // While the relay refuses, the worker keeps retrying the same state.
+      return respond === undefined ? phases : [...new Set(phases)];
+    }).pipe(Effect.scoped);
+  return { run };
+});
+
+// A plugin approval waits for up to a day, so it can outlive the server that announced it.
+describe("a waiting approval across restarts", () => {
+  const at = (minutes: number) => DateTime.makeUnsafe(minutes * 60_000);
+  const thread = (input: {
+    readonly done?: number;
+    readonly asks?: string;
+    readonly run?: string;
+  }) =>
+    shell({
+      status: input.done === undefined ? "running" : "completed",
+      latestRunId: RunId.make(input.run ?? "run-1"),
+      latestRunCompletedAt: input.done === undefined ? null : at(input.done),
+      pendingRuntimeRequest:
+        input.asks === undefined
+          ? null
+          : {
+              id: RuntimeRequestId.make(input.asks),
+              kind: "permission",
+              createdAt: at(1.1),
+              blocking: false,
+              userOnly: true,
+            },
+    });
+  const ask = "waiting_for_approval";
+  const down = () => new Response("unavailable", { status: 503 });
+
+  // Server starts are a minute apart, the first at minute 1.
+  it.effect.each<{
+    readonly name: string;
+    readonly runs: ReadonlyArray<{
+      readonly shells: ReadonlyArray<Shell>;
+      readonly sent: ReadonlyArray<string | null>;
+      readonly respond?: () => Response;
+    }>;
+  }>([
+    {
+      name: "is announced once, and its end does not repeat the result",
+      runs: [
+        {
+          shells: [thread({}), thread({ done: 1.05 }), thread({ done: 1.05, asks: "a" })],
+          sent: ["running", "completed", ask],
+        },
+        { shells: [thread({ done: 1.05, asks: "a" })], sent: [] },
+        { shells: [thread({ done: 1.05, asks: "a" }), thread({ done: 1.05 })], sent: [null] },
+        { shells: [thread({ done: 1.05 })], sent: [] },
+      ],
+    },
+    {
+      name: "does not swallow a result it hid, even behind a second approval",
+      runs: [
+        { shells: [thread({ asks: "a" }), thread({ done: 1.2, asks: "a" })], sent: [ask] },
+        {
+          shells: [thread({ done: 1.2, asks: "a" }), thread({ done: 1.2, asks: "b" })],
+          sent: [ask],
+        },
+        {
+          shells: [thread({ done: 1.2, asks: "b" }), thread({ done: 1.2 })],
+          sent: ["completed"],
+        },
+        { shells: [thread({ done: 1.2 })], sent: [] },
+      ],
+    },
+    {
+      name: "is cleared when it ended while the server was down",
+      runs: [
+        {
+          shells: [thread({}), thread({ done: 1.05 }), thread({ done: 1.05, asks: "a" })],
+          sent: ["running", "completed", ask],
+        },
+        { shells: [thread({ done: 1.05 })], sent: [null] },
+        { shells: [thread({ done: 1.05 })], sent: [] },
+      ],
+    },
+    {
+      name: "is cleared when its thread was deleted while the server was down",
+      runs: [
+        { shells: [thread({ asks: "a" })], sent: [ask] },
+        { shells: [null], sent: [null] },
+        { shells: [null], sent: [] },
+      ],
+    },
+    {
+      name: "repeats once, not on every start, when the server stopped before the relay answered",
+      runs: [
+        { shells: [thread({ asks: "a" })], sent: [ask], respond: down },
+        { shells: [thread({ asks: "a" })], sent: [ask] },
+        { shells: [thread({ asks: "a" })], sent: [] },
+      ],
+    },
+    {
+      name: "is cleared even when the relay never confirmed it",
+      runs: [
+        { shells: [thread({}), thread({ done: 1.05 })], sent: ["running", "completed"] },
+        { shells: [thread({ done: 1.05, asks: "a" })], sent: [ask], respond: down },
+        { shells: [thread({ done: 1.05 })], sent: [null] },
+      ],
+    },
+    {
+      name: "gives way to a run that starts while it waits",
+      runs: [
+        {
+          shells: [thread({ asks: "a" }), thread({ done: 1.2, asks: "a" })],
+          sent: [ask],
+        },
+        {
+          shells: [thread({ run: "run-2", asks: "a" }), thread({ run: "run-2" })],
+          sent: ["running"],
+        },
+      ],
+    },
+    {
+      name: "stays quiet when it is older than the first version that keeps this record",
+      runs: [
+        {
+          shells: [
+            shell({
+              ...thread({ done: 0.5, asks: "a" }),
+              pendingRuntimeRequest: {
+                id: RuntimeRequestId.make("a"),
+                kind: "permission",
+                createdAt: at(0.6),
+                blocking: false,
+                userOnly: true,
+              },
+            }),
+            thread({ done: 0.5 }),
+          ],
+          sent: [null],
+        },
+      ],
+    },
+  ])("$name", ({ runs }) =>
+    Effect.gen(function* () {
+      const server = yield* makeRestartingServer;
+      const sent = yield* Effect.forEach(runs, ({ shells, respond }) =>
+        server.run(shells, respond),
+      );
+      assert.deepEqual(
+        sent,
+        runs.map((run) => run.sent),
+      );
+    }),
+  );
+});
+
+describe("a wait that began before this server kept a record", () => {
+  const old = shell({
+    status: "completed",
+    latestRunId: RunId.make("run-1"),
+    latestRunCompletedAt: DateTime.makeUnsafe(10_000),
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("old"),
+      kind: "user_input",
+      createdAt: DateTime.makeUnsafe(20_000),
+      blocking: false,
+      userOnly: true,
+    },
+  });
+  type Relay = Effect.Success<ReturnType<typeof makeTestRelay>>;
+  const link = (relay: Relay, credential: string) =>
+    Effect.forEach(
+      [
+        [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+        [RELAY_URL_SECRET, "https://relay.example.test"],
+        [RELAY_ISSUER_SECRET, "https://relay.example.test"],
+        [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, credential],
+      ] as const,
+      ([name, value]) => relay.secrets.set(name, new TextEncoder().encode(value)),
+    ).pipe(Effect.andThen(relay.relay.requestCatchUp()));
+  const settle = (relay: Relay) =>
+    TestClock.adjust("2 minutes").pipe(Effect.andThen(relay.relay.drain));
+  const setPublishing = (relay: Relay, value: string) =>
+    relay.secrets
+      .set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode(value))
+      .pipe(Effect.andThen(relay.relay.requestCatchUp()), Effect.andThen(settle(relay)));
+
+  it.effect.each([
+    { change: "a first link", linked: false },
+    { change: "a new link", linked: true },
+    { change: "publishing turned off and on", linked: true },
+  ])("is published once after $change", ({ change, linked }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(60_000);
+      const relay = yield* makeTestRelay({ linked, catchUpThreads: [old] });
+      yield* Ref.set(relay.currentShell, old);
+      yield* relay.relay.start();
+      yield* settle(relay);
+      assert.isEmpty(relay.publications);
+
+      if (change === "publishing turned off and on") {
+        yield* setPublishing(relay, "false");
+        yield* setPublishing(relay, "true");
+      } else {
+        yield* link(relay, "credential-2");
+        yield* settle(relay);
+      }
+      yield* relay.relay.publishThread(THREAD_ID);
+      assert.deepEqual(
+        relay.publications.map(({ state }) => state?.phase),
+        ["waiting_for_input"],
+      );
+    }),
+  );
+});
+
+it.effect("keeps the record of published waits when a start cannot read it at first", () =>
+  Effect.gen(function* () {
+    const configContext = yield* Layer.build(
+      ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3code-agent-awareness-unread-record-test-",
+      }).pipe(Layer.provide(NodeServices.layer)),
+    );
+    const before = yield* makeTestRelay({ configContext });
+    const wait = shell({
+      status: "completed",
+      latestRunId: RunId.make("run-1"),
+      latestRunCompletedAt: DateTime.makeUnsafe(0),
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("policy"),
+        kind: "permission",
+        createdAt: DateTime.makeUnsafe(1_000),
+        blocking: false,
+        userOnly: true,
+      },
+    });
+    yield* Ref.set(before.currentShell, wait);
+    yield* before.relay.publishThread(THREAD_ID);
+    assert.lengthOf(before.publications, 1);
+    const saved = yield* before.secrets.get(AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET);
+
+    let readable = false;
+    const after = yield* makeTestRelay({
+      configContext,
+      sharedSecrets: ServerSecretStore.ServerSecretStore.of({
+        ...before.secrets,
+        get: (name) =>
+          name === AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET && !readable
+            ? Effect.fail(
+                new ServerSecretStore.SecretStoreReadError({
+                  resource: name,
+                  cause: "unavailable",
+                }),
+              )
+            : before.secrets.get(name),
+      }),
+    });
+    yield* TestClock.adjust("1 minute");
+    yield* Ref.set(after.currentShell, { ...wait, pendingRuntimeRequest: null });
+    yield* after.relay.start();
+    yield* TestClock.adjust("20 seconds");
+    assert.isEmpty(after.publications);
+    assert.deepEqual(yield* before.secrets.get(AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET), saved);
+
+    readable = true;
+    yield* TestClock.adjust("6 seconds");
+    yield* after.relay.drain;
+    yield* TestClock.adjust("6 seconds");
+    yield* after.relay.drain;
+    assert.deepEqual(
+      after.publications.map(({ state }) => state),
+      [null],
+    );
+  }),
 );
 
 it.effect("catches up after startup without polling after success", () =>

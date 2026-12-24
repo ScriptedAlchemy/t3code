@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- builds a throwaway checkout on disk.
 /// <reference types="node" />
 
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

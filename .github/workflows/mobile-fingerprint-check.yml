@@ -9,28 +9,32 @@ name: Mobile Fingerprint Check
 # inherits the drifted fingerprint and loses OTA reach too — that is why the
 # signal has to fire before merge, not after.)
 #
+# Runs when `run-ci` is added to the PR. A later push or base change is not
+# rechecked, and keeps the last result's label, until `run-ci` is removed and
+# added again.
+#
 # The check is advisory: it always passes, the label is the signal. Both
 # fingerprints are computed in this one job (same OS, same corepack-pinned
 # pnpm), so the comparison is self-consistent; no EXPO_TOKEN needed.
 on:
   pull_request:
-    # Run even when a rebase or base change removes every native input from the
-    # diff, so the label can be cleared without installing Expo dependencies.
-    types: [opened, synchronize, reopened, edited]
+    # No paths filter: a PR that no longer touches any native input still runs, so
+    # the label can be cleared without installing Expo dependencies.
+    types: [labeled]
 
 permissions:
   contents: read
 
 concurrency:
-  # A title or body edit gets its own group, so it cannot cancel the PR's real
-  # run and leave a cancelled check on the head commit.
-  group: mobile-fingerprint-check-${{ github.event.action == 'edited' && !github.event.changes.base && format('edit-{0}', github.run_id) || github.event.pull_request.number }}
+  # Any other label gets its own group, so it cannot cancel the PR's real run and
+  # leave a cancelled check on the head commit.
+  group: mobile-fingerprint-check-${{ github.event.label.name != 'run-ci' && format('skip-{0}', github.run_id) || github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   fingerprint:
     name: Native fingerprint diff
-    if: github.event.action != 'edited' || github.event.changes.base
+    if: github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

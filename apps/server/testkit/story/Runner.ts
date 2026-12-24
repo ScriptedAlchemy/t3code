@@ -93,9 +93,11 @@ const run = Effect.fn("Story.run")(function* (
     StubAdapter.make({ key, config, calls, turns }),
   );
   const continuationKeys = providers.some(([, config]) => config.continuationKey !== undefined)
-    ? Object.fromEntries(
-        providers.flatMap(([key, config]) =>
-          config.continuationKey === undefined ? [] : [[key, config.continuationKey]],
+    ? // Read on every lookup, so a config getter can move a provider's home mid-story.
+      Object.defineProperties<Record<string, string>>(
+        {},
+        Object.fromEntries(
+          providers.map(([key, config]) => [key, { get: () => config.continuationKey }]),
         ),
       )
     : undefined;

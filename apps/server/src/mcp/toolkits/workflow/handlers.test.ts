@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   EnvironmentId,
   ProviderInstanceId,

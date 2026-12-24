@@ -32,7 +32,7 @@ import {
   TurnItemId,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as CodexError from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
@@ -654,6 +654,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
+    readonly enableComputerUse?: boolean;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -681,6 +682,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
+    ...(options.enableComputerUse && { enableComputerUse: true }),
     environment: {},
     clientFactory: {
       open: () =>
@@ -1433,6 +1435,32 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("reports a missing attachment before Codex turn/steer as unsent", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "steer-missing-image",
+        client: { onTurnStart: () => Effect.never },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      const error = yield* turn
+        .steer("see this", {
+          attachments: [
+            {
+              type: "image",
+              id: "missing",
+              name: "missing.png",
+              mimeType: "image/png",
+              sizeBytes: 10,
+            },
+          ],
+        })
+        .pipe(Effect.flip);
+      assert.isFalse(controller.requests().some((r) => r.method === "turn/steer"));
+      assert.deepInclude(error, { _tag: "ProviderAdapterSteerRunError", deliveryUnknown: false });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "a steer changing the service tier still steers when Codex rejects settings update",
     () =>
@@ -1473,18 +1501,81 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    {
+      codex: "reports an internal error after dispatch",
+      recorded: false,
+      rejected: true,
+      failure: codexRpcError("turn/steer", -32603, "Internal error"),
+      unknown: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "never answers",
+      recorded: false,
+      rejected: true,
+      failure: new CodexError.CodexAppServerInputStreamEndedError(),
+      unknown: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "accepts it in a reply that does not decode",
+      recorded: false,
+      rejected: true,
+      failure: CodexError.CodexAppServerRequestError.unexpectedPayload(
+        "turn/steer",
+        "decode-payload",
+        { accepted: true },
+      ),
+      unknown: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "ends the turn without it, then never answers",
+      recorded: false,
+      rejected: true,
+      failure: new CodexError.CodexAppServerInputStreamEndedError(),
+      endsFirst: true,
+      unknown: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "ends the turn while the steer is prepared, then never answers",
+      recorded: false,
+      rejected: true,
+      failure: new CodexError.CodexAppServerInputStreamEndedError(),
+      endsFirst: true,
+      endsWhilePreparing: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "drops it on Stop, then never answers",
+      recorded: false,
+      rejected: true,
+      failure: new CodexError.CodexAppServerInputStreamEndedError(),
+      endsFirst: true,
+      unknown: true,
+      end: "interrupted" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
       const release = yield* Deferred.make<void>();
+      const ended = yield* Deferred.make<void>();
       const { harness, thread } = yield* openCodexHarness({
         scenario: `steer-delivery-${scenario.end}-${scenario.recorded}`,
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Deferred.await(release).pipe(
               Effect.andThen(controller.completeTurn({ threadId, turnId, status: scenario.end })),
+              Effect.andThen(Deferred.succeed(ended, undefined)),
             ),
           onRequest: (method, params, ctrl, fallback) => {
+            // The service tier is the last thing sent before the steer.
+            if (method === "thread/settings/update" && scenario.endsWhilePreparing)
+              return Deferred.succeed(release, undefined).pipe(
+                Effect.andThen(Deferred.await(ended)),
+                Effect.andThen(fallback()),
+              );
             if (method !== "turn/steer") return fallback();
             const { threadId, expectedTurnId } = params as {
               readonly threadId: string;
@@ -1514,9 +1605,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               : Effect.void;
             return record.pipe(
               Effect.andThen(Deferred.succeed(release, undefined)),
+              Effect.andThen(scenario.endsFirst ? Deferred.await(ended) : Effect.void),
               Effect.andThen(
                 scenario.rejected
-                  ? Effect.fail(codexRpcError(method, -32600, "no active turn to steer"))
+                  ? Effect.fail(
+                      scenario.failure ?? codexRpcError(method, -32600, "no active turn to steer"),
+                    )
                   : fallback(),
               ),
             );
@@ -1526,24 +1620,111 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const turn = yield* thread.startTurn("Work.");
       yield* turn.awaitStarted();
       const steered = yield* turn
-        .steer("Use the smaller change.", { messageId: steerMessageId })
+        .steer("Use the smaller change.", {
+          messageId: steerMessageId,
+          ...(scenario.endsWhilePreparing
+            ? {
+                modelSelection: {
+                  ...CODEX_TEST_MODEL_SELECTION,
+                  options: [{ id: "serviceTier", value: "fast" }],
+                },
+              }
+            : {}),
+        })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
+      if (Exit.isFailure(steered)) {
+        // Turn end alone does not prove a request already on the wire was refused.
+        const error = Cause.squash(steered.cause);
+        assert.equal(
+          Predicate.hasProperty(error, "deliveryUnknown") && error.deliveryUnknown === true,
+          scenario.unknown === true,
+        );
+        assert.equal(
+          Predicate.isTagged(error, "ProviderAdapterSteerDeclinedError"),
+          scenario.unknown !== true,
+        );
+      }
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
+      if (scenario.recorded)
+        assert.isTrue(
+          harness.eventsOf("steer.updated").every((e) => !e.deliveryUnknown && !e.declined),
+        );
+      const late = yield* turn.steer("Too late.").pipe(Effect.flip);
+      assert.equal(late._tag, "ProviderAdapterSteerDeclinedError");
       assert.deepEqual(
-        harness.eventsOf("steer.updated").map((event) => ({
-          messageId: event.messageId,
-          status: event.status,
-          runId: event.runId,
-        })),
-        [
-          { messageId: steerMessageId, status: "pending", runId: turn.runId },
-          ...(scenario.rejected || scenario.recorded
-            ? [{ messageId: steerMessageId, status: "completed", runId: turn.runId }]
-            : []),
-        ],
+        harness
+          .eventsOf("steer.updated")
+          .map((event) => [event.messageId, event.status, event.runId]),
+        scenario.endsWhilePreparing
+          ? []
+          : [
+              [steerMessageId, "pending", turn.runId],
+              ...(scenario.recorded ? [[steerMessageId, "completed", turn.runId]] : []),
+            ],
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { end: "completed", version: "0.155.0", receipt: "none", outcome: ["next"] },
+    { end: "failed", version: "0.180.0", receipt: "none", outcome: ["next"] },
+    { end: "completed", version: "0.179.0", receipt: "event", outcome: ["read"] },
+    { end: "completed", version: "0.180.0", receipt: "snapshot", outcome: ["read"] },
+    { end: "interrupted", version: "0.180.0", receipt: "none", outcome: [] },
+    { end: "completed", version: "0.154.0", receipt: "none", outcome: [] },
+    { end: "completed", version: "0.155.0-alpha.1", receipt: "none", outcome: [] },
+    { end: "completed", version: "0.155.0-rc.1", receipt: "none", outcome: [] },
+    { end: "completed", version: "1.0.0", receipt: "none", outcome: [] },
+    { end: "completed", version: "unknown", receipt: "none", outcome: [] },
+    { end: "completed", version: "0.180.0", receipt: "wrong target", outcome: [] },
+  ] as const)(
+    "uses the Codex $version receipt guarantee only for the accepted turn ($end, $receipt)",
+    ({ end, version, receipt, outcome }) =>
+      Effect.gen(function* () {
+        const steerMessageId = MessageId.make("message-steer-506");
+        const release = yield* Deferred.make<void>();
+        const item = {
+          type: "userMessage",
+          id: "steer-506-item",
+          clientId: steerMessageId,
+          content: [{ type: "text", text: "Use the smaller change.", text_elements: [] }],
+        };
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `steer-506-${end}-${version}`,
+          client: {
+            userAgent: `T3 Code/${version}`,
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* Deferred.await(release);
+                if (receipt === "event") {
+                  for (const phase of ["started", "completed"] as const)
+                    yield* controller.emitItem({ phase, threadId, turnId, item });
+                }
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status: end,
+                  ...(receipt === "snapshot" ? { items: [item] } : {}),
+                });
+              }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "turn/steer" && receipt === "wrong target"
+                ? Effect.succeed({ turnId: "other-turn" })
+                : fallback(),
+          },
+        });
+        const turn = yield* thread.startTurn("Work.");
+        yield* turn.awaitStarted();
+        yield* turn.steer("Use the smaller change.", { messageId: steerMessageId });
+        yield* Deferred.succeed(release, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, end);
+        const outcomes = harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.messageId === steerMessageId && (e.status !== "pending" || e.declined))
+          .map((e) => (e.status === "completed" ? "read" : e.declined ? "next" : e.status));
+        assert.deepEqual(outcomes, [...outcome]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
@@ -1729,6 +1910,62 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         yield* thread.turn("Only the current request");
         const methods = controller.requests().map((request) => request.method);
         assert.isBelow(methods.indexOf("thread/inject_items"), methods.indexOf("turn/start"));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "routes a selected Peekaboo companion through T3 MCP and never substitutes a native locator",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "peekaboo";
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const config = {
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread-peekaboo"),
+          providerSessionId: "provider-session-peekaboo",
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+        };
+        yield* sessions.set({
+          ...config,
+          peekaboo: "installed",
+          tools: {
+            servers: [
+              {
+                name: "node_repl",
+                transport: { type: "stdio", command: "node", args: ["custom.js"], env: [] },
+              },
+            ],
+            fingerprint: "custom",
+            disabledSkills: [],
+            disabledAgentMcpServers: [],
+          },
+        });
+        const { thread, controller } = yield* openCodexHarness({
+          scenario,
+          enableComputerUse: true,
+        });
+        const route = Effect.fnUntraced(function* () {
+          yield* thread.turn("Inspect the requested Mac app");
+          const params = controller.requests().findLast((r) => r.method === "turn/start")
+            ?.params as {
+            additionalContext?: Record<string, { value: string }>;
+          };
+          return params.additionalContext?.["t3_code_computer_use"]?.value ?? "";
+        });
+        const selected = yield* route();
+        assert.include(selected, "peekaboo_apps");
+        assert.include(selected, "t3_feature_preview_click");
+        assert.include(selected, "peekaboo_stop");
+        assert.notInclude(selected, "SKILL.md");
+        const start = controller.requests().find((r) => r.method === "thread/start");
+        assert.include(JSON.stringify(start?.params), "custom.js");
+        assert.include(JSON.stringify(start?.params), config.endpoint);
+        assert.isFalse(controller.requests().some((r) => r.method === "config/batchWrite"));
+        yield* sessions.set({ ...config, peekaboo: "unavailable" });
+        assert.include(yield* route(), "Computer Use is unavailable");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

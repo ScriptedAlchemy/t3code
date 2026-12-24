@@ -1,24 +1,24 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+rs.mock("react-native", () => ({ Alert: { alert: rs.fn() } }));
 
-vi.mock("../../state/queries", () => ({
+rs.mock("../../state/queries", () => ({
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
 }));
-vi.mock("../../state/use-composer-drafts", () => ({
-  getComposerDraftSnapshot: vi.fn(),
+rs.mock("../../state/use-composer-drafts", () => ({
+  getComposerDraftSnapshot: rs.fn(),
   composerContextImportsAtom: undefined,
-  setComposerContextImporting: vi.fn(),
-  setComposerDraftContext: vi.fn(),
-  useComposerDraftSelection: vi.fn(),
+  setComposerContextImporting: rs.fn(),
+  setComposerDraftContext: rs.fn(),
+  useComposerDraftSelection: rs.fn(),
 }));
-vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
-vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
-vi.mock("../../state/server", () => ({
+rs.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+rs.mock("../../state/projects", () => ({ projectEnvironment: { readFile: rs.fn() } }));
+rs.mock("../../state/server", () => ({
   serverEnvironment: {
-    providersValueAtom: vi.fn(),
+    providersValueAtom: rs.fn(),
     refreshProviders: Symbol("refreshProviders"),
   },
 }));

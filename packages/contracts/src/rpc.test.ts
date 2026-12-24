@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 

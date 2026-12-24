@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { DraftComposerAttachment } from "./composerImages";
 import { composerImageGallery } from "./composerImageGallery";
@@ -6,7 +6,7 @@ import { contextImageGallery } from "./contextImageGallery";
 import { messageImageGallery } from "../features/threads/messageImageGallery";
 import { filePreviewGallery, filePreviewKey } from "./filePreviewGallery";
 
-vi.mock("./uuid", () => ({}));
+rs.mock("./uuid", () => ({}));
 
 describe("image preview groups", () => {
   it.each([true])(

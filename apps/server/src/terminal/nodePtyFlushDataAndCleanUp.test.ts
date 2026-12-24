@@ -1,6 +1,6 @@
 import * as NodeModule from "node:module";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 const requireCjs = NodeModule.createRequire(import.meta.url);
 const { WindowsPtyAgent }: { WindowsPtyAgent: { prototype: object } } = requireCjs(
@@ -19,10 +19,10 @@ interface Agent {
 // The native binding, sockets and worker thread are stand-ins; the agent and its output connection run
 // node-pty's own code (as patched by T3) on every platform.
 const makeAgent = () => {
-  const worker = { terminate: vi.fn(() => Promise.resolve(0)) };
-  const inSocket = { readable: true, destroy: vi.fn() };
-  const outSocket = { readable: true, destroy: vi.fn(), on: vi.fn() };
-  const native = { kill: vi.fn() };
+  const worker = { terminate: rs.fn(() => Promise.resolve(0)) };
+  const inSocket = { readable: true, destroy: rs.fn() };
+  const outSocket = { readable: true, destroy: rs.fn(), on: rs.fn() };
+  const native = { kill: rs.fn() };
   const agent: Agent = Object.assign(Object.create(WindowsPtyAgent.prototype), {
     _useConptyDll: false,
     _innerPid: 0,
@@ -81,21 +81,21 @@ describe("node-pty Windows exit flush", () => {
     nextId = 0;
     timers = [];
     immediates = [];
-    vi.stubGlobal("setTimeout", (run: () => void, ms: number) => {
+    rs.stubGlobal("setTimeout", (run: () => void, ms: number) => {
       const id = ++nextId;
       timers.push({ id, dueAt: now + ms, run });
       return id;
     });
-    vi.stubGlobal("clearTimeout", (id: number) => {
+    rs.stubGlobal("clearTimeout", (id: number) => {
       timers = timers.filter((t) => t.id !== id);
     });
-    vi.stubGlobal("setImmediate", (run: () => void) => {
+    rs.stubGlobal("setImmediate", (run: () => void) => {
       immediates.push(run);
       return ++nextId;
     });
   });
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   // Timers run before the poll phase. After a main-thread stall longer than the window, output that is already

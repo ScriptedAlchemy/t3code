@@ -1,4 +1,4 @@
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, it } from "@rstest/core";
 
 import { getProjectFilePickerMatches } from "./ProjectFilePicker.logic";
 

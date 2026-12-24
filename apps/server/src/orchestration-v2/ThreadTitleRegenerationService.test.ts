@@ -1,4 +1,4 @@
-import { assert, describe, it, vi } from "@effect/vitest";
+import { assert, describe, it, rs } from "effect-rstest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
@@ -12,6 +12,7 @@ import {
   RunId,
   TextGenerationError,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -53,7 +54,7 @@ function makeHarness(
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
-  const generateThreadTitle = vi.fn(
+  const generateThreadTitle = rs.fn(
     options.generateTitle ?? (() => Effect.succeed({ title: "Generated title" })),
   );
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
@@ -158,7 +159,9 @@ function recordRun(input: {
   readonly ordinal: number;
   readonly user: string;
   readonly assistant: string;
-  readonly status?: "completed" | "rolled_back";
+  readonly status?: "completed" | "rolled_back" | "cancelled";
+  /** Held by a restart and then deleted: the run never started and there is no reply. */
+  readonly deleted?: true;
 }) {
   return Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
@@ -185,6 +188,41 @@ function recordRun(input: {
         updatedAt: now,
       },
     });
+    // As every provider does, each message is stored as a timeline item too.
+    const item = (role: "user" | "assistant", text: string) => ({
+      id: EventId.make(`${input.runId}:${role}:item`),
+      type: "turn-item.updated" as const,
+      threadId: input.threadId,
+      runId: input.runId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`${input.runId}:${role}:item`),
+        threadId: input.threadId,
+        runId: input.runId,
+        nodeId: null,
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: input.ordinal * 100 + (role === "user" ? 0 : 1),
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        messageId: MessageId.make(`${input.runId}:${role}`),
+        text,
+        ...(role === "user"
+          ? {
+              type: "user_message" as const,
+              inputIntent: input.deleted ? ("queued_turn" as const) : ("turn_start" as const),
+              attachments: [],
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+            }
+          : { type: "assistant_message" as const, streaming: false }),
+      },
+    });
     yield* eventSink.write({
       events: [
         {
@@ -205,7 +243,7 @@ function recordRun(input: {
             activeAttemptId: null,
             status: input.status ?? "completed",
             requestedAt: now,
-            startedAt: now,
+            startedAt: input.deleted ? null : now,
             completedAt: now,
             checkpointId: null,
             contextHandoffId: null,
@@ -235,7 +273,10 @@ function recordRun(input: {
           },
         },
         message("user", input.user),
-        message("assistant", input.assistant),
+        item("user", input.user),
+        ...(input.deleted
+          ? []
+          : [message("assistant", input.assistant), item("assistant", input.assistant)]),
       ],
     });
   });
@@ -522,6 +563,68 @@ describe("ThreadTitleRegenerationService", () => {
           assert.equal(fork.thread.title, "Generated title");
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect("titles a thread and its fork without messages rolled back or deleted", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "title:visible:create",
+          thread: "thread:title:visible",
+        });
+        const run = (ordinal: number) => RunId.make(`title:visible:run:${ordinal}`);
+        const record = (
+          ordinal: number,
+          user: string,
+          options: Partial<Parameters<typeof recordRun>[0]> = {},
+        ) =>
+          recordRun({
+            threadId,
+            runId: run(ordinal),
+            ordinal,
+            user,
+            assistant: `Reply to ${user}`,
+            ...options,
+          });
+        yield* record(1, "KEPT_REQUEST");
+        yield* record(2, "ROLLED_BACK_REQUEST", { status: "rolled_back" });
+        yield* record(3, "DELETED_REQUEST", { status: "cancelled", deleted: true });
+        yield* record(4, "STOPPED_REQUEST", { status: "cancelled" });
+        yield* TestClock.adjust(1);
+        const forkId = ThreadId.make("thread:title:visible:fork");
+        yield* threads.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("title:visible:fork"),
+          sourceThreadId: threadId,
+          targetThreadId: forkId,
+          sourcePoint: { type: "run", runId: run(4) },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        for (const target of [threadId, forkId]) {
+          const requestId = yield* armRegeneration({
+            command: `title:visible:${target}`,
+            threadId: target,
+          });
+          yield* titleRegeneration.execute({
+            threadId: target,
+            requestId,
+            kind: { type: "regenerate" },
+          });
+        }
+        const [own, fork] = harness.generateThreadTitle.mock.calls.map(([input]) => input);
+        for (const told of [own?.message, fork?.forkSource?.history]) {
+          assert.include(told, "KEPT_REQUEST");
+          assert.include(told, "Reply to KEPT_REQUEST");
+          assert.include(told, "STOPPED_REQUEST");
+          assert.notInclude(told, "ROLLED_BACK_REQUEST");
+          assert.notInclude(told, "DELETED_REQUEST");
+        }
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("clears the marker and keeps the title when generation fails", () =>

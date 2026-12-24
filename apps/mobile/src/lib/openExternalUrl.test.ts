@@ -1,20 +1,20 @@
 import { Linking } from "react-native";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { tryOpenExternalUrl, tryOpenWebLink } from "./openExternalUrl";
 
-vi.mock("react-native", () => ({
-  Linking: { openURL: vi.fn() },
+rs.mock("react-native", () => ({
+  Linking: { openURL: rs.fn() },
 }));
 
-const openURL = vi.mocked(Linking.openURL);
+const openURL = rs.mocked(Linking.openURL);
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  rs.restoreAllMocks();
 });
 
 describe("tryOpenExternalUrl", () => {
@@ -22,7 +22,7 @@ describe("tryOpenExternalUrl", () => {
     const url =
       "https://accounts.google.com/o/oauth2/v2/auth?state=private-state&code_challenge=private-challenge&redirect_uri=http%3A%2F%2F127.0.0.1%3A43123%2F";
     openURL.mockRejectedValue(new Error(`Cannot open ${url}`));
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const consoleError = rs.spyOn(console, "error").mockImplementation(() => undefined);
 
     await expect(tryOpenExternalUrl(url, "provider-auth")).resolves.toBe(false);
 

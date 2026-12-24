@@ -27,8 +27,8 @@ import {
   type PullRequestRefreshSignal as PullRequestRefreshSignalType,
   type PullRequestUpdateInput,
 } from "@t3tools/contracts";
-import { expect } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { expect } from "effect-rstest";
+import { rs } from "@rstest/core";
 import * as PullRequestRefreshes from "../../src/state/pullRequestRefreshes.ts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -1515,7 +1515,7 @@ export const PullRequests = {
 
   advanceFakeTimers(ms: number): StoryStep {
     return doStep(`advance fake timers by ${ms}ms`, () =>
-      Effect.sync(() => void vi.advanceTimersByTime(ms)).pipe(Effect.andThen(Effect.yieldNow)),
+      Effect.sync(() => void rs.advanceTimersByTime(ms)).pipe(Effect.andThen(Effect.yieldNow)),
     );
   },
 

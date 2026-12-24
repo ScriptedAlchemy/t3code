@@ -27,6 +27,30 @@ selection, durable send postconditions, wait polling, and interrupt selection;
 adapters only authenticate, resolve transport-specific inputs, and shape
 responses.
 
+## Retrying an agent request
+
+For thread creation, sends, metadata changes, interrupts, delegation,
+cancellation, environment link requests and schedules, a `clientRequestId`
+names one request for good within the calling environment, thread and tool.
+Use a new key for new work, even after a provider or server restart. A retry
+with changed arguments is refused. On `delegate_task`, changing the wait mode
+or timeout still names the same task. A matching retry returns the original IDs
+and a `replay` notice. If an empty launch still lacks its requested worktree,
+the retry resumes setup on the original thread. Wait for the worktree before
+sending work. Any work status shown is current. Interrupt and cancel
+results describe what the original request did.
+
+An agent receipt stores a server-keyed fingerprint and identifiers. Keep the
+server secret store with the database. Older work without a receipt retains
+its previous retry behavior. Standalone clients and calls without a key are
+unchanged. Secret requests use their own card and field checks.
+
+The origin reserves a key immediately before sending a linked write. If the
+machine was offline before sending or the peer rejected the request before
+writing, the key remains available for a corrected call. If the answer is lost,
+check the linked machine before trying a new key. The origin cannot
+confirm whether the peer acted and will not repeat the write automatically.
+
 ## Transport And Authentication
 
 The orchestration tools share the existing authenticated HTTP MCP endpoint:
@@ -362,7 +386,7 @@ shared checkout.
 
 Set `clientRequestId` on the initial launch to make it retryable. After an error
 or a lost reply, resend the same request with the same key from the same
-provider session. This reuses any thread already created by that request. If the
+calling thread. This reuses any thread already created by that request. If the
 initial request had no key, check for the thread before launching again.
 
 ### `t3_thread_list`
@@ -492,7 +516,10 @@ returned unchanged, and a thread with no active provider turn returns
 
 `schedule_task`, `list_scheduled_tasks`, and `delete_scheduled_task` manage
 recurring work in the app scheduler; `schedule_task` with a `scheduledTaskId`
-updates an existing task. A schedule
+updates an existing task. Retrying a keyed save preserves later edits and
+never restores a deleted schedule. A keyed `run_scheduled_task_now` returns
+the original destination and the schedule's latest run information. When a
+schedule has been removed, only the original IDs are available. A schedule
 runs its prompt on an interval, at a fixed time in the server's local time
 zone, or on each qualifying webhook request, even when no turn is active.
 Without a signature, anyone with the webhook URL can trigger a run.
@@ -570,8 +597,8 @@ results use the latest assistant content from the final work turn.
   backed by a V2 adapter.
 - A requested model must be advertised by the selected provider when the
   provider publishes a model list.
-- `clientRequestId` derives stable command, thread, and message IDs within the
-  provider session. Retrying the same call returns the same durable work.
+- Retrying with the same `clientRequestId` and arguments returns the original
+  work, including after the provider session ends.
 - Calls without `clientRequestId` receive a generated request key and create
   new work.
 

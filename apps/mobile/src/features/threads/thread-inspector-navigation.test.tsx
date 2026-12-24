@@ -4,21 +4,21 @@ import { Platform } from "react-native";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const harness = vi.hoisted(() => ({
+const harness = rs.hoisted(() => ({
   dispatch: (_action: unknown) => {},
   getState: (): unknown => undefined,
   getRoute: (): unknown => undefined,
   inspectorSupported: true,
 }));
 
-vi.mock("react-native", () => ({ Platform: { OS: process.env.T3_MOBILE_TEST_PLATFORM ?? "ios" } }));
-vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
+rs.mock("react-native", () => ({ Platform: { OS: process.env.T3_MOBILE_TEST_PLATFORM ?? "ios" } }));
+rs.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: harness.inspectorSupported } }),
 }));
-vi.mock("@react-navigation/native", async () => {
-  const { createRequire } = await import("node:module");
+rs.mock("@react-navigation/native", () => {
+  const { createRequire } = nodeModule;
   const requireNavigation = createRequire(
     createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
   );
@@ -35,6 +35,7 @@ import {
   useReturnToThread,
 } from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import * as nodeModule from "node:module" with { rstest: "importActual" };
 
 const requireNavigation = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),

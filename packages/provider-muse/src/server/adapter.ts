@@ -2,6 +2,7 @@ import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code
 import {
   MUSE_DEFAULT_MODEL,
   ProviderDriverKind,
+  type MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
@@ -133,6 +134,7 @@ interface ActiveTurn {
   providerTurn: OrchestrationV2ProviderTurn;
   readonly nativeId: string;
   readonly joined: Set<string>;
+  readonly steers: Map<string, MessageId>;
   readonly items: Map<string, MuseItem>;
   readonly ordinals: Map<string, number>;
   readonly started: Map<string, DateTime.Utc>;
@@ -209,6 +211,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const agentScope = yield* AgentScope;
 
+  // An internal error can follow an accepted steer; Muse's other error replies refuse it.
+  const isMuseRefusal = (cause: { readonly _tag: string; readonly payload?: unknown }) =>
+    cause._tag === "ProviderAdapterProtocolError" &&
+    cause.payload instanceof MspError &&
+    cause.payload.kind !== "internal";
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
       driver: MUSE_PROVIDER,
@@ -1439,6 +1446,29 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               yield* settleRetries(turn, "completed");
             turn.items.set(item.itemId, item);
             turn.dirty.delete(item.itemId);
+            // Muse names the submitting command on an injected user message. A turn/steer
+            // acknowledgement or an unrelated client's identical text is not a receipt.
+            if (
+              item.kind === "userMessage" &&
+              item.steered &&
+              !item.retracted &&
+              item.commandId &&
+              item.turnId === turn.nativeId
+            ) {
+              const messageId = turn.steers.get(item.commandId);
+              if (messageId !== undefined) {
+                turn.steers.delete(item.commandId);
+                yield* emit({
+                  type: "steer.updated",
+                  driver: MUSE_PROVIDER,
+                  threadId: turn.input.threadId,
+                  runId: turn.input.runId,
+                  messageId,
+                  status: "completed",
+                  atPromptStart: true,
+                });
+              }
+            }
             yield* publishItem(turn, item);
             if (turn.compact && item.kind === "compaction" && item.status !== "inProgress") {
               yield* finish(
@@ -2093,6 +2123,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           providerTurn,
           nativeId,
           joined: new Set(),
+          steers: new Map(),
           items: new Map(),
           ordinals: new Map(),
           started: new Map(),
@@ -2304,32 +2335,65 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         steerTurn: Effect.fn("MuseAdapter.steerTurn")(
           function* (args) {
             const turn = active;
+            const target = {
+              driver: MUSE_PROVIDER,
+              providerThreadId: args.providerThread.id,
+              providerTurnId: args.providerTurnId,
+            };
             if (
               !turn ||
               turn.providerTurn.id !== args.providerTurnId ||
               !validateThread(args.providerThread) ||
               turn.compact
             )
-              return yield* protocolError("This Muse turn cannot be steered");
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
             const parts = yield* prompt(args.message);
-            const result = yield* request("turn/steer", {
-              expectedTurnId: turn.nativeId,
-              input: parts,
-            }).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
-            if (result.turnId !== turn.nativeId)
-              return yield* protocolError("Muse steering targeted a different turn");
+            const commandId = host.connection.mintCommandId();
+            turn.steers.set(commandId, args.message.messageId);
+            yield* request(
+              "turn/steer",
+              {
+                expectedTurnId: turn.nativeId,
+                input: parts,
+              },
+              true,
+              commandId,
+            ).pipe(
+              Effect.flatMap((value) => decode(MuseTurnStartResult, value)),
+              Effect.filterOrFail(
+                (result) => result.turnId === turn.nativeId,
+                () => protocolError("Muse steering targeted a different turn"),
+              ),
+              Effect.tapError((cause) =>
+                Effect.sync(() => {
+                  if (isMuseRefusal(cause)) turn.steers.delete(commandId);
+                }),
+              ),
+              Effect.mapError((cause) =>
+                isMuseRefusal(cause)
+                  ? new ProviderAdapter.ProviderAdapterSteerDeclinedError(target)
+                  : new ProviderAdapter.ProviderAdapterSteerRunError({
+                      ...target,
+                      deliveryUnknown: true,
+                      cause,
+                    }),
+              ),
+            );
           },
           (effect, args) =>
             effect.pipe(
               commands.withPermits(1),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterSteerRunError({
-                    driver: MUSE_PROVIDER,
-                    providerThreadId: args.providerThread.id,
-                    providerTurnId: args.providerTurnId,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterSteerDeclinedError" ||
+                cause._tag === "ProviderAdapterSteerRunError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver: MUSE_PROVIDER,
+                      providerThreadId: args.providerThread.id,
+                      providerTurnId: args.providerTurnId,
+                      deliveryUnknown: false,
+                      cause,
+                    }),
               ),
             ),
         ),

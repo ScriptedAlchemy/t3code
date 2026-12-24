@@ -2,7 +2,7 @@ import * as DateTime from "effect/DateTime";
 import type JSZipType from "jszip";
 // @ts-expect-error -- jszip does not ship declaration files for its dist subpath
 import JSZipBrowser from "jszip/dist/jszip.min.js";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { boundedZip } from "./boundedZip.ts";
 
 const JSZip = JSZipBrowser as typeof JSZipType;

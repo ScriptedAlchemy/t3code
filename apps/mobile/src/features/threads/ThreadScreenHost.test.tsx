@@ -1,22 +1,22 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenHost } from "./ThreadScreenHost";
 
-const screen = vi.hoisted(() => ({
+const screen = rs.hoisted(() => ({
   renders: 0,
   props: null as null | Record<string, unknown>,
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("../../components/ui/ScreenContent", () => ({
+rs.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("./ThreadDetailScreen", () => ({
+rs.mock("./ThreadDetailScreen", () => ({
   ThreadDetailScreen: (props: Record<string, unknown>) => {
     screen.renders += 1;
     screen.props = props;
@@ -44,8 +44,8 @@ function Controller(props: {
 
 describe("ThreadScreenHost", () => {
   it("re-renders the thread screen only when its data changes", () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => rs.unstubAllGlobals() };
     const container = document.createElement("div");
     const root = createRoot(container);
     using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
@@ -80,8 +80,8 @@ describe("ThreadScreenHost", () => {
   });
 
   it("keeps a handler taken on one thread bound to that thread", () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => rs.unstubAllGlobals() };
     const root = createRoot(document.createElement("div"));
     using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
     const render = (threadId: string, reply: string) =>

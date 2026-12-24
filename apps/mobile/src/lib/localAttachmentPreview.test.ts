@@ -1,16 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({
-  retain: vi.fn(),
-  share: vi.fn(),
-  exists: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  retain: rs.fn(),
+  share: rs.fn(),
+  exists: rs.fn(),
 }));
 
-vi.mock("./composerAttachmentPreviewRetention", () => ({
+rs.mock("./composerAttachmentPreviewRetention", () => ({
   retainComposerAttachmentFileForPreview: mocks.retain,
 }));
-vi.mock("./attachmentDownload", () => ({ shareLocalAttachment: mocks.share }));
-vi.mock("expo-file-system", () => ({
+rs.mock("./attachmentDownload", () => ({ shareLocalAttachment: mocks.share }));
+rs.mock("expo-file-system", () => ({
   File: class {
     constructor(readonly uri: string) {}
     get exists(): boolean {
@@ -40,7 +40,7 @@ beforeEach(() => {
   mocks.retain.mockReset();
   mocks.share.mockReset();
   mocks.exists.mockReset();
-  mocks.retain.mockImplementation(() => vi.fn());
+  mocks.retain.mockImplementation(() => rs.fn());
   mocks.exists.mockReturnValue(true);
   mocks.share.mockResolvedValue(undefined);
 });

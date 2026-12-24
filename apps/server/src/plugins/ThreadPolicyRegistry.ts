@@ -7,10 +7,7 @@ import {
   type ThreadPolicyDefaultSelection,
   type ThreadPolicyWorkOwner,
 } from "@t3tools/contracts";
-import {
-  validateDistributionThreadPolicy,
-  type FeaturePluginSelection,
-} from "@t3tools/plugin-api/feature-release";
+import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import {
   FeatureThreadContinuationDecision,
   FeatureThreadContinuationInput,
@@ -139,6 +136,8 @@ export class ThreadPolicyDelegationRefusal extends Schema.TaggedError<ThreadPoli
   },
 ) {
   override get message(): string {
+    if (this.reason === "unavailable" && this.detail !== undefined)
+      return `${this.detail} No task was created.`;
     return this.reason === "denied"
       ? `Thread policy ${this.policy} denied this delegated task: ${this.detail ?? "no reason given."} No task was created.`
       : `Thread policy ${this.policy} could not check this delegated task, so no task was created. Restore the policy's plugin, or ask the user how to proceed.`;
@@ -363,7 +362,9 @@ const decidePolicy = Effect.fn("ThreadPolicyRegistry.decidePolicy")(function* <
   return decision;
 });
 
-const copyDeclaration = (declaration: FeatureThreadKindDeclaration): FeatureThreadKindDeclaration =>
+export const copyThreadKindDeclaration = (
+  declaration: FeatureThreadKindDeclaration,
+): FeatureThreadKindDeclaration =>
   Object.freeze({
     ...declaration,
     routing: Object.freeze({ ...declaration.routing }),
@@ -654,10 +655,8 @@ const make = Effect.gen(function* () {
 
   return ThreadPolicyRegistry.of({
     configure: Effect.fn("ThreadPolicyRegistry.configure")(function* (selection) {
-      yield* Effect.try({
-        try: () => validateDistributionThreadPolicy(selection),
-        catch: (cause) => new ThreadPolicyRegistryError({ reason: "incompatible", cause }),
-      });
+      // The manifest was checked when it was decoded. This host may since have set the default's
+      // release aside, which refuses inherited threads instead of stopping every plugin.
       const nextDefault =
         selection.defaultThreadPolicySelection === undefined
           ? undefined
@@ -687,7 +686,7 @@ const make = Effect.gen(function* () {
               supportsContinuationApprovals: release.format >= 14,
               supportsRoutingSource: release.format >= 15,
               supportsReplacementRouting: release.format >= 21,
-              declaration: copyDeclaration(declaration),
+              declaration: copyThreadKindDeclaration(declaration),
             }),
           );
         }

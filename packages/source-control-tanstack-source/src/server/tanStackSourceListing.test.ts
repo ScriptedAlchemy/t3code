@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 
 import { decodeCursor, encodeCursor, readMerged } from "./tanStackSourceListing.ts";

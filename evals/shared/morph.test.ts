@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -6,21 +6,21 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { morphRunner } from "./morph.ts";
 
 it.effect("times out when Morph response headers arrive but the body stalls", () =>
   Effect.gen(function* () {
-    vi.stubEnv("MORPH_API_KEY", "eval-test-key");
+    rs.stubEnv("MORPH_API_KEY", "eval-test-key");
     const reading = Promise.withResolvers<void>();
     const body = Promise.withResolvers<ArrayBuffer>();
     const response = new Response(null, { status: 200 });
-    using _body = vi.spyOn(response, "arrayBuffer").mockImplementation(() => {
+    using _body = rs.spyOn(response, "arrayBuffer").mockImplementation(() => {
       reading.resolve();
       return body.promise;
     });
-    using _fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+    using _fetch = rs.spyOn(globalThis, "fetch").mockResolvedValue(response);
     const completed = new TextEncoder().encode(
       JSON.stringify({
         output: [{ type: "message", content: [{ text: '{"statements":[]}' }] }],
@@ -43,7 +43,7 @@ it.effect("times out when Morph response headers arrive but the body stalls", ()
       });
     } finally {
       body.resolve(completed);
-      vi.unstubAllEnvs();
+      rs.unstubAllEnvs();
     }
   }),
 );

@@ -1,6 +1,6 @@
 import { rebuildMessageSearch } from "../../orchestration-v2/messageSearchIndex.ts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";

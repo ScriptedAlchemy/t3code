@@ -54,6 +54,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import { isCodexComputerUseSkillName } from "../provider/CodexComputerUse.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -294,6 +295,14 @@ export interface ProviderSessionManagerV2Shape {
     }>
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /**
+   * The id this session's agent presents on its tool calls for the thread. MCP callers carry this
+   * id as their `providerSessionId`; it is never the orchestrator's own provider session id.
+   */
+  readonly mcpCredentialFor: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<string | undefined>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -878,6 +887,9 @@ export const layerWithOptions = (
                   device: deviceToolsAvailable,
                   tools,
                 } = yield* agentAccessSettings(threadId);
+                const allowPeekaboo =
+                  mcpProject !== undefined &&
+                  !tools.disabledSkills.some(isCodexComputerUseSkillName);
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
@@ -915,6 +927,10 @@ export const layerWithOptions = (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
+                    (existing.peekaboo === undefined ||
+                      allowPeekaboo ===
+                        (existing.mcpProject !== undefined &&
+                          !existing.tools?.disabledSkills.some(isCodexComputerUseSkillName))) &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
@@ -964,6 +980,7 @@ export const layerWithOptions = (
                   );
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
+                  allowPeekaboo,
                   providerInstanceId,
                   browserToolsAvailable,
                   capabilities,
@@ -1436,11 +1453,11 @@ export const layerWithOptions = (
                 driver: providerThread.driver,
                 providerInstanceId: providerThread.providerInstanceId,
                 occurredAt: now,
-                payload: {
+                payload: EventSink.withoutNativeHistory({
                   ...providerThread,
                   pendingBackgroundTasks: remaining,
                   updatedAt: now,
-                },
+                }),
               },
             ],
           });
@@ -4047,6 +4064,15 @@ export const layerWithOptions = (
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
+          ),
+        mcpCredentialFor: ({ providerSessionId, threadId }) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => {
+              const entry = current.get(sessionKey(providerSessionId));
+              return entry?.attachedThreadIds.has(threadId)
+                ? entry.mcpCredentialIdByThread.get(threadId)
+                : undefined;
+            }),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {

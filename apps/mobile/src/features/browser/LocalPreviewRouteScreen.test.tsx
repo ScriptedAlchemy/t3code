@@ -1,32 +1,32 @@
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const { Children, loaded } = vi.hoisted(() => ({
+const { Children, loaded } = rs.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
   loaded: [] as string[],
 }));
 
-vi.mock("react-native", () => ({ View: Children }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: Children }));
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: vi.fn() }) }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
-vi.mock("../../state/entities", () => ({ useEnvironmentPreviewTunnelOff: () => false }));
-vi.mock("../../state/environments", () => ({
+rs.mock("react-native", () => ({ View: Children }));
+rs.mock("react-native-safe-area-context", () => ({ SafeAreaView: Children }));
+rs.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: rs.fn() }) }));
+rs.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+rs.mock("../../components/ui/Dialog", () => ({ alert: rs.fn() }));
+rs.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
+rs.mock("../../state/entities", () => ({ useEnvironmentPreviewTunnelOff: () => false }));
+rs.mock("../../state/environments", () => ({
   useEnvironments: () => ({ presentationById: new Map() }),
 }));
-vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
-vi.mock("./BrowserBar", () => ({
+rs.mock("./BrowserBar", () => ({
   BrowserChrome: (props: {
     children: (page: { topInset: number; onScrollDirection: () => void }) => ReactNode;
   }) => <>{props.children({ topInset: 0, onScrollDirection: () => {} })}</>,
 }));
-vi.mock("./TunnelWebView", () => ({
+rs.mock("./TunnelWebView", () => ({
   TunnelWebView: ({ url }: { url: string }) => {
     loaded.push(url);
     return null;

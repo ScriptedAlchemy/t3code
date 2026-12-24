@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import { projectOverridesPatch } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useRef } from "react";
@@ -125,14 +126,15 @@ export function useProjectScriptEditing(input: {
       input: {
         patch:
           serverConfig?.environment.capabilities.projectSettingsOverrides === true
-            ? {
-                projectSettingsOverrides: {
+            ? projectOverridesPatch(
+                {
                   [input.projectId]: {
                     ...settings.projectSettingsOverrides[input.projectId],
                     defaultProjectScripts: input.nextScripts,
                   },
                 },
-              }
+                ["defaultProjectScripts"],
+              )
             : {
                 projectScriptOverrides: {
                   [input.projectId]: input.nextScripts,

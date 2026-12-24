@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,10 +8,10 @@ import * as Option from "effect/Option";
 
 import type { DesktopUpdateCheckResult, DesktopUpdateState } from "@t3tools/contracts";
 import * as Electron from "electron";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-vi.mock("electron", () => ({
-  webContents: { getAllWebContents: vi.fn(() => []), getFocusedWebContents: vi.fn() },
+rs.mock("electron", () => ({
+  webContents: { getAllWebContents: rs.fn(() => []), getFocusedWebContents: rs.fn() },
 }));
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -111,6 +111,7 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     prepareCaptureReveal: Effect.void,
     dispatchMenuAction: (action) => Deferred.succeed(selectedAction, action).pipe(Effect.asVoid),
     dispatchSnapShotEvent: () => Effect.void,
+    saveForRelaunch: Effect.void,
     allowThreadPopout: () => Effect.void,
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
@@ -243,7 +244,7 @@ const pressPasteAsText = (
     throw new Error("Expected Paste as Text menu item to have a click handler.");
   }
   return (focused) => {
-    using _focused = vi
+    using _focused = rs
       .spyOn(Electron.webContents, "getFocusedWebContents")
       .mockReturnValue(focused as Electron.WebContents);
     click({} as Electron.MenuItem, undefined, {
@@ -263,7 +264,7 @@ describe("DesktopApplicationMenu", () => {
 
         yield* configureMenu(selectedAction, applicationMenuTemplate, { platform });
 
-        const focused = { isDestroyed: () => false, pasteAndMatchStyle: vi.fn() };
+        const focused = { isDestroyed: () => false, pasteAndMatchStyle: rs.fn() };
         pressPasteAsText(yield* Deferred.await(applicationMenuTemplate))(focused);
         assert.equal(focused.pasteAndMatchStyle.mock.calls.length, 0);
         assert.isFalse(yield* Deferred.isDone(selectedAction));
@@ -279,14 +280,14 @@ describe("DesktopApplicationMenu", () => {
       yield* configureMenu(selectedAction, applicationMenuTemplate, { platform: "darwin" });
       const press = pressPasteAsText(yield* Deferred.await(applicationMenuTemplate));
 
-      const host = { isDestroyed: () => false, pasteAndMatchStyle: vi.fn() };
+      const host = { isDestroyed: () => false, pasteAndMatchStyle: rs.fn() };
       press(host);
       assert.equal(host.pasteAndMatchStyle.mock.calls.length, 1);
 
       // Electron reports a mounted preview guest as focused while the host's composer has focus.
       const guest = {
         isDestroyed: () => false,
-        pasteAndMatchStyle: vi.fn(),
+        pasteAndMatchStyle: rs.fn(),
         hostWebContents: host,
       };
       press(guest);
@@ -370,14 +371,14 @@ describe("DesktopApplicationMenu", () => {
         const appContents = {
           isDestroyed: () => false,
           isDevToolsFocused: () => false,
-          closeDevTools: vi.fn(),
+          closeDevTools: rs.fn(),
         };
         const inspectedContents = {
           ...appContents,
           isDevToolsFocused: () => true,
-          closeDevTools: vi.fn(),
+          closeDevTools: rs.fn(),
         };
-        using allContents = vi
+        using allContents = rs
           .spyOn(Electron.webContents, "getAllWebContents")
           .mockReturnValue([
             appContents as unknown as Electron.WebContents,

@@ -3,13 +3,14 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   type Project,
   ProjectId,
+  ProjectUpdatePayload,
   type ProjectTrackedFolder,
   ProviderInstanceId,
   ServerSettingsError,
@@ -24,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -43,6 +45,8 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+
+const decodeUpdate = Schema.decodeEffect(ProjectUpdatePayload);
 
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
   normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
@@ -286,6 +290,63 @@ it.effect("a retry finishes saving project actions after a settings write failur
   ),
 );
 
+// regression: #484 a save rebuilt the project's settings from a copy read before another save
+it.effect("saving a project keeps a policy saved after the save began", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projectId = ProjectId.make("project:overlapping-save");
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        updateSettings: (patch) =>
+          settings
+            .updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: {
+                  defaultThreadPolicySelection: "distribution",
+                  defaultThreadEnvMode: "worktree",
+                  defaultAutoPull: true,
+                },
+              },
+            })
+            .pipe(Effect.andThen(settings.updateSettings(patch))),
+      }),
+    );
+    yield* service.create({
+      commandId: CommandId.make("command:overlapping-save:create"),
+      projectId,
+      title: "Overlapping save",
+      workspaceRoot: "/work/overlapping-save",
+    });
+    yield* settings.updateSettings({
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultThreadPolicySelection: null,
+          defaultThreadEnvMode: "worktree",
+          defaultAutoPull: true,
+        },
+      },
+    });
+    yield* service.update({
+      commandId: CommandId.make("command:overlapping-save:update"),
+      projectId,
+      autoPull: false,
+      defaultThreadEnvMode: null,
+    });
+    assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+      defaultThreadPolicySelection: "distribution",
+      defaultAutoPull: false,
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layerProjectServiceDependencies,
+        ServerSettings.layerTest({ projectSettingsFolded: true }),
+      ),
+    ),
+  ),
+);
+
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
   service: ProjectService.ProjectService["Service"],
   projectId: ProjectId,
@@ -509,6 +570,56 @@ it.layer(layerTest)("ProjectService", (it) => {
       yield* fileSystem.makeDirectory(`${moved}/web/.git`, { recursive: true });
       assert.deepEqual((yield* update("move", { workspaceRoot: moved })).trackedFolders, [
         { path: path.join(moved, "web"), name: "web", discovered: true },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("a folder someone added stays added when it is also found inside the project", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-chosen-" }),
+      );
+      for (const name of ["api", "web"]) {
+        yield* fileSystem.makeDirectory(`${root}/${name}/.git`, { recursive: true });
+      }
+      const projectId = ProjectId.make("project:chosen");
+      const web = { path: `${root}/web`, name: "web", discovered: true };
+      const api = { path: `${root}/api`, name: "api", discovered: true };
+      const chosen = { path: `${root}/api`, name: "Chosen" };
+      const update = (key: string, change: Partial<ProjectService.ProjectUpdateInput>) =>
+        service.update({
+          commandId: CommandId.make(`command:chosen:${key}`),
+          projectId,
+          ...change,
+        });
+      const saved = service
+        .getById(projectId)
+        .pipe(Effect.map((project) => Option.getOrThrow(project).trackedFolders));
+
+      const created = yield* service.create({
+        commandId: CommandId.make("command:chosen:create"),
+        projectId,
+        title: "Chosen",
+        workspaceRoot: root,
+        trackedFolders: [chosen],
+      });
+      assert.deepEqual(created.trackedFolders, [web, chosen]);
+      assert.deepEqual(yield* saved, [web, chosen]);
+      assert.deepEqual((yield* update("rename", { title: "Renamed" })).trackedFolders, [
+        web,
+        chosen,
+      ]);
+      const removed = yield* update("untrack", { untrackFolders: [chosen.path] });
+      assert.deepEqual(removed.trackedFolders, [api, web]);
+      const wire = yield* decodeUpdate({
+        trackedFolders: removed.trackedFolders,
+      });
+      assert.deepEqual((yield* update("round-trip", wire)).trackedFolders, [api, web]);
+      assert.deepEqual((yield* update("track", { trackFolders: [chosen] })).trackedFolders, [
+        web,
+        chosen,
       ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );

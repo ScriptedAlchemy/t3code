@@ -1,4 +1,4 @@
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import {
   EnvironmentId,
   ProviderInstanceId,
@@ -8,17 +8,17 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 
 type Request = { environmentId: EnvironmentId; input: ListTextGeneratorModelsInput };
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   listModels: (_request: Request): Effect.Effect<ListTextGeneratorModelsResult, string> => {
     throw new Error("model discovery not set up");
   },
 }));
 
-vi.mock("../../state/server", () => ({
+rs.mock("../../state/server", () => ({
   serverEnvironment: {
     listTextGeneratorModels: {
       label: "list models",

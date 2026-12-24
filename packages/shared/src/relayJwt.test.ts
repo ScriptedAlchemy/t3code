@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Jwk from "effect/jose/Jwk";

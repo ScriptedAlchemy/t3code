@@ -2,7 +2,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CheckpointId,
   CheckpointRef,
@@ -51,7 +51,7 @@ import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -643,7 +643,7 @@ describe("EventSinkV2 batching and isolation", () => {
         const originalPostMessage = NodeWorkerThreads.Worker.prototype.postMessage;
         yield* Effect.acquireRelease(
           Effect.sync(() =>
-            vi
+            rs
               .spyOn(NodeWorkerThreads.Worker.prototype, "postMessage")
               .mockImplementation(function (this: NodeWorkerThreads.Worker, ...args) {
                 const [message] = args as [
@@ -1178,7 +1178,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       assert.isBelow(Buffer.byteLength(yield* encodeJson(replay)), 4_000);
 
       const stringify = yield* Effect.acquireRelease(
-        Effect.sync(() => vi.spyOn(JSON, "stringify")),
+        Effect.sync(() => rs.spyOn(JSON, "stringify")),
         (spy) => Effect.sync(() => spy.mockRestore()),
       );
       const [completed] = yield* sink.write({
@@ -1563,6 +1563,121 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  // An unrelated committed write holds the publication lane while its outbox notice is paused.
+  // The transition passes its source check first, so only the check after the lane can see the unload.
+  const transitionAfterLaneWait = (unload: boolean) =>
+    Effect.gen(function* () {
+      const laneHeld = yield* Deferred.make<void>();
+      const releaseLane = yield* Deferred.make<void>();
+      const layerPausingOutbox = Layer.effect(
+        EffectOutbox.EffectOutboxV2,
+        Effect.gen(function* () {
+          const delegate = yield* EffectOutbox.EffectOutboxV2;
+          return EffectOutbox.EffectOutboxV2.of({
+            ...delegate,
+            notifyAvailable: (lanes, count) =>
+              Deferred.succeed(laneHeld, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseLane)),
+                Effect.andThen(delegate.notifyAvailable(lanes, count)),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(layerEffectOutbox));
+      const layerEventSink = EventSink.layerFromStores.pipe(
+        Layer.provideMerge(layerStores),
+        Layer.provide(
+          Layer.mergeAll(
+            layerPausingOutbox,
+            layerCommandReceiptStore,
+            ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
+            TurnItemPositionStore.layer.pipe(Layer.provide(layerDatabase)),
+            ThreadViewers.layer,
+          ),
+        ),
+      );
+      return yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:transition-lane");
+        const runId = RunId.make("run:transition-lane");
+        const activeAttemptId = RunAttemptId.make("attempt:transition-lane");
+        const run = makeRun(threadId, runId, now, { activeAttemptId, status: "starting" });
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("transition-lane:thread", makeThread(threadId, now)),
+            runEvent("transition-lane:start", "run.created", run),
+          ],
+        });
+        const other = makeThread(ThreadId.make("thread:transition-lane:other"), now);
+        const holder = yield* sink
+          .writeWithEffects({
+            events: [threadCreatedEvent("transition-lane:other", other)],
+            effects: [
+              {
+                id: "effect:transition-lane:other",
+                commandId: CommandId.make("command:transition-lane:other"),
+                threadId: other.id,
+                request: { type: "terminal.cleanup" },
+              },
+            ],
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(laneHeld);
+        const sourceChecked = yield* Deferred.make<void>();
+        let current = true;
+        const transition = yield* sink
+          .writeIfRunCurrent({
+            threadId,
+            runId,
+            activeAttemptId,
+            expectedStatus: "starting",
+            contextTransition: {
+              isCurrent: Deferred.succeed(sourceChecked, undefined).pipe(Effect.as(true)),
+              isGenerationCurrent: () => current,
+            },
+            events: [
+              runEvent("transition-lane:running", "run.updated", { ...run, status: "running" }),
+            ],
+          })
+          .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+        // Bounded in real time, so a check that never runs before the lane fails instead of hanging.
+        const checkedBeforeLane = yield* Deferred.await(sourceChecked).pipe(
+          Effect.timeoutOption("3 seconds"),
+          TestClock.withLive,
+        );
+        if (unload) current = false;
+        yield* Deferred.succeed(releaseLane, undefined);
+        yield* Fiber.join(holder);
+        const result = yield* Fiber.join(transition);
+        // Asserted only after the lane is free: the paused holder cannot be interrupted.
+        assert.isTrue(
+          Option.isSome(checkedBeforeLane),
+          "the source check must run before the lane wait",
+        );
+        return {
+          result,
+          status: (yield* projections.getThreadProjection(threadId)).runs[0]?.status,
+        };
+      }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerEventSink)));
+    });
+
+  it.effect("rolls back a transition whose plugin unloads while it waits for the commit lane", () =>
+    Effect.gen(function* () {
+      const { result, status } = yield* transitionAfterLaneWait(true);
+      assert.isTrue(Result.isFailure(result));
+      assert.equal(status, "starting");
+    }),
+  );
+
+  it.effect("commits a transition whose plugin stays loaded through the commit lane wait", () =>
+    Effect.gen(function* () {
+      const { result, status } = yield* transitionAfterLaneWait(false);
+      assert.isTrue(Result.isSuccess(result) && result.success.committed);
+      assert.equal(status, "running");
+    }),
+  );
+
   it.effect("does not publish a stale provider start after an interrupt wins", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1669,7 +1784,10 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       const attemptId = RunAttemptId.make("run-attempt:foundation-interrupt-guard");
       const requestId = TurnItemId.make("turn-item:foundation-interrupt-guard:request");
       const resultId = TurnItemId.make("turn-item:foundation-interrupt-guard:result");
-      const run = makeRun(threadId, runId, now, { activeAttemptId: attemptId, status: "running" });
+      const run = makeRun(threadId, runId, now, {
+        activeAttemptId: attemptId,
+        status: "running",
+      });
 
       yield* eventSink.write({
         events: [
@@ -1677,8 +1795,12 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           runEvent("event:foundation-interrupt-guard:run", "run.created", run),
         ],
       });
-      const signalItem = (id: TurnItemId, type: "run_interrupt_request" | "run_interrupt_result") =>
-        turnItemUpdatedEvent(`event:${id}`, {
+      const signalItem = (
+        id: TurnItemId,
+        type: "run_interrupt_request" | "run_interrupt_result",
+        status: "completed" | "cancelled" = "completed",
+      ) =>
+        turnItemUpdatedEvent(`event:${id}:${status}`, {
           id,
           threadId,
           runId,
@@ -1688,7 +1810,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           nativeItemRef: null,
           parentItemId: null,
           ordinal: 1,
-          status: "completed",
+          status,
           title: "Interrupt",
           startedAt: now,
           completedAt: now,
@@ -1696,7 +1818,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           type,
           message: "Stopped",
         });
-      const completeRun = (suffix: string) =>
+      const completeRun = (suffix: string, status: "running" | "waiting" = "waiting") =>
         eventSink.writeIfRunCurrent({
           threadId,
           runId,
@@ -1706,7 +1828,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           events: [
             runEvent(`event:foundation-interrupt-guard:waiting:${suffix}`, "run.updated", {
               ...run,
-              status: "waiting",
+              status,
             }),
           ],
         });
@@ -1717,7 +1839,18 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       assert.deepEqual(refused.storedEvents, []);
 
       yield* eventSink.write({ events: [signalItem(resultId, "run_interrupt_result")] });
-      assert.isTrue((yield* completeRun("paired")).committed);
+      assert.isTrue((yield* completeRun("paired", "running")).committed);
+
+      yield* eventSink.write({
+        events: [signalItem(resultId, "run_interrupt_result", "cancelled")],
+      });
+      assert.isFalse((yield* completeRun("cancelled-result")).committed);
+
+      // Retry cancels the markers of an earlier Stop.
+      yield* eventSink.write({
+        events: [signalItem(requestId, "run_interrupt_request", "cancelled")],
+      });
+      assert.isTrue((yield* completeRun("retried")).committed);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

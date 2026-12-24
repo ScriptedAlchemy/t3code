@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-macos-preview-${{ github.event.pull_request.number }}
+  group: desktop-macos-preview-${{ github.event.label.name == 'preview:mac' && github.event.pull_request.number || format('skip-{0}', github.run_id) }}
   # Adding an unrelated label skips the job and must not cancel a build.
   cancel-in-progress: ${{ github.event.label.name == 'preview:mac' }}
 

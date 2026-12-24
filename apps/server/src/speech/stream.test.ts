@@ -1,6 +1,6 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { it } from "@effect/vitest";
-import { expect } from "vite-plus/test";
+import { it } from "effect-rstest";
+import { expect } from "@rstest/core";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

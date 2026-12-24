@@ -23,7 +23,8 @@ export interface TurnItemPositionStoreV2Shape {
     readonly runId: RunId | null;
     readonly runOrdinal?: number;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
-    readonly placement?: "append" | "run_start";
+    // `thread_end` follows every item in the thread, for items without a run.
+    readonly placement?: "append" | "run_start" | "thread_end";
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
     readonly moveToEnd?: boolean;
@@ -65,7 +66,10 @@ export function preparePosition(
   }>`SELECT ordinal FROM orchestration_v2_turn_item_positions
     WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}`;
   const lo = sql`(SELECT COALESCE(base,0) FROM bounds)`;
-  const range = sql`thread_id = ${threadId} AND ordinal BETWEEN ${lo} AND ${lo}+999999`;
+  const range =
+    placement === "thread_end"
+      ? sql`thread_id = ${threadId}`
+      : sql`thread_id = ${threadId} AND ordinal BETWEEN ${lo} AND ${lo}+999999`;
   const last = sql`(SELECT MAX(ordinal) FROM orchestration_v2_turn_item_positions WHERE ${range})`;
   const next = sql`COALESCE(${last},${lo})+1`;
   const allocate =
@@ -132,6 +136,11 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
           moveToEnd,
+          // Without a run it would sort above the first message, and clients drop a new item placed
+          // before the history they hold.
+          ...(item.type === "system_notice" && item.runId === null
+            ? { placement: "thread_end" as const }
+            : {}),
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),

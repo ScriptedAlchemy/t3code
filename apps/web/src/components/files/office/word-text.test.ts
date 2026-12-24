@@ -1,5 +1,5 @@
 import type { DisplayPage, TextRunPrimitive } from "@betteroffice/docx/layout/render";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { pageText } from "./word-text";
 
 const measure = { width: (text: string) => text.length * 0.5, ascent: 0.8, descent: 0.2 };

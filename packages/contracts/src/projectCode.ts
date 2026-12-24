@@ -123,6 +123,18 @@ export const ProjectCodeIndexEvent = Schema.Struct({
 });
 export type ProjectCodeIndexEvent = typeof ProjectCodeIndexEvent.Type;
 
+/** Why the plugin selected for saved-thread code queries gave no answer. */
+export const ProjectCodePluginFailure = Schema.Literals([
+  "timed-out",
+  "too-large",
+  "not-installed",
+  "not-running",
+  "no-code-query",
+  "thread-unavailable",
+  "plugin-error",
+]);
+export type ProjectCodePluginFailure = typeof ProjectCodePluginFailure.Type;
+
 export const ProjectCodeError = Schema.Union([
   Schema.TaggedStruct("project-not-found", { projectId: ProjectId }),
   Schema.TaggedStruct("thread-project-mismatch", { projectId: ProjectId, threadId: ThreadId }),
@@ -138,6 +150,11 @@ export const ProjectCodeError = Schema.Union([
   Schema.TaggedStruct("analysis-failed", {
     path: BoundedPath,
     reason: Schema.Literals(["worker-failed", "invalid-result"]),
+    // Beside `reason`, not in it: older clients reject reasons they do not know.
+    settingsProblem: Schema.optionalKey(Schema.String),
+    plugin: Schema.optionalKey(
+      Schema.Struct({ id: Schema.String, failure: ProjectCodePluginFailure }),
+    ),
   }),
 ]);
 export type ProjectCodeError = typeof ProjectCodeError.Type;
@@ -291,7 +308,7 @@ export const ProjectCodeQueryResult = Schema.Struct({
   files: Schema.Array(ProjectCodeFile).check(Schema.isMaxLength(200)),
   unresolvedReferences: Schema.Array(ProjectCodeUnresolvedReference).check(Schema.isMaxLength(200)),
   selection: ProjectCodeSelection,
-  sourceDigests: Schema.Array(ProjectCodeSourceDigest).check(Schema.isMaxLength(50)),
+  sourceDigests: Schema.Array(ProjectCodeSourceDigest).check(Schema.isMaxLength(200)),
   stats: Schema.NullOr(ProjectCodeStats),
   coverage: ProjectCodeCoverage,
   // Optional so clients keep decoding servers from before index tracking.

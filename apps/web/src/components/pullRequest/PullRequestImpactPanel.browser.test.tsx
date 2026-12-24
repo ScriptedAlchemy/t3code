@@ -11,17 +11,17 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   queries: [] as Array<{ environmentId: string; input: unknown }>,
   results: new Map<string, unknown>(),
   shells: [] as unknown[],
   freshnessRequests: 0,
   capabilities: {} as Record<string, boolean>,
 }));
-vi.mock(
+rs.mock(
   import("../../state/server"),
   () =>
     ({
@@ -30,7 +30,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/projectCode"),
   () =>
     ({
@@ -55,7 +55,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/entities"),
   () => ({ useThreadShellsForProjectRefs: () => state.shells }) as never,
 );

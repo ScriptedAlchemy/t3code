@@ -128,10 +128,21 @@ function InsertThreadContext({ identity }: { readonly identity: FeaturePluginIde
     <div className={styles.action} data-testid="federated-thread-context-item">
       <ComposerParts.ActionButton
         data-testid="federated-thread-context"
+        aria-label={busy ? "Reading thread…" : "Insert thread context"}
         disabled={busy || !snapshot.canEdit || !available}
         onClick={() => void insertContext()}
       >
-        {busy ? "Reading thread…" : "Insert thread context"}
+        <span className={styles.label}>
+          {busy ? (
+            <>
+              Reading<span className={styles.detail}> thread</span>…
+            </>
+          ) : (
+            <>
+              <span className={styles.detail}>Insert thread </span>context
+            </>
+          )}
+        </span>
       </ComposerParts.ActionButton>
       {message !== null && (
         <span className={styles.status} role="status" data-testid="federated-thread-context-status">

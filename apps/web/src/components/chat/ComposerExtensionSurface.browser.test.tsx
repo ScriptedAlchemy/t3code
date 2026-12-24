@@ -8,16 +8,18 @@ import {
 } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
 import { useLayoutEffect } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
+import { composerLayoutRelease } from "../../../test/uiReleases.ts";
 import { act, render } from "../../../test/render";
 import { ComposerControl } from "./ComposerControl";
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 it("revokes a removed composer contribution without revoking the host or active siblings", async () => {
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
   };
   const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };
@@ -34,8 +36,9 @@ it("revokes a removed composer contribution without revoking the host or active 
       { enabled: true, release: decorator },
     ],
   });
-  const submit = vi.fn(() => true);
-  const edit = vi.fn((_text: string) => true);
+  const submit = rs.fn(() => true);
+  const edit = rs.fn((_text: string) => true);
+  const choose = rs.fn(() => true);
   const owner = createComposerController(
     {
       environmentId: "lease-environment",
@@ -49,8 +52,17 @@ it("revokes a removed composer contribution without revoking the host or active 
       canSubmit: true,
       disabledReason: null,
       isRunning: false,
+      interactionMode: "default",
+      modelSelection: null,
+      availableModels: [],
     },
-    { appendText: edit, replaceText: edit, requestSubmit: submit },
+    {
+      appendText: edit,
+      replaceText: edit,
+      requestSubmit: submit,
+      requestInteractionMode: choose,
+      requestModelSelection: choose,
+    },
   );
   using _resources = {
     [Symbol.dispose]: () => {
@@ -86,7 +98,7 @@ it("revokes a removed composer contribution without revoking the host or active 
       </button>
     );
   }
-  const fromCleanup = vi.fn(() => captured.get("Primary")?.appendText("during unload"));
+  const fromCleanup = rs.fn(() => captured.get("Primary")?.appendText("during unload"));
   const primary = {
     uiPlugin: {
       pluginId: release.pluginId,
@@ -121,6 +133,7 @@ it("revokes a removed composer contribution without revoking the host or active 
       <ComposerExtensionSurface
         registry={registry}
         controller={owner.controller}
+        renderContribution={(entry, children) => <div data-owner={entry.pluginId}>{children}</div>}
         ActionButton={ComposerControl}
       >
         <HostSend />
@@ -128,6 +141,16 @@ it("revokes a removed composer contribution without revoking the host or active 
     ) : null;
   // The public composition boundary needs no router or application connection.
   await using screen = await render(view(true), { router: false });
+  for (const [name, expected] of [
+    ["Primary", release],
+    ["Sibling", sibling],
+    ["Decorator", decorator],
+  ] as const) {
+    const element = within(screen.container).getByRole("button", {
+      name: accessibleName(name, false),
+    });
+    expect(element.closest("[data-owner]")?.getAttribute("data-owner")).toBe(expected.pluginId);
+  }
   await screen.getByRole("button", { name: "Primary" }).click();
   await screen.getByRole("button", { name: "Sibling" }).click();
   const first = captured.get("Primary")!;
@@ -142,6 +165,10 @@ it("revokes a removed composer contribution without revoking the host or active 
   expect(fromCleanup).toHaveReturnedWith(false);
   expect(first.requestSubmit()).toBe(false);
   expect(first.replaceText("stale")).toBe(false);
+  expect(first.requestInteractionMode("plan")).toBe(false);
+  expect(first.requestModelSelection({ instanceId: "codex", model: "gpt-5.5" })).toBe(false);
+  expect(choose).not.toHaveBeenCalled();
+  expect(activeSibling.requestInteractionMode("plan")).toBe(true);
   expect(activeSibling.appendText("still mounted")).toBe(true);
   await screen.getByRole("button", { name: "Primary" }).click();
   const next = captured.get("Primary")!;
@@ -174,7 +201,7 @@ it("revokes a removed composer contribution without revoking the host or active 
 
 it("gives the host ActionButton the host controller and plugin children their own lease", async () => {
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
   };
   const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };
@@ -185,7 +212,7 @@ it("gives the host ActionButton the host controller and plugin children their ow
       { enabled: true, release: sibling },
     ],
   });
-  const submit = vi.fn(() => true);
+  const submit = rs.fn(() => true);
   const owner = createComposerController(
     {
       environmentId: "button-environment",
@@ -199,8 +226,17 @@ it("gives the host ActionButton the host controller and plugin children their ow
       canSubmit: true,
       disabledReason: null,
       isRunning: false,
+      interactionMode: "default",
+      modelSelection: null,
+      availableModels: [],
     },
-    { appendText: () => true, replaceText: () => true, requestSubmit: submit },
+    {
+      appendText: () => true,
+      replaceText: () => true,
+      requestSubmit: submit,
+      requestInteractionMode: () => true,
+      requestModelSelection: () => true,
+    },
   );
   using _resources = {
     [Symbol.dispose]: () => {

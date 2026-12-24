@@ -6,7 +6,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 
 import { ArtifactFiles } from "../apps/server/src/plugins/artifactFiles.ts";
 import {

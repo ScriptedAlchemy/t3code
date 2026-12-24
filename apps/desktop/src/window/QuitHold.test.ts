@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   makeQuitShortcutHandler,
@@ -27,8 +27,8 @@ function makeHarness(options?: {
   getMode?: () => Promise<QuitConfirmationMode>;
 }) {
   const notifications: Array<QuitShortcutHintEvent> = [];
-  const concealWindow = vi.fn();
-  const quit = vi.fn();
+  const concealWindow = rs.fn();
+  const quit = rs.fn();
   const handler = makeQuitShortcutHandler({
     platform: options?.platform ?? "darwin",
     getMode: options?.getMode ?? (() => Promise.resolve(options?.mode ?? "hold")),
@@ -36,7 +36,7 @@ function makeHarness(options?: {
     concealWindow,
     quit,
   });
-  const preventDefault = vi.fn();
+  const preventDefault = rs.fn();
   const send = async (input: QuitHoldKeyInput) => {
     handler({ preventDefault }, input);
     await Promise.resolve();
@@ -48,7 +48,7 @@ function makeHarness(options?: {
     intervalMs = 100,
   ) => {
     for (let elapsed = 0; elapsed < durationMs; elapsed += intervalMs) {
-      vi.advanceTimersByTime(intervalMs);
+      rs.advanceTimersByTime(intervalMs);
       await send(makeInput({ isAutoRepeat: true, ...repeatOverrides }));
     }
   };
@@ -57,10 +57,10 @@ function makeHarness(options?: {
 
 describe("makeQuitShortcutHandler", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
   });
   afterEach(() => {
-    vi.useRealTimers();
+    rs.useRealTimers();
   });
 
   it("honors direct mode when the key is released before its mode read settles", async () => {
@@ -110,7 +110,7 @@ describe("makeQuitShortcutHandler", () => {
       });
       await harness.send(makeInput({}));
       await harness.send(makeInput({ type: "keyUp" }));
-      vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
+      rs.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
       await harness.send(makeInput({}));
 
       expect(harness.quit).toHaveBeenCalledTimes(1);
@@ -134,7 +134,7 @@ describe("makeQuitShortcutHandler", () => {
     });
     await harness.send(makeInput({}));
     await harness.send(makeInput({ type: "keyUp" }));
-    vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS + 100);
+    rs.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS + 100);
     await harness.send(makeInput({}));
     expect(resolvers).toHaveLength(2);
 

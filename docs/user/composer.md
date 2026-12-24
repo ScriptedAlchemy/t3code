@@ -204,7 +204,20 @@ On web and desktop, select **Edit from here** under a sent message to rewind the
 - **Revert and keep changes**: Rewinds the conversation only.
 - **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory.
 
+If the page closes during a rewind, the message is not lost. Open the thread again in the same browser and it is shown above the composer. Select **Put back in composer** to continue with it, or **Discard**. The same happens when the composer has text by then: the rewind leaves it alone. If the thread is gone, find the message in **Settings → Archive**. T3 Code keeps these messages in this browser and does not start a rewind when it cannot save one.
+
 Rewinding removes later messages from the active thread and provider history (requires provider rewind support), but cannot undo external actions or separate provider memory.
+
+## Drafts in several tabs
+
+On web and desktop, unsent text is saved in the browser as you type, with its attachments. Another tab with the same thread shows it too, so you can go on there. If you wrote something different in both, each tab keeps its own text and shows the other one above the composer:
+
+- **Use this version** puts it in the composer. The text you had stays, as the other version.
+- **Discard** deletes it, after a question. If there are more, the next one appears.
+
+Once you send a message, its draft is gone from your other tabs too. If you press Send in a tab that did not know yet, nothing is sent: the composer shows what is there now and says so. A message that could not be sent returns to the composer, or above it if you typed on.
+
+If browser storage is full or blocked, T3 Code says that the draft is not saved. Keep the page open until there is room again.
 
 ## Prompt stash
 

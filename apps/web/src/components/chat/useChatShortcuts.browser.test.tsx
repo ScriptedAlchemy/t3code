@@ -10,9 +10,8 @@ import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { isMacPlatform } from "~/lib/utils";
-import { userEvent } from "vite-plus/test/browser";
 
 import {
   compileResolvedKeybindingsConfig,
@@ -30,6 +29,8 @@ import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
+import { pressKeys, asLocator } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const shortcutContext = {
   terminalFocus: false,
@@ -155,7 +156,7 @@ it("leaves the launcher's letters to the launcher, in either case", async () => 
   await using screen = await render(<Chat composerKeys={composerKeys} />, options);
   await screen.rerender(<Chat composerKeys={composerKeys} launcher={{ keys: "BT", received }} />);
 
-  await userEvent.keyboard("tT");
+  await pressKeys("tT");
 
   expect(received).toEqual(["t", "T"]);
   expect(composerKeys).toEqual([]);
@@ -167,7 +168,7 @@ it("still types other letters into the composer while the launcher is open", asy
   await using screen = await render(<Chat composerKeys={composerKeys} />, options);
   await screen.rerender(<Chat composerKeys={composerKeys} launcher={{ keys: "BT", received }} />);
 
-  await userEvent.keyboard("a");
+  await pressKeys("a");
 
   expect(composerKeys).toEqual(["a"]);
   expect(received).toEqual([]);
@@ -185,7 +186,7 @@ it("reads no context for a key bound only to commands it does not run", async ()
     options,
   );
 
-  await userEvent.keyboard("{Control>}u{/Control}");
+  await pressKeys("{Control>}u{/Control}");
 
   expect(contextReads).toEqual([]);
 });
@@ -276,10 +277,10 @@ it("runs a side chat's composer chords only from its composer, and never thread.
   const stops: string[] = [];
   await using screen = await render(<SideChat toggles={toggles} stops={stops} />, options);
 
-  await userEvent.click(screen.getByLabelText("Side chat composer"));
-  await userEvent.keyboard("{Control>}{Shift>}MX{/Shift}{/Control}");
-  await userEvent.click(screen.getByLabelText("Main composer"));
-  await userEvent.keyboard("{Control>}{Shift>}M{/Shift}{/Control}");
+  await screen.getByLabel("Side chat composer").click();
+  await pressKeys("{Control>}{Shift>}MX{/Shift}{/Control}");
+  await screen.getByLabel("Main composer").click();
+  await pressKeys("{Control>}{Shift>}M{/Shift}{/Control}");
 
   expect(toggles).toEqual(["model"]);
   expect(stops).toEqual([]);
@@ -323,23 +324,25 @@ it("stops its own thread from a thread pop-out window", async () => {
   }
   await using screen = await render(<PopOut />, options);
 
-  const frame = screen.getByTitle("Pop-out").element() as HTMLIFrameElement;
+  const frame = within(screen.container).getByTitle("Pop-out", {
+    exact: false,
+  }) as HTMLIFrameElement;
   const popout = frame.contentDocument!;
   const composer = popout.querySelector<HTMLElement>("[aria-label='Pop-out composer']")!;
   composer.focus();
-  await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
+  await pressKeys("{Control>}{Shift>}X{/Shift}{/Control}");
 
   expect(popoutStops).toEqual(["main"]);
 
   expect(popout.querySelector("[data-composer-stash-drawer]")).not.toBeNull();
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(popout.querySelector("[data-composer-stash-drawer]")).toBeNull();
   expect(popoutStops).toEqual(["main"]);
   popout.querySelector<HTMLElement>("[aria-label='Pop-out find']")!.focus();
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(popoutStops).toEqual(["main"]);
   composer.focus();
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(popoutStops).toEqual(["main", "main"]);
   expect(mainStops).toEqual([]);
 });
@@ -354,11 +357,11 @@ it("steers and edits the side chat's own queue from its pane, not the main chat'
     options,
   );
 
-  await userEvent.click(screen.getByLabelText("Side chat composer"));
-  await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
-  await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
-  await userEvent.click(screen.getByLabelText("Side chat timeline"));
-  await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await screen.getByLabel("Side chat composer").click();
+  await pressKeys("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await pressKeys("{Alt>}{ArrowUp}{/Alt}");
+  await screen.getByLabel("Side chat timeline").click();
+  await pressKeys("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
 
   expect(queued).toEqual(["side steer", "side edit", "side steer"]);
 });
@@ -415,12 +418,12 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
   const ran: string[] = [];
   await using screen = await render(<ChatWithSideChatPane ran={ran} />, options);
 
-  await userEvent.click(screen.getByLabelText("Message Side chat"));
-  await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
-  await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
-  await userEvent.click(screen.getByRole("region", { name: "Conversation" }));
-  await userEvent.keyboard("{Control>}{Alt>}B{/Alt}{/Control}");
-  await userEvent.keyboard("q");
+  await screen.getByLabel("Message Side chat").click();
+  await pressKeys("{Control>}{Alt>}BK{/Alt}{/Control}");
+  await pressKeys("{Control>}{Shift>}X{/Shift}{/Control}");
+  await screen.getByRole("region", { name: "Conversation" }).click();
+  await pressKeys("{Control>}{Alt>}B{/Alt}{/Control}");
+  await pressKeys("q");
 
   expect(ran).toEqual(["toggle", "close", "toggle"]);
 });
@@ -435,10 +438,10 @@ it("runs thread.copyReference for the side chat when focus is inside the side ch
     options,
   );
 
-  await userEvent.click(screen.getByLabelText("Side chat timeline"));
-  await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
-  await userEvent.click(screen.getByLabelText("Main composer"));
-  await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
+  await screen.getByLabel("Side chat timeline").click();
+  await pressKeys("{Control>}{Shift>}C{/Shift}{/Control}");
+  await screen.getByLabel("Main composer").click();
+  await pressKeys("{Control>}{Shift>}C{/Shift}{/Control}");
 
   expect(copied).toEqual(["side", "main"]);
 });
@@ -456,8 +459,8 @@ it("runs bare Escape stop only after inner Escape dismissals decline it", async 
     </>,
     options,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Action" }));
-  await userEvent.keyboard("{Escape}");
+  await screen.getByRole("button", { name: "Action" }).click();
+  await pressKeys("{Escape}");
   expect(stops).toEqual([]);
 
   await screen.rerender(<Chat {...props} />);
@@ -469,7 +472,7 @@ it("runs bare Escape stop only after inner Escape dismissals decline it", async 
     },
     { capture: true, once: true },
   );
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(stops).toEqual([]);
 
   await screen.rerender(
@@ -478,11 +481,11 @@ it("runs bare Escape stop only after inner Escape dismissals decline it", async 
       <div data-composer-stash-drawer="true" />
     </>,
   );
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(stops).toEqual([]);
 
   await screen.rerender(<Chat {...props} findCloses={findCloses} />);
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(findCloses).toEqual(["main"]);
   expect(stops).toEqual([]);
 
@@ -492,14 +495,14 @@ it("runs bare Escape stop only after inner Escape dismissals decline it", async 
       <textarea aria-label="Composer" />
     </>,
   );
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(stops).toEqual(["main"]);
-  const composer = screen.getByLabelText("Composer");
-  await userEvent.click(composer);
-  await userEvent.keyboard("{Escape}");
+  const composer = screen.getByLabel("Composer");
+  await asLocator(composer).click();
+  await pressKeys("{Escape}");
   expect(stops).toEqual(["main", "main"]);
   await composer.fill("draft");
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(stops).toEqual(["main", "main"]);
 });
 
@@ -512,7 +515,7 @@ it("ignores threadFindActive on a disabled shortcut host when checking bare Esca
     </>,
     options,
   );
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(stops).toEqual(["main"]);
 });
 
@@ -552,16 +555,16 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
     );
   }
   await using screen = await render(<Citation active={false} />, options);
-  await userEvent.click(screen.getByRole("button", { name: "Load list" }));
-  await userEvent.click(screen.getByRole("button", { name: "Complete citation" }));
+  await screen.getByRole("button", { name: "Load list" }).click();
+  await screen.getByRole("button", { name: "Complete citation" }).click();
   await screen.rerender(<Citation active />);
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   const highlight = screen.getByRole("button", { name: "Highlighted" });
   await expect.element(highlight).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(highlight).not.toBeInTheDocument();
+  await pressKeys("{Escape}");
+  await expect.element(highlight).not.toBeAttached();
   expect(stops).toEqual([]);
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(stops).toEqual(["main"]);
 });
 
@@ -587,10 +590,10 @@ it("steps find matches with Mod+G and Mod+Shift+G from the find input", async ()
     />,
     options,
   );
-  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+  await screen.getByRole("searchbox", { name: "Find in thread" }).click();
 
-  await userEvent.keyboard(`{${findModifier}>}g{/${findModifier}}`);
-  await userEvent.keyboard(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
+  await pressKeys(`{${findModifier}>}g{/${findModifier}}`);
+  await pressKeys(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
 
   expect(steps).toEqual([1, -1]);
 });
@@ -654,18 +657,18 @@ it("lets the find input take Mod+Shift+G before the branch picker binding", asyn
     <ChatWithFindBar branchOpens={branchOpens} steps={steps} />,
     options,
   );
-  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
-  await userEvent.keyboard(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
+  await screen.getByRole("searchbox", { name: "Find in thread" }).click();
+  await pressKeys(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
   expect(steps).toEqual([-1]);
   expect(branchOpens).toEqual([]);
 
-  await userEvent.click(screen.getByRole("button", { name: "Previous match" }));
+  await screen.getByRole("button", { name: "Previous match" }).click();
   steps.length = 0;
-  await userEvent.keyboard(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
+  await pressKeys(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
   expect(branchOpens).toEqual(["open"]);
 
-  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
-  await userEvent.keyboard(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
+  await screen.getByRole("textbox", { name: "Composer" }).click();
+  await pressKeys(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
   expect(steps).toEqual([]);
   expect(branchOpens).toEqual(["open", "open"]);
 });
@@ -704,9 +707,9 @@ it("stops the run on bare Escape from an empty ProseMirror composer", async () =
     </>,
     options,
   );
-  await userEvent.click(screen.getByLabelText("Composer"));
-  await userEvent.keyboard("{Escape}");
+  await screen.getByLabel("Composer").click();
+  await pressKeys("{Escape}");
   expect(stops).toEqual([]);
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   expect(stops).toEqual(["main"]);
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import type { OpenVsxThemeExtension, OpenVsxThemeSort } from "../../openVsxThemes";
 import { createThemeSearch, type ThemeSearchView } from "./ThemeSearchSection";
@@ -12,7 +12,7 @@ interface Request {
 }
 
 function setup() {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   const requests: Request[] = [];
   const search = (
     query: string,
@@ -44,21 +44,21 @@ function setup() {
     view,
     session,
     themeSearch,
-    [Symbol.dispose]: () => vi.useRealTimers(),
+    [Symbol.dispose]: () => rs.useRealTimers(),
   };
 }
 
 const extension = (name: string) => ({ name }) as OpenVsxThemeExtension;
-const flush = () => vi.advanceTimersByTimeAsync(0);
+const flush = () => rs.advanceTimersByTimeAsync(0);
 
 describe("createThemeSearch", () => {
   it("searches once the typed query settles", async () => {
     using env = setup();
     env.themeSearch.setQuery("dra");
     env.themeSearch.setQuery("dracula ");
-    await vi.advanceTimersByTimeAsync(349);
+    await rs.advanceTimersByTimeAsync(349);
     expect(env.requests).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1);
+    await rs.advanceTimersByTimeAsync(1);
     expect(env.requests.map((request) => request.query)).toEqual(["dracula"]);
     expect(env.view.isSearching).toBe(true);
 

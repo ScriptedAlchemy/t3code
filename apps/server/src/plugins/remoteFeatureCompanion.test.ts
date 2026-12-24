@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { FetchHttpClient } from "effect/http";
@@ -85,7 +85,7 @@ describe("readRemoteCompanionFile", () => {
         "https://user@releases.example.test/bin",
       ]) {
         expect(yield* problem(read(server, new URL(url), 16))).toBe(
-          "Remote companion files require an HTTPS URL without credentials.",
+          "Remote plugin files require an HTTPS URL without credentials.",
         );
       }
       expect(server.calls).toEqual([]);
@@ -95,13 +95,13 @@ describe("readRemoteCompanionFile", () => {
   it.effect("rejects invalid size bounds before any request", () =>
     Effect.gen(function* () {
       const server = serve(() => new Response("never", { status: 200 }));
-      expect(yield* problem(read(server, source, -1))).toBe("Invalid remote companion file size.");
-      expect(yield* problem(read(server, source, 1.5))).toBe("Invalid remote companion file size.");
+      expect(yield* problem(read(server, source, -1))).toBe("Invalid remote plugin file size.");
+      expect(yield* problem(read(server, source, 1.5))).toBe("Invalid remote plugin file size.");
       expect(yield* problem(read(server, source, 8, Number.NaN))).toBe(
-        "Invalid remote companion file size.",
+        "Invalid remote plugin file size.",
       );
       expect(yield* problem(read(server, source, 8, 9))).toBe(
-        "Remote companion file exceeds its size limit.",
+        "The plugin file is larger than allowed.",
       );
       expect(server.calls).toEqual([]);
     }),
@@ -114,13 +114,15 @@ describe("readRemoteCompanionFile", () => {
         if (init?.redirect === "error") throw new TypeError("fetch failed");
         return new Response("elsewhere", { status: 200 });
       });
-      expect(yield* problem(read(server, source, 64))).toBe("Cannot fetch remote companion file.");
+      expect(yield* problem(read(server, source, 64))).toBe(
+        "Cannot download the plugin file. Check the address and the network.",
+      );
 
       const manual = serve(
         () => new Response(null, { status: 302, headers: { location: "https://evil.test/" } }),
       );
       expect(yield* problem(read(manual, source, 64))).toBe(
-        "Remote companion file returned HTTP 302.",
+        "The address of the plugin file returned HTTP 302.",
       );
       expect(manual.calls).toHaveLength(1);
     }),
@@ -131,7 +133,7 @@ describe("readRemoteCompanionFile", () => {
       for (const status of [404, 500]) {
         const server = serve(() => new Response("nope", { status }));
         expect(yield* problem(read(server, source, 64))).toBe(
-          `Remote companion file returned HTTP ${status}.`,
+          `The address of the plugin file returned HTTP ${status}.`,
         );
       }
     }),
@@ -142,7 +144,7 @@ describe("readRemoteCompanionFile", () => {
       const stream = chunked([new Uint8Array(4), new Uint8Array(4)], { "content-length": "8" });
       const server = serve(() => stream.response);
       expect(yield* problem(read(server, source, 4))).toBe(
-        "Remote companion file exceeds its size limit.",
+        "The plugin file is larger than allowed.",
       );
       expect(stream.pulled.length).toBeLessThanOrEqual(1);
     }),
@@ -154,7 +156,7 @@ describe("readRemoteCompanionFile", () => {
         () => new Response("abc", { status: 200, headers: { "content-length": "3" } }),
       );
       expect(yield* problem(read(server, source, 16, 4))).toBe(
-        "Remote companion file does not match its declared size.",
+        "Remote plugin file does not match its declared size.",
       );
     }),
   );
@@ -170,7 +172,7 @@ describe("readRemoteCompanionFile", () => {
       ]);
       const server = serve(() => stream.response);
       expect(yield* problem(read(server, source, 5))).toBe(
-        "Remote companion file exceeds its size limit.",
+        "The plugin file is larger than allowed.",
       );
       expect(stream.pulled.length).toBeLessThan(5);
     }),
@@ -183,12 +185,12 @@ describe("readRemoteCompanionFile", () => {
       });
       const server = serve(() => stream.response);
       const error = yield* problem(read(server, source, 8));
-      expect(error).toBe("Remote companion file exceeds its size limit.");
+      expect(error).toBe("The plugin file is larger than allowed.");
 
       const pinned = chunked([new Uint8Array(4), new Uint8Array(4)], { "content-length": "4" });
       const pinnedServer = serve(() => pinned.response);
       expect(yield* problem(read(pinnedServer, source, 64, 4))).toBe(
-        "Remote companion file does not match its declared size.",
+        "Remote plugin file does not match its declared size.",
       );
     }),
   );
@@ -197,7 +199,7 @@ describe("readRemoteCompanionFile", () => {
     Effect.gen(function* () {
       const server = serve(() => new Response("abc", { status: 200 }));
       expect(yield* problem(read(server, source, 16, 4))).toBe(
-        "Remote companion file does not match its declared size.",
+        "Remote plugin file does not match its declared size.",
       );
     }),
   );
@@ -212,7 +214,7 @@ describe("readRemoteCompanionFile", () => {
       );
       const fiber = yield* Effect.forkChild(problem(read(server, source, 64)));
       yield* TestClock.adjust("5 minutes");
-      expect(yield* Fiber.join(fiber)).toBe("Remote companion file download timed out.");
+      expect(yield* Fiber.join(fiber)).toBe("The plugin file download timed out.");
     }),
   );
 });

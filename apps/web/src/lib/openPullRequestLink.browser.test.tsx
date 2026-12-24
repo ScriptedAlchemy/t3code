@@ -1,36 +1,36 @@
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../test/render";
 
-const state = vi.hoisted(() => ({
-  preview: vi.fn(),
-  openLink: vi.fn(),
+const state = rs.hoisted(() => ({
+  preview: rs.fn(),
+  openLink: rs.fn(),
   projects: undefined as ReadonlyArray<unknown> | undefined,
   threadShells: undefined as
     | Readonly<Record<string, { projectId: string; worktreePath: string | null }>>
     | undefined,
 }));
-vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.preview }));
-vi.mock("../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
-vi.mock(import("../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.preview }));
+rs.mock("../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
+rs.mock(import("../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../state/environments")>("../state/environments"),
   usePrimaryEnvironmentId: () => EnvironmentId.make("local"),
 }));
-vi.mock("../state/entities", async (original) => ({
-  ...(await original<typeof import("../state/entities")>()),
+rs.mock("../state/entities", () => ({
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   readProjects: () => state.projects ?? [project],
   useProjects: () => [project],
   readProject: () => project,
   readThreadShell: (ref: ScopedThreadRef) =>
     state.threadShells?.[scopedThreadKey(ref)] ?? { projectId: "project", worktreePath: null },
 }));
-vi.mock("../state/server", async (original) => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../state/server", () => {
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
-    ...(await original<typeof import("../state/server")>()),
+    ...rs.requireActual<typeof import("../state/server")>("../state/server"),
     environmentServerConfigsAtom: Atom.make(new Map([["local", {}]])),
   };
 });
@@ -115,7 +115,7 @@ it("opens an available commit in the closed Diff pane without the pane resetting
     </AppAtomRegistryProvider>,
   );
   await screen.getByRole("link", { name: "Commit" }).click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(useDiffPanelStore.getState().byThreadKey).toEqual({
       [scopedThreadKey(threadRef)]: { kind: "commit", sha, baseRef: null },
     }),

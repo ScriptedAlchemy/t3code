@@ -1,5 +1,5 @@
-import { expect, vi } from "vite-plus/test";
-import { it } from "@effect/vitest";
+import { expect, rs } from "@rstest/core";
+import { it } from "effect-rstest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -36,23 +36,23 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     supportsTranslation: true,
     supportsVocabulary: false,
     languages: ["en", "fr"] as string[],
-    begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
-    feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
+    begin: rs.fn<LoadedNativeModel["begin"]>(async () => {}),
+    feed: rs.fn<LoadedNativeModel["feed"]>(async () => ({
       revision: 1,
       text: { committed: "", tentative: "hello" },
     })),
-    finish: vi.fn<LoadedNativeModel["finish"]>(async () => "hello"),
-    reset: vi.fn<LoadedNativeModel["reset"]>(async () => {}),
-    dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
-    transcribe: vi.fn<LoadedNativeModel["transcribe"]>(async () => ({ text: "hello" })),
+    finish: rs.fn<LoadedNativeModel["finish"]>(async () => "hello"),
+    reset: rs.fn<LoadedNativeModel["reset"]>(async () => {}),
+    dispose: rs.fn<LoadedNativeModel["dispose"]>(async () => {}),
+    transcribe: rs.fn<LoadedNativeModel["transcribe"]>(async () => ({ text: "hello" })),
   };
-  const loadNative = vi.fn<typeof loadNativeSpeechModel>(
+  const loadNative = rs.fn<typeof loadNativeSpeechModel>(
     async (_path, _signal, _moduleUrl, acceleration = "auto") => {
       native.backend = acceleration === "cpu" ? "CPU" : "Vulkan0";
       return native;
     },
   );
-  const download = vi.fn<SpeechModelStore.SpeechModelStore["Service"]["download"]>(() =>
+  const download = rs.fn<SpeechModelStore.SpeechModelStore["Service"]["download"]>(() =>
     Effect.succeed("test.gguf"),
   );
   const store = Layer.succeed(
@@ -210,7 +210,7 @@ it.effect.each(["timeout", "abandoned request timeout", "manual unload"])(
       const disposed = Promise.withResolvers<void>();
       const abandoned = {
         ...native,
-        dispose: vi.fn(async () => {
+        dispose: rs.fn(async () => {
           disposed.resolve();
         }),
       };
@@ -718,17 +718,17 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
     const cpu = {
       ...native,
       backend: "CPU",
-      begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
-      feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
+      begin: rs.fn<LoadedNativeModel["begin"]>(async () => {}),
+      feed: rs.fn<LoadedNativeModel["feed"]>(async () => ({
         revision: 1,
         text: { committed: "", tentative: "" },
       })),
-      finish: vi.fn<LoadedNativeModel["finish"]>(async () => "Robert"),
-      dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+      finish: rs.fn<LoadedNativeModel["finish"]>(async () => "Robert"),
+      dispose: rs.fn<LoadedNativeModel["dispose"]>(async () => {}),
     };
     const gpu = {
       ...native,
-      finish: vi.fn<LoadedNativeModel["finish"]>(async () => {
+      finish: rs.fn<LoadedNativeModel["finish"]>(async () => {
         throw new Error("GPU finish failed");
       }),
     };

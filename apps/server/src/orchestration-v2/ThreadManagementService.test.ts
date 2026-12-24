@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   CommandId,
   EnvironmentId,
@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
@@ -136,6 +137,20 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+
+  const edit = {
+    type: "queued-run.edit",
+    commandId: CommandId.make("command:thread-management:edit"),
+    threadId: command.threadId,
+    runId: RunId.make("run:thread-management:edit"),
+    text: "Edited",
+  } as const;
+  expect(
+    ThreadManagementService.withCreationProvenance(
+      { ...edit, createdBy: "agent", senderThreadId: command.threadId },
+      { createdBy: "user", creationSource: "web" },
+    ),
+  ).toEqual({ ...edit, createdBy: "user", creationSource: "web" });
 });
 
 it.effect(

@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type ProjectCodeIndexInfo,
   type ProjectCodeIndexTarget,
+  type ProjectCodePluginFailure,
   type ProjectCodeQueryInput,
   type ProjectFileHistoryInput,
 } from "@t3tools/contracts";
@@ -13,7 +14,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { translatableMessage } from "../errors/translatable.ts";
+import { type Marked, translatableError, translatableMessage } from "../errors/translatable.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   EnvironmentRpcUnavailableError,
@@ -35,6 +36,43 @@ const requireProjectCode = Effect.fn("ProjectCode.requireCapability")(function* 
       ...translatableMessage(msg("Code search is not available on this server.")),
     });
   }
+});
+
+const pluginFailureMessage = (plugin: string, failure: ProjectCodePluginFailure): Marked => {
+  switch (failure) {
+    case "timed-out":
+      return msg`Code search with ${{ plugin }} took too long. Try a narrower search.`;
+    case "too-large":
+      return msg`Code search with ${{ plugin }} found too much to return at once. Try a narrower search.`;
+    case "not-installed":
+      return msg`This server is set to search code with ${{ plugin }}, which is not installed.`;
+    case "not-running":
+      return msg`This server is set to search code with ${{ plugin }}, which is not running. It may be disabled.`;
+    case "no-code-query":
+      return msg`This server is set to search code with ${{ plugin }}, which does not support code search.`;
+    case "thread-unavailable":
+      return msg`Code search with ${{ plugin }} cannot read this thread. It may be archived.`;
+    case "plugin-error":
+      return msg`Code search with ${{ plugin }} failed.`;
+  }
+};
+
+const queryProjectCode = Effect.fn("ProjectCode.request")(function* (input: ProjectCodeQueryInput) {
+  yield* requireProjectCode();
+  return yield* requestGuarded(WS_METHODS.projectCodeQuery, input).pipe(
+    // Wire failures are tagged data, which every view shows as a generic error.
+    Effect.mapError((error) => {
+      if (error._tag !== "analysis-failed") return error;
+      if (error.settingsProblem)
+        return Object.assign(new Error(error.settingsProblem), { pluginFailure: "unavailable" });
+      return error.plugin
+        ? Object.assign(
+            translatableError(pluginFailureMessage(error.plugin.id, error.plugin.failure)),
+            { pluginFailure: error.plugin.failure },
+          )
+        : error;
+    }),
+  );
 });
 
 export function createProjectCodeAtoms<R, E>(
@@ -93,10 +131,7 @@ export function createProjectCodeAtoms<R, E>(
       tag: WS_METHODS.projectCodeQuery,
       staleTimeMs: 0,
       refreshTrigger: queryRefreshTrigger,
-      execute: Effect.fn("ProjectCode.query")(function* (input: ProjectCodeQueryInput) {
-        yield* requireProjectCode();
-        return yield* requestGuarded(WS_METHODS.projectCodeQuery, input);
-      }),
+      execute: queryProjectCode,
     }),
     // Badges read freshness without indexing; a short stale window keeps remounts from
     // starting a worker each time a panel reopens.
@@ -105,10 +140,7 @@ export function createProjectCodeAtoms<R, E>(
       tag: WS_METHODS.projectCodeQuery,
       staleTimeMs: 30_000,
       refreshTrigger,
-      execute: Effect.fn("ProjectCode.freshness")(function* (input: ProjectCodeQueryInput) {
-        yield* requireProjectCode();
-        return yield* requestGuarded(WS_METHODS.projectCodeQuery, input);
-      }),
+      execute: queryProjectCode,
     }),
     fileHistory: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "project-code:file-history",

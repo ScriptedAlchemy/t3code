@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const fixture = vi.hoisted(() => ({
+const fixture = rs.hoisted(() => ({
   active: "active",
   focused: true,
   reads: 0,
@@ -15,7 +15,7 @@ const fixture = vi.hoisted(() => ({
   query: null as Atom.Atom<AsyncResult.AsyncResult<PullRequestChecks, never>> | null,
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   AppState: {
     get currentState() {
       return fixture.active;
@@ -26,8 +26,8 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-vi.mock("@react-navigation/native", async () => {
-  const { useEffect, useSyncExternalStore } = await import("react");
+rs.mock("@react-navigation/native", () => {
+  const { useEffect, useSyncExternalStore } = react2;
   const subscribe = (listener: () => void) => {
     fixture.focusListeners.add(listener);
     return () => fixture.focusListeners.delete(listener);
@@ -41,25 +41,26 @@ vi.mock("@react-navigation/native", async () => {
     },
   };
 });
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({
     environment: { capabilities: { pullRequestChecks: true } },
   }),
 }));
-vi.mock("../../state/pull-requests", () => ({
+rs.mock("../../state/pull-requests", () => ({
   composerPullRequests: { checks: () => fixture.query },
 }));
-vi.mock("./usePullRequestConnected", () => ({ usePullRequestConnected: () => true }));
-vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: (params: unknown) => params }));
+rs.mock("./usePullRequestConnected", () => ({ usePullRequestConnected: () => true }));
+rs.mock("./usePullRequestDiff", () => ({ pullRequestTarget: (params: unknown) => params }));
 
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
+import * as react2 from "react" with { rstest: "importActual" };
 
 function setup(active = "active") {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.useFakeTimers({
+  rs.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   });
-  vi.setSystemTime(0);
+  rs.setSystemTime(0);
   fixture.active = active;
   fixture.focused = true;
   fixture.reads = 0;
@@ -102,12 +103,12 @@ function setup(active = "active") {
       });
     },
     async advance(milliseconds: number) {
-      await act(async () => vi.advanceTimersByTimeAsync(milliseconds));
+      await act(async () => rs.advanceTimersByTimeAsync(milliseconds));
     },
     [Symbol.dispose]() {
       act(() => root.unmount());
       registry.dispose();
-      vi.useRealTimers();
+      rs.useRealTimers();
     },
   };
 }

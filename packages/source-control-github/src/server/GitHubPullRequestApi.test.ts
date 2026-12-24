@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { afterEach, assert, expect, it, vi } from "@effect/vitest";
+import { afterEach, assert, expect, it, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -30,7 +30,7 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
   token: () => Effect.succeedNone,
   invalidate: () => Effect.void,
 });
-const mockedAppToken = vi.fn<(host: string) => Effect.Effect<Option.Option<string>>>(
+const mockedAppToken = rs.fn<(host: string) => Effect.Effect<Option.Option<string>>>(
   () => Effect.succeedNone,
 );
 
@@ -136,16 +136,16 @@ type ApiCall =
 
 type ApiAnswer = Effect.Effect<GitHubRest.GitHubRestResponse, GitHubRequestPolicy.GitHubApiError>;
 
-const mockedExecute = vi.fn<(call: ApiCall) => ApiAnswer>();
+const mockedExecute = rs.fn<(call: ApiCall) => ApiAnswer>();
 const defaultCredential = (host: string) =>
   Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` });
 const mockedCredential =
-  vi.fn<
+  rs.fn<
     (
       host: string,
     ) => Effect.Effect<GitHubRequestPolicy.GitHubHeldCredential, GitHubRequestPolicy.GitHubApiError>
   >(defaultCredential);
-const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
+const mockedStackMemberships = rs.fn<(call: ApiCall) => ApiAnswer>(() =>
   Effect.succeed(output('{"data":{}}')),
 );
 
@@ -294,6 +294,7 @@ function rows(
       title: `Pull request ${number}`,
       url: `https://github.com/acme/web/pull/${number}`,
       headRefName: "feat/page",
+      headRefOid: "0123456789abcdef0123456789abcdef01234567",
       baseRefName: "main",
       createdAt: "2026-07-01T00:00:00Z",
       updatedAt: "2026-07-02T00:00:00Z",
@@ -494,6 +495,7 @@ function searchItem(number: number, repository: string, updatedAt: string) {
       name: null,
     },
     headRefName: "feat/page",
+    headRefOid: "0123456789abcdef0123456789abcdef01234567",
     baseRefName: "main",
     state: "OPEN",
     isDraft: false,
@@ -1667,10 +1669,20 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
 
       assert.deepStrictEqual(
-        batch.items.map((item) => [item.repository, item.number, item.author?.avatarUrl]),
+        batch.items.map((item) => [
+          item.repository,
+          item.number,
+          item.author?.avatarUrl,
+          item.headSha,
+        ]),
         [
-          ["acme/web", 7, "https://avatars/octocat"],
-          ["pingdotgg/t3code", 9, "https://avatars/octocat"],
+          ["acme/web", 7, "https://avatars/octocat", "0123456789abcdef0123456789abcdef01234567"],
+          [
+            "pingdotgg/t3code",
+            9,
+            "https://avatars/octocat",
+            "0123456789abcdef0123456789abcdef01234567",
+          ],
         ],
       );
       assert.deepStrictEqual(

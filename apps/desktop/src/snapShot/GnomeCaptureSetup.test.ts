@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeEvents from "node:events";
 import type { Message, MessageBus } from "dbus-next";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { GnomeCaptureSetup, installGnomeCaptureBundle } from "./GnomeCaptureSetup.ts";
 import { GNOME_CAPTURE_FILES, GNOME_CAPTURE_UUID } from "./gnomeCaptureBundle.ts";
 
@@ -28,7 +28,7 @@ function fixture(
     error?: string;
   } = {},
 ) {
-  const call = vi.fn(async (message: Message) => ({
+  const call = rs.fn(async (message: Message) => ({
     body: [
       message.member === "GetAll"
         ? {
@@ -44,7 +44,7 @@ function fixture(
           : (options.accepted ?? true),
     ],
   }));
-  const disconnect = vi.fn();
+  const disconnect = rs.fn();
   const bus = Object.assign(new NodeEvents.EventEmitter(), { call, disconnect });
   return {
     setup: new GnomeCaptureSetup({ bundle, dataHome }, bus as unknown as MessageBus),

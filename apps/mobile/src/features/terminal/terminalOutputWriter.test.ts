@@ -4,7 +4,7 @@ import {
   EMPTY_TERMINAL_BUFFER_STATE,
   terminalOutputText,
 } from "@t3tools/client-runtime/state/terminal";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { createTerminalOutputWriter } from "./terminalOutputWriter";
 
@@ -21,7 +21,7 @@ function append(
 }
 
 it("appends across rollover without replay and seeds fresh writers with only bounded history", async () => {
-  const write = vi.fn(async (_data: string, _reset: boolean) => {});
+  const write = rs.fn(async (_data: string, _reset: boolean) => {});
   const writer = createTerminalOutputWriter(write);
   let state = EMPTY_TERMINAL_BUFFER_STATE;
   const chunks: string[] = [];
@@ -39,7 +39,7 @@ it("appends across rollover without replay and seeds fresh writers with only bou
   expect(write.mock.calls.filter(([, reset]) => reset)).toEqual([["", true]]);
   expect(write.mock.calls.reduce((total, [data]) => total + data.length, 0)).toBe(2 * 1024 * 1024);
 
-  const remountedWrite = vi.fn(async () => {});
+  const remountedWrite = rs.fn(async () => {});
   await createTerminalOutputWriter(remountedWrite).write(state.output);
   expect(remountedWrite.mock.calls).toEqual([[retained, true]]);
 });

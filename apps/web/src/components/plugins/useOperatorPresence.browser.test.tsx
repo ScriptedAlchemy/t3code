@@ -2,14 +2,15 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { HiddenThreadContext } from "../chat/backgroundThread";
 import { COMPOSER_TYPING_IDLE_MS } from "../chat/composerTypingGuard";
 import { OPERATOR_ACTIVITY_IDLE_MS } from "./operatorActivity";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
+import { within } from "@testing-library/dom";
+import { pressKeys } from "../../../test/browserActions";
 
 const environment = EnvironmentId.make("presence-environment");
 const project = ProjectId.make("presence-project");
@@ -57,7 +58,7 @@ function Panel(props: {
 }
 
 it("starts a fresh presence observation on a generation or thread change", async () => {
-  const paint = vi.fn<(snapshot: ReturnType<typeof useOperatorPresenceSnapshot>) => void>();
+  const paint = rs.fn<(snapshot: ReturnType<typeof useOperatorPresenceSnapshot>) => void>();
   const ui = (thread: typeof first, generation: string | null) => (
     <>
       <Column thread={first} />
@@ -65,11 +66,15 @@ it("starts a fresh presence observation on a generation or thread change", async
     </>
   );
   await using screen = await render(ui(first, "original"));
-  await screen.getByRole("textbox", { name: "first" }).click();
-  const indicator = screen.getByLabelText("presence", { exact: true });
-  await expect.element(indicator).toHaveTextContent("focused");
-  await userEvent.keyboard("a");
-  await expect.element(indicator).toHaveTextContent("composing");
+  await screen.getByRole("textbox", { name: "first", exact: true }).click();
+  const indicator = screen.getByLabel("presence", { exact: true });
+  await expect.element(indicator).toContainText("focused");
+
+  // Composing ends after a pause, which a slow machine can take between two steps.
+  using _timers = fakeTimers();
+  const insert = () => act(() => document.execCommand("insertText", false, "a"));
+  await insert();
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("composing");
   const readOriginal = paint.mock.lastCall![0].read;
   expect(readOriginal()).toBe("composing");
 
@@ -77,18 +82,18 @@ it("starts a fresh presence observation on a generation or thread change", async
   await screen.rerender(ui(first, "replacement"));
   expect(paint.mock.calls.map(([presence]) => presence.value)).not.toContain("composing");
   expect(readOriginal()).toBeUndefined();
-  await expect.element(indicator).toHaveTextContent("focused");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("focused");
 
-  await userEvent.keyboard("b");
-  await expect.element(indicator).toHaveTextContent("composing");
+  await insert();
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("composing");
   const readReplacement = paint.mock.lastCall![0].read;
   paint.mockClear();
   await screen.rerender(ui(second, "replacement"));
   expect(paint.mock.calls.map(([presence]) => presence.value)).not.toContain("composing");
   expect(readReplacement()).toBeUndefined();
-  await expect.element(indicator).toHaveTextContent("inactive");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("inactive");
   await screen.rerender(ui(first, "original"));
-  await expect.element(indicator).toHaveTextContent("focused");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("focused");
   expect(readOriginal()).toBeUndefined();
   const readCurrent = paint.mock.lastCall![0].read;
   expect(readCurrent()).toBe("focused");
@@ -97,7 +102,7 @@ it("starts a fresh presence observation on a generation or thread change", async
 });
 
 it("reports recent trusted input only to the visible owning column", async () => {
-  const paint = vi.fn<(snapshot: ReturnType<typeof useOperatorPresenceSnapshot>) => void>();
+  const paint = rs.fn<(snapshot: ReturnType<typeof useOperatorPresenceSnapshot>) => void>();
   const ui = (hidden: boolean) => (
     <>
       <Column thread={first} />
@@ -109,53 +114,60 @@ it("reports recent trusted input only to the visible owning column", async () =>
     </>
   );
   await using screen = await render(ui(false));
-  const editor = screen.getByRole("textbox", { name: "first" });
-  const firstPresence = screen.getByLabelText("first presence", { exact: true });
-  const secondPresence = screen.getByLabelText("second presence", { exact: true });
+  const editor = screen.getByRole("textbox", { name: "first", exact: true });
+  const firstPresence = screen.getByLabel("first presence", { exact: true });
   await editor.click();
-  await expect.element(firstPresence).toHaveTextContent("focused");
-  await userEvent.click(screen.getByRole("textbox", { name: "other first" }));
-  await userEvent.keyboard("z");
-  await expect.element(firstPresence).toHaveTextContent("focused");
+  await expect.element(firstPresence).toContainText("focused");
+  await screen.getByRole("textbox", { name: "other first" }).click();
+  await pressKeys("z");
+  await expect.element(firstPresence).toContainText("focused");
   await editor.click();
-  await act(() => editor.element().dispatchEvent(new InputEvent("input", { bubbles: true })));
-  expect(firstPresence.element().textContent).toBe("focused");
+  await act(() =>
+    within(screen.container)
+      .getByRole("textbox", { name: "first" })
+      .dispatchEvent(new InputEvent("input", { bubbles: true })),
+  );
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("focused");
 
   using _timers = fakeTimers();
   const insert = () => act(() => document.execCommand("insertText", false, "a"));
   await insert();
-  expect(firstPresence.element().textContent).toBe("composing");
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("composing");
   const retainedRead = paint.mock.lastCall![0].read;
   expect(retainedRead()).toBe("composing");
-  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  using visibility = rs.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
-  expect(firstPresence.element().textContent).toBe("inactive");
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("inactive");
   expect(retainedRead()).toBeUndefined();
   visibility.mockReturnValue("visible");
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
-  expect(firstPresence.element().textContent).toBe("focused");
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("focused");
   expect(retainedRead()).toBe("focused");
-  expect(secondPresence.element().textContent).toBe("inactive");
-  await act(() => vi.advanceTimersByTime(COMPOSER_TYPING_IDLE_MS - 1));
+  expect(within(screen.container).getByLabelText("second presence").textContent).toBe("inactive");
+  await act(() => rs.advanceTimersByTime(COMPOSER_TYPING_IDLE_MS - 1));
   await insert();
-  await act(() => vi.advanceTimersByTime(1));
-  expect(firstPresence.element().textContent).toBe("composing");
-  await act(() => vi.advanceTimersByTime(COMPOSER_TYPING_IDLE_MS));
-  expect(firstPresence.element().textContent).toBe("focused");
+  await act(() => rs.advanceTimersByTime(1));
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("composing");
+  await act(() => rs.advanceTimersByTime(COMPOSER_TYPING_IDLE_MS));
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("focused");
   await insert();
   await screen.rerender(ui(true));
-  expect(firstPresence.element().textContent).toBe("inactive");
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("inactive");
   await screen.rerender(ui(false));
-  expect(firstPresence.element().textContent).toBe("focused");
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("focused");
   await act(() =>
-    (screen.getByRole("textbox", { name: "second" }).element() as HTMLElement).focus(),
+    (
+      within(screen.container).getByRole("textbox", {
+        name: "second",
+      }) as HTMLElement
+    ).focus(),
   );
-  expect(firstPresence.element().textContent).toBe("inactive");
-  expect(secondPresence.element().textContent).toBe("focused");
+  expect(within(screen.container).getByLabelText("first presence").textContent).toBe("inactive");
+  expect(within(screen.container).getByLabelText("second presence").textContent).toBe("focused");
 });
 
 it("expires completed actions and withdraws retained signals on project, environment, and availability changes", async () => {
-  const paint = vi.fn<(snapshot: ReturnType<typeof useOperatorPresenceSnapshot>) => void>();
+  const paint = rs.fn<(snapshot: ReturnType<typeof useOperatorPresenceSnapshot>) => void>();
   const ui = (thread: typeof first, projectId: ProjectId, generation: string | null) => (
     <>
       <Column thread={first} />
@@ -169,35 +181,44 @@ it("expires completed actions and withdraws retained signals on project, environ
     </>
   );
   await using screen = await render(ui(first, project, "ready"));
-  const editor = screen.getByRole("textbox", { name: "first" });
-  const presence = screen.getByLabelText("presence", { exact: true });
-  const activity = screen.getByLabelText("presence activity");
+  const editor = screen.getByRole("textbox", { name: "first", exact: true });
+  const presence = screen.getByLabel("presence", { exact: true });
   await editor.click();
-  await expect.element(presence).toHaveTextContent("focused");
-  const column = editor.element().closest("[data-chat-column]")!;
+  await expect.element(presence).toContainText("focused");
+  const column = within(screen.container)
+    .getByRole("textbox", { name: "first" })
+    .closest("[data-chat-column]")!;
   const report = (kind: "sent" | "approved") =>
     act(() => column.dispatchEvent(new CustomEvent("t3:operator-action", { detail: { kind } })));
 
   using _timers = fakeTimers();
   await report("sent");
-  expect(activity.element().textContent).toBe("sent");
-  await act(() => vi.advanceTimersByTime(OPERATOR_ACTIVITY_IDLE_MS));
-  expect(activity.element().textContent).toBe("focused");
+  expect(
+    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
+  ).toBe("sent");
+  await act(() => rs.advanceTimersByTime(OPERATOR_ACTIVITY_IDLE_MS));
+  expect(
+    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
+  ).toBe("focused");
 
   await report("approved");
   await act(() => column.setAttribute("data-chat-column-maximized-away", "true"));
-  expect(presence.element().textContent).toBe("inactive");
-  expect(activity.element().textContent).toBe("inactive");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("inactive");
+  expect(
+    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
+  ).toBe("inactive");
   await act(() => column.setAttribute("data-chat-column-maximized-away", "false"));
-  expect(presence.element().textContent).toBe("focused");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("focused");
   await report("approved");
   const retained = paint.mock.lastCall![0];
   expect(retained.readActivity()?.kind).toBe("approved");
   await screen.rerender(ui(first, ProjectId.make("other-project"), "ready"));
   expect(retained.read()).toBeUndefined();
   expect(retained.readActivity()).toBeUndefined();
-  expect(presence.element().textContent).toBe("inactive");
-  expect(activity.element().textContent).toBe("inactive");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("inactive");
+  expect(
+    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
+  ).toBe("inactive");
 
   await screen.rerender(ui(first, project, "ready"));
   await act(() => document.execCommand("insertText", false, "a"));
@@ -208,16 +229,18 @@ it("expires completed actions and withdraws retained signals on project, environ
   );
   expect(composing.read()).toBeUndefined();
   expect(composing.readActivity()).toBeUndefined();
-  expect(presence.element().textContent).toBe("inactive");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("inactive");
 
   await screen.rerender(ui(first, project, "ready"));
-  expect(presence.element().textContent).toBe("focused");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("focused");
   const focused = paint.mock.lastCall![0];
   await screen.rerender(ui(first, project, null));
   expect(focused.read()).toBeUndefined();
   expect(focused.readActivity()).toBeUndefined();
-  expect(presence.element().textContent).toBe("inactive");
-  expect(activity.element().textContent).toBe("inactive");
+  expect(within(screen.container).getByLabelText("presence").textContent).toBe("inactive");
+  expect(
+    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
+  ).toBe("inactive");
 });
 
 it("moves observation to the document that now owns the workspace", async () => {
@@ -226,7 +249,7 @@ it("moves observation to the document that now owns the workspace", async () => 
   document.body.append(frame);
   cleanup.defer(() => frame.remove());
   const view = frame.contentWindow!;
-  const paint = vi.fn<(snapshot: ReturnType<typeof useOperatorPresenceSnapshot>) => void>();
+  const paint = rs.fn<(snapshot: ReturnType<typeof useOperatorPresenceSnapshot>) => void>();
   const ui = (owner: Window) => (
     <>
       <Column thread={first} />
@@ -235,18 +258,18 @@ it("moves observation to the document that now owns the workspace", async () => 
     </>
   );
   await using screen = await render(ui(window));
-  await screen.getByRole("textbox", { name: "first" }).click();
-  const indicator = screen.getByLabelText("presence", { exact: true });
-  await expect.element(indicator).toHaveTextContent("focused");
+  await screen.getByRole("textbox", { name: "first", exact: true }).click();
+  const indicator = screen.getByLabel("presence", { exact: true });
+  await expect.element(indicator).toContainText("focused");
   const retained = paint.mock.lastCall![0];
   await screen.rerender(ui(view));
   expect(retained.read()).toBeUndefined();
-  await expect.element(indicator).toHaveTextContent("inactive");
+  await expect.element(indicator).toContainText("inactive");
   await act(() =>
     view.document.querySelector<HTMLInputElement>('input[aria-label="first"]')!.focus(),
   );
-  await expect.element(indicator).toHaveTextContent("focused");
+  await expect.element(indicator).toContainText("focused");
   expect(retained.read()).toBeUndefined();
-  await screen.getByRole("textbox", { name: "first" }).click();
-  await expect.element(indicator).toHaveTextContent("inactive");
+  await screen.getByRole("textbox", { name: "first", exact: true }).click();
+  await expect.element(indicator).toContainText("inactive");
 });

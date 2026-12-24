@@ -58,12 +58,16 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     } finally {
       rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     }
-    updateComposerDraftSettings(draftKey, {
-      ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
-      ...(message.runtimeMode ? { runtimeMode: message.runtimeMode } : {}),
-      ...(message.interactionMode ? { interactionMode: message.interactionMode } : {}),
-      ...(message.freshContext ? { freshContext: true } : {}),
-    });
+    updateComposerDraftSettings(
+      draftKey,
+      {
+        ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
+        ...(message.runtimeMode ? { runtimeMode: message.runtimeMode } : {}),
+        ...(message.interactionMode ? { interactionMode: message.interactionMode } : {}),
+        ...(message.freshContext ? { freshContext: true } : {}),
+      },
+      "recovery",
+    );
     rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     await flushComposerDrafts();
     if (!(await removeThreadOutboxMessage(message, revision))) return false;

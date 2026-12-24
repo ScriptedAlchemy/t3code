@@ -105,7 +105,7 @@ export default defineRule({
 
         if (
           callee.value.type === "MemberExpression" &&
-          Option.exists(chainRoot(callee.value.object), (name) => name === "vi") &&
+          Option.exists(chainRoot(callee.value.object), (name) => name === "rs") &&
           Option.exists(getPropertyName(callee.value.property), (name) => name === "setConfig")
         ) {
           if (checkTimeouts && hasOption(node.arguments[0], SET_CONFIG_OPTIONS)) {

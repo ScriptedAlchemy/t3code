@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { findThreadSearchOccurrences } from "./threadSearch.ts";
 
 it("finds non-overlapping occurrences without invalidating Unicode offsets", () => {

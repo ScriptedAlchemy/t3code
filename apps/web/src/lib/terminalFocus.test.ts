@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -28,20 +28,20 @@ describe("focusTerminal", () => {
     const ref = threadRef("pending");
     focusTerminal(ref, "b");
 
-    const other = vi.fn(() => true);
+    const other = rs.fn(() => true);
     const unregisterOther = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "a",
       focus: other,
     });
-    const target = vi.fn(() => true);
+    const target = rs.fn(() => true);
     const unregisterTarget = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "b",
       focus: target,
     });
     unregisterTarget();
-    const remount = vi.fn(() => true);
+    const remount = rs.fn(() => true);
     const unregisterRemount = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "b",
@@ -60,13 +60,13 @@ describe("focusTerminal", () => {
     focusTerminal(ref, "a");
     focusTerminal(ref, "b");
 
-    const first = vi.fn(() => true);
+    const first = rs.fn(() => true);
     const unregisterFirst = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "a",
       focus: first,
     });
-    const second = vi.fn(() => true);
+    const second = rs.fn(() => true);
     const unregisterSecond = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "b",
@@ -82,7 +82,7 @@ describe("focusTerminal", () => {
   it("entering a thread with its drawer open focuses the active drawer terminal", () => {
     const ref = threadRef("entered");
     useTerminalUiStateStore.getState().ensureTerminal(ref, "a", { open: true, active: true });
-    const focus = vi.fn(() => true);
+    const focus = rs.fn(() => true);
     const unregister = registerTerminalFocusTarget({ threadRef: ref, terminalId: "a", focus });
 
     const leave = enterThread(ref);
@@ -105,7 +105,7 @@ describe("focusTerminal", () => {
       useRightPanelStore.getState().byThreadKey,
       ref,
     ).activeSurfaceId!;
-    const focus = vi.fn(() => true);
+    const focus = rs.fn(() => true);
     const unregister = registerTerminalFocusTarget({ threadRef: ref, terminalId: "a", focus });
 
     panel.activateSurface(ref, terminalSurfaceId);

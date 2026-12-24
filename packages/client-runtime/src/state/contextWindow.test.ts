@@ -12,7 +12,7 @@ import {
   formatClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { compactBeforeSendTokens } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";

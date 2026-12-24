@@ -110,11 +110,10 @@ const kiroSteering = {
           onSome: (decoded) => Effect.succeed(decoded.messageId),
           onNone: () =>
             Effect.fail(
-              new EffectAcpErrors.AcpRequestError({
-                code: -32603,
-                errorMessage: "Kiro did not queue the steering message.",
+              new EffectAcpErrors.AcpProtocolParseError({
+                operation: "decode-wire-message",
                 method: KIRO_STEER_METHOD,
-                data: result,
+                cause: result,
               }),
             ),
         }),

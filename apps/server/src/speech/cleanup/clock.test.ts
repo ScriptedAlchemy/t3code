@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { formatClockText } from "./clock.ts";
 import { ProtectedTerms } from "./safety.ts";

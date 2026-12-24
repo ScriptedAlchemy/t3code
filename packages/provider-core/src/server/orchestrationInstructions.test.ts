@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,

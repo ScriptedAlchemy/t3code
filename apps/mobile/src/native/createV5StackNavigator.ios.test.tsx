@@ -2,16 +2,16 @@ import type { ParamListBase, StackNavigationState } from "@react-navigation/nati
 import { act, createContext, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Stack as NativeStack } from "react-native-screens";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 type ScreenProps = ComponentProps<typeof NativeStack.Screen>;
-const screens = vi.hoisted(() => new Map<string, ScreenProps>());
+const screens = rs.hoisted(() => new Map<string, ScreenProps>());
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   StyleSheet: { flatten: (style: unknown) => style },
   View: ({ children }: { children?: ReactNode }) => children,
 }));
-vi.mock("react-native-screens", () => ({
+rs.mock("react-native-screens", () => ({
   Stack: {
     Host: ({ children }: { children?: ReactNode }) => children,
     Screen: (props: ScreenProps) => {
@@ -20,15 +20,15 @@ vi.mock("react-native-screens", () => ({
     },
   },
 }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   NavigationContext: createContext(undefined),
   NavigationRouteContext: createContext(undefined),
   usePreventRemoveContext: () => ({ preventedRoutes: {} }),
 }));
-vi.mock("@react-navigation/native-stack", () => ({ NativeStackView: () => null }));
-vi.mock("./V5StackHeader.ios", () => ({ V5StackHeader: () => null }));
-vi.mock("./NativeColumnContent.ios", () => ({ NativeColumnContent: () => null }));
-vi.mock("./NativeScrollViewMarker", () => ({
+rs.mock("@react-navigation/native-stack", () => ({ NativeStackView: () => null }));
+rs.mock("./V5StackHeader.ios", () => ({ V5StackHeader: () => null }));
+rs.mock("./NativeColumnContent.ios", () => ({ NativeColumnContent: () => null }));
+rs.mock("./NativeScrollViewMarker", () => ({
   NativeScrollEdgeEffectsContext: createContext(undefined),
 }));
 
@@ -48,7 +48,7 @@ function fire(
 }
 
 function renderThreadStack(tabActive?: boolean) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   screens.clear();
   const state: StackNavigationState<ParamListBase> = {
     key: "stack",
@@ -59,15 +59,15 @@ function renderThreadStack(tabActive?: boolean) {
     routes: [home, thread],
     preloadedRoutes: [],
   };
-  const navigation = { getState: () => state, emit: vi.fn(), dispatch: vi.fn() };
+  const navigation = { getState: () => state, emit: rs.fn(), dispatch: rs.fn() };
   const descriptor = (route: typeof home) => ({
     route,
     navigation,
     options: {},
     render: () => null,
   });
-  const onRootVisibilityChange = vi.fn();
-  const onNativePopChange = vi.fn();
+  const onRootVisibilityChange = rs.fn();
+  const onNativePopChange = rs.fn();
   const stack = (
     <V5CardStackView
       {...({
@@ -97,7 +97,7 @@ function renderThreadStack(tabActive?: boolean) {
     onNativePopChange,
     [Symbol.dispose]() {
       act(() => root.unmount());
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     },
   };
 }

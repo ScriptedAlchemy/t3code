@@ -26,7 +26,7 @@ function hostedAppUrl() {
 }
 
 /**
- * Every `import.meta.env.*` value the app reads, for the Rsbuild app build and for Vitest.
+ * Every `import.meta.env.*` value the app reads, for the Rsbuild app build and for Rstest.
  * Only a production build is paired with a packed server, so only it resolves the tagged version.
  */
 export function publicEnvDefine(productionBuild: boolean): Record<string, string> {

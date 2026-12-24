@@ -1,5 +1,5 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import {
   CANCEL_PICK_CHANNEL,
@@ -8,11 +8,11 @@ import {
 } from "./GuestProtocol.ts";
 import "./PickPreload.ts";
 
-const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
-const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
-const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+const ipcListeners = rs.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
+const ipcSend = rs.hoisted(() => ({ calls: [] as unknown[][] }));
+const pageElementContext = rs.hoisted(() => rs.fn(async (): Promise<unknown> => null));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   ipcRenderer: {
     on: (channel: string, listener: (...args: unknown[]) => void) => {
       ipcListeners.set(channel, [...(ipcListeners.get(channel) ?? []), listener]);
@@ -25,10 +25,10 @@ vi.mock("electron", () => ({
   },
 }));
 
-vi.mock("./PageWorldBridge.ts", () => ({ pageWorld: { elementContext: pageElementContext } }));
+rs.mock("./PageWorldBridge.ts", () => ({ pageWorld: { elementContext: pageElementContext } }));
 
 const startAnnotation = (): ShadowRoot => {
-  vi.stubGlobal(
+  rs.stubGlobal(
     "ResizeObserver",
     class {
       observe() {}
@@ -44,7 +44,7 @@ const startAnnotation = (): ShadowRoot => {
       Object.defineProperty(target, "adoptedStyleSheets", { value: [], writable: true });
     }
   }
-  using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
+  using attachShadow = rs.spyOn(Element.prototype, "attachShadow");
   for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) listener({}, undefined, false);
   const shadowRoot = attachShadow.mock.results[0]?.value;
   if (!(shadowRoot instanceof ShadowRoot)) throw new Error("annotation overlay did not start");
@@ -54,7 +54,7 @@ const startAnnotation = (): ShadowRoot => {
 const pickAndAttach = async (element: Element) => {
   ipcSend.calls.length = 0;
   document.elementsFromPoint = () => [element];
-  using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
+  using listeners = rs.spyOn(HTMLButtonElement.prototype, "addEventListener");
   const shadowRoot = startAnnotation();
   element.dispatchEvent(
     new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
@@ -70,7 +70,7 @@ const pickAndAttach = async (element: Element) => {
   // The DOM test environment has no native input source.
   listener.call(attach, { isTrusted: true } as MouseEvent);
 
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
   );
   const [, annotation] =
@@ -102,7 +102,7 @@ it("restores an edited element's inline !important style when the annotation is 
 });
 
 it("starts on pages that require Trusted Types", () => {
-  using _innerHTML = vi.spyOn(Element.prototype, "innerHTML", "set").mockImplementation(() => {
+  using _innerHTML = rs.spyOn(Element.prototype, "innerHTML", "set").mockImplementation(() => {
     throw new TypeError("This document requires 'TrustedHTML' assignment.");
   });
   const shadowRoot = startAnnotation();
@@ -208,8 +208,8 @@ it("records a picked selector without the asset token CSS.escape wrote into it",
 });
 
 it("keeps the hover outline on the element under the pointer when the page scrolls", () => {
-  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
-  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  using _width = rs.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = rs.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
   const element = document.body.appendChild(document.createElement("div"));
   let top = 200;
   element.getBoundingClientRect = () => new DOMRect(10, top, 100, 50);

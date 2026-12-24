@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -67,6 +67,7 @@ describe("scopedServerSettings", () => {
           projectSettingsOverrides: {
             [proj1]: { branchNamePrefix: "feat/", branchNameInstructions: "Use ticket IDs" },
           },
+          projectSettingsOverrideKeys: { [proj1]: ["branchNameInstructions"] },
         },
       },
     ]);
@@ -79,6 +80,7 @@ describe("scopedServerSettings", () => {
           projectSettingsOverrides: {
             [proj1]: null,
           },
+          projectSettingsOverrideKeys: { [proj1]: ["branchNamePrefix"] },
         },
       },
     ]);

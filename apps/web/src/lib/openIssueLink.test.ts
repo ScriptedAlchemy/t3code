@@ -1,27 +1,27 @@
 import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({ openIssue: vi.fn() }));
+const state = rs.hoisted(() => ({ openIssue: rs.fn() }));
 const environmentId = EnvironmentId.make("env");
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
-vi.mock("../components/issue/issueListPreferences", () => ({
+rs.mock("@tanstack/react-router", () => ({ useNavigate: () => rs.fn() }));
+rs.mock("../components/issue/issueListPreferences", () => ({
   readIssueListPreferences: () => ({}),
 }));
-vi.mock("../rightPanelStore", () => ({
+rs.mock("../rightPanelStore", () => ({
   ISSUES_PANEL_REF: { environmentId: "issues", threadId: "issues" },
   PULL_REQUESTS_PANEL_REF: { environmentId: "pulls", threadId: "pulls" },
   useRightPanelStore: { getState: () => ({ openIssue: state.openIssue }) },
 }));
-vi.mock("../rpc/atomRegistry", () => ({
+rs.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: () => new Map([[environmentId, { environment: { capabilities: { issues: true } } }]]),
   },
 }));
-vi.mock("../state/server", () => ({
+rs.mock("../state/server", () => ({
   environmentServerConfigsAtom: {},
 }));
-vi.mock("../state/entities", () => ({
+rs.mock("../state/entities", () => ({
   readProjects: () => [
     {
       id: ProjectId.make("project"),
@@ -51,8 +51,8 @@ function click(modifiers: { altKey?: boolean; shiftKey?: boolean } = {}) {
     metaKey: false,
     ctrlKey: false,
     ...modifiers,
-    preventDefault: vi.fn(),
-    stopPropagation: vi.fn(),
+    preventDefault: rs.fn(),
+    stopPropagation: rs.fn(),
   };
 }
 

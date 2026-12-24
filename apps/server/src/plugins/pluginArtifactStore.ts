@@ -10,9 +10,29 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 
 import { writeArtifactFiles } from "./artifactFiles.ts";
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+
+// Selection locks use Node directly. The other writes arrive through Effect's FileSystem.
+export function pluginWriteError(problem: string, cause: unknown) {
+  const error = PlatformError.isPlatformError(cause) ? cause.reason.cause : cause;
+  switch (Predicate.hasProperty(error, "code") ? error.code : undefined) {
+    case "EDQUOT":
+    case "ENOSPC":
+      problem = "There is no space for plugin changes. Free up space on the server and try again.";
+      break;
+    case "EACCES":
+    case "EPERM":
+    case "EROFS":
+      problem =
+        "T3 Code cannot write plugin files. Check folder permissions on the server and try again.";
+      break;
+  }
+  return new ProviderInstallationError({ problem, cause });
+}
 
 interface Distribution<Release> {
   readonly pointer: { readonly lockSha256: string };
@@ -49,6 +69,37 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
     }
   });
 
+  // Stages exist only while their creator holds the activation lock, so under it any found are abandoned.
+  const removeAbandonedStages = Effect.fn("PluginArtifactStore.removeAbandonedStages")(
+    function* () {
+      const stages = [
+        [path.join(root, "installed"), ".install-"],
+        [path.join(root, "locks"), ".lock-"],
+        ...(kind === "feature" ? [[root, ".repair-"] as const] : []),
+      ] as const;
+      const isDirectory = (target: string) =>
+        fs.lstat(target).pipe(
+          Effect.map(({ type }) => type === "Directory"),
+          Effect.orElseSucceed(() => false),
+        );
+      for (const [directory, prefix] of stages) {
+        if (!(yield* isDirectory(directory))) continue;
+        const names = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+        for (const name of names) {
+          const stage = path.join(directory, name);
+          if (!name.startsWith(prefix) || !(yield* isDirectory(stage))) continue;
+          yield* fs
+            .remove(stage, { recursive: true })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not remove an abandoned plugin stage.", { stage, cause }),
+              ),
+            );
+        }
+      }
+    },
+  );
+
   const exclusive = <A, E, R>(operation: string, body: Effect.Effect<A, E, R>) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -57,21 +108,22 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
           Effect.tryPromise({
             try: () => acquireServiceSelectionLock(activationPath),
             catch: (cause) =>
-              new ProviderInstallationError({ problem: `Cannot lock ${kind} activation.`, cause }),
+              pluginWriteError(
+                "Another plugin change is still running. Try again when it is done.",
+                cause,
+              ),
           }),
           (release) =>
             Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
         );
+        yield* removeAbandonedStages();
         return yield* body;
       }),
     ).pipe(
       Effect.mapError((cause) =>
         isProviderInstallationError(cause)
           ? cause
-          : new ProviderInstallationError({
-              problem: `Cannot ${operation} ${kind} installation.`,
-              cause,
-            }),
+          : pluginWriteError(`Cannot ${operation} ${kind} installation.`, cause),
       ),
     );
 
@@ -81,6 +133,19 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
   ) {
     const contents = yield* encodeActivation(active, previous);
     yield* writeFileStringAtomically({ filePath: activationPath, contents, mode: 0o600 });
+  });
+
+  const deactivate = fs.remove(activationPath, { force: true });
+
+  /** Deletes the files of a pin that no saved selection names. */
+  const discard = Effect.fn("PluginArtifactStore.discard")(function* (
+    pin: string,
+    inventorySha256: string,
+  ) {
+    const installed = path.join(root, "installed");
+    const name = yield* featureInventoryName(installed, inventorySha256, pin);
+    yield* fs.remove(path.join(installed, name), { recursive: true, force: true });
+    yield* fs.remove(path.join(root, "locks", pin + ".json"), { force: true });
   });
 
   const stageDistribution = Effect.fn("PluginArtifactStore.stageDistribution")(function* <
@@ -172,5 +237,5 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
     );
   });
 
-  return { activate, exclusive, stageDistribution };
+  return { activate, deactivate, discard, exclusive, stageDistribution };
 });

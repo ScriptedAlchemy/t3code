@@ -17,3 +17,24 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+@media (max-width: 40rem) {
+  .action {
+    align-items: center;
+    max-inline-size: 4.5rem;
+  }
+
+  .detail {
+    display: none;
+  }
+
+  .label {
+    font-size: 0.875rem;
+    text-transform: capitalize;
+  }
+
+  .status {
+    min-inline-size: 4rem;
+    text-align: center;
+  }
+}

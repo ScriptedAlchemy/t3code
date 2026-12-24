@@ -23,18 +23,18 @@ import {
 } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
-import { followRelease } from "@t3tools/plugin-follow/release";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { cdp, page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { Button } from "~/components/ui/button";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { loadHostRemote } from "~/federation/host";
 import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { fileContextReference } from "~/lib/composerContextRecords";
@@ -46,8 +46,12 @@ import {
   installFakeEnvironment,
   threadWithHistory,
 } from "./fakeEnvironment";
+import { followRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
 import { createTestFederationHost } from "./federationHost";
+import { within } from "@testing-library/dom";
+import { commands } from "@rstest/browser";
+import { accessibleName } from "./browserActions";
 
 const labels: WorkspaceLabels = {
   agents: "Agents",
@@ -82,17 +86,13 @@ interface FollowModule {
   };
 }
 
-async function loadFollow(index: number) {
-  const release = followRelease();
-  const name = `follow_fixture_${index}`;
-  const runtime = createTestFederationHost();
-  runtime.registerRemotes([
-    { name, entry: new URL(release.artifacts.web.entry, window.location.href).href },
-  ]);
-  const module = await runtime.loadRemote<FollowModule>(`${name}/ui`);
-  expect(module?.runtimeIdentity.useState).toBe(useState);
-  expect(module?.runtimeIdentity.useSyncExternalStore).toBe(useSyncExternalStore);
-  expect(module?.runtimeIdentity.workspaceResourceKey).toBe(workspaceResourceKey);
+async function loadFollow() {
+  const release = followRelease;
+  createTestFederationHost();
+  const module = await loadHostRemote<FollowModule>(release.artifacts.web);
+  expect(module.runtimeIdentity.useState).toBe(useState);
+  expect(module.runtimeIdentity.useSyncExternalStore).toBe(useSyncExternalStore);
+  expect(module.runtimeIdentity.workspaceResourceKey).toBe(workspaceResourceKey);
   const registry = createComposerUiRegistry({
     format: 1,
     plugins: [{ enabled: true, release }],
@@ -203,7 +203,7 @@ function panel(
 }
 
 it("loads an independent Follow remote and lets user exploration win over ongoing agent activity", async () => {
-  const installed = await loadFollow(1);
+  const installed = await loadFollow();
   const first = work("first");
   const child = work("review", "child");
   const pending = {
@@ -213,10 +213,10 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
     targets: [{ kind: "activity", ...scope, itemId: "tool" }],
   } satisfies ActivityEntry;
   const owner = createActivityController(activity([first, child, pending]));
-  const attach = vi.fn<WorkspacePanelProps["actions"]["attachObservation"]>(() => ({
+  const attach = rs.fn<WorkspacePanelProps["actions"]["attachObservation"]>(() => ({
     status: "completed",
   }));
-  const open = vi.fn<WorkspacePanelProps["actions"]["openResource"]>(() => ({
+  const open = rs.fn<WorkspacePanelProps["actions"]["openResource"]>(() => ({
     status: "completed",
   }));
   using _resources = {
@@ -235,15 +235,17 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
   // The public contribution boundary does not need a router or an application connection.
   await using screen = await render(panel(props, installed.registry), { router: false });
   const resource = screen.getByTestId("controlled-resource-key");
-  await expect.element(resource).toHaveTextContent("src/first.ts");
+  await expect.element(resource).toContainText("src/first.ts");
   await expect
     .element(screen.getByTestId("controlled-resource"))
     .toHaveAttribute("data-live", "true");
   const root = screen.getByTestId("federated-follow-panel");
   expect(attach).not.toHaveBeenCalled();
 
-  const bounds = screen.getByTestId("controlled-resource").element().getBoundingClientRect();
-  await cdp().send("Input.dispatchMouseEvent", {
+  const bounds = within(screen.container)
+    .getByTestId("controlled-resource")
+    .getBoundingClientRect();
+  await commands.sendCdp("Input.dispatchMouseEvent", {
     type: "mouseWheel",
     x: bounds.left + bounds.width / 2,
     y: bounds.top + Math.min(bounds.height / 2, 80),
@@ -254,10 +256,10 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
   await expect
     .element(screen.getByTestId("controlled-resource"))
     .toHaveAttribute("data-live", "false");
-  await expect.element(screen.getByText(labels.newActivity)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(labels.newActivity)).not.toBeAttached();
   const second = work("second");
   await act(() => owner.publish(activity([first, child, pending, second])));
-  await expect.element(resource).toHaveTextContent("src/first.ts");
+  await expect.element(resource).toContainText("src/first.ts");
   await expect.element(screen.getByTestId("follow-new-activity")).toBeVisible();
   await screen.getByTestId("follow-pin").click();
   await expect.element(root).toHaveAttribute("data-follow-mode", "pinned");
@@ -266,23 +268,23 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
   await act(() =>
     owner.publish({ ...activity([first, child, pending, second, third]), status: "cached" }),
   );
-  await expect.element(resource).toHaveTextContent("src/first.ts");
-  await expect.element(screen.getByTestId("follow-status")).toHaveTextContent(labels.disconnected);
+  await expect.element(resource).toContainText("src/first.ts");
+  await expect.element(screen.getByTestId("follow-status")).toContainText(labels.disconnected);
   await screen.getByRole("button", { name: labels.unpin }).click();
-  await expect.element(resource).toHaveTextContent("src/first.ts");
+  await expect.element(resource).toContainText("src/first.ts");
   await expect.element(screen.getByRole("button", { name: labels.pin })).toBeVisible();
   await screen.getByTestId("follow-toggle").click();
-  await expect.element(resource).toHaveTextContent("src/third.ts");
-  await expect.element(screen.getByText(labels.newActivity)).not.toBeInTheDocument();
+  await expect.element(resource).toContainText("src/third.ts");
+  await expect.element(screen.getByText(labels.newActivity)).not.toBeAttached();
   await expect.element(root).toHaveAttribute("data-follow-mode", "following");
   await expect
     .element(screen.getByTestId("controlled-resource"))
     .toHaveAttribute("data-live", "true");
 
   await screen.getByRole("button", { name: "Review agent", exact: true }).click();
-  await expect.element(resource).toHaveTextContent("src/review.ts");
+  await expect.element(resource).toContainText("src/review.ts");
   await act(() => owner.publish(activity([first, child, pending, second, third, work("fourth")])));
-  await expect.element(resource).toHaveTextContent("src/review.ts");
+  await expect.element(resource).toContainText("src/review.ts");
   expect(attach).not.toHaveBeenCalled();
   await screen.getByTestId("follow-attach").click();
   expect(attach).toHaveBeenCalledExactlyOnceWith({
@@ -292,29 +294,29 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
   });
   await expect
     .element(screen.getByTestId("follow-attachment-status"))
-    .toHaveTextContent(labels.attached);
+    .toContainText(labels.attached);
   attach.mockReturnValueOnce({ status: "refused", reason: "stale-observation" });
   await screen.getByTestId("follow-attach").click();
   await expect
     .element(screen.getByTestId("follow-attachment-status"))
-    .toHaveTextContent(labels.attachUnavailable);
+    .toContainText(labels.attachUnavailable);
   expect(attach).toHaveBeenCalledTimes(2);
   await screen.getByTestId("follow-open").click();
   expect(open).toHaveBeenCalledExactlyOnceWith(child.targets[0]);
 
   await act(() => installed.unregister());
   await expect.element(screen.getByTestId("follow-unavailable")).toBeVisible();
-  await expect.element(root).not.toBeInTheDocument();
+  await expect.element(root).not.toBeAttached();
   expect(installed.registry.getSnapshot().workspacePanels).toHaveLength(0);
   await act(() => installed.registry.register(installed.release, installed.module));
   await expect.element(root).toHaveAttribute("data-follow-mode", "following");
-  await expect.element(resource).toHaveTextContent("src/fourth.ts");
+  await expect.element(resource).toContainText("src/fourth.ts");
   expect(attach).toHaveBeenCalledTimes(2);
   expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
 });
 
 it("does not carry a pinned view or observation into another environment or a deleted scope", async () => {
-  const installed = await loadFollow(2);
+  const installed = await loadFollow();
   const owner = createActivityController(activity([work("first")]));
   const otherScope = { ...scope, environmentId: "other-environment" };
   const otherWork = work("other", "parent", otherScope);
@@ -344,9 +346,7 @@ it("does not carry a pinned view or observation into another environment or a de
   };
   // This drives the public contribution boundary, not application routing.
   await using screen = await render(panel(props, installed.registry), { router: false });
-  await expect
-    .element(screen.getByTestId("controlled-resource-key"))
-    .toHaveTextContent("src/first.ts");
+  await expect.element(screen.getByTestId("controlled-resource-key")).toContainText("src/first.ts");
   await expect.element(screen.getByTestId("follow-open")).toBeDisabled();
   await screen.getByTestId("follow-pin").click();
   await expect
@@ -355,32 +355,27 @@ it("does not carry a pinned view or observation into another environment or a de
   await screen.rerender(
     panel({ ...props, scope: otherScope, activity: other.controller }, installed.registry),
   );
-  await expect
-    .element(screen.getByTestId("controlled-resource-key"))
-    .toHaveTextContent("src/other.ts");
+  await expect.element(screen.getByTestId("controlled-resource-key")).toContainText("src/other.ts");
   await expect
     .element(screen.getByTestId("federated-follow-panel"))
     .toHaveAttribute("data-follow-mode", "following");
   await act(() => owner.publish(activity([work("late-old-environment")])));
-  await expect
-    .element(screen.getByTestId("controlled-resource-key"))
-    .toHaveTextContent("src/other.ts");
+  await expect.element(screen.getByTestId("controlled-resource-key")).toContainText("src/other.ts");
   await screen.getByTestId("follow-attach").click();
   expect(attached).toEqual([otherWork.targets[0]]);
   await act(() => other.publish({ ...activity([otherWork], otherScope), status: "deleted" }));
-  await expect.element(screen.getByTestId("follow-empty")).toHaveTextContent(labels.unavailable);
-  await expect.element(screen.getByTestId("controlled-resource-key")).not.toBeInTheDocument();
+  await expect.element(screen.getByTestId("follow-empty")).toContainText(labels.unavailable);
+  await expect.element(screen.getByTestId("controlled-resource-key")).not.toBeAttached();
   expect(attached).toHaveLength(1);
 });
 
 it("isolates two workspace contributions that share one remote component and registration", async () => {
-  const loaded = await loadFollow(3);
+  const loaded = await loadFollow();
   loaded.registry.dispose();
-  const contribution = loaded.module?.uiPlugin.contributions.find(
+  const contribution = loaded.module.uiPlugin.contributions.find(
     (candidate) => candidate.kind === "workspace.panel",
   );
-  if (!loaded.module || !contribution)
-    throw new Error("The Follow artifact has no workspace panel.");
+  if (!contribution) throw new Error("The Follow artifact has no workspace panel.");
   const release: UiPluginRelease = {
     ...loaded.release,
     contributions: [
@@ -417,9 +412,7 @@ it("isolates two workspace contributions that share one remote component and reg
   };
   // Both contributions use the same emitted component; only the public host contribution identity differs.
   await using screen = await render(panel(props, registry), { router: false });
-  await expect
-    .element(screen.getByTestId("controlled-resource-key"))
-    .toHaveTextContent("src/first.ts");
+  await expect.element(screen.getByTestId("controlled-resource-key")).toContainText("src/first.ts");
   await screen.getByTestId("follow-pin").click();
   await expect
     .element(screen.getByTestId("federated-follow-panel"))
@@ -431,7 +424,7 @@ it("isolates two workspace contributions that share one remote component and reg
     .toHaveAttribute("data-follow-mode", "following");
   await expect
     .element(screen.getByTestId("controlled-resource-key"))
-    .toHaveTextContent("src/second.ts");
+    .toContainText("src/second.ts");
 });
 
 it.each([
@@ -453,7 +446,7 @@ it.each([
 ])(
   "preserves the mounted $kind view across opaque tools and repeated resource activity",
   async (target) => {
-    const installed = await loadFollow(target.kind === "preview" ? 4 : 5);
+    const installed = await loadFollow();
     const first: ActivityEntry = {
       ...work("open"),
       kind: "dynamic_tool",
@@ -480,7 +473,7 @@ it.each([
       targets: [{ ...target }],
     };
     const owner = createActivityController(activity([first]));
-    const attach = vi.fn<WorkspacePanelProps["actions"]["attachObservation"]>(() => ({
+    const attach = rs.fn<WorkspacePanelProps["actions"]["attachObservation"]>(() => ({
       status: "completed",
     }));
     using _resources = {
@@ -498,22 +491,22 @@ it.each([
     };
     await using screen = await render(panel(props, installed.registry), { router: false });
     const view = screen.getByTestId("controlled-resource");
-    const mountedView = view.element();
+    const mountedView = within(screen.container).getByTestId("controlled-resource");
     await expect.element(view).toHaveAttribute("data-live", "true");
     await act(() => owner.publish(activity([first, pending])));
     await expect
       .element(screen.getByRole("button", { name: pending.title, exact: true }))
       .toHaveAttribute("aria-pressed", "false");
-    expect(view.element()).toBe(mountedView);
+    expect(within(screen.container).getByTestId("controlled-resource")).toBe(mountedView);
     await expect
       .element(screen.getByTestId("controlled-resource-key"))
-      .toHaveTextContent(workspaceResourceKey(target));
+      .toContainText(workspaceResourceKey(target));
 
     await act(() => owner.publish(activity([first, resolved])));
     await expect
       .element(screen.getByRole("button", { name: resolved.title, exact: true }))
       .toHaveAttribute("aria-pressed", "true");
-    expect(view.element()).toBe(mountedView);
+    expect(within(screen.container).getByTestId("controlled-resource")).toBe(mountedView);
     await screen.getByTestId("follow-pin").click();
     await expect.element(view).toHaveAttribute("data-live", "false");
     const next: ActivityEntry = {
@@ -528,13 +521,13 @@ it.each([
     await expect
       .element(screen.getByRole("button", { name: resolved.title, exact: true }))
       .toHaveAttribute("aria-pressed", "true");
-    expect(view.element()).toBe(mountedView);
+    expect(within(screen.container).getByTestId("controlled-resource")).toBe(mountedView);
     await screen.getByTestId("follow-toggle").click();
     await expect.element(view).toHaveAttribute("data-live", "true");
     await expect
       .element(screen.getByRole("button", { name: next.title, exact: true }))
       .toHaveAttribute("aria-pressed", "true");
-    expect(view.element()).toBe(mountedView);
+    expect(within(screen.container).getByTestId("controlled-resource")).toBe(mountedView);
     expect(attach).not.toHaveBeenCalled();
     await screen.getByTestId("follow-attach").click();
     expect(attach).toHaveBeenCalledExactlyOnceWith({
@@ -548,8 +541,8 @@ it.each([
     await act(() => owner.publish(activity([first, resolved, next, file])));
     await expect
       .element(screen.getByTestId("controlled-resource-key"))
-      .toHaveTextContent("src/source-after-observing.ts");
-    const mountedFile = view.element();
+      .toContainText("src/source-after-observing.ts");
+    const mountedFile = within(screen.container).getByTestId("controlled-resource");
     expect(mountedFile).not.toBe(mountedView);
     const revisedFile: ActivityEntry = {
       ...file,
@@ -570,7 +563,7 @@ it.each([
     await expect
       .element(screen.getByRole("button", { name: revisedFile.title, exact: true }))
       .toHaveAttribute("aria-pressed", "true");
-    expect(view.element()).not.toBe(mountedFile);
+    expect(within(screen.container).getByTestId("controlled-resource")).not.toBe(mountedFile);
   },
 );
 
@@ -583,12 +576,12 @@ function ShortResourceView({ resource }: WorkspaceResourceViewProps) {
 }
 
 it("pauses over blank resource space, keyboard inspection and explicit Open", async () => {
-  const installed = await loadFollow(6);
+  const installed = await loadFollow();
   const first = work("short-file");
   const second = work("later-file");
   const third = work("last-file");
   const owner = createActivityController(activity([first]));
-  const open = vi.fn<WorkspacePanelProps["actions"]["openResource"]>(() => ({
+  const open = rs.fn<WorkspacePanelProps["actions"]["openResource"]>(() => ({
     status: "completed",
   }));
   using _resources = {
@@ -608,11 +601,13 @@ it("pauses over blank resource space, keyboard inspection and explicit Open", as
   await using screen = await render(panel(props, installed.registry), { router: false });
   const root = screen.getByTestId("federated-follow-panel");
   const view = screen.getByTestId("short-resource");
-  await expect.element(view).toHaveTextContent("src/short-file.ts");
-  const bounds = screen.getByTestId("follow-resource").element().getBoundingClientRect();
-  const contentBounds = view.element().getBoundingClientRect();
+  await expect.element(view).toContainText("src/short-file.ts");
+  const bounds = within(screen.container).getByTestId("follow-resource").getBoundingClientRect();
+  const contentBounds = within(screen.container)
+    .getByTestId("short-resource")
+    .getBoundingClientRect();
   expect(bounds.bottom).toBeGreaterThan(contentBounds.bottom + 20);
-  await cdp().send("Input.dispatchMouseEvent", {
+  await commands.sendCdp("Input.dispatchMouseEvent", {
     type: "mouseWheel",
     x: bounds.left + bounds.width / 2,
     y: bounds.bottom - 10,
@@ -621,19 +616,19 @@ it("pauses over blank resource space, keyboard inspection and explicit Open", as
   });
   await expect.element(root).toHaveAttribute("data-follow-mode", "paused");
   await act(() => owner.publish(activity([first, second])));
-  await expect.element(view).toHaveTextContent("src/short-file.ts");
+  await expect.element(view).toContainText("src/short-file.ts");
 
   await screen.getByTestId("follow-toggle").click();
-  await expect.element(view).toHaveTextContent("src/later-file.ts");
-  view.element().focus();
-  await cdp().send("Input.dispatchKeyEvent", {
+  await expect.element(view).toContainText("src/later-file.ts");
+  within(screen.container).getByTestId("short-resource").focus();
+  await commands.sendCdp("Input.dispatchKeyEvent", {
     type: "keyDown",
     key: "PageDown",
     code: "PageDown",
     windowsVirtualKeyCode: 34,
     nativeVirtualKeyCode: 34,
   });
-  await cdp().send("Input.dispatchKeyEvent", {
+  await commands.sendCdp("Input.dispatchKeyEvent", {
     type: "keyUp",
     key: "PageDown",
     code: "PageDown",
@@ -646,7 +641,7 @@ it("pauses over blank resource space, keyboard inspection and explicit Open", as
   expect(open).toHaveBeenCalledExactlyOnceWith(second.targets[0]);
   await expect.element(root).toHaveAttribute("data-follow-mode", "paused");
   await act(() => owner.publish(activity([first, second, third])));
-  await expect.element(view).toHaveTextContent("src/later-file.ts");
+  await expect.element(view).toContainText("src/later-file.ts");
 });
 
 it("opens the emitted Follow panel, reveals a source citation, and retains the draft on reopen", async () => {
@@ -655,7 +650,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
   };
-  const { registry, unregister } = await loadFollow(10);
+  const { registry, unregister } = await loadFollow();
   using _unregister = { [Symbol.dispose]: unregister };
   using _composition = { [Symbol.dispose]: installUiComposition(registry) };
   const owner = threadWithHistory("follow-route", 1);
@@ -706,7 +701,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   using _environment = installFakeEnvironment([
     { ...owner, items: [...owner.items, change, command, search] },
   ]);
-  const readDetail = vi.fn(({ threadId, itemId }: OrchestrationV2GetTurnItemInput) =>
+  const readDetail = rs.fn(({ threadId, itemId }: OrchestrationV2GetTurnItemInput) =>
     Effect.succeed({
       item:
         threadId !== owner.id
@@ -747,7 +742,11 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   const commandsBefore = dispatchedCommands().length;
   const menu = screen.getByRole("button", { name: "Add panel surface", exact: true });
   const openFollow = async () => {
-    if (menu.query() === null) {
+    if (
+      within(screen.container).queryByRole("button", {
+        name: accessibleName("Add panel surface", true),
+      }) === null
+    ) {
       await screen.getByRole("button", { name: "Toggle right panel", exact: true }).click();
     }
     await menu.click();
@@ -756,13 +755,26 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   await openFollow();
   const follow = screen.getByTestId("federated-follow-panel");
   const resource = follow.getByTestId("follow-resource");
+  const readLine = (text: string) => {
+    const panel = within(screen.container).getByTestId("federated-follow-panel");
+    const scroller = within(panel)
+      .getByTestId("follow-resource")
+      .querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    const line = Array.from(scroller.querySelectorAll("diffs-container"))
+      .flatMap((host) =>
+        Array.from(host.shadowRoot?.querySelectorAll<HTMLElement>("[data-line]") ?? []),
+      )
+      .find((element) => element.textContent?.trim() === text);
+    if (!line) throw new Error(`No rendered line for ${text}`);
+    return { line, scroller };
+  };
   const expectCitationInView = async () => {
-    const citation = resource.getByText("const line250 = 250;", { exact: true });
-    await expect.element(citation).toBeVisible();
-    await vi.waitFor(() => {
-      const scroller = resource.element().querySelector(".file-preview-virtualizer")!;
+    const citation = "const line250 = 250;";
+    await expect.element(resource.getByText(citation, { exact: true })).toBeVisible();
+    await rs.waitFor(() => {
+      const { line, scroller } = readLine(citation);
       const viewport = scroller.getBoundingClientRect();
-      const row = citation.element().getBoundingClientRect();
+      const row = line.getBoundingClientRect();
       expect(scroller.scrollTop).toBeGreaterThan(0);
       expect(row.top).toBeGreaterThanOrEqual(viewport.top);
       expect(row.bottom).toBeLessThanOrEqual(viewport.bottom);
@@ -783,7 +795,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
 
   for (const number of [250, 251]) {
     const identifier = `line${number}`;
-    const line = resource.getByText(`const ${identifier} = ${number};`, { exact: true }).element();
+    const { line } = readLine(`const ${identifier} = ${number};`);
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
     let selected = walker.nextNode();
     while (selected && !selected.textContent?.includes(identifier)) selected = walker.nextNode();
@@ -798,7 +810,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
     await attach.click();
     await expect
       .element(follow.getByTestId("follow-attachment-status"))
-      .toHaveTextContent("Attached to draft");
+      .toContainText("Attached to draft");
   }
   const prompt = draft().prompt;
   expect(draft().files).toHaveLength(3);
@@ -815,7 +827,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   );
 
   await screen.getByRole("button", { name: "Close Follow", exact: true }).click();
-  await expect.element(follow).not.toBeInTheDocument();
+  await expect.element(follow).not.toBeAttached();
   await openFollow();
   await expect.element(follow).toHaveAttribute("data-follow-mode", "following");
   await expectCitationInView();

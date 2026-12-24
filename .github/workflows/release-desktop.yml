@@ -39,10 +39,6 @@ on:
       label:
         required: true
         type: string
-      use_intel_mac:
-        required: false
-        default: false
-        type: boolean
       platform:
         required: true
         type: string
@@ -133,9 +129,9 @@ permissions:
 jobs:
   build:
     name: Build ${{ inputs.label }}
-    # Only literal hosted pools can be selected. Windows cross-compiles on Linux.
+    # Windows cross-compiles on Linux.
     runs-on: >-
-      ${{ inputs.platform == 'mac' && (inputs.use_intel_mac && 'macos-26-intel' || 'macos-latest') ||
+      ${{ inputs.platform == 'mac' && 'macos-latest' ||
           inputs.platform == 'linux' && inputs.arch == 'arm64' && 'ubuntu-24.04-arm' ||
           'ubuntu-24.04' }}
     # Windows waits for the Linux CLI archive inside its own budget (see
@@ -238,7 +234,11 @@ jobs:
             cert_path="$compatible_cert_path"
           fi
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          keychains=("$keychain")
+          while IFS= read -r path; do
+            keychains+=("$path")
+          done < <(security list-keychains -d user | sed -n 's/^[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p')
+          security list-keychains -d user -s "${keychains[@]}"
           identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
           if [[ -z "$identity" ]]; then
             echo "No Developer ID Application identity found in CSC_LINK." >&2
@@ -247,6 +247,11 @@ jobs:
           echo "::add-mask::$keychain_password"
           echo "T3CODE_MACOS_SIGNING_CERTIFICATE=$cert_path" >> "$GITHUB_ENV"
           echo "T3CODE_CLI_MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          if [[ "${{ inputs.untrusted_bundle }}" != "true" ]]; then
+            signing_bin="$(mktemp -d "$RUNNER_TEMP/signing-bin.XXXXXXXX")"
+            install -m 755 .github/scripts/codesign-with-retry.sh "$signing_bin/codesign"
+            echo "$signing_bin" >> "$GITHUB_PATH"
+          fi
           echo "macOS CLI signing enabled."
 
       # pnpm checks the lockfile and policy before reusing this result. A missing
@@ -796,11 +801,30 @@ jobs:
           set -euo pipefail
           check=(node scripts/smoke-desktop-app.ts --artifacts-dir "$RUNNER_TEMP/desktop-launch-check")
           if [[ "${{ inputs.platform }}" == "mac" ]]; then
+            # A test build can otherwise block on the installed app's keychain prompt.
+            check+=(--isolated)
             mount="$RUNNER_TEMP/desktop-launch-dmg"
             hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$(ls "$GITHUB_WORKSPACE"/release/*.dmg)"
             trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
             app=$(ls -d "$mount"/*.app)
             executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+            if [[ "${{ inputs.arch }}" == "x64" ]]; then
+              if [[ "$(uname -m)" == arm64 ]]; then
+                check+=(--rosetta)
+              fi
+              resources="$app/Contents/Resources"
+              lipo "$app/Contents/MacOS/$executable" -verify_arch x86_64
+              lipo "$resources/resource-monitor/t3-resource-monitor" -verify_arch x86_64
+              # Some packages also carry Linux prebuilds. Only check Mach-O addons.
+              found_native=false
+              while IFS= read -r -d '' addon; do
+                if [[ "$(file -b "$addon")" == Mach-O* ]]; then
+                  found_native=true
+                  lipo "$addon" -verify_arch x86_64 || { echo "::error::Wrong architecture in $addon"; exit 1; }
+                fi
+              done < <(find "$resources" -type f -name '*.node' -print0)
+              [[ "$found_native" == true ]] || { echo "::error::No macOS native modules found"; exit 1; }
+            fi
             "${check[@]}" --executable "$app/Contents/MacOS/$executable" \
               --server-entry "$app/Contents/Resources/app.asar/apps/server/dist/bin.mjs"
           else

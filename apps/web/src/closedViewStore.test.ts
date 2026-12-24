@@ -5,7 +5,7 @@ import {
   type PreviewSessionSnapshot,
   ThreadId,
 } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "@rstest/core";
 
 import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
 

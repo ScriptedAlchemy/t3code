@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { ClientMetrics, compareClientMetrics, soakLeaks, type Switch } from "./report.ts";
 import { analyzeTrace, END_LABEL, MARK_PREFIX, type TraceEvent } from "./trace.ts";
 

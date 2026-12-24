@@ -63,6 +63,7 @@ export const DomainReceipt = Schema.Struct({
   ...DomainIdentity.fields,
   commandId: Schema.String,
   sessionId: Schema.optionalKey(Schema.String),
+  callerVersion: Schema.optionalKey(Schema.Literal(2)),
   commandName: Schema.String,
   commandVersion: Schema.String,
   fingerprint: Schema.String,
@@ -143,6 +144,7 @@ export interface DomainWrite extends DomainIdentity {
   readonly coreRevisions: ReadonlyArray<CoreRevision>;
   readonly projectStorageRevisions?: ReadonlyArray<ProjectStorageRevision>;
   readonly commandScopeFence?: CommandScopeFence;
+  readonly allowThreadAdvance?: boolean;
   readonly sources?: ReadonlyArray<FeatureTaskSourceReference>;
   readonly logicalTime: string;
   readonly eventIds: ReadonlyArray<string>;
@@ -159,7 +161,7 @@ type CommandReceiptIdentity = Pick<
   | "commandVersion"
   | "fingerprint"
   | "sessionId"
->;
+> & { readonly legacyCommandId?: (sessionId: string) => string };
 
 export class DomainStore extends Context.Service<
   DomainStore,
@@ -334,12 +336,60 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       },
       Effect.mapError(storageError("receipt")),
     );
+    const domainKey = (plugin: string, domain: string) => JSON.stringify([plugin, domain]);
+    // Only older hosts issued these receipts. Bound the compatibility lookup to that fixed
+    // history so a busy plugin does not rescan every new command on each retry miss.
+    const legacyCommands = yield* Effect.cached(
+      sql<{ plugin_id: string; domain_id: string; command_id: string; session: string }>`
+        SELECT plugin_id, domain_id, command_id, json_extract(receipt_json, '$.sessionId') AS session
+        FROM plugin_domain_commands
+        WHERE command_id GLOB 'feature-*' AND json_valid(receipt_json)
+          AND json_extract(receipt_json, '$.callerVersion') IS NULL
+          AND json_type(receipt_json, '$.sessionId') = 'text'
+      `.pipe(
+        Effect.map((rows) => {
+          const byDomain = new Map<string, Map<string, Set<string>>>();
+          for (const row of rows) {
+            const key = domainKey(row.plugin_id, row.domain_id);
+            const sessions = byDomain.get(key) ?? new Map<string, Set<string>>();
+            const commands = sessions.get(row.session) ?? new Set<string>();
+            commands.add(row.command_id);
+            sessions.set(row.session, commands);
+            byDomain.set(key, sessions);
+          }
+          return byDomain;
+        }),
+      ),
+    );
     const replayReceipt: DomainStore["Service"]["replayReceipt"] = Effect.fn(
       "DomainStore.replayReceipt",
     )(
       function* (identity) {
         const previous = yield* receipt(identity.pluginId, identity.domainId, identity.commandId);
-        if (previous === null) return null;
+        if (previous === null) {
+          if (identity.legacyCommandId !== undefined) {
+            const key = domainKey(identity.pluginId, identity.domainId);
+            const sessions = (yield* legacyCommands).get(key);
+            for (const [session, commands] of sessions ?? []) {
+              const id = identity.legacyCommandId(session);
+              if (!commands.has(id)) continue;
+              const old = yield* receipt(identity.pluginId, identity.domainId, id);
+              // The old session does not prove which thread called the tool. Neither disclose
+              // its result nor repeat its effects, even if the retry changed the input.
+              if (
+                old &&
+                old.callerVersion === undefined &&
+                old.sessionId === session &&
+                sameScope(old.scope, identity.scope)
+              )
+                return yield* new DomainError({
+                  operation: "replay-receipt",
+                  reason: "command-conflict",
+                });
+            }
+          }
+          return null;
+        }
         const expected = previous.fingerprint.startsWith(fingerprintPrefix)
           ? digestCommandIdentity(identity)
           : identity.fingerprint;
@@ -845,14 +895,16 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           // Source invalidation cancels a job. Check it before a coincident
           // scope change can send the same obsolete job back for retry.
           yield* service.assertTaskSources(write, write.sources ?? []);
-          if (
-            write.commandScopeFence !== undefined &&
-            !Equal.equals(
-              write.commandScopeFence,
-              yield* readCommandScopeFence(write.scope, "include-archived"),
-            )
-          ) {
-            return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
+          // Compare under the commit lock. An unrelated reply can advance the task's own
+          // revision again between model delivery and settlement.
+          if (write.commandScopeFence !== undefined) {
+            const scope = yield* readCommandScopeFence(write.scope, "include-archived");
+            const expected = write.allowThreadAdvance
+              ? { ...write.commandScopeFence, threadRevision: scope.threadRevision }
+              : write.commandScopeFence;
+            if (!Equal.equals(expected, scope)) {
+              return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
+            }
           }
           const current = yield* inspect(write);
           if (current !== null && current.stateVersion !== write.stateVersion) {
@@ -872,7 +924,11 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             }
           }
           const revisions = yield* coreRevisions(
-            write.coreRevisions.map((entry) => entry.threadId),
+            write.coreRevisions
+              .filter(
+                (entry) => !write.allowThreadAdvance || entry.threadId !== write.scope.threadId,
+              )
+              .map((entry) => entry.threadId),
           );
           if (
             revisions.some(
@@ -991,6 +1047,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             domainId: write.domainId,
             scope: write.scope,
             commandId: write.commandId,
+            callerVersion: 2,
             ...(write.sessionId === undefined ? {} : { sessionId: write.sessionId }),
             commandName: write.commandName,
             commandVersion: write.commandVersion,

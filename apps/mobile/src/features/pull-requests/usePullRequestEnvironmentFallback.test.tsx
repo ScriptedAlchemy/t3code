@@ -3,33 +3,34 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId } from "@t3tools/contracts";
 import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 import type { PullRequestEnvironmentTarget } from "./pullRequestEnvironmentFallback";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   environments: [] as ReadonlyArray<WorkspaceEnvironment>,
   isReady: true,
   projects: [] as ReadonlyArray<EnvironmentProject>,
-  navigation: { setParams: vi.fn<(params: Partial<PullRequestEnvironmentTarget>) => void>() },
+  navigation: { setParams: rs.fn<(params: Partial<PullRequestEnvironmentTarget>) => void>() },
 }));
 
-vi.mock("@react-navigation/native", async () => {
-  const { useEffect } = await import("react");
+rs.mock("@react-navigation/native", () => {
+  const { useEffect } = react2;
   return {
     useNavigation: () => mocks.navigation,
     // The screen under test is focused, so its focus effect runs like an effect.
     useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
   };
 });
-vi.mock("../../state/entities", () => ({ useProjects: () => mocks.projects }));
-vi.mock("../../state/workspace", () => ({
+rs.mock("../../state/entities", () => ({ useProjects: () => mocks.projects }));
+rs.mock("../../state/workspace", () => ({
   useWorkspaceEnvironments: () => mocks.environments,
   useConnectionsReady: () => mocks.isReady,
 }));
 
 import { usePullRequestEnvironmentFallback } from "./usePullRequestEnvironmentFallback";
+import * as react2 from "react" with { rstest: "importActual" };
 
 function environment(
   environmentId: string,
@@ -65,7 +66,7 @@ function setup() {
   );
   const container = document.createElement("div");
   const root = createRoot(container);
-  mocks.navigation.setParams = vi.fn();
+  mocks.navigation.setParams = rs.fn();
   function Probe() {
     const [params, updateParams] = useState({
       environmentId: "requested",

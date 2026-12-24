@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   EnvironmentId,
   PLUGIN_SUBSCRIPTION_MAX_EVENTS,
@@ -607,6 +607,15 @@ describe("DomainStore thread lifecycle", () => {
         { threadId: otherThread, revision: 1 },
       ]);
       expect((yield* statuses)["d-other"]).toBe("pending");
+      const replace = {
+        ...write(2),
+        scope: otherScope,
+        coreRevisions: [{ threadId: otherThread, revision: 1 }],
+      };
+      yield* sql.withTransaction(store.persist(replace, 1));
+      expect((yield* store.inspect(replace))?.relations).toEqual([
+        { localId: "related", targetThreadId: "thread:related:2" },
+      ]);
     }).pipe(Effect.provide(hostLayer)),
   );
 

@@ -1,12 +1,12 @@
 import type { SpeechPcm } from "@t3tools/shared/speech";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 
 it("never uploads a recording whose grant changed while the phone decoded it", async () => {
   let grant = 1;
   const decoding = Promise.withResolvers<void>();
   const decoded = Promise.withResolvers<Uint8Array>();
-  const upload = vi.fn(async () => "hello");
+  const upload = rs.fn(async () => "hello");
   const transcriber = createEnvironmentTranscriber({
     canSend: () => grant === 1,
     prepare: async () => "en",
@@ -27,7 +27,7 @@ it("never uploads a recording whose grant changed while the phone decoded it", a
 });
 
 it("uploads the decoded 16-bit samples only after the recording is finished", async () => {
-  const upload = vi.fn(async (pcm: SpeechPcm) => {
+  const upload = rs.fn(async (pcm: SpeechPcm) => {
     expect(pcm).toEqual({ s16le: new Uint8Array([0, 128, 0, 64]) });
     return "hello";
   });

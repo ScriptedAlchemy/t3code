@@ -1,6 +1,6 @@
 import * as NodeURL from "node:url";
 
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 
 import { smokeCodeIntelligenceProcess } from "./code-intelligence-smoke.ts";

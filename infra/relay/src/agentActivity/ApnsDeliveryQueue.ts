@@ -1,4 +1,7 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
+import { stableStringify } from "@t3tools/shared/relaySigning";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -79,6 +82,7 @@ export class ApnsDeliveryQueue extends Context.Service<
 const make = Effect.gen(function* () {
   const sender = yield* ApnsDeliveryQueueSender;
   const random = yield* SecureRandom.SecureRandom;
+  const crypto = yield* Digest.Digest;
   const config = yield* RelayConfiguration.RelayConfiguration;
   const mac = yield* Mac.Mac;
 
@@ -149,7 +153,29 @@ const make = Effect.gen(function* () {
           "relay.thread_id": input.notification.threadId,
         });
         const now = yield* DateTime.now;
-        const jobId = yield* random.uuidV4().pipe(
+        // A retry after a lost publish reply is a new queue message for the same alert.
+        // Reuse the per-device delivery claim, including when two publishes race.
+        const { environmentId, threadId, phase, updatedAt } = input.notification;
+        const id =
+          phase === undefined || updatedAt === undefined
+            ? random.uuidV4()
+            : crypto
+                .digest(
+                  Digest.sha256,
+                  new TextEncoder().encode(
+                    stableStringify([
+                      "push_notification",
+                      input.userId,
+                      input.deviceId,
+                      environmentId,
+                      threadId,
+                      phase,
+                      updatedAt,
+                    ]),
+                  ),
+                )
+                .pipe(Effect.map(Hex.encode));
+        const jobId = yield* id.pipe(
           Effect.mapError(
             (cause) =>
               new ApnsDeliveryQueueSendError({

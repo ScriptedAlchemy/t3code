@@ -1,23 +1,23 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { type PreviewViewportSetting } from "@t3tools/contracts";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   resize: Symbol("preview-resize"),
-  runAtomCommand: vi.fn(),
-  updatePreviewServerSnapshot: vi.fn(),
+  runAtomCommand: rs.fn(),
+  updatePreviewServerSnapshot: rs.fn(),
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   runAtomCommand: mocks.runAtomCommand,
   squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
 }));
-vi.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
-vi.mock("~/state/preview", () => ({ previewEnvironment: { resize: mocks.resize } }));
-vi.mock("~/previewStateStore", () => ({
+rs.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+rs.mock("~/state/preview", () => ({ previewEnvironment: { resize: mocks.resize } }));
+rs.mock("~/previewStateStore", () => ({
   updatePreviewServerSnapshot: mocks.updatePreviewServerSnapshot,
 }));
-vi.mock("~/components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+rs.mock("~/components/ui/toast", () => ({ toastManager: { add: rs.fn() } }));
 
 import { queueBrowserViewportCommit } from "./browserViewportActions";
 

@@ -2,28 +2,32 @@ import { RegistryContext } from "@effect/atom-react";
 import { AtomRegistry } from "effect/reactivity";
 import "~/index.css";
 import { EnvironmentId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render, stubGlobal } from "../../../test/render";
 
-vi.mock(import("~/state/device"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/device"), () => ({
+  ...rs.requireActual<typeof import("~/state/device")>("~/state/device"),
   useDeviceHubAccess: () => access,
 }));
-vi.mock(import("./DevicePhoneViewport"), () => ({
+rs.mock(import("./DevicePhoneViewport"), () => ({
   DevicePhoneViewport: () => <></>,
 }));
 import { DeviceStreamView } from "./DeviceStreamView";
+
+import { within } from "@testing-library/dom";
+import { page } from "@rstest/browser";
 
 const access = { httpBase: "http://test", wsBase: "ws://test", query: {}, credentials: true };
 function setup() {
   const registry = AtomRegistry.make();
   const touches: unknown[] = [];
-  const image = vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(() => {});
+  const image = rs.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(() => {});
   // Select MJPEG without starting a WebCodecs decoder. Input uses the real stream client.
   const decoder = stubGlobal("VideoDecoder", undefined);
   Reflect.deleteProperty(globalThis, "VideoDecoder");
+  // Closing the page while a peer gathers candidates stalls every other page's requests for 14 s.
+  const peer = stubGlobal("RTCPeerConnection", undefined);
   const fetch = stubGlobal("fetch", () => Promise.resolve(new Response("prime")));
   // The client opens its input socket only after the MJPEG prime resolves.
   type InputSocket = {
@@ -62,6 +66,7 @@ function setup() {
       socket[Symbol.dispose]();
       fetch[Symbol.dispose]();
       decoder[Symbol.dispose]();
+      peer[Symbol.dispose]();
     },
     touches,
     async configure(inputUnavailable = false) {
@@ -162,11 +167,10 @@ it("lets Tab and Shift+Tab leave the screen while input is unavailable", async (
   );
   await act(() => input.configure(true));
   await expect.element(screen.getByText("Input disconnected", { exact: true })).toBeVisible();
-  const deviceScreen = screen.getByRole("application");
-  deviceScreen.element().focus();
-  await userEvent.tab();
-  await expect.element(screen.getByRole("button", { name: "After" })).toHaveFocus();
-  deviceScreen.element().focus();
-  await userEvent.tab({ shift: true });
-  await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+  within(screen.container).getByRole("application").focus();
+  await page.keyboard.tab();
+  await expect.element(screen.getByRole("button", { name: "After" })).toBeFocused();
+  within(screen.container).getByRole("application").focus();
+  await page.keyboard.tab({ shift: true });
+  await expect.element(screen.getByRole("button", { name: "Before" })).toBeFocused();
 });

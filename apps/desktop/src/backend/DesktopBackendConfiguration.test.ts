@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import { DesktopBackendBootstrap, type FeatureInstallPointer } from "@t3tools/contracts";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import {
@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
@@ -43,7 +44,7 @@ const layerShellEnvironment = (prepared = true) =>
 const layerBackendConfiguration = (prepared = true) =>
   DesktopBackendConfiguration.layer.pipe(
     Layer.provide(layerShellEnvironment(prepared)),
-    Layer.provide(DesktopState.layer),
+    Layer.provideMerge(DesktopState.layer),
   );
 
 const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
@@ -115,6 +116,7 @@ const withHarness = <A, E, R>(
     | DesktopEnvironment.DesktopEnvironment
     | FileSystem.FileSystem
     | DesktopBackendConfiguration.DesktopBackendConfiguration
+    | DesktopState.DesktopState
   >,
   prepared = true,
 ) =>
@@ -254,6 +256,10 @@ describe("DesktopBackendConfiguration", () => {
             config.env?.T3CODE_PSTACK_SOURCE_ROOT,
             source === "packaged" ? sourceRoot : undefined,
           );
+          assert.deepEqual(
+            config.bootstrap.packagedPluginDefaults,
+            source === "development" ? undefined : { appPath: "/repo", resourcesPath: baseDir },
+          );
         }).pipe(
           Effect.provide(
             layerBackendConfiguration().pipe(
@@ -297,13 +303,17 @@ describe("DesktopBackendConfiguration", () => {
         yield* fs.writeFileString(activation, JSON.stringify({ format: 1, active: pin }));
         const first = yield* configuration.resolvePrimary;
         yield* fs.remove(activation);
+        const { heldProviderPlugins } = yield* DesktopState.DesktopState;
+        yield* Ref.set(heldProviderPlugins, new Set(["example/provider"]));
         const second = yield* configuration.resolvePrimary;
 
         assert.deepStrictEqual(first.bootstrap.featureActivation, pin);
+        assert.isUndefined(first.bootstrap.heldProviderPlugins);
         const bootstrapJson = Schema.fromJsonString(DesktopBackendBootstrap);
         const encoded = yield* Schema.encodeEffect(bootstrapJson)(second.bootstrap);
         const decoded = yield* Schema.decodeEffect(bootstrapJson)(encoded);
         assert.deepStrictEqual(decoded.featureActivation, pin);
+        assert.deepStrictEqual(decoded.heldProviderPlugins, ["example/provider"]);
         assert.equal(first.executablePath, process.execPath);
         assert.deepEqual(first.args.slice(0, 3), [
           "--require",

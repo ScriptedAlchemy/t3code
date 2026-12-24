@@ -1,12 +1,12 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 import * as Admission from "./Admission.ts";
 import * as Cache from "./Cache.ts";
 import * as Savings from "./Savings.ts";
 
-vi.mock("../vendor/vite-plus-remote-cache-cloudflare/src/database.ts", () => ({
+rs.mock("../vendor/vite-plus-remote-cache-cloudflare/src/database.ts", () => ({
   getScope: async () => ({}),
   selectBlob: async () => ({ blob_object: "artifact", blob_size: 4 }),
   cleanup: async () => {},
@@ -49,7 +49,7 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
             readerKeys: JSON.stringify({
               "ci-reader": "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
             }),
-            ARTIFACTS: { get: vi.fn(async () => ({ size: 4, body: new Blob(["data"]).stream() })) },
+            ARTIFACTS: { get: rs.fn(async () => ({ size: 4, body: new Blob(["data"]).stream() })) },
             readLimit: { limit: async () => ({ success: true }) },
             storeLimit: { limit: async () => ({ success: true }) },
           } as unknown as Cache.Bindings["Service"]),

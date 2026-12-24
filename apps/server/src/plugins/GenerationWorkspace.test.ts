@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,7 +22,10 @@ it.effect("reads committed files at one revision and refuses every other filesys
     yield* fs.writeFileString(path.join(cwd, "large.txt"), "x".repeat(16_385));
     yield* fs.writeFileString(path.join(cwd, "binary.txt"), "binary\0data");
     yield* fs.writeFileString(path.join(cwd, "untracked.txt"), "untracked content");
-    yield* run(["add", "--", "example.txt", "large.txt", "binary.txt"]);
+    const nested = path.join(cwd, "nested");
+    yield* fs.makeDirectory(nested);
+    yield* fs.writeFileString(path.join(nested, "example.txt"), "subfolder content");
+    yield* run(["add", "--", "example.txt", "large.txt", "binary.txt", "nested/example.txt"]);
     // Construct a symlink entry in Git without requiring OS permission to create links.
     const link = yield* git.run({
       operation: "test.generation-workspace",
@@ -46,6 +49,11 @@ it.effect("reads committed files at one revision and refuses every other filesys
     yield* fs.writeFileString(path.join(cwd, "example.txt"), "working tree edit");
     const read = (files: string[]) => readFiles(git, cwd, files, () => Effect.void);
     assert.include(yield* read(["example.txt"]), '"text":"committed content"');
+    const scoped = yield* readFiles(git, nested, ["example.txt"], () => Effect.void, {
+      root: cwd,
+      gitDirectory: path.join(cwd, ".git"),
+    });
+    assert.include(scoped, '"text":"subfolder content"');
     for (const name of [
       "large.txt",
       "binary.txt",

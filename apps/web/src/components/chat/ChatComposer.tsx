@@ -1,4 +1,4 @@
-import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
+import type { ComposerIntent, ComposerModelChoice, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "~/state/server";
 import {
@@ -20,6 +20,7 @@ import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
+import { OperatorActionContext } from "./useOperatorAction";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -71,6 +72,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   clampManagedRuntimeMode,
+  isRuntimeModeAbove,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -154,6 +156,7 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   type DraftId,
   composerFileNeedsReattach,
   composerDraftHasNonPromptContent,
@@ -162,6 +165,7 @@ import {
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
+  shownSendSettings,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
@@ -177,6 +181,7 @@ import {
 } from "./composerContextUndo";
 import type { ThreadSyncPhase } from "../../threadSync";
 import { ComposerBanner } from "./ComposerBanner";
+import { UnavailableExtensionsNotice } from "./ComposerExtensionNotice";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -300,6 +305,7 @@ import {
   ComposerEditorExtensionSurface,
   ComposerExtensionSurface,
   ComposerExtensionLayout,
+  selectableComposerModels,
   useComposerExtension,
   type ComposerExtensionOrigin,
 } from "./ComposerExtensionSurface";
@@ -416,7 +422,9 @@ import {
   useComposerSendHeld,
   usePreparingComposerImages,
   useSubmitAfterPreparingImages,
+  isComposerSendHeld,
 } from "./preparingComposerImages";
+import { draftSendState } from "./chatViewSend";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
@@ -495,7 +503,9 @@ export interface ChatComposerHandle {
     detectTrigger?: boolean;
   }) => void;
   addTerminalContext: (selection: TerminalContextSelection) => void;
-  getSendContext: () => {
+  /** Thread actions use the normal draft. Only sends of the displayed content opt in. */
+  getSendContext: (source?: "composer") => {
+    returnedRuntimeMode?: RuntimeMode | undefined;
     answeringPendingUserInput: boolean;
     composerSnapshot?: ComposerSnapshot | null;
     prompt: string;
@@ -583,6 +593,7 @@ export interface ChatComposerProps {
   threadSyncPhase: ThreadSyncPhase | null;
 
   runtimeMode: RuntimeMode;
+  returnedSettings?: ReturnType<typeof shownSendSettings>;
   defaultRuntimeMode?: RuntimeMode;
   interactionMode: ProviderInteractionMode;
 
@@ -643,8 +654,10 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
+    directAnnotation?: undefined,
+    confirmOperatorSend?: () => void,
   ) => void;
-  onSteerNextQueuedMessage: () => boolean;
+  onSteerNextQueuedMessage: (repeat?: boolean, confirmOperatorSend?: () => void) => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -683,7 +696,10 @@ export interface ChatComposerProps {
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
   toggleInteractionMode: () => void;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
-  handleInteractionModeChange: (mode: ProviderInteractionMode) => void;
+  handleInteractionModeChange: (
+    mode: ProviderInteractionMode,
+    options?: { focusComposer?: boolean; planModeAvailable?: boolean },
+  ) => void;
 
   focusComposer: () => void;
   scheduleComposerFocus: () => void;
@@ -691,6 +707,20 @@ export interface ChatComposerProps {
   onExpandImage: (preview: ExpandedImagePreview) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;
 }
+
+const NO_EXTENSION_MODELS: ComposerSnapshot["availableModels"] = Object.freeze([]);
+// The draft settings a send reads from the last render.
+const composerChoiceKey = (
+  draft: Pick<
+    ComposerThreadDraftState,
+    "interactionMode" | "activeProvider" | "modelSelectionByProvider"
+  > | null,
+) =>
+  JSON.stringify([
+    draft?.interactionMode ?? null,
+    draft?.activeProvider ?? null,
+    draft?.modelSelectionByProvider ?? {},
+  ]);
 
 const LazyComposerAddProviderDialog = lazy(() =>
   import("./ComposerAddProviderDialog").then((module) => ({
@@ -805,6 +835,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showPlanFollowUpPrompt,
     activeProposedPlan,
     runtimeMode,
+    returnedSettings,
     interactionMode: requestedInteractionMode,
     lockedProvider,
     providerStatuses,
@@ -1279,7 +1310,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerModelOptions,
     selectedModel,
     composerProviderState,
+    threadModel,
   } = useComposerProviderModel({
+    returnedSettings,
     providerStatuses,
     settings,
     activeProjectId,
@@ -1327,15 +1360,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     gitCwd,
   );
   const runtimeModeLimits = useProviderRuntimeModeLimits(runtimeModeLimitsFor);
-  const { modes: compatibleRuntimeModes, mode: compatibleRuntimeMode } =
-    resolveCompatibleRuntimeMode(
-      runtimeMode,
-      draftSupportedRuntimeModes(
-        selectedProviderEntry?.snapshot.supportedRuntimeModes,
-        multipleModelSelections,
-        providerStatuses,
-      ),
-    );
+  const { modes: compatibleRuntimeModes, mode: providerMode } = resolveCompatibleRuntimeMode(
+    runtimeMode,
+    draftSupportedRuntimeModes(
+      selectedProviderEntry?.snapshot.supportedRuntimeModes,
+      multipleModelSelections,
+      providerStatuses,
+    ),
+  );
+  // A provider fallback must not turn a supervised retry into an unsupervised one.
+  const compatibleRuntimeMode =
+    returnedSettings && isRuntimeModeAbove(providerMode, runtimeMode)
+      ? "approval-required"
+      : providerMode;
   // Modes above an administrator's ceiling, or that the provider cannot run in this folder,
   // stay listed, disabled with the reason.
   const compatibleRuntimeModeOptions = resolveRuntimeModeOptions(
@@ -1387,7 +1424,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const { enabled: planModeUiEnabled, interactionMode } = resolveComposerInteractionMode({
     planModeEnabled: settings.planModeEnabled,
     provider: selectedProviderStatus,
-    interactionMode: requestedInteractionMode,
+    interactionMode: returnedSettings?.interactionMode ?? requestedInteractionMode,
   });
   const selectedModelSelection: ModelSelection = createModelSelection(
     selectedInstanceId,
@@ -1408,6 +1445,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ),
     );
   }
+
+  // Several chosen models, or a composer with no thread, take no single model choice.
+  const extensionModels =
+    multipleModelSelections !== null || activeThread === undefined
+      ? NO_EXTENSION_MODELS
+      : selectableComposerModels({
+          entries: providerInstanceEntries,
+          modelOptionsByInstance,
+          lockedProvider,
+          lockedContinuationGroupKey,
+          getModelDisabledReason,
+        });
 
   const selectedModelForPickerWithCustomFallback = (() => {
     const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
@@ -2632,6 +2681,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (hasMessageToSend || voiceInputActive || Boolean(pendingPrimaryAction?.canAdvance)),
       disabledReason: primaryActionSendDisabledReason,
       isRunning: phase === "running" || phase === "connecting",
+      interactionMode,
+      modelSelection:
+        noProviderAvailable || multipleModelSelections !== null
+          ? null
+          : Object.freeze({ instanceId: selectedInstanceId, model: selectedModel }),
+      availableModels: extensionModels,
     });
   const editorExtensionSnapshot =
     hasComposerEditorExtension &&
@@ -3083,11 +3138,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return showPlanFollowUpPrompt || hasMessageToSend;
   };
 
+  const captureOperatorAction = use(OperatorActionContext);
   const submitComposerRef = useRef<
     (
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
-      options?: { readonly afterDictation?: boolean },
+      options?: {
+        readonly afterDictation?: boolean;
+        readonly confirmOperatorSend?: (() => void) | undefined;
+      },
     ) => void
   >(() => {});
   const submitComposer = (
@@ -3098,8 +3157,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly afterDictation?: boolean;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
+      readonly confirmOperatorSend?: (() => void) | undefined;
     },
   ) => {
+    const confirmOperatorSend = options?.confirmOperatorSend;
     const resolvedDispatchMode =
       dispatchMode ??
       resolveComposerDispatchMode({
@@ -3163,7 +3224,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             });
             return;
           }
-          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+          submitComposerRef.current(dispatchMode, submissionIntent, {
+            afterDictation: true,
+            confirmOperatorSend,
+          });
           return;
         }
         if (
@@ -3235,7 +3299,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeThreadId &&
       questionAttachmentTarget &&
-      submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, submissionIntent))
+      submitAfterPreparingImages(() =>
+        submitComposerRef.current(dispatchMode, submissionIntent, { confirmOperatorSend }),
+      )
     ) {
       event?.preventDefault();
       return false;
@@ -3259,7 +3325,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptRef.current.trim().length === 0 &&
       !composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) &&
       countPreparingComposerImages(attachmentTargetKey) === 0 &&
-      onSteerNextQueuedMessage()
+      onSteerNextQueuedMessage(false, confirmOperatorSend)
     ) {
       return true;
     }
@@ -3288,7 +3354,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(sendEvent, resolvedDispatchMode, submissionIntent);
+        onSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, confirmOperatorSend);
         return !providerInputRejectedRef.current;
       },
     });
@@ -3341,6 +3407,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
         }),
         intent,
+        { confirmOperatorSend: captureOperatorAction("sent", event) },
       );
     },
   });
@@ -3357,10 +3424,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         canSteer,
       }),
       running && alternateModifier ? "alternate" : undefined,
+      { confirmOperatorSend: captureOperatorAction("sent", event) },
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
-  const submitCitationAndSend = () => {
+  const submitCitationAndSend = (event: { readonly isTrusted: boolean }) => {
     return submitComposer(
       undefined,
       resolveComposerDispatchMode({
@@ -3369,6 +3437,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeTurnDefault: followUpBehavior,
         canSteer,
       }),
+      undefined,
+      { confirmOperatorSend: captureOperatorAction("sent", event) },
     );
   };
   const submitCitationAndSendStable = useStableCallback(submitCitationAndSend);
@@ -3517,6 +3587,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submitComposer: (submitEvent, mode, intent) =>
         submitComposer(submitEvent, mode, intent, {
           fromShortcut: true,
+          confirmOperatorSend: captureOperatorAction("sent", event),
           ctrlEnter:
             event.key === "Enter" &&
             event.ctrlKey &&
@@ -4118,6 +4189,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !canOperateThread ||
       !extensionSnapshot?.canSubmit ||
       getComposerDraft(attachmentDraftTarget)?.extensionContext ||
+      // This send would still use the settings from before a choice made in the same tick.
+      composerChoiceKey(
+        shownSendSettings(useComposerDraftStore.getState(), composerDraftTarget) ??
+          getComposerDraft(composerDraftTarget),
+      ) !== composerChoiceKey(returnedSettings ?? composerDraft) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       return false;
@@ -4125,6 +4201,61 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return submitComposer() === true;
   };
   const submitComposerExtensionDraftStable = useStableCallback(submitComposerExtensionDraft);
+  // Read when asked: a send starts, or starts waiting for its images, before the next render. A
+  // waiting send stops when its settings change, and only the user may stop it.
+  const composerSendPending = () =>
+    isSendBusy ||
+    draftSendState(scopedThreadKey(routeThreadRef)).sendInFlight.current ||
+    isComposerSendHeld(composerDraftTargetKey);
+  const acceptsComposerExtensionChoice = (origin: ComposerExtensionOrigin) =>
+    origin.environmentId === environmentId &&
+    origin.draftKey === attachmentTargetKey &&
+    canOperateThread &&
+    pendingUserInputs.length === 0 &&
+    activePendingProgress === null &&
+    !composerSendPending() &&
+    readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const composerExtensionPlanModeAvailable = () => {
+    const pickedInstanceId = getComposerDraft(composerDraftTarget)?.activeProvider ?? null;
+    if (pickedInstanceId === (composerDraft?.activeProvider ?? null)) return planModeUiEnabled;
+    // A provider picked since the last render, so the rendered one no longer decides.
+    return resolveComposerInteractionMode({
+      planModeEnabled: settings.planModeEnabled,
+      provider: providerInstanceEntries.find((entry) => entry.instanceId === pickedInstanceId)
+        ?.snapshot,
+      interactionMode: requestedInteractionMode,
+    }).enabled;
+  };
+  const chooseComposerExtensionMode = (
+    origin: ComposerExtensionOrigin,
+    mode: ProviderInteractionMode,
+  ) => {
+    const planModeAvailable = composerExtensionPlanModeAvailable();
+    if (
+      !acceptsComposerExtensionChoice(origin) ||
+      !(mode === "default" || (mode === "plan" && planModeAvailable))
+    ) {
+      return false;
+    }
+    handleInteractionModeChange(mode, { focusComposer: false, planModeAvailable });
+    return true;
+  };
+  const chooseComposerExtensionModeStable = useStableCallback(chooseComposerExtensionMode);
+  const chooseComposerExtensionModel = (
+    origin: ComposerExtensionOrigin,
+    choice: ComposerModelChoice,
+  ) => {
+    if (!acceptsComposerExtensionChoice(origin)) return false;
+    const available = extensionModels.find(
+      (model) => model.instanceId === choice.instanceId && model.model === choice.model,
+    );
+    if (available === undefined) return false;
+    onProviderModelSelect(ProviderInstanceId.make(available.instanceId), available.model, {
+      focusComposer: false,
+    });
+    return true;
+  };
+  const chooseComposerExtensionModelStable = useStableCallback(chooseComposerExtensionModel);
 
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
@@ -4796,7 +4927,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
         });
       },
-      getSendContext: () => ({
+      getSendContext: (source) => ({
         composerSnapshot: extensionSnapshot,
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
@@ -4830,6 +4961,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedProviderModels,
         interactionMode,
         interactionModeEnabled: planModeUiEnabled,
+        ...(threadModel &&
+          (source === "composer"
+            ? { returnedRuntimeMode: compatibleRuntimeMode }
+            : {
+                selectedProvider: threadModel.selectedProvider,
+                selectedModel: threadModel.selectedModel,
+                selectedProviderModels: threadModel.selectedProviderModels,
+                selectedPromptEffort: threadModel.composerProviderState.promptEffort,
+                selectedModelSelection: createModelSelection(
+                  threadModel.selectedInstanceId,
+                  threadModel.selectedModel,
+                  threadModel.composerProviderState.modelOptionsForDispatch,
+                ),
+                providerAvailable:
+                  threadModel.selectedProviderEntry !== undefined &&
+                  getAntigravitySendBlockReason(
+                    threadModel.selectedProviderEntry.snapshot,
+                    threadModel.selectedModel,
+                    m,
+                  ) === null,
+                interactionMode: requestedInteractionMode,
+                interactionModeEnabled: resolveComposerInteractionMode({
+                  planModeEnabled: settings.planModeEnabled,
+                  provider: threadModel.selectedProviderEntry?.snapshot,
+                  interactionMode: requestedInteractionMode,
+                }).enabled,
+              })),
       }),
       setMultipleModelSelections,
       validateProviderInput: (providerInput: string) => {
@@ -4919,6 +5077,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedPromptEffort,
       selectedProvider,
       selectedProviderModels,
+      threadModel,
+      compatibleRuntimeMode,
+      requestedInteractionMode,
       interactionMode,
       planModeUiEnabled,
       compactThreadContextStable,
@@ -5088,6 +5249,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             snapshot={editorExtensionSnapshot}
             onEdit={editComposerExtensionDraftStable}
             onSubmit={submitComposerExtensionDraftStable}
+            onInteractionMode={chooseComposerExtensionModeStable}
+            onModel={chooseComposerExtensionModelStable}
           >
             <ComposerPromptEditor
               draftKey={composerDraftTargetKey}
@@ -5216,6 +5379,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       snapshot={extensionSnapshot}
       onEdit={editComposerExtensionDraftStable}
       onSubmit={submitComposerExtensionDraftStable}
+      onInteractionMode={chooseComposerExtensionModeStable}
+      onModel={chooseComposerExtensionModelStable}
     >
       {auxiliaryControls}
     </ComposerExtensionSurface>
@@ -5359,6 +5524,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
+          <UnavailableExtensionsNotice scope={extensionSnapshot} />
           <ComposerBannerStack items={shelfItems} />
           {layoutSnapshot ? null : composerContextItems}
           <ReadAloudBar />
@@ -5433,6 +5599,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               snapshot={layoutSnapshot}
               onEdit={editComposerExtensionDraftStable}
               onSubmit={submitComposerExtensionDraftStable}
+              onInteractionMode={chooseComposerExtensionModeStable}
+              onModel={chooseComposerExtensionModelStable}
               parts={{
                 editor: renderComposerBody(),
                 attachments: (
@@ -5512,7 +5680,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         if (showResumeAction) onResume();
                         else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
                           expandMobileComposer();
-                        else submitComposer();
+                        else
+                          submitComposer(undefined, undefined, undefined, {
+                            confirmOperatorSend: captureOperatorAction("sent", event),
+                          });
                       }}
                     >
                       {composerSendHeld || isSendBusy ? (
@@ -5554,30 +5725,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-footer="true"
                   className={cn(
                     "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                    extensionSnapshot && "items-end",
                     pendingUserInputs.length > 0 && "pt-2",
                     showMobilePendingAnswerActions &&
                       speechInput.state.phase === "idle" &&
                       "hidden sm:flex",
                   )}
                 >
-                  {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                  {composerAttachButton ? (
+                    <div className="me-2 flex min-h-9 items-center sm:min-h-8">
+                      {composerAttachButton}
+                    </div>
+                  ) : null}
                   <div
                     data-chat-composer-actions="right"
                     data-chat-composer-transition-actions="true"
                     data-chat-composer-primary-actions-compact={
                       isComposerPrimaryActionsCompact ? "true" : "false"
                     }
-                    className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                    className={cn(
+                      "relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2",
+                      extensionSnapshot && "items-end",
+                    )}
                   >
-                    <div
-                      ref={attachExpandedComposerControls}
-                      data-chat-composer-controls="footer"
-                      data-chat-composer-footer-controls="true"
-                      className="relative flex min-w-0 flex-auto items-center justify-end gap-0.5"
-                    >
-                      {composerControls}
+                    <div className="flex min-w-0 flex-1 flex-wrap-reverse items-center justify-end gap-2 *:max-w-full">
+                      <div
+                        ref={attachExpandedComposerControls}
+                        data-chat-composer-controls="footer"
+                        data-chat-composer-footer-controls="true"
+                        className="relative flex min-h-9 min-w-0 flex-auto items-center justify-end gap-0.5 sm:min-h-8"
+                      >
+                        {composerControls}
+                      </div>
+                      {extensionSnapshot ? composerAuxiliaryControls : null}
                     </div>
-                    {renderComposerPrimaryActions(composerAuxiliaryControls)}
+                    {renderComposerPrimaryActions(
+                      extensionSnapshot ? null : composerAuxiliaryControls,
+                    )}
                   </div>
                 </div>
               )}

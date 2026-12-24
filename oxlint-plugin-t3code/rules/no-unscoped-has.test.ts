@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-unscoped-has -- the fixtures are invalid on purpose */
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 

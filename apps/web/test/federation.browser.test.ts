@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import {
   initializeProviderClients,
   providerClients,
@@ -13,7 +13,7 @@ import { initializeFederatedProviderClients } from "../src/federation/providerCl
 import { createTestFederationHost } from "./federationHost";
 
 it("loads the built browser remote and uses its settings with the host Schema runtime", async () => {
-  // Vitest has no Rsbuild compilation to install the host share scope.
+  // The test build does not install the host share scope.
   createTestFederationHost();
   const original = providerClients;
   const plugins = getProviderPluginClients();

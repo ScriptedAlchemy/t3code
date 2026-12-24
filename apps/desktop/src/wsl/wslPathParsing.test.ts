@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, it, expect } from "@rstest/core";
 
 import { isValidDistroName, parseWslDistroList, wslUncPathToLinuxPath } from "./wslPathParsing.ts";
 

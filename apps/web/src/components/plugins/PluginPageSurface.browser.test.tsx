@@ -3,7 +3,7 @@ import type { PluginPageProps } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import type { ReactNode } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 import type { HostFeatureScope } from "../../federation/featureClient";
@@ -12,9 +12,14 @@ import { pluginPageLink, validatePluginPageSearch } from "./pluginPageNavigation
 import { PluginPageSurface } from "./PluginPageSurface";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- project travel depends on connection state; this suite exercises same-release page navigation through the real registry and router.
-vi.mock("./useProjectNavigation", () => ({ useProjectNavigation: () => undefined }));
+rs.mock("./useProjectNavigation", () => ({
+  useProjectNavigation: () => ({
+    projectNavigation: undefined,
+    admitProject: () => ({ status: "refused", reason: "scope-mismatch" }),
+  }),
+}));
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- observe the provider's scope without starting the connection runtime.
-vi.mock("../../federation/featureClient", () => ({
+rs.mock("../../federation/featureClient", () => ({
   HostFeatureClientProvider: ({
     scope,
     children,
@@ -59,8 +64,8 @@ function setupPages() {
     artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
   } as const;
   const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
-  const Overview = vi.fn((_props: PluginPageProps) => <h1>Project overview</h1>);
-  const Details = vi.fn((_props: PluginPageProps) => <h1>Project details</h1>);
+  const Overview = rs.fn((_props: PluginPageProps) => <h1>Project overview</h1>);
+  const Details = rs.fn((_props: PluginPageProps) => <h1>Project details</h1>);
   const unload = registry.register(release, {
     uiPlugin: {
       ...release,
@@ -113,7 +118,7 @@ it("shows the unavailable status for an unknown page", async () => {
 
   await expect
     .element(screen.getByRole("status"))
-    .toHaveTextContent("This extension page is unavailable.");
+    .toContainText("This extension page is unavailable.");
 });
 
 it("removes an unloaded page and refuses a previously captured openPluginView", async () => {
@@ -127,10 +132,10 @@ it("removes an unloaded page and refuses a previously captured openPluginView", 
 
   await act(pages.unload);
 
-  await expect.element(overview).not.toBeInTheDocument();
+  await expect.element(overview).not.toBeAttached();
   await expect
     .element(screen.getByRole("status"))
-    .toHaveTextContent("This extension page is unavailable.");
+    .toContainText("This extension page is unavailable.");
   await expect(act(() => openPluginView(detailsId))).resolves.toBe(false);
 });
 

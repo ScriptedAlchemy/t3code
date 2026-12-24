@@ -1,13 +1,14 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Profiler, type DragEvent as ReactDragEvent } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { SidebarDraftBlock, useSidebarDrafts } from "./SidebarDraftBlock";
 import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "./sidebarRowLayout";
+import { within } from "@testing-library/dom";
 
 const NO_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 
@@ -30,9 +31,9 @@ function DraftBlock(props: {
       projectDisplayNameByKey={props.projectDisplayNameByKey ?? new Map()}
       routeDraftId={routeDraftId}
       layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
-      onNavigateToDraft={vi.fn()}
-      onDraftContextMenu={vi.fn()}
-      onFileDropDraft={props.onFileDropDraft ?? vi.fn()}
+      onNavigateToDraft={rs.fn()}
+      onDraftContextMenu={rs.fn()}
+      onFileDropDraft={props.onFileDropDraft ?? rs.fn()}
     />
   );
 }
@@ -51,7 +52,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   const projectRef = scopeProjectRef(environmentId, ProjectId.make("draft-preview-project"));
   const draftId = DraftId.make("draft-preview");
   const threadId = ThreadId.make("draft-preview-thread");
-  const onRender = vi.fn();
+  const onRender = rs.fn();
   await using screen = await render(
     <Profiler id="draft-block" onRender={onRender}>
       <ul>
@@ -60,7 +61,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
     </Profiler>,
   );
   const row = screen.getByTestId("sidebar-draft-row");
-  await expect.element(row).not.toBeInTheDocument();
+  await expect.element(row).not.toBeAttached();
 
   await act(() => {
     initial.setProjectDraftThreadId(projectRef, draftId, { threadId });
@@ -92,7 +93,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   await expect.element(row).toHaveAccessibleName(`${quote} Why per worktree?, Unsent draft`);
 
   await act(() => initial.markDraftThreadPromoting(draftId));
-  await expect.element(row).not.toBeInTheDocument();
+  await expect.element(row).not.toBeAttached();
   await act(() => initial.clearDraftThread(draftId));
 
   const nextDraftId = DraftId.make("next-draft-preview");
@@ -102,7 +103,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   });
   await expect.element(row).toHaveAccessibleName("Next draft preview, Unsent draft");
   await act(() => initial.clearDraftThread(nextDraftId));
-  await expect.element(row).not.toBeInTheDocument();
+  await expect.element(row).not.toBeAttached();
 });
 
 it("lays a right-to-left project name out right to left above the draft preview", async () => {
@@ -155,7 +156,7 @@ it("does not re-render while typing in the open draft", async () => {
     { threadId: ThreadId.make("open-draft-thread") },
   );
   initial.setPrompt(draftId, "Frozen preview");
-  const onRender = vi.fn();
+  const onRender = rs.fn();
   await using screen = await render(
     <Profiler id="draft-block" onRender={onRender}>
       <ul>
@@ -195,7 +196,7 @@ it("claims file drags so the sidebar folder drop zone leaves them alone", async 
   const recordClaim = (event: ReactDragEvent) => {
     claimedByRow[event.type] = event.defaultPrevented;
   };
-  const onFileDropDraft = vi.fn();
+  const onFileDropDraft = rs.fn();
   await using screen = await render(
     <div onDragEnter={recordClaim} onDragOver={recordClaim} onDrop={recordClaim}>
       <ul>
@@ -204,13 +205,13 @@ it("claims file drags so the sidebar folder drop zone leaves them alone", async 
     </div>,
   );
   const row = screen.getByTestId("sidebar-draft-row");
-  await expect.element(row).toBeInTheDocument();
+  await expect.element(row).toBeAttached();
 
   const dataTransfer = new DataTransfer();
   dataTransfer.items.add(new File(["png"], "shot.png", { type: "image/png" }));
   for (const type of ["dragenter", "dragover", "drop"]) {
-    row
-      .element()
+    within(screen.container)
+      .getByTestId("sidebar-draft-row")
       .dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
   }
 

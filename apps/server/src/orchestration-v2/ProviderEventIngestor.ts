@@ -2,6 +2,9 @@ import {
   NodeId,
   CommandId,
   isOrchestrationV2WorkActive,
+  isBuiltinChatPolicy,
+  threadPolicyOf,
+  ThreadPolicyRefusal,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
@@ -43,6 +46,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { steerUpdates } from "./unconfirmedSteer.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -607,6 +611,54 @@ export const layer: Layer.Layer<
               )
                 return [];
               const now = yield* DateTime.now;
+              if (existing === null && offered.lineage.relationshipToParent === "subagent") {
+                const stale = () =>
+                  new ThreadPolicyRefusal({ threadId: offered.id, reason: "stale-binding" });
+                const { parentThreadId, rootThreadId } = offered.lineage;
+                if (parentThreadId === null) return yield* stale();
+                const parent = yield* projections.getThread(parentThreadId);
+                // A nested native child can report through the session of an ancestor.
+                const seen = new Set([offered.id]);
+                let ancestor = parent;
+                while (true) {
+                  if (
+                    ancestor.deletedAt !== null ||
+                    ancestor.projectId !== offered.projectId ||
+                    ancestor.lineage.rootThreadId !== rootThreadId ||
+                    seen.has(ancestor.id)
+                  )
+                    return yield* stale();
+                  if (ancestor.id === input.threadId) break;
+                  seen.add(ancestor.id);
+                  if (
+                    ancestor.lineage.relationshipToParent !== "subagent" ||
+                    ancestor.lineage.parentThreadId === null
+                  )
+                    return yield* stale();
+                  ancestor = yield* projections.getThread(ancestor.lineage.parentThreadId);
+                }
+                const policy = { ...threadPolicyOf(parent), revision: 1 };
+                const created = yield* makeDomainEvent(input, {
+                  type: "thread.created",
+                  threadId: offered.id,
+                  payload:
+                    parent.policy === undefined && offered.policy === undefined
+                      ? offered
+                      : { ...offered, policy },
+                  occurredAt: now,
+                });
+                if (isBuiltinChatPolicy(policy)) return [created];
+                const { config } = yield* projections.getThreadPolicyBinding(parent);
+                return [
+                  created,
+                  yield* makeDomainEvent(input, {
+                    type: "thread.policy-summary-bound",
+                    threadId: offered.id,
+                    payload: { previousRevision: 0, policy, config },
+                    occurredAt: now,
+                  }),
+                ];
+              }
               return [
                 yield* makeDomainEvent(input, {
                   type: existing === null ? "thread.created" : "thread.metadata-updated",
@@ -663,11 +715,12 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "provider_thread.updated": {
-              const threadId = input.event.providerThread.appThreadId ?? input.threadId;
+              const providerThread = EventSink.withoutNativeHistory(input.event.providerThread);
+              const threadId = providerThread.appThreadId ?? input.threadId;
               const updated = yield* makeDomainEvent(input, {
                 type: "provider-thread.updated",
                 threadId,
-                payload: input.event.providerThread,
+                payload: providerThread,
               });
               return input.event.retainedNativeTurnIds === undefined
                 ? [updated]
@@ -675,7 +728,7 @@ export const layer: Layer.Layer<
                     updated,
                     ...(yield* rollBackRewoundRuns(input, {
                       threadId,
-                      providerThreadId: input.event.providerThread.id,
+                      providerThreadId: providerThread.id,
                       retainedNativeTurnIds: new Set(input.event.retainedNativeTurnIds),
                     })),
                   ];
@@ -787,31 +840,56 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
-              // A steered delegated completion or notification is shown as a notification item.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
-                item.runId !== input.event.runId ||
-                item.status === input.event.status ||
-                (item.status !== "pending" && item.status !== "completed")
-              ) {
+                item.runId !== input.event.runId
+              )
                 return [];
-              }
+              const event = input.event;
               const occurredAt = yield* DateTime.now;
-              return [
-                yield* makeDomainEvent(input, {
+              // Child results and other wakes are offered until read, so those may repeat.
+              if (item.type === "notification") {
+                if (
+                  event.deliveryUnknown ||
+                  event.status === item.status ||
+                  (item.status !== "pending" && item.status !== "completed")
+                )
+                  return [];
+                return [
+                  yield* makeDomainEvent(input, {
+                    type: "turn-item.updated",
+                    threadId: item.threadId,
+                    runId: item.runId,
+                    nodeId: item.nodeId,
+                    occurredAt,
+                    payload: {
+                      ...item,
+                      status: event.status,
+                      completedAt: event.status === "pending" ? null : occurredAt,
+                      updatedAt: occurredAt,
+                    },
+                  }),
+                ];
+              }
+              if (event.status === "pending" && !event.declined && !event.deliveryUnknown)
+                return [];
+              const signal = event.deliveryUnknown
+                ? "unknown"
+                : event.declined
+                  ? "refused"
+                  : event.status === "cancelled"
+                    ? "stop"
+                    : "read";
+              return yield* Effect.forEach(steerUpdates(item, signal, occurredAt), (payload) =>
+                makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,
-                  payload: {
-                    ...item,
-                    status: input.event.status,
-                    completedAt: input.event.status === "pending" ? null : occurredAt,
-                    updatedAt: occurredAt,
-                  },
                   runId: item.runId,
                   nodeId: item.nodeId,
                   occurredAt,
+                  payload,
                 }),
-              ];
+              );
             }
             case "background_work.updated":
               return [];
@@ -949,6 +1027,23 @@ export const layer: Layer.Layer<
               const update = events[0];
               return yield* eventSink
                 .write({
+                  ...(input.event.type === "steer.updated" &&
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
+                    ? {
+                        onlyIf: projections
+                          .getTurnItem({ threadId: update.threadId, itemId: update.payload.id })
+                          .pipe(
+                            Effect.map(
+                              (current) =>
+                                current?.status === "pending" &&
+                                current.runId === update.payload.runId &&
+                                current.providerTurnId === update.payload.providerTurnId,
+                            ),
+                            Effect.orDie,
+                          ),
+                      }
+                    : {}),
                   ...(compareAtCommit && { skipUnchangedNode: true }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

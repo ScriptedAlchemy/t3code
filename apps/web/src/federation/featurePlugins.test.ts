@@ -4,7 +4,7 @@ import type { BrowserUiPluginRelease, UiPluginRelease } from "@t3tools/plugin-ap
 import { UiViewSurface, type UiViewIdentity } from "@t3tools/plugin-api/ui";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
 import { initializeFederatedFeaturePlugins, initializeInstalledFeatures } from "./featurePlugins";
@@ -22,6 +22,24 @@ const feature: FeaturePluginRelease = {
     web: { entry: "/federation/feature/mf-manifest.json", expose: "./ui" },
   },
 };
+const nodeOnly = {
+  ...feature,
+  format: 29,
+  pluginId: "example/node-only",
+  operations: [],
+  contributions: [],
+  contexts: [
+    {
+      localId: "policy",
+      version: 1,
+      order: 10,
+      policy: "required",
+      maxTokens: 64,
+      phases: ["start", "steer"],
+    },
+  ],
+  artifacts: { node: feature.artifacts.node },
+} as const satisfies FeaturePluginRelease;
 const ui: UiPluginRelease = {
   format: 1,
   pluginId: "example/ui",
@@ -48,7 +66,7 @@ const moduleFor = (release: BrowserUiPluginRelease) => ({
 
 describe("feature UI startup", () => {
   it("admits only verified local browser targets for installed features", async () => {
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
+    const loader = rs.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const installed = (entry: string) =>
       projectBrowserFeatures(
         select({
@@ -124,7 +142,7 @@ describe("feature UI startup", () => {
     }
   });
 
-  it("registers browser surfaces only when the feature's remote loads", async () => {
+  it("keeps selected browser rules independent of remote load and activation", async () => {
     const browser = {
       ...feature,
       format: 29,
@@ -160,6 +178,17 @@ describe("feature UI startup", () => {
     try {
       const snapshot = getUiComposition().getSnapshot();
       expect(snapshot.diagnostics).toEqual([]);
+      expect(getUiComposition().deniesPreviewNavigation("https://BLOCKED.example:443/page")).toBe(
+        true,
+      );
+      for (const url of [
+        "http://blocked.example/page",
+        "https://blocked.example:444/page",
+        "https://blocked.example.other/page",
+        "https://sub.blocked.example/page",
+      ]) {
+        expect(getUiComposition().deniesPreviewNavigation(url)).toBe(false);
+      }
       expect(
         [snapshot.browserToolbar, snapshot.browserMenu, snapshot.browserPanels].map((entries) =>
           entries.map(({ id }) => id),
@@ -172,18 +201,37 @@ describe("feature UI startup", () => {
     } finally {
       loaded.dispose();
     }
-    const failed = await initializeFederatedFeaturePlugins(undefined, select(browser), async () => {
+    const unavailable = () => {
       throw new Error("remote unavailable");
-    });
+    };
+    for (const loader of [
+      unavailable,
+      async () => ({ uiPlugin: { ...module.uiPlugin, activate: unavailable } }),
+    ]) {
+      const failed = await initializeFederatedFeaturePlugins(undefined, select(browser), loader);
+      try {
+        expect(getUiComposition().getSnapshot().browserToolbar).toEqual([]);
+        expect(getUiComposition().deniesPreviewNavigation("https://blocked.example/")).toBe(true);
+      } finally {
+        failed.dispose();
+      }
+    }
+    const loadDisabled = rs.fn(async () => module);
+    const disabled = await initializeFederatedFeaturePlugins(
+      undefined,
+      { format: 1, plugins: [{ enabled: false, release: browser }] },
+      loadDisabled,
+    );
     try {
-      expect(getUiComposition().getSnapshot().browserToolbar).toEqual([]);
+      expect(loadDisabled).not.toHaveBeenCalled();
+      expect(getUiComposition().deniesPreviewNavigation("https://blocked.example/")).toBe(false);
     } finally {
-      failed.dispose();
+      disabled.dispose();
     }
   });
 
   it("combines feature and UI-only contributions in the existing ordered registry", async () => {
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
+    const loader = rs.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(select(ui), select(feature), loader);
     try {
       expect(
@@ -197,16 +245,23 @@ describe("feature UI startup", () => {
     }
   });
 
-  it("keeps inspectable releases out of the web loader while composing supported plugins", async () => {
+  it("omits Node-only and unsupported releases from the web loader", async () => {
     const unsupported = {
       ...feature,
       format: 28,
       pluginId: "example/unsupported",
     } satisfies FeaturePluginRelease;
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
+    const loader = rs.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(
       select(ui),
-      { format: 1, plugins: [...select(unsupported).plugins, ...select(feature).plugins] },
+      {
+        format: 1,
+        plugins: [
+          ...select(unsupported).plugins,
+          ...select(nodeOnly).plugins,
+          ...select(feature).plugins,
+        ],
+      },
       loader,
     );
     try {
@@ -224,22 +279,25 @@ describe("feature UI startup", () => {
     }
   });
 
-  it("rejects overlapping plugin ownership before evaluating any remote", () => {
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
-    expect(() =>
-      initializeFederatedFeaturePlugins(
-        select({ ...ui, pluginId: feature.pluginId }),
-        select(feature),
-        loader,
-      ),
-    ).toThrow();
-    expect(loader).not.toHaveBeenCalled();
-  });
+  it.each([feature, nodeOnly])(
+    "rejects overlapping ownership of $pluginId before evaluating any remote",
+    (release) => {
+      const loader = rs.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
+      expect(() =>
+        initializeFederatedFeaturePlugins(
+          select({ ...ui, pluginId: release.pluginId }),
+          select(release),
+          loader,
+        ),
+      ).toThrow();
+      expect(loader).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["effectVersion", "reactVersion", "hostApiVersion"] as const)(
     "rejects incompatible %s before evaluation while keeping other contributions",
     async (field) => {
-      const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
+      const loader = rs.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
       const loaded = await initializeFederatedFeaturePlugins(
         select(ui),
         select({ ...feature, [field]: "0.0.0" }),
@@ -284,7 +342,7 @@ describe("feature composer replacement startup", () => {
   };
 
   it("selects a replacement contributed by a feature plugin", async () => {
-    const loader = vi.fn(async () => layoutModule);
+    const loader = rs.fn(async () => layoutModule);
     const loaded = await initializeFederatedFeaturePlugins(
       { format: 1, plugins: [], selectedReplacement: "example/layout/compact" },
       select(layout),
@@ -299,7 +357,7 @@ describe("feature composer replacement startup", () => {
   });
 
   it("boots with the built-in layout when no enabled plugin declares the replacement", async () => {
-    const loader = vi.fn(async () => layoutModule);
+    const loader = rs.fn(async () => layoutModule);
     const loaded = await initializeFederatedFeaturePlugins(
       { format: 1, plugins: [], selectedReplacement: "example/layout/compact" },
       { format: 1, plugins: [{ enabled: false, release: layout }] },
@@ -368,7 +426,7 @@ describe("feature workspace startup", () => {
   };
 
   it("composes feature pages and panels beside a UI replacement when another feature fails to load", async () => {
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) => {
+    const loader = rs.fn(async (release: BrowserUiPluginRelease) => {
       if (release.pluginId === feature.pluginId) throw new Error("Artifact unavailable");
       return moduleWith(release);
     });
@@ -396,7 +454,7 @@ describe("feature workspace startup", () => {
       ...release,
       artifacts: { ...feature.artifacts, web: { entry: entry(digest), expose: "./ui" } },
     });
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) =>
+    const loader = rs.fn(async (release: BrowserUiPluginRelease) =>
       moduleWith(
         release,
         release.pluginId === workspace.pluginId
@@ -504,7 +562,7 @@ describe("feature browser contributions", () => {
   });
 
   it("composes all five producer kinds beside UI-only plugins", async () => {
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) =>
+    const loader = rs.fn(async (release: BrowserUiPluginRelease) =>
       release.pluginId === traceDecay.pluginId ? traceDecayModule() : moduleFor(release),
     );
     const loaded = await initializeInstalledFeatures(select(ui), installed(), loader);
@@ -613,7 +671,7 @@ describe("feature browser contributions", () => {
   });
 
   it("refuses feature-only kinds in a UI-only selection before evaluating any remote", () => {
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
+    const loader = rs.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     expect(() =>
       initializeInstalledFeatures(
         select({ ...ui, contributions: [{ kind: "search.source", localId: "find", order: 0 }] }),

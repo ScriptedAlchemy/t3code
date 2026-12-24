@@ -14,7 +14,7 @@ import type { WorkspaceSourceLocation } from "@t3tools/plugin-api/ui";
 import { sha256 as hash } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { makeThreadProjectionFixture } from "~/test-fixtures";
 import { createWorkspaceSourceAction, type WorkspaceSourceIo } from "./workspaceSource";
@@ -82,7 +82,7 @@ function setup() {
   // Order of origin captures and reads, to prove the way back is recorded first.
   const events: string[] = [];
   const origins: Parameters<WorkspaceSourceIo["captureOrigin"]>[0][] = [];
-  let poppedOut = false;
+  let popout: Window | undefined;
   const reviewReads: { environmentId: EnvironmentId; input: PullRequestRevisionFileInput }[] = [];
   const review = {
     commit: "e".repeat(40),
@@ -104,7 +104,7 @@ function setup() {
     ownerThread: (ref) =>
       ref.environmentId === local.environmentId ? findProjection(ref)?.thread : undefined,
     ownerDeleted: (ref) => !findProjection(ref),
-    poppedOut: () => poppedOut,
+    popoutWindow: () => popout,
     readOwner: (environmentId, threadId) =>
       Effect.sync(() => {
         const ref = scopeThreadRef(environmentId, threadId);
@@ -158,6 +158,7 @@ function setup() {
   };
   const target = scopeThreadRef(remote.environmentId, threadId);
   const parent = scopeThreadRef(remote.environmentId, ThreadId.make("active-thread"));
+  const view = {} as Window;
   const createAction = (surface?: object) =>
     createWorkspaceSourceAction(
       {
@@ -169,7 +170,7 @@ function setup() {
         allowed: (ref) => findProjection(ref)?.thread.projectId === projectId,
         navigation: () => navigation,
         ...(surface ? { surface } : { parent }),
-        view: {} as Window,
+        view,
         destination: (ref) => {
           origin.captured.push(ref);
           return {
@@ -227,9 +228,10 @@ function setup() {
     events,
     origins,
     parent,
-    popOut: () => {
-      poppedOut = true;
+    popOut: (window = {} as Window) => {
+      popout = window;
     },
+    view,
     fileReads,
     local,
     location,
@@ -318,6 +320,37 @@ describe("workspace source routing", () => {
 
     expect(await action.openSource(location)).toEqual({ status: "refused", reason: "unavailable" });
     expect(reveals).toEqual([]);
+  });
+
+  it("shows a popped-out thread's source to a panel inside that window", async () => {
+    const { action, location, popOut, view } = setup();
+    popOut(view);
+
+    expect(await action.openSource(location)).toEqual({ status: "completed" });
+  });
+
+  it("opens an agent's absolute path only inside the checkout its thread owns", async () => {
+    const { action, fileReads, remote, reveals, target } = setup();
+    const file = { kind: "file", ...target } as const;
+
+    expect(
+      await action.openActivityFile({ ...file, path: `${remote.worktreePath}/${path}` }),
+    ).toEqual({ status: "completed" });
+    expect(reveals).toEqual([expect.objectContaining({ cwd: remote.worktreePath, path })]);
+
+    for (const outside of [
+      `${remote.root}/${path}`,
+      `${remote.worktreePath}-other/${path}`,
+      `${remote.worktreePath}/../${path}`,
+      `${remote.worktreePath}/src/../${path}`,
+      remote.worktreePath,
+      `~/${path}`,
+    ])
+      expect(await action.openActivityFile({ ...file, path: outside })).toEqual({
+        status: "refused",
+        reason: "unavailable",
+      });
+    expect(fileReads).toHaveLength(1);
   });
 
   it("refuses a file response without a server source identity", async () => {

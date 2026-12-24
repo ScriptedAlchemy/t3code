@@ -1,5 +1,5 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   dispatchMenuAction,
@@ -37,9 +37,9 @@ function press(key: string): KeyboardEvent {
 
 describe("command dispatcher", () => {
   it("runs the newest scope's handler and nothing below it", () => {
-    const global = vi.fn();
-    const outer = vi.fn();
-    const inner = vi.fn();
+    const global = rs.fn();
+    const outer = rs.fn();
+    const inner = rs.fn();
     using stack = new DisposableStack();
     stack.defer(registerCommands({ "chat.new": global }, { keybindings }));
     stack.defer(registerCommands({ "chat.new": outer }, { keybindings }));
@@ -53,13 +53,13 @@ describe("command dispatcher", () => {
   });
 
   it("falls through scopes that return false, skip the command, or fail their guard", () => {
-    const global = vi.fn();
-    const declined = vi.fn(() => false);
-    const guarded = vi.fn();
+    const global = rs.fn();
+    const declined = rs.fn(() => false);
+    const guarded = rs.fn();
     using stack = new DisposableStack();
     stack.defer(registerCommands({ "chat.new": global }, { keybindings }));
     stack.defer(registerCommands({ "chat.new": declined }, { keybindings }));
-    stack.defer(registerCommands({ "chat.newLocal": vi.fn() }, { keybindings }));
+    stack.defer(registerCommands({ "chat.newLocal": rs.fn() }, { keybindings }));
     stack.defer(registerCommands({ "chat.new": guarded }, { keybindings, when: () => false }));
 
     press("k");
@@ -70,8 +70,8 @@ describe("command dispatcher", () => {
   });
 
   it("stops once a handler prevents default, and unregisters on cleanup", () => {
-    const lower = vi.fn();
-    const upper = vi.fn((event: KeyboardEvent) => {
+    const lower = rs.fn();
+    const upper = rs.fn((event: KeyboardEvent) => {
       event.preventDefault();
       return false;
     });
@@ -91,7 +91,7 @@ describe("command dispatcher", () => {
   it.each([{ key: "k", isComposing: true, keyCode: 75 }])(
     "leaves a composing keydown to the IME: %o",
     (composition) => {
-      const command = vi.fn();
+      const command = rs.fn();
       using stack = new DisposableStack();
       stack.defer(registerCommands({ "chat.new": command }, { keybindings }));
 
@@ -109,7 +109,7 @@ describe("command dispatcher", () => {
   );
 
   it("consumes a command chord pressed inside a confirmation without running its handler", () => {
-    const command = vi.fn();
+    const command = rs.fn();
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "alertdialog");
     const cancel = document.createElement("button");
@@ -132,8 +132,8 @@ describe("command dispatcher", () => {
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const popout = frame.contentWindow as Window & typeof globalThis;
-    const main = vi.fn();
-    const other = vi.fn();
+    const main = rs.fn();
+    const other = rs.fn();
     using stack = new DisposableStack();
     stack.defer(() => frame.remove());
     stack.defer(registerCommands({ "chat.new": main }, { keybindings }));
@@ -154,9 +154,9 @@ describe("command dispatcher", () => {
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const popout = frame.contentWindow as Window & typeof globalThis;
-    const main = vi.fn();
-    const mainThread = vi.fn();
-    const inPopout = vi.fn();
+    const main = rs.fn();
+    const mainThread = rs.fn();
+    const inPopout = rs.fn();
     using stack = new DisposableStack();
     stack.defer(() => frame.remove());
     stack.defer(
@@ -174,8 +174,8 @@ describe("command dispatcher", () => {
   });
 
   it("routes a menu action to its newest handler", () => {
-    const older = vi.fn();
-    const newer = vi.fn();
+    const older = rs.fn();
+    const newer = rs.fn();
     using stack = new DisposableStack();
     stack.defer(registerMenuAction("test-action", older));
     const unregisterNewer = registerMenuAction("test-action", newer);

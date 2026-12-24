@@ -1,9 +1,16 @@
-import { describe, expect, it } from "vite-plus/test";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "@rstest/core";
 import { mSource, type Msg } from "gt-react";
 
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
+  getToolsSettingsEnvironments,
   isSettingsSearchScopeAvailable,
   searchSettings,
   settingsNavGroups,
@@ -82,24 +89,129 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
-    for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
-      const searchPaths = searchSettings(
-        "mcp",
-        filterAvailableSettingsSearchItems({
-          hasCloudPublicConfig: false,
-          hasEnvironment: true,
-          hasProviderSettingsEnvironment: true,
-          canManageLocalBackend: false,
-          isWslSettingsRowVisible: false,
-          hasThreadAutoSettlement: false,
-          hasMcpGatewayEnvironment: enabled,
-        }),
-      ).map((item) => item.to);
-      expect(navPaths.includes("/settings/tools")).toBe(enabled);
-      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
-    }
+  it("makes only the Tools sections this connection can use discoverable", () => {
+    const mac = EnvironmentId.make("mac");
+    const other = EnvironmentId.make("other");
+    const host = (
+      environmentId: EnvironmentId,
+      peekabooAccess: boolean,
+      mcpGatewayEnabled = false,
+    ) => ({
+      environmentId,
+      connection: { phase: "connected" as const },
+      serverConfig: {
+        environment: { capabilities: { peekabooAccess } },
+        settings: { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled },
+      },
+    });
+    const sections = (tools: ReturnType<typeof getToolsSettingsEnvironments>) => {
+      const items = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        tools,
+      });
+      const nav = settingsNavGroups(false, items).flatMap((group) => group.paths);
+      const ids = searchSettings("tools", items)
+        .filter((item) => item.to === "/settings/tools")
+        .map((item) => item.id);
+      expect(nav.includes("/settings/tools")).toBe(ids.length > 0);
+      for (const id of ids) {
+        const scope = getSettingsSearchTargetScope(id)!.scope;
+        expect(isSettingsSearchScopeAvailable(scope, "environment")).toBe(true);
+        expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(false);
+        expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(false);
+      }
+      return ids.sort();
+    };
+    const writable = new Set([mac]);
+    const withPeekaboo = host(mac, true);
+    const forMac = (environment: ReturnType<typeof host>) =>
+      sections(getToolsSettingsEnvironments([environment], writable, []));
+    // Peekaboo's access is on its plugin's page, so it alone does not bring Tools back.
+    expect(forMac(withPeekaboo)).toEqual([]);
+    expect(forMac(host(mac, false, true))).toEqual(["mcp-servers"]);
+    const plain = host(mac, false);
+    expect(forMac(plain)).toEqual([]);
+    expect(
+      forMac({
+        ...plain,
+        serverConfig: {
+          ...plain.serverConfig,
+          settings: { ...plain.serverConfig.settings, disabledAgentMcpServers: ["agent"] },
+        },
+      }),
+    ).toEqual(["mcp-servers"]);
+    const projectId = ProjectId.make("project");
+    const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
+    const projectServer = {
+      ...plain,
+      serverConfig: {
+        ...plain.serverConfig,
+        settings: {
+          ...plain.serverConfig.settings,
+          projectSettingsOverrides: {
+            [projectId]: { mcpServers: { tracker: { enabled: false, transport } } },
+          },
+        },
+      },
+    };
+    expect(forMac(projectServer)).toEqual(["mcp-servers"]);
+    expect(
+      forMac({
+        ...plain,
+        serverConfig: {
+          ...plain.serverConfig,
+          settings: {
+            ...plain.serverConfig.settings,
+            projectSettingsOverrides: {
+              [projectId]: { mcpServers: { inherited: { enabled: false } } },
+            },
+          },
+        },
+      }),
+    ).toEqual([]);
+    const approvals = {
+      ...withPeekaboo,
+      serverConfig: {
+        ...withPeekaboo.serverConfig,
+        settings: {
+          ...withPeekaboo.serverConfig.settings,
+          codexMcpToolApprovals: [
+            {
+              projectId,
+              instanceId: ProviderInstanceId.make("codex"),
+              server: "t3-code" as const,
+              tool: "read",
+            },
+          ],
+        },
+      },
+    };
+    expect(sections(getToolsSettingsEnvironments([approvals], new Set(), []))).toEqual([
+      "mcp-servers",
+    ]);
+    expect(
+      getToolsSettingsEnvironments([withPeekaboo], new Set(), []).get("peekaboo-access"),
+    ).toEqual([]);
+    expect(
+      sections(
+        getToolsSettingsEnvironments(
+          [{ ...approvals, connection: { phase: "offline" } }],
+          writable,
+          [],
+        ),
+      ),
+    ).toEqual([]);
+    const mixed = getToolsSettingsEnvironments([host(other, true), host(mac, true)], writable, [
+      { environmentId: other },
+    ]);
+    expect(sections(mixed)).toEqual(["mcp-servers"]);
+    expect(mixed.get("peekaboo-access")).toEqual([mac]);
+    expect(mixed.get("mcp-servers")).toEqual([other]);
   });
 
   it("finds settings by the section heading they sit under", () => {
@@ -185,7 +297,6 @@ describe("searchSettings", () => {
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
-      hasMcpGatewayEnvironment: true,
     }).filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems

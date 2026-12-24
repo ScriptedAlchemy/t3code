@@ -1,9 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -16,17 +15,20 @@ import {
   dispatchedCommands,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
+import { pressKeys } from "../../test/browserActions";
+
 // The socket is the only fake layer.
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
+rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
+  const [actual, { fakeDriver }, Layer] = [
+    rs.requireActual<typeof import("../../../../packages/client-runtime/src/connection/driver.ts")>(
+      "../../../../packages/client-runtime/src/connection/driver.ts",
+    ),
+    rs.requireActual<typeof import("../../test/fakeEnvironment")>("../../test/fakeEnvironment"),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
+  ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
@@ -62,7 +64,7 @@ it("a model picked for an existing thread reaches the server before any message 
 
   await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
   await page.getByRole("option", { name: /GPT-5\.5/ }).click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(modelSets()).toEqual([
       expect.objectContaining({
         threadId: thread.id,
@@ -72,12 +74,12 @@ it("a model picked for an existing thread reaches the server before any message 
   );
 
   // A thread stored under an alias keeps its options when its canonical model is picked.
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   await router.navigate({ href: `/${ENVIRONMENT_ID}/${aliasThread.id}` });
   await expect.element(page.getByText("Answer 0 for thread-model-alias.")).toBeVisible();
   await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
   await page.getByRole("option", { name: /GPT-5\.4/ }).click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(modelSets().at(-1)).toEqual(
       expect.objectContaining({ threadId: aliasThread.id, modelSelection: stored }),
     ),

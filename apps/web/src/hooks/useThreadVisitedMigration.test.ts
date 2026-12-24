@@ -3,22 +3,23 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { environmentThreadShells } from "../state/threads";
 import { makeThreadFixture } from "../test-fixtures";
 import { startThreadVisitedMigration } from "./useThreadVisitedMigration";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   localVisits: {} as Record<string, string>,
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({ runAtomCommand: vi.fn() }));
-vi.mock("../uiStateStore", () => ({
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({ runAtomCommand: rs.fn() }));
+rs.mock("../uiStateStore", () => ({
   useUiStateStore: { getState: () => ({ threadLastVisitedAtById: state.localVisits }) },
 }));
-vi.mock("../state/threads", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../state/threads", () => {
+  const { Atom } = effectReactivity;
   return {
     environmentThreadShells: {
       threadShellsAtom: Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]),
@@ -36,7 +37,7 @@ function setup(threads: ReadonlyArray<EnvironmentThreadShell>, local = localVisi
       local,
     ]),
   );
-  vi.mocked(runAtomCommand).mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  rs.mocked(runAtomCommand).mockReset().mockResolvedValue(AsyncResult.success(undefined));
   const tasks: Array<() => void> = [];
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
@@ -72,7 +73,7 @@ describe("startThreadVisitedMigration", () => {
     const remote = { ...thread, environmentId: EnvironmentId.make("remote") };
     using migration = setup([thread, remote]);
 
-    expect(vi.mocked(runAtomCommand).mock.calls.map((call) => call[2])).toEqual([
+    expect(rs.mocked(runAtomCommand).mock.calls.map((call) => call[2])).toEqual([
       {
         environmentId: thread.environmentId,
         input: { threadId: thread.id, visitedAt: localVisit },

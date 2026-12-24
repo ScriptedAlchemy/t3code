@@ -1,14 +1,14 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { createRenderScheduler } from "./renderScheduler.ts";
 
 it("coalesces frame and pointer invalidations, then stops scheduling when idle or disposed", () => {
   const callbacks: FrameRequestCallback[] = [];
-  const request = vi.fn((callback: FrameRequestCallback) => {
+  const request = rs.fn((callback: FrameRequestCallback) => {
     callbacks.push(callback);
     return callbacks.length;
   });
-  const cancel = vi.fn();
-  const render = vi.fn();
+  const cancel = rs.fn();
+  const render = rs.fn();
   const scheduler = createRenderScheduler(render, request, cancel);
   scheduler.invalidate();
   scheduler.invalidate();

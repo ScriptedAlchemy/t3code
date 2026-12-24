@@ -1,25 +1,25 @@
 import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 
-const cursorSdkMock = vi.hoisted(() => {
+const cursorSdkMock = rs.hoisted(() => {
   const closeExecutionOrder: Array<string> = [];
   const runOperations: Array<string> = [];
   let agentCloseFailure: unknown;
   // The local store lists runs oldest first, like the real SDK.
   let storedRuns: Array<{ readonly id: string; readonly status: string }> = [];
-  const runWait = vi.fn(async () => ({
+  const runWait = rs.fn(async () => ({
     id: "run-cursor-agent-sdk-test",
     requestId: "request-cursor-agent-sdk-test",
     status: "finished",
@@ -27,15 +27,15 @@ const cursorSdkMock = vi.hoisted(() => {
     model: { id: "default" },
     durationMs: 1,
   }));
-  const runCancel = vi.fn(async () => {});
-  const runSteer = vi.fn(async () => "complete_delivered" as const);
-  const agentClose = vi.fn(() => {
+  const runCancel = rs.fn(async () => {});
+  const runSteer = rs.fn(async () => "complete_delivered" as const);
+  const agentClose = rs.fn(() => {
     closeExecutionOrder.push("sdk:agent.close");
     if (agentCloseFailure !== undefined) {
       throw agentCloseFailure;
     }
   });
-  const send = vi.fn(
+  const send = rs.fn(
     async (
       _message: unknown,
       options: { readonly onDelta?: (input: { readonly update: unknown }) => Promise<void> },
@@ -59,19 +59,19 @@ const cursorSdkMock = vi.hoisted(() => {
       };
     },
   );
-  const create = vi.fn(async (_options?: unknown) => ({
+  const create = rs.fn(async (_options?: unknown) => ({
     agentId: "agent-cursor-agent-sdk-test",
     send,
     close: agentClose,
   }));
-  const resumeTurn = vi.fn<NonNullable<SDKAgent["resumeTurn"]>>();
-  const resume = vi.fn(async () => ({
+  const resumeTurn = rs.fn<NonNullable<SDKAgent["resumeTurn"]>>();
+  const resume = rs.fn(async () => ({
     agentId: "agent-cursor-agent-sdk-test",
     send,
     resumeTurn,
     close: agentClose,
   }));
-  const listRuns = vi.fn(async (_agentId: string, options?: ListRunsOptions) => {
+  const listRuns = rs.fn(async (_agentId: string, options?: ListRunsOptions) => {
     runOperations.push("agent.listRuns");
     // Mirrors the SDK's opaque cursor pagination with its default page size of 50.
     const offset = options?.cursor === undefined ? 0 : Number(options.cursor);
@@ -81,14 +81,14 @@ const cursorSdkMock = vi.hoisted(() => {
       ...(end < storedRuns.length ? { nextCursor: String(end) } : {}),
     };
   });
-  const cancelRun = vi.fn(async (runId: string) => {
+  const cancelRun = rs.fn(async (runId: string) => {
     runOperations.push("agent.cancelRun");
     storedRuns = storedRuns.map((run) =>
       run.id === runId ? { ...run, status: "cancelled" } : run,
     );
   });
 
-  const sqliteOpen = vi.fn<() => Promise<unknown>>(async () => undefined);
+  const sqliteOpen = rs.fn<() => Promise<unknown>>(async () => undefined);
 
   return {
     agentClose,
@@ -113,7 +113,7 @@ const cursorSdkMock = vi.hoisted(() => {
   };
 });
 
-vi.mock("./sdk.ts", () => ({
+rs.mock("./sdk.ts", () => ({
   loadCursorSdk: () => ({
     Agent: {
       create: cursorSdkMock.create,
@@ -121,10 +121,10 @@ vi.mock("./sdk.ts", () => ({
       listRuns: cursorSdkMock.listRuns,
       cancelRun: cursorSdkMock.cancelRun,
       messages: {
-        list: vi.fn(async () => []),
+        list: rs.fn(async () => []),
       },
     },
-    createAgentPlatform: vi.fn(),
+    createAgentPlatform: rs.fn(),
   }),
   loadCursorSqlite: () => ({ SqliteLocalAgentStore: { open: cursorSdkMock.sqliteOpen } }),
 }));
@@ -159,7 +159,7 @@ describe("CursorAgentSdkRunner", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-resume-" });
       const loaders = yield* Effect.promise(() =>
-        vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
+        rs.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
       );
       const sdk = loaders.loadCursorSdk();
       const store = new sdk.JsonlLocalAgentStore(workspace);
@@ -220,7 +220,7 @@ describe("CursorAgentSdkRunner", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-rewind-" });
       const loaders = yield* Effect.promise(() =>
-        vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
+        rs.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
       );
       const sdk = loaders.loadCursorSdk();
       const store = new sdk.JsonlLocalAgentStore(workspace);
@@ -336,7 +336,7 @@ describe("CursorAgentSdkRunner", () => {
     Effect.gen(function* () {
       const start = (conversationId: string, id: number) => {
         let complete: (completion: object) => void = () => {};
-        const abort = vi.fn();
+        const abort = rs.fn();
         const kept: unknown = (
           Reflect.get(globalThis, Symbol.for("@cursor/sdk.backgroundShell")) as Function
         )({
@@ -445,14 +445,14 @@ describe("CursorAgentSdkRunner", () => {
     "ref-counts one disposable SqliteLocalAgentStore with run-event persistence disabled per workspace",
     () =>
       Effect.gen(function* () {
-        const dispose = vi.fn(async () => {});
+        const dispose = rs.fn(async () => {});
         const fakeStore = {
           persistRunEvents: true,
-          agents: { get: vi.fn() },
-          runs: { list: vi.fn() },
-          checkpoints: { save: vi.fn() },
-          runEvents: { append: vi.fn(), list: vi.fn(), delete: vi.fn() },
-          retainAgent: vi.fn(),
+          agents: { get: rs.fn() },
+          runs: { list: rs.fn() },
+          checkpoints: { save: rs.fn() },
+          runEvents: { append: rs.fn(), list: rs.fn(), delete: rs.fn() },
+          retainAgent: rs.fn(),
           dispose,
         };
         cursorSdkMock.sqliteOpen.mockClear();
@@ -495,7 +495,7 @@ describe("CursorAgentSdkRunner", () => {
         assert.equal(dispose.mock.calls.length, 1);
 
         // Failed open disposes the newly opened store instead of leaking SQLite FDs.
-        const failingDispose = vi.fn(async () => {});
+        const failingDispose = rs.fn(async () => {});
         cursorSdkMock.sqliteOpen.mockResolvedValueOnce({ ...fakeStore, dispose: failingDispose });
         cursorSdkMock.create.mockRejectedValueOnce(new Error("boom"));
         const failed = yield* runner

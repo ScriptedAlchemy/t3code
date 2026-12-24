@@ -1,12 +1,25 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { PluginSettingsPage } from "../components/plugins/PluginSettingsPage";
+import { PageUnavailable } from "../components/plugins/PluginPageSurface";
+import { pluginIdOfSettingsPage } from "../components/plugins/pluginPageSettings";
+import {
+  refusesPluginSettingsSearch,
+  validatePluginSettingsSearch,
+} from "../components/plugins/pluginSettingsSearch";
 
+// Plugin settings pages moved to the details page of the plugin that declares them.
 export const Route = createFileRoute("/_chat/settings/extensions/$")({
-  component: PluginSettingsRoute,
+  validateSearch: validatePluginSettingsSearch,
+  beforeLoad: ({ params, search }) => {
+    // Redirecting rebuilds the address without its invalid values, so refuse those here.
+    if (refusesPluginSettingsSearch(search)) return;
+    const page = params._splat ?? "";
+    throw redirect({
+      to: "/settings/plugins/$",
+      params: { _splat: pluginIdOfSettingsPage(page) },
+      search: { ...search, page },
+      replace: true,
+    });
+  },
+  component: PageUnavailable,
 });
-
-function PluginSettingsRoute() {
-  const { _splat } = Route.useParams();
-  return <PluginSettingsPage id={_splat} />;
-}

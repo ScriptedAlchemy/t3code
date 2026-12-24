@@ -1,9 +1,10 @@
-import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { act, render } from "../../test/render";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { useRightPanelSheetLayout } from "./useRightPanelSheetLayout";
+import { within } from "@testing-library/dom";
 
 function Layout() {
   return <output>{useRightPanelSheetLayout() ? "sheet" : "inline"}</output>;
@@ -27,7 +28,7 @@ it("keeps the sheet layout while an element is fullscreen and the viewport grows
   };
   await using screen = await render(<Layout />);
   const output = screen.getByRole("status");
-  await expect.element(output).toHaveTextContent("sheet");
+  await expect.element(output).toContainText("sheet");
 
   await act(() => {
     fullscreenElement = document.body;
@@ -39,11 +40,11 @@ it("keeps the sheet layout while an element is fullscreen and the viewport grows
   );
   await page.viewport(1400, 900);
   await act(() => queryChanged);
-  expect(output.element().textContent).toBe("sheet");
+  expect(within(screen.container).getByRole("status").textContent).toBe("sheet");
 
   await act(() => {
     fullscreenElement = null;
     document.dispatchEvent(new Event("fullscreenchange"));
   });
-  await expect.element(output).toHaveTextContent("inline");
+  await expect.element(output).toContainText("inline");
 });

@@ -31,8 +31,10 @@ import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import type { PluginSettingsRuntime } from "./ProviderPluginSettings.ts";
 import { providerSecretFieldsOf, SECRET_REDACTED } from "../settingsSecrets.ts";
 import {
   availablePreparations,
@@ -43,6 +45,14 @@ import {
 const Preparation = Schema.Struct({
   declaration: ProviderPreparationDeclaration,
   prepare: Schema.declare(Predicate.isFunction),
+  settings: Schema.optionalKey(
+    Schema.Struct({
+      importNotice: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
+      importRows: Schema.optionalKey(Schema.declare(Predicate.isFunction)),
+      validate: Schema.optionalKey(Schema.declare(Predicate.isFunction)),
+      test: Schema.optionalKey(Schema.declare(Predicate.isFunction)),
+    }),
+  ),
   listPresets: Schema.optionalKey(Schema.declare(Predicate.isFunction)),
 });
 const decodePreparations = Schema.decodeUnknownSync(Schema.Array(Preparation));
@@ -58,6 +68,8 @@ export function validateProviderPreparations(input: unknown, release: ProviderPl
   const declarations = release.preparations ?? [];
   if (implementations.length !== declarations.length)
     throw new Error("A provider plugin exported a different preparation catalog.");
+  if (declarations.filter((entry) => entry.settings).length > 1)
+    throw new Error("Declare provider plugin settings once.");
   const seen = new Set<string>();
   const driverKinds = new Set<ProviderDriverKind>();
   for (const implementation of implementations) {
@@ -68,7 +80,9 @@ export function validateProviderPreparations(input: unknown, release: ProviderPl
       declaration === undefined ||
       seen.has(declaration.localId) ||
       declaration.driverKinds.some((driver) => driverKinds.has(driver)) ||
-      (declaration.presets === true) !== (implementation.listPresets !== undefined) ||
+      (declaration.settings === undefined && implementation.settings !== undefined) ||
+      (declaration.settings === undefined &&
+        (declaration.presets === true) !== (implementation.listPresets !== undefined)) ||
       !equivalentDeclaration(declaration, implementation.declaration)
     )
       throw new Error("A provider plugin exported an undeclared preparation.");
@@ -79,6 +93,7 @@ export function validateProviderPreparations(input: unknown, release: ProviderPl
 
 export interface ProviderPreparationBinding<R> extends ProviderPluginIdentity {
   readonly declaration: ProviderPreparationDeclaration;
+  readonly settings?: PluginSettingsRuntime;
   readonly presets: ReadonlyArray<{ readonly id: string }>;
   readonly implementation: ProviderPreparationImplementation<R>;
 }
@@ -96,6 +111,7 @@ const sameSource = (a: ProviderInstanceConfig, b: ProviderInstanceConfig) =>
   stableStringify([a.config, a.environment]) === stableStringify([b.config, b.environment]);
 
 export interface PreparedProviderInputs {
+  readonly pluginSettings?: ReadonlyMap<string, PluginSettingsRuntime>;
   readonly get: (
     driverKind: ProviderDriverKind,
     instanceId: ProviderInstanceId,
@@ -103,9 +119,12 @@ export interface PreparedProviderInputs {
   ) => PreparedInput | undefined;
 }
 
-export function createPreparedProviderInputs() {
+export function createPreparedProviderInputs(
+  pluginSettings = new Map<string, PluginSettingsRuntime>(),
+) {
   const live = new Map<ProviderInstanceId, PreparedInput>();
   return {
+    pluginSettings,
     get: (
       driverKind: ProviderDriverKind,
       instanceId: ProviderInstanceId,
@@ -151,15 +170,22 @@ export function withProviderPreparations<R, UsageR>(
   inputs: ReturnType<typeof createPreparedProviderInputs>,
 ): AnyProviderDriver<R | ModelCatalog.ModelCatalog, UsageR> {
   const available = new Map<string, ProviderPreparationBinding<R> | undefined>();
-  for (const binding of bindings) {
-    if (!binding.declaration.driverKinds.includes(driver.driverKind)) continue;
-    for (const value of binding.declaration.presets
-      ? binding.presets.map(({ id }) => `${binding.pluginId}#${id}`)
-      : [binding.pluginId]) {
-      available.set(value, available.has(value) ? undefined : binding);
+  const applicable = bindings.filter(({ declaration }) =>
+    declaration.driverKinds.includes(driver.driverKind),
+  );
+  if (!applicable.length) return driver;
+  const updateSelections = () => {
+    available.clear();
+    for (const binding of applicable) {
+      for (const value of binding.declaration.presets
+        ? binding.presets.map(({ id }) => `${binding.pluginId}#${id}`)
+        : [binding.pluginId]) {
+        available.set(value, available.has(value) ? undefined : binding);
+      }
     }
-  }
-  if (available.size === 0) return driver;
+  };
+  updateSelections();
+  for (const binding of applicable) binding.settings?.onChange.add(updateSelections);
 
   const preparations = { driverKind: driver.driverKind, [availablePreparations]: available };
   const secretFields = new Set(providerSecretFieldsOf(driver.configSchema));
@@ -195,7 +221,13 @@ export function withProviderPreparations<R, UsageR>(
       const environment = input.environment.filter(
         ({ name }) => !isProviderPreparationVariable(name),
       );
-      const prepared = yield* Effect.gen(function* () {
+      const restrictError = (detail: string) =>
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.fail(fail(detail)),
+        );
+      const prepare = Effect.fn("ProviderPreparation.prepare")(function* (
+        launchModels?: ReadonlyArray<string>,
+      ) {
         if (declaredEnvironment.size !== declaration.environmentNames.length) {
           return yield* Effect.fail("Ambiguous preparation environment.");
         }
@@ -213,8 +245,10 @@ export function withProviderPreparations<R, UsageR>(
         const scope = yield* Effect.acquireRelease(Scope.make(), (child) =>
           Scope.close(child, Exit.void).pipe(Effect.ignoreCause),
         );
+        const settings = yield* binding.settings?.resolve(marker.presetId) ?? Effect.undefined;
         const patch = yield* Effect.suspend(() =>
           implementation.prepare({
+            ...(settings === undefined ? {} : { settings }),
             driverKind: driver.driverKind,
             ...(marker.presetId === undefined ? {} : { presetId: marker.presetId }),
             instanceId: input.instanceId,
@@ -234,7 +268,7 @@ export function withProviderPreparations<R, UsageR>(
           }),
         ).pipe(
           Effect.provideService(Scope.Scope, scope),
-          Effect.mapError(() => "Provider preparation failed."),
+          Effect.mapError(() => "The connection could not be set up."),
           Effect.flatMap(decodePatch),
           Effect.timeout("10 seconds"),
         );
@@ -259,16 +293,16 @@ export function withProviderPreparations<R, UsageR>(
           ...patch.config,
           ...(patch.catalog && Object.hasOwn(record, "customModels") ? { customModels: [] } : {}),
         });
-        const modelIds =
-          patch.catalog === undefined ? undefined : [...new Set(patch.catalog.models)];
         const effectiveEnvironment = [
           ...environment.filter(({ name }) => !replacedNames.has(environmentName(name))),
           ...patch.environment,
         ];
         const encodedConfig = yield* encodeDriverConfig(config);
+        // Persisted continuation keys include the launch IDs. Compare the same launch on
+        // refresh, allowing only its catalog contents to change.
         const catalogIdentity = patch.catalog && {
           endpoint: patch.catalog.endpoint,
-          models: patch.catalog.models,
+          models: launchModels ?? patch.catalog.models,
         };
         const identity = stableStringify({
           pluginId: binding.pluginId,
@@ -288,42 +322,63 @@ export function withProviderPreparations<R, UsageR>(
           ),
         );
         return {
-          input: {
-            ...input,
-            config,
-            environment: effectiveEnvironment,
-            ...(modelIds === undefined ? {} : { preparedModelIds: modelIds }),
-          },
+          config,
+          environment: effectiveEnvironment,
           fingerprint,
           catalog: patch.catalog,
         };
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause)
-            ? Effect.interrupt
-            : Effect.fail(
-                fail("Provider preparation failed. Refresh to retry or choose another route."),
-              ),
+      });
+      const preparationError = (fallback: string) => {
+        const choice = marker.presetId && binding.settings?.testableChoice(marker.presetId);
+        return restrictError(
+          choice
+            ? `Could not use “${choice.label}”. Test this connection in Settings → Plugins.`
+            : fallback,
+        );
+      };
+      const prepared = yield* prepare().pipe(
+        preparationError(
+          "The connection could not be set up. Refresh to try again or choose another connection.",
         ),
       );
+      const { catalog, fingerprint } = prepared;
+      let modelIds = catalog && new Set(catalog.models);
+      const exactModels = modelIds && [...modelIds];
+      const driverInput = {
+        ...input,
+        config: prepared.config,
+        environment: prepared.environment,
+        ...(exactModels === undefined ? {} : { preparedModelIds: exactModels }),
+      };
       const instance = yield* driver
-        .create(prepared.input)
+        .create(driverInput)
         .pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterrupts(cause)
-              ? Effect.interrupt
-              : Effect.fail(
-                  fail(
-                    "Could not start the prepared provider. Check the account's launch settings and refresh.",
-                  ),
-                ),
+          restrictError(
+            "Could not start the prepared provider. Check the account's launch settings and refresh.",
           ),
         );
-      yield* inputs.publish({ ...prepared, source });
-      const continuationKey = `${instance.continuationIdentity.continuationKey}:preparation:${prepared.fingerprint}`;
-      const { catalog } = prepared;
-      const displayNames = new Map(catalog?.displayNames);
-      const exactModels = prepared.input.preparedModelIds;
+      yield* inputs.publish({ input: driverInput, fingerprint, source });
+      const continuationKey = `${instance.continuationIdentity.continuationKey}:preparation:${fingerprint}`;
+      let displayNames = new Map(catalog?.displayNames);
+      const services = yield* Effect.context<R>();
+      const serial = yield* Semaphore.make(1);
+      const refreshModels = Effect.fn("ProviderPreparation.refreshModels")(function* () {
+        const next = yield* prepare(catalog?.models).pipe(
+          Effect.scoped,
+          Effect.provideContext(services),
+          preparationError("Could not refresh this connection's models. Refresh to try again."),
+        );
+        if (!exactModels || !next.catalog || next.fingerprint !== fingerprint) {
+          return yield* fail(
+            "The provider preparation changed. Check the account's launch settings.",
+          );
+        }
+        yield* instance.refreshModels?.() ?? Effect.void;
+        // Drivers retain the original array for text generation. Publish IDs and labels together.
+        modelIds = new Set(next.catalog.models);
+        exactModels.splice(0, exactModels.length, ...modelIds);
+        displayNames = new Map(next.catalog.displayNames);
+      }, serial.withPermits(1));
       const modelCatalog = yield* ModelCatalog.ModelCatalog;
       const pickerIds =
         exactModels === undefined
@@ -379,35 +434,42 @@ export function withProviderPreparations<R, UsageR>(
           };
         });
       const { orchestrationAdapter } = instance;
-      const modelIds = exactModels === undefined ? undefined : new Set(exactModels);
+      const openSession: typeof orchestrationAdapter.openSession = (request) =>
+        (binding.settings?.hold(driverInput.instanceId) ?? Effect.void).pipe(
+          Effect.andThen(orchestrationAdapter.openSession(request)),
+        );
       const guard =
         <I extends { readonly modelSelection?: ModelSelection }, A, E, R>(
           run: (input: I) => Effect.Effect<A, E, R>,
         ) =>
-        (input: I): Effect.Effect<A, E | ProviderAdapterProtocolError, R> =>
-          input.modelSelection === undefined || modelIds?.has(input.modelSelection.model)
-            ? run(input)
-            : Effect.fail(
-                new ProviderAdapterProtocolError({
-                  driver: driver.driverKind,
-                  detail: "Choose a model from the prepared provider catalog",
-                }),
-              );
+        (input: I) =>
+          Effect.suspend<A, E | ProviderAdapterProtocolError, R>(() =>
+            input.modelSelection === undefined || modelIds?.has(input.modelSelection.model)
+              ? run(input)
+              : Effect.fail(
+                  new ProviderAdapterProtocolError({
+                    driver: driver.driverKind,
+                    detail: "Choose a model from the prepared provider catalog",
+                  }),
+                ),
+          );
       const { snapshot, snapshotForCwd } = instance;
       return {
         ...instance,
-        ...(modelIds === undefined
-          ? {}
+        ...(exactModels === undefined
+          ? { orchestrationAdapter: { ...orchestrationAdapter, openSession } }
           : {
+              refreshModels,
               orchestrationAdapter: {
                 ...orchestrationAdapter,
                 openSession: (input) =>
-                  guard(orchestrationAdapter.openSession)(input).pipe(
+                  guard(openSession)(input).pipe(
                     Effect.map((runtime) => ({
                       ...runtime,
                       ensureThread: guard(runtime.ensureThread),
                       resumeThread: guard(runtime.resumeThread),
                       startTurn: guard(runtime.startTurn),
+                      forkThread: guard(runtime.forkThread),
                       steerTurn: guard(runtime.steerTurn),
                       ...(runtime.resumeTurn ? { resumeTurn: guard(runtime.resumeTurn) } : {}),
                       ...(runtime.compactThread

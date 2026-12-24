@@ -1,35 +1,36 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { addProjectToMachine, withDecodedBom } from "./addProjectToMachine";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
-const { clonesAtom, startReply, startHandled } = vi.hoisted(() => ({
+const { clonesAtom, startReply, startHandled } = rs.hoisted(() => ({
   clonesAtom: { current: null as Atom.Writable<ReadonlyArray<ProjectCloneSnapshot>> | null },
   startReply: { projectId: "" },
   startHandled: { resolve: () => {} },
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", async () => {
-  const { AsyncResult } = await import("effect/reactivity");
+rs.mock("@t3tools/client-runtime/state/runtime", () => {
+  const { AsyncResult } = effectReactivity;
   return {
-    executeAtomQuery: vi.fn(),
-    squashAtomCommandFailure: vi.fn(),
-    runAtomCommand: vi.fn(async () =>
+    executeAtomQuery: rs.fn(),
+    squashAtomCommandFailure: rs.fn(),
+    runAtomCommand: rs.fn(async () =>
       AsyncResult.success({ projectId: startReply.projectId, cwd: "/work/repo" }),
     ),
   };
 });
-vi.mock("../state/projectClones", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../state/projectClones", () => {
+  const { Atom } = effectReactivity;
   clonesAtom.current = Atom.make<ReadonlyArray<ProjectCloneSnapshot>>([]);
   return { environmentProjectClonesAtom: () => clonesAtom.current };
 });
-vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: {} }));
-vi.mock("../state/projects", () => ({ projectEnvironment: {} }));
-vi.mock("../components/sourceControlAppAccessToast", () => ({
-  suggestAppAccessForRemote: vi.fn(() => startHandled.resolve()),
+rs.mock("../state/sourceControl", () => ({ sourceControlEnvironment: {} }));
+rs.mock("../state/projects", () => ({ projectEnvironment: {} }));
+rs.mock("../components/sourceControlAppAccessToast", () => ({
+  suggestAppAccessForRemote: rs.fn(() => startHandled.resolve()),
 }));
 
 describe("withDecodedBom", () => {

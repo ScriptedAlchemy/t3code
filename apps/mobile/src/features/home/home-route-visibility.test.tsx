@@ -2,7 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import {
   NativePrimaryColumnContext,
@@ -10,7 +10,7 @@ import {
 } from "../../native/v5-workspace-context";
 
 // The Thread in the detail column is the focused route on iPad split view.
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ isFocused: () => false }),
 }));
 

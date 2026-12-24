@@ -1,18 +1,18 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ProjectId, type PullRequestDiffResult } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   heads: new Map<
     string,
     Map<string | null, Atom.Atom<AsyncResult.AsyncResult<PullRequestDiffResult>>>
   >(),
   pages: new Map<string | null, Atom.Atom<AsyncResult.AsyncResult<PullRequestDiffResult>>>(),
 }));
-vi.mock("~/state/pullRequests", () => ({
+rs.mock("~/state/pullRequests", () => ({
   pullRequestEnvironment: {
     diff: ({ input }: { input: { cursor?: string; cacheHeadSha?: string } }) =>
       (state.heads.get(input.cacheHeadSha ?? "") ?? state.pages).get(input.cursor ?? null)!,

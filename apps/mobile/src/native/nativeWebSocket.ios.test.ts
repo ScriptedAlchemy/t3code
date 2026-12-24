@@ -1,9 +1,9 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
+rs.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 
 import * as NativeWebSocket from "./nativeWebSocket.ios";
 
@@ -11,11 +11,11 @@ function setup() {
   const listeners = new Map<string, (event: never) => void>();
   let nextId = 7;
   const native = {
-    connect: vi.fn(() => nextId++),
-    sendText: vi.fn(),
-    sendBinary: vi.fn(),
-    close: vi.fn(),
-    addListener: vi.fn((event: string, listener: (event: never) => void) => {
+    connect: rs.fn(() => nextId++),
+    sendText: rs.fn(),
+    sendBinary: rs.fn(),
+    close: rs.fn(),
+    addListener: rs.fn((event: string, listener: (event: never) => void) => {
       listeners.set(event, listener);
       return { remove: () => listeners.delete(event) };
     }),

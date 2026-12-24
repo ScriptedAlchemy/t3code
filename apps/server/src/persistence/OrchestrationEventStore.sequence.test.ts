@@ -1,5 +1,5 @@
 import { CommandId, EventId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -1,6 +1,6 @@
 import { makeGitHubCheckFailureReader } from "./gitHubCheckFailures.ts";
 import * as Metric from "effect/Metric";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A real socket server verifies the HTTP wire format.

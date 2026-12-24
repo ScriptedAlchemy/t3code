@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { ThreadHoverCard } from "./ThreadHoverCard";

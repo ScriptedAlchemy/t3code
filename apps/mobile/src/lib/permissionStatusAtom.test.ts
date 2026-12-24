@@ -1,11 +1,11 @@
 import { AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
-const native = vi.hoisted(() => ({
+const native = rs.hoisted(() => ({
   listeners: new Set<(state: string) => void>(),
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   AppState: {
     currentState: "active",
     addEventListener: (_event: string, listener: (state: string) => void) => {

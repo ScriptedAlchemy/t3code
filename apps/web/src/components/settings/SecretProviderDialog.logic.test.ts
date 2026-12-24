@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { secretProviderCatalog } from "@t3tools/client-runtime/secret-request";
 import * as Result from "effect/Result";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { draftFromSecretProvider, secretProviderFromDraft } from "./SecretProviderDialog.logic";
 

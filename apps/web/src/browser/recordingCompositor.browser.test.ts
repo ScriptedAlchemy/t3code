@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createRecordingCompositor } from "./recordingCompositor";
 
@@ -36,7 +36,7 @@ describe("recording compositor", () => {
     output.srcObject = compositor.stream;
     try {
       await output.play();
-      await vi.waitFor(() => {
+      await rs.waitFor(() => {
         expect([output.videoWidth, output.videoHeight]).toEqual([320, 180]);
         expect(samplePixel(output, 160, 90)).toEqual([255, 0, 0]);
       });
@@ -45,7 +45,7 @@ describe("recording compositor", () => {
       source.height = 160;
       paintSource(source, "#0f0");
 
-      await vi.waitFor(() => {
+      await rs.waitFor(() => {
         paintSource(source, "#0f0");
         expect(samplePixel(output, 160, 90)).toEqual([0, 255, 0]);
       });

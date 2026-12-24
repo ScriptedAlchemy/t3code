@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+
 import "~/index.css";
 
 import { render } from "../../../test/render";
@@ -10,11 +10,12 @@ import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 
 // The pool starts its workers before showing any code, which can outlast a cold CI browser.
-vi.mock(import("~/components/DiffWorkerPoolProvider"), () => ({
+rs.mock(import("~/components/DiffWorkerPoolProvider"), () => ({
   DiffWorkerPoolProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
 
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const LINE_COUNT = 301;
 const text = `${Array.from({ length: LINE_COUNT }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
@@ -42,28 +43,28 @@ describe("ReadOnlySourcePreview", () => {
     );
     const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
     const firstRow = () => root.querySelector("[data-line]");
-    await vi.waitFor(() => expect(firstRow()?.textContent).toContain("needle"));
+    await rs.waitFor(() => expect(firstRow()?.textContent).toContain("needle"));
 
-    await userEvent.click(firstRow()!);
-    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    await asLocator(firstRow()!).click();
+    await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
 
     let findInput: HTMLInputElement | undefined;
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       let active = document.activeElement;
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
       expect(active).toBeInstanceOf(HTMLInputElement);
       findInput = active as HTMLInputElement;
     });
 
-    await userEvent.keyboard("findme");
-    await vi.waitFor(() =>
+    await pressKeys("findme");
+    await rs.waitFor(() =>
       expect(Array.from(CSS.highlights.get("diffs-search-current") ?? [], String)).toEqual([
         "findme",
       ]),
     );
 
     // Mod+A inside the Find input keeps native input selection instead of selecting the file.
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
     expect(findInput!.selectionStart).toBe(0);
     expect(findInput!.selectionEnd).toBe("findme".length);
 
@@ -73,7 +74,7 @@ describe("ReadOnlySourcePreview", () => {
       searchPanel.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
     matchCaseButton.focus();
     expect(searchPanel.shadowRoot!.activeElement).toBe(matchCaseButton);
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
     expect(document.getSelection()?.toString()).not.toContain("Surrounding workspace chrome");
     expect(copiedText(firstRow()!)).toBe(source);
 
@@ -81,8 +82,8 @@ describe("ReadOnlySourcePreview", () => {
     expect(copiedText(findInput!)).toBeNull();
 
     findInput!.focus();
-    await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() =>
+    await pressKeys("{Escape}");
+    await rs.waitFor(() =>
       expect(screen.container.querySelector("[data-search-panel]")).toBeNull(),
     );
   });
@@ -95,24 +96,24 @@ describe("ReadOnlySourcePreview", () => {
       </div>,
     );
     const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
-    await vi.waitFor(() => expect(root.textContent).toContain("first"));
+    await rs.waitFor(() => expect(root.textContent).toContain("first"));
 
     await screen.rerender(
       <div className="flex h-100 flex-col">
         <ReadOnlySourcePreview name="stream.ts" text={"const first = 1;\nconst second = 2;\n"} />
       </div>,
     );
-    await vi.waitFor(() => expect(root.textContent).toContain("second"));
+    await rs.waitFor(() => expect(root.textContent).toContain("second"));
 
-    await userEvent.click(root.querySelector("[data-line]")!);
-    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
-    await vi.waitFor(() => {
+    await asLocator(root.querySelector("[data-line]")!).click();
+    await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
+    await rs.waitFor(() => {
       let active = document.activeElement;
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
       expect(active).toBeInstanceOf(HTMLInputElement);
     });
-    await userEvent.keyboard("second");
-    await vi.waitFor(() =>
+    await pressKeys("second");
+    await rs.waitFor(() =>
       expect(Array.from(CSS.highlights.get("diffs-search-current") ?? [], String)).toEqual([
         "second",
       ]),
@@ -132,36 +133,36 @@ describe("ReadOnlySourcePreview", () => {
     );
     const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
     const rows = () => root.querySelectorAll("[data-line]");
-    await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
+    await rs.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
     // Only rows near the viewport are mounted, so the browser's own copy would stop there.
     expect(rows().length).toBeLessThan(LINE_COUNT);
 
     // Clicking the non-selectable line gutter focuses CodeView without placing a shadow caret.
-    await userEvent.click(root.querySelector("[data-column-number]")!);
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    await asLocator(root.querySelector("[data-column-number]")!).click();
+    await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
     expect(document.getSelection()?.toString()).not.toContain("Surrounding workspace chrome");
     expect(copiedText(rows()[0]!)).toBe(text);
     expect(copiedText(document.activeElement!)).toBe(text);
 
     // One click inside the selection clears it, as it does anywhere else.
-    await userEvent.click(rows()[2]!);
+    await asLocator(rows()[2]!).click();
     expect(document.getSelection()?.isCollapsed).toBe(true);
     expect(copiedText(rows()[0]!)).toBeNull();
 
     document.getSelection()!.removeAllRanges();
-    await userEvent.click(rows()[0]!);
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    await asLocator(rows()[0]!).click();
+    await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
     expect(document.getSelection()?.toString()).not.toContain("Surrounding workspace chrome");
     expect(copiedText(rows()[0]!)).toBe(text);
 
     const scroller = screen.container.querySelector(".file-preview-virtualizer")!;
     scroller.scrollTop = scroller.scrollHeight;
-    await vi.waitFor(() => expect(rows()[0]?.textContent).not.toBe("line 1"));
+    await rs.waitFor(() => expect(rows()[0]?.textContent).not.toBe("line 1"));
     expect(copiedText(rows()[0]!)).toBe(text);
 
     document.getSelection()!.removeAllRanges();
-    await userEvent.click(rows()[rows().length - 1]!);
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    await asLocator(rows()[rows().length - 1]!).click();
+    await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
     expect(copiedText(rows()[0]!)).toBe(text);
 
     // A selection that stops inside the mounted rows at either end stays the browser's to copy.
@@ -178,7 +179,7 @@ describe("ReadOnlySourcePreview", () => {
 
   it("shows a floating Quote button for highlighted lines and emits the exact line range", async () => {
     const source = "line 1\nline 2\nline 3\nline 4\n";
-    const onQuoteSelection = vi.fn();
+    const onQuoteSelection = rs.fn();
     await getSyntaxHighlighterPromise("text");
     await using screen = await render(
       <div className="flex h-100 flex-col">
@@ -192,7 +193,7 @@ describe("ReadOnlySourcePreview", () => {
     );
     const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
     const rows = () => root.querySelectorAll<HTMLElement>("[data-line]");
-    await vi.waitFor(() => expect(rows().length).toBeGreaterThanOrEqual(4));
+    await rs.waitFor(() => expect(rows().length).toBeGreaterThanOrEqual(4));
 
     const startNode = rows()[1]!.querySelector("span")!.firstChild!;
     const endNode = rows()[3]!.querySelector("span")!.firstChild!;
@@ -207,7 +208,7 @@ describe("ReadOnlySourcePreview", () => {
     );
     window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
 
-    const quoteButton = await vi.waitFor(() => {
+    const quoteButton = await rs.waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>(
         '[data-file-selection-toolbar] button[aria-label="Quote selection in composer"]',
       );
@@ -215,20 +216,20 @@ describe("ReadOnlySourcePreview", () => {
       return button!;
     });
 
-    await userEvent.click(quoteButton);
+    await asLocator(quoteButton).click();
     expect(onQuoteSelection).toHaveBeenCalledWith({
       startLine: 2,
       endLine: 4,
       contents: source,
     });
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
   });
 
   it("selects, copies, and quotes a read-only source preview rendered in a pop-out window", async () => {
     const source = `${Array.from({ length: 80 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
-    const onQuoteSelection = vi.fn();
+    const onQuoteSelection = rs.fn();
     await getSyntaxHighlighterPromise("text");
 
     const frame = document.createElement("iframe");
@@ -263,13 +264,13 @@ describe("ReadOnlySourcePreview", () => {
       ),
     );
 
-    const root = await vi.waitFor(() => {
+    const root = await rs.waitFor(() => {
       const shadow = popoutDoc.querySelector("diffs-container")?.shadowRoot;
       expect(shadow).toBeTruthy();
       return shadow!;
     });
     const rows = () => root.querySelectorAll<HTMLElement>("[data-line]");
-    await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
+    await rs.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
 
     // Highlight lines 2-4 in the pop-out document and trigger Quote.
     const startNode = rows()[1]!.querySelector("span")!.firstChild!;
@@ -285,7 +286,7 @@ describe("ReadOnlySourcePreview", () => {
     );
     popoutWin.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
 
-    const quoteButton = await vi.waitFor(() => {
+    const quoteButton = await rs.waitFor(() => {
       const button = popoutDoc.querySelector<HTMLButtonElement>(
         '[data-file-selection-toolbar] button[aria-label="Quote selection in composer"]',
       );

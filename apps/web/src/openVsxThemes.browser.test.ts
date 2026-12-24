@@ -2,7 +2,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, setLocale } from "gt-react";
 import JSZip from "jszip";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   importOpenVsxThemeExtension,
@@ -44,16 +44,16 @@ async function serveExtension(
   const checksum = [...sha256(new Uint8Array(packageBytes))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
-  vi.stubGlobal(
+  rs.stubGlobal(
     "fetch",
-    vi.fn(async (input: string | URL | Request) => {
+    rs.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url === EXTENSION.manifestUrl) return new Response(JSON.stringify(manifest));
       if (url === EXTENSION.sha256Url) return new Response(checksum);
       return new Response(packageBytes);
     }),
   );
-  return { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  return { [Symbol.dispose]: () => rs.unstubAllGlobals() };
 }
 
 const tmTheme = (rules: string) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -94,7 +94,7 @@ describe("Open VSX themes", () => {
 it("shows a failed search in the language on screen when it fails", async () => {
   await setLocale("en");
   await using _english = { [Symbol.asyncDispose]: () => setLocale("en") };
-  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async () => {
+  using _fetch = rs.spyOn(window, "fetch").mockImplementation(async () => {
     await setLocale("de");
     return new Response(null, { status: 503 });
   });

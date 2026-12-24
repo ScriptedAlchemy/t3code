@@ -1,5 +1,5 @@
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   ProjectId,
   EnvironmentId,
@@ -217,6 +217,30 @@ describe("handoff budget", () => {
         nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: "native:fresh" },
       }),
     );
+  });
+
+  it("keeps settled retry coverage on live copies and drops it on an early replacement", () => {
+    const itemId = messages[0]!.itemId;
+    const covered = (nativeHistory: OrchestrationV2ProviderThread["nativeHistory"]) =>
+      nativeContextHistory(
+        {
+          thread,
+          runs: [],
+          attempts: [],
+          providerTurns: [],
+          contextHandoffs: [
+            {
+              ...handoff,
+              delivery: { status: "inline", nativeThreadId: "before-copy", itemIds: [itemId] },
+            },
+          ],
+        },
+        { ...providerThread, nativeHistory },
+      ).coveredItemIds.has(itemId);
+    assert.isTrue(covered({ origin: "before-copy" }));
+    assert.isFalse(covered({ origin: "before-copy", replacing: "after-copy" }));
+    assert.isFalse(covered({ origin: "unrelated" }));
+    assert.isFalse(covered(undefined));
   });
 
   it("keeps old preview handoffs readable and delivery history off the wire", () => {
@@ -1288,6 +1312,59 @@ describe("handoff delivery", () => {
         yield* next.delivered;
         assert.equal(durable.delivery?.status, "inline");
       }),
+  );
+
+  it.effect("restores pending history when the host refuses before native injection", () =>
+    Effect.gen(function* () {
+      const original: OrchestrationV2ContextHandoff = {
+        ...handoff,
+        summaryText: "Original handoff",
+        delivery: {
+          status: "injected",
+          nativeThreadId: "previous",
+          itemIds: [messages[0]!.itemId],
+        },
+      };
+      let durable = original;
+      let views = 0;
+      let injections = 0;
+      const input = {
+        providerThread,
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set<string>(),
+        onDelivered: () =>
+          Effect.sync(() => {
+            views++;
+          }),
+        inject: () =>
+          Effect.sync(() => {
+            injections++;
+            return true;
+          }),
+        persist: (value: OrchestrationV2ContextHandoff) =>
+          Effect.sync(() => {
+            durable = value;
+          }),
+      };
+      const refused = yield* deliverContextHandoffs({
+        ...input,
+        handoffs: [durable],
+        authorizeInject: Effect.gen(function* () {
+          assert.equal(durable.delivery?.status, "pending");
+          return yield* Effect.fail("generation retired");
+        }),
+      }).pipe(Effect.flip);
+      assert.equal(refused, "generation retired");
+      assert.equal(injections, 0);
+      assert.equal(views, 0);
+      assert.deepEqual(durable, original);
+      const delivered = yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
+      yield* delivered.unsent;
+      yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
+      assert.equal(injections, 1);
+      assert.equal(views, 1);
+      assert.equal(durable.delivery?.status, "injected");
+    }),
   );
 
   it.effect("does not redeliver after ambiguous injection failure", () =>

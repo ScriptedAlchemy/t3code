@@ -19,7 +19,7 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1755,6 +1755,117 @@ describe("EnvironmentThreads", () => {
         { cursor: "top-cursor", through: between.id, detach: "1" },
         { cursor: "before-late", through: between.id, detach: "1" },
         { cursor: "before-between", through: null, detach: null },
+      ]);
+    }),
+  );
+
+  it.effect("a page read before an approval was settled does not make it pending again", () =>
+    Effect.gen(function* () {
+      const notice = (id: string, ordinal: number, status?: "pending" | "expired") => ({
+        position: 0,
+        visibility: "local",
+        sourceThreadId: THREAD_ID,
+        sourceItemId: id,
+        item: {
+          id,
+          threadId: THREAD_ID,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: "2026-06-20T00:00:00.000Z",
+          completedAt: "2026-06-20T00:00:00.000Z",
+          updatedAt: "2026-06-20T00:00:00.000Z",
+          type: "system_notice",
+          message: "Run the review",
+          level: "info",
+          ...(status === undefined
+            ? {}
+            : {
+                policyApproval: {
+                  id: "approval",
+                  scope: {
+                    environmentId: TARGET.environmentId,
+                    projectId: "project",
+                    threadId: THREAD_ID,
+                  },
+                  sourceCommandId: "source",
+                  digest: "digest",
+                  binding: {
+                    kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+                    configVersion: 1,
+                    revision: 1,
+                  },
+                  summary: "Run the review",
+                  requestedAt: "2026-06-20T00:00:00.000Z",
+                  expiresAt: "2026-06-21T00:00:00.000Z",
+                  status,
+                },
+              }),
+        },
+      });
+      const requested = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        historyHttpClient: HttpClient.make((request) =>
+          Deferred.succeed(requested, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  items: [notice("item:approval", 1, "pending")],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                  snapshotSequence: 14,
+                }),
+              ),
+            ),
+          ),
+        ),
+      });
+      const recent = yield* decodeProjectedTurnItem(notice("item:recent", 50)).pipe(Effect.orDie);
+      yield* Queue.offer(harness.inputs, {
+        ...snapshot(
+          { ...BASE_PROJECTION, turnItems: [recent.item], visibleTurnItems: [recent] },
+          14,
+        ),
+        historyCursor: "older",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 50,
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.history.historyCursor === "older");
+
+      const loading = yield* harness.loadEarlier().pipe(Effect.forkChild);
+      yield* Deferred.await(requested);
+      const settled = yield* decodeProjectedTurnItem(notice("item:approval", 1, "expired")).pipe(
+        Effect.orDie,
+      );
+      yield* Queue.offer(harness.inputs, {
+        kind: "event",
+        sequence: 15,
+        event: {
+          id: EventId.make("approval-expired"),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          occurredAt: v2Now,
+          payload: settled.item,
+        },
+      });
+      yield* Queue.offer(harness.inputs, titleUpdated("After the expiry", 16));
+      yield* awaitThreadState(harness.observed, (value) => value.sequence === 16);
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Fiber.join(loading)).toEqual({ _tag: "loaded" });
+
+      const { data } = yield* SubscriptionRef.get(harness.threadState);
+      expect(Option.getOrThrow(data).visibleTurnItems.map((row) => row.item)).toEqual([
+        settled.item,
+        recent.item,
       ]);
     }),
   );

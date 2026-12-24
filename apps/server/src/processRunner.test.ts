@@ -3,8 +3,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { describe, expect, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -259,6 +259,31 @@ const expectHelperPid = (stdout: string) => {
 };
 
 describe("ProcessRunner.layer", () => {
+  it.live(
+    "can replace the inherited child environment without changing the default extension policy",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const command = yield* HostProcess.ExecutablePath;
+        const args = [
+          "-e",
+          "process.stdout.write(JSON.stringify({marker:process.env.T3_HELPER_TEST,path:process.env.PATH??null}))",
+        ];
+        const isolated = yield* runner.run({
+          command,
+          args,
+          env: { T3_HELPER_TEST: "isolated" },
+          extendEnv: false,
+        });
+        const extended = yield* runner.run({ command, args, env: { T3_HELPER_TEST: "extended" } });
+        expect(JSON.parse(isolated.stdout)).toEqual({ marker: "isolated", path: null });
+        expect(JSON.parse(extended.stdout)).toEqual({
+          marker: "extended",
+          path: (yield* HostProcess.Environment).PATH ?? null,
+        });
+      }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)))),
+  );
+
   // Forking the server for every git call stalls its event loop in proportion to its RSS.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "launches commands from a helper process instead of forking the server",
@@ -418,8 +443,8 @@ describe("ProcessRunner.layer", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const tmpdir = yield* fs.makeTempDirectoryScoped();
-        vi.stubEnv("TMPDIR", tmpdir);
-        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+        rs.stubEnv("TMPDIR", tmpdir);
+        yield* Effect.addFinalizer(() => Effect.sync(() => rs.unstubAllEnvs()));
         const runner = Context.get(
           yield* Layer.build(ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer))),
           ProcessRunner.ProcessRunner,

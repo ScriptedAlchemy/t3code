@@ -1,7 +1,6 @@
 import { setLocale } from "gt-react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { decodeImagePreview } from "./decodeImagePreview";
-import workerUrl from "./imageDecode.worker.ts?worker&url";
 import photoUrl from "../../../test/fixtures/images/photo.heic?url";
 
 it("decodes HEIC under the desktop content security policy", async () => {
@@ -37,7 +36,7 @@ it("decodes HEIC under the desktop content security policy", async () => {
       );
     });
     frame.contentWindow!.postMessage(
-      { bytes, workerUrl: new URL(workerUrl, location.href).href },
+      { bytes, workerUrl: new URL("/test/browser-workers/image-decode.js", location.href).href },
       "*",
       [bytes],
     );
@@ -117,7 +116,7 @@ it("reports a decode failure in the language on screen when the worker replies",
   const src = URL.createObjectURL(new Blob([stripTiff(2).bytes]));
   using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
   const read = window.fetch.bind(window);
-  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+  using _fetch = rs.spyOn(window, "fetch").mockImplementation(async (input, init) => {
     await setLocale("de");
     return read(input, init);
   });

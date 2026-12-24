@@ -11,6 +11,7 @@ import {
   type ServerFeaturePlugin,
 } from "@t3tools/plugin-api/feature-server";
 import type { FeatureServices } from "@t3tools/plugin-api/feature-services";
+import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,6 +20,7 @@ import { ContextRegistry, type ContextRegistrationInput } from "./ContextRegistr
 import { DomainCommit } from "./DomainCommit.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
 import { FeatureCheckoutIdentity } from "./FeatureCheckoutIdentity.ts";
+import type { BoundTaskResources } from "./FeatureTaskResources.ts";
 import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 import { FinalizationContributions } from "./FinalizationContributions.ts";
@@ -31,7 +33,9 @@ interface Contributions {
   readonly generation: string;
   readonly services: FeatureServices["Service"];
   readonly projectStorage: ProjectStorageBinding;
+  readonly resources?: BoundTaskResources;
   readonly queryWorker: QueryProjectWorker | undefined;
+  readonly workspaceAccess?: WorkspaceAccess;
   readonly bindEvidence: ContextRegistrationInput["evidence"];
   readonly isCurrent: () => boolean;
   /** Durable tasks become claimable only once the host publishes the whole selection. */
@@ -119,7 +123,9 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
           releaseId,
           generation,
           domain,
+          ...(input.resources && { resources: input.resources }),
           projectStorage,
+          ...(input.workspaceAccess && { workspaceAccess: input.workspaceAccess }),
           getQueryWorker: () => input.queryWorker,
           isAdmitted: isCurrent,
         });

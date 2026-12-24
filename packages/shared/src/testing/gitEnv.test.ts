@@ -1,15 +1,15 @@
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
 
 describe("git test setup", () => {
   it("starts tests without the repository selectors git exported to the run", async () => {
     onTestFinished(() => {
-      vi.unstubAllEnvs();
+      rs.unstubAllEnvs();
     });
-    vi.stubEnv("GIT_DIR", "/repo/.git/worktrees/wt");
-    vi.stubEnv("GIT_INDEX_FILE", "/repo/.git/worktrees/wt/index");
-    vi.stubEnv("GIT_EDITOR", "true");
+    rs.stubEnv("GIT_DIR", "/repo/.git/worktrees/wt");
+    rs.stubEnv("GIT_INDEX_FILE", "/repo/.git/worktrees/wt/index");
+    rs.stubEnv("GIT_EDITOR", "true");
 
-    vi.resetModules();
+    rs.resetModules();
     await import("./gitEnv.ts");
 
     expect(process.env).not.toHaveProperty("GIT_DIR");

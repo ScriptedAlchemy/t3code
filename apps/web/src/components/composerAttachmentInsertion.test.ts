@@ -1,7 +1,7 @@
 import { Editor, Node, type Extensions, type JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { TextSelection } from "@tiptap/pm/state";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { serializeEditorDoc } from "../composer-rich-text-doc";
 import { formatInlineContextReference } from "../lib/composerContextReferences";
@@ -42,7 +42,7 @@ it.each([{ name: "continued typing", selected: "", insertedBefore: "" }])(
     });
     try {
       // Headless Tiptap has no mounted view, so its lifecycle getter reports destroyed.
-      using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+      using _alive = rs.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
       editor.view.dispatch(
         editor.state.tr.setSelection(
           TextSelection.create(editor.state.doc, 8, 8 + selected.length),
@@ -95,7 +95,7 @@ it.each([
 ])("replaces $name with the pasted image", ({ content, select, chip, prompt }) => {
   const editor = createEditor({ type: "doc", content });
   try {
-    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    using _alive = rs.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
     select(editor);
     expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
     let chips = 0;

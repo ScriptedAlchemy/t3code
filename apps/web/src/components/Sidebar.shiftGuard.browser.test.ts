@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+
 import { render } from "../../test/render";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
+import { asLocator } from "../../test/browserActions";
 
 function mountList(container: HTMLElement, names: readonly string[]) {
   const list = document.createElement("ul");
@@ -35,7 +36,7 @@ function mountList(container: HTMLElement, names: readonly string[]) {
 // command runs, so a slow click could outlast the guard's window before its press lands.
 function manualClock() {
   let now = 0;
-  const spy = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const spy = rs.spyOn(performance, "now").mockImplementation(() => now);
   return {
     advance: (ms: number) => void (now += ms),
     [Symbol.dispose]: () => spy.mockRestore(),
@@ -50,11 +51,11 @@ describe("sidebar shift guard", () => {
 
     list.remove("A");
     list.guard.update();
-    await userEvent.click(list.button("B"));
+    await asLocator(list.button("B")).click();
     expect(list.pressed).toEqual([]);
 
     clock.advance(500);
-    await userEvent.click(list.button("B"));
+    await asLocator(list.button("B")).click();
     expect(list.pressed).toEqual(["B"]);
   });
 
@@ -66,8 +67,8 @@ describe("sidebar shift guard", () => {
     list.remove("C");
     list.button("A").closest("ul")!.style.paddingTop = "2px";
     list.guard.update();
-    await userEvent.click(list.button("A"));
-    await userEvent.click(list.button("B"));
+    await asLocator(list.button("A")).click();
+    await asLocator(list.button("B")).click();
     expect(list.pressed).toEqual(["A", "B"]);
   });
 
@@ -80,8 +81,8 @@ describe("sidebar shift guard", () => {
       list.guard.update();
     });
 
-    await userEvent.click(list.button("A"));
-    await userEvent.click(list.button("B"));
+    await asLocator(list.button("A")).click();
+    await asLocator(list.button("B")).click();
     expect(list.pressed).toEqual(["A", "B"]);
   });
 });

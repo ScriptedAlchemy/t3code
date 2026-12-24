@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
-import { describe, it } from "@effect/vitest";
+import { describe, it } from "effect-rstest";
 
 import { CursorOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import { messageRestartInput } from "../testkit/fixtures/message_steering/input.ts";

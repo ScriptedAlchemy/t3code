@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 interface Snapshot {
   readonly projects: ReadonlyArray<{
@@ -18,7 +18,7 @@ interface Snapshot {
   };
 }
 
-const harness = vi.hoisted(() => {
+const harness = rs.hoisted(() => {
   const listeners = new Set<() => void>();
   const state: { snapshot: Snapshot | null } = { snapshot: null };
   return {
@@ -33,7 +33,7 @@ const harness = vi.hoisted(() => {
     },
     route: { key: "thread-route", name: "Thread", params: {} as object },
     reset: () => undefined,
-    checkout: vi.fn(),
+    checkout: rs.fn(),
     draftProjectRefs: [] as unknown[],
     // Hook results stay stable across renders, as the real hooks' are. Only
     // main's screen reads these (see the main-comparison mocks below).
@@ -47,47 +47,47 @@ function useSnapshot(): Snapshot {
   return useSyncExternalStore(harness.subscribe, () => harness.state.snapshot!);
 }
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
-vi.mock("../layout/workspace/useAndroidWorkspaceNavigation", () => ({
+rs.mock("../../components/ui/Dialog", () => ({ alert: rs.fn() }));
+rs.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
+rs.mock("../layout/workspace/useAndroidWorkspaceNavigation", () => ({
   useWorkspaceBackNavigation: () => () => undefined,
 }));
-vi.mock("./ThreadScreenHost", () => ({
+rs.mock("./ThreadScreenHost", () => ({
   ThreadScreenFallback: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
-vi.mock("./NewTaskDraftScreen", () => ({
+rs.mock("./NewTaskDraftScreen", () => ({
   NewTaskDraftScreen: (props: { initialProjectRef: { branch?: string | null } }) => {
     harness.draftProjectRefs.push(props.initialProjectRef);
     return <p>draft on {props.initialProjectRef.branch}</p>;
   },
 }));
-vi.mock("./new-task-context-presentation", () => ({
+rs.mock("./new-task-context-presentation", () => ({
   resolveNewTaskBranchWorktreePath: () => null,
 }));
-vi.mock("./new-task-flow-provider", () => ({
+rs.mock("./new-task-flow-provider", () => ({
   useNewTaskFlow: () => harness,
 }));
-vi.mock("./checkout-new-task-branch", () => ({ checkoutNewTaskBranch: harness.checkout }));
+rs.mock("./checkout-new-task-branch", () => ({ checkoutNewTaskBranch: harness.checkout }));
 // Main-comparison mocks: this screen no longer uses them, but main's screen
 // did (deferThreadSelectionUntil, useAtomCommand, useNavigation). They stay so
 // this test can run against main's screen and fail there for the right reason
 // (a second checkout) instead of on an unmockable import.
-vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
+rs.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => harness.layout,
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.checkout }));
-vi.mock("../../state/entities", () => ({ useProjects: () => useSnapshot().projects }));
-vi.mock("../../state/workspace", () => ({
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.checkout }));
+rs.mock("../../state/entities", () => ({ useProjects: () => useSnapshot().projects }));
+rs.mock("../../state/workspace", () => ({
   useWorkspaceState: () => ({ state: useSnapshot().catalog }),
 }));
-vi.mock("../../state/vcs", () => ({ vcsEnvironment: { readRefs: {}, switchRef: {} } }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("../../state/vcs", () => ({ vcsEnvironment: { readRefs: {}, switchRef: {} } }));
+rs.mock("@react-navigation/native", () => ({
   CommonActions: { goBack: () => ({ type: "GO_BACK" }) },
   createNavigationContainerRef: () => ({ current: null }),
   // Main-comparison only, like the mocks above.
@@ -128,7 +128,7 @@ it("hands the draft screen the same project ref across re-renders", async () => 
       />,
     ),
   );
-  await vi.waitFor(() => expect(container.textContent).toBe("draft on other"));
+  await rs.waitFor(() => expect(container.textContent).toBe("draft on other"));
 
   // The draft screen re-applies its route project when this identity changes,
   // and that write re-renders the route; an unstable ref loops forever.

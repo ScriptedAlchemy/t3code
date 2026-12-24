@@ -13,6 +13,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ManagedProvider from "@t3tools/provider-core/server/managedProvider";
 import * as AgentScope from "@t3tools/shared/AgentScope";
+import * as CliArgs from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Shell from "@t3tools/shared/shell";
 import * as EffectAcpClient from "effect-acp/client";
@@ -50,8 +51,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Hex from "effect/encoding/Hex";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Observability from "effect/observability";
@@ -83,6 +87,7 @@ const providerNodeModules = {
   "@t3tools/provider-core/server/managedProvider": ManagedProvider,
   "@t3tools/shared/AgentScope": AgentScope,
   "@t3tools/shared/HostProcess": HostProcess,
+  "@t3tools/shared/cliArgs": CliArgs,
   "@t3tools/shared/shell": Shell,
   "effect-acp/client": EffectAcpClient,
   "effect-acp/protocol": EffectAcpProtocol,
@@ -123,8 +128,11 @@ const providerNodeModules = {
   "effect/Stream": Stream,
   "effect/SubscriptionRef": SubscriptionRef,
   "effect/Tracer": Tracer,
+  "effect/crypto/Digest": Digest,
   "effect/crypto/SecureRandom": SecureRandom,
+  "effect/encoding/Hex": Hex,
   "effect/http/HttpClient": HttpClient,
+  "effect/http/HttpClientError": HttpClientError,
   "effect/http/HttpClientRequest": HttpClientRequest,
   "effect/http/HttpClientResponse": HttpClientResponse,
   "effect/observability": Observability,

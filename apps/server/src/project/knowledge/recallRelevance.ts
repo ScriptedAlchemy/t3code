@@ -4,12 +4,11 @@ import type {
   OrchestrationV2NotificationSource,
 } from "@t3tools/contracts";
 
+import { planMemory } from "./recallPlanner.ts";
+
 /** How much of a message recall reads. A delegate brief's task starts after the boilerplate. */
 export const RECALL_MESSAGE_CHARS = 8_192;
 export const RECALL_MAX_FACTS = 2;
-const RECALL_MIN_MATCHED_TERMS = 3;
-const RECALL_MIN_COVERAGE = 0.3;
-const RECALL_MIN_MESSAGE_COVERAGE = 0.028;
 const RECALL_RESTATED_MIN_TERMS = 4;
 // 40 hid a current fact behind near-duplicates. 100 and 200 delivered the same facts here, and 200 slowed the tail.
 export const RECALL_CANDIDATE_LIMIT = 100;
@@ -54,12 +53,6 @@ export interface RecallVocabulary {
   readonly tokenize: (text: string) => Iterable<string>;
   readonly corpusSize: number;
   readonly docs: (term: string) => number;
-}
-
-export interface RecallMatch<Fact extends RecallFactText> {
-  readonly fact: Fact;
-  readonly relevance: number;
-  readonly passes: boolean;
 }
 
 const recallTermSequence = (
@@ -129,23 +122,12 @@ export const measureRecallCandidates = (
   });
 };
 
-export const eligibleForRecall = (candidate: ReturnType<typeof measureRecallCandidates>[number]) =>
-  !candidate.restated &&
-  (candidate.matches >= RECALL_MIN_MATCHED_TERMS || candidate.longCjkMatch) &&
-  Math.max(candidate.queryCoverage, candidate.factCoverage) >= RECALL_MIN_COVERAGE &&
-  candidate.queryCoverage >= RECALL_MIN_MESSAGE_COVERAGE;
-
 export const rankRecallCandidates = <Fact extends RecallFactText>(
   message: string,
   facts: ReadonlyArray<Fact>,
   stats: RecallVocabulary,
-): ReadonlyArray<RecallMatch<Fact>> => {
-  const ranked = measureRecallCandidates(message, facts, stats).map((candidate, index) => ({
-    fact: facts[index]!,
-    relevance: Math.max(candidate.queryCoverage, candidate.factCoverage),
-    passes: eligibleForRecall(candidate),
-  }));
-  // Equal coverage preserves project-local trust and recency order.
-  ranked.sort((left, right) => right.relevance - left.relevance);
-  return ranked;
-};
+) =>
+  planMemory({
+    operation: "recall",
+    candidates: measureRecallCandidates(message, facts, stats),
+  }).map(({ index, eligible }) => ({ fact: facts[index]!, passes: eligible }));

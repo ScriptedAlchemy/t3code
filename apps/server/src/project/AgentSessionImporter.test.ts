@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   type AgentSessionSource,
   type ServerSettingsError,
@@ -1077,5 +1077,77 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
     expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId })).runtimeMode).toBe(
       "auto-accept-edits",
     );
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("clears a deleted thread's nativeHistory marker when importing its session again", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventStore = yield* EventStore.EventStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const first = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "9c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      "claudeAgent",
+    );
+    const threadId = importId(first);
+    yield* (yield* makeImporter([first])).run;
+    const imported = (yield* projections.getThreadProjection(threadId)).providerThreads[0]!;
+    // A replacement session was abandoned on the row, then the thread was deleted.
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:abandoned`),
+          type: "provider-thread.updated",
+          threadId,
+          driver: imported.driver,
+          providerInstanceId: imported.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...imported,
+            nativeThreadRef: { ...imported.nativeThreadRef!, nativeId: "replacement-y" },
+            nativeHistory: { origin: "replacement-y", replacing: "replacement-y" },
+            status: "error",
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+    const { thread } = yield* projections.getThreadRecords(threadId, []);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:deleted`),
+          type: "thread.deleted",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, deletedAt: now, updatedAt: now },
+        },
+      ],
+    });
+    const again = candidate(CLAUDE_MODEL_SELECTION, first.source.providerSessionId, "claudeAgent");
+    again.source.size = 200;
+    again.source.mtimeMs = 3;
+    yield* (yield* makeImporter([again])).run;
+    const row = (yield* projections.getThreadProjection(threadId)).providerThreads.find(
+      (candidate) => candidate.id === imported.id,
+    )!;
+    expect(row.nativeThreadRef?.nativeId).toBe(imported.nativeThreadRef?.nativeId);
+    expect(row.nativeHistory).toBeNull();
+    const logged = Array.from(yield* Stream.runCollect(eventStore.read({ threadId }))).map(
+      (stored) => stored.event,
+    );
+    const createdAt = logged.findLastIndex((event) => event.type === "thread.created");
+    const created = logged[createdAt] as Extract<
+      OrchestrationV2DomainEvent,
+      { type: "thread.created" }
+    >;
+    const rebuilt = logged
+      .slice(createdAt)
+      .reduce(ProjectionStore.applyToProjection, ProjectionStore.emptyProjection(created));
+    expect(
+      rebuilt.providerThreads.find((candidate) => candidate.id === imported.id)?.nativeHistory,
+    ).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );

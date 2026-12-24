@@ -15,6 +15,7 @@ import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import * as FeaturePlanners from "./FeaturePlanners.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
@@ -53,6 +54,7 @@ export const layerEvents = Layer.effect(
       admitFinalization: contributions.admit,
       recordHostEvents: deliveries.recordHostEvents,
       eraseProjectSource: deliveries.eraseProjectSource,
+      previewEvents: previews.previewEvents,
       stopThread: previews.stopThread,
       approvals: yield* ThreadPolicyApprovalStore.ThreadPolicyApprovalStore,
       continuations: yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
@@ -69,6 +71,7 @@ export const layerEvents = Layer.effect(
       ThreadPolicyApprovalStore.layer,
       ThreadPolicyContinuationStore.layer,
       DomainStore.layer,
+      FeaturePlanners.layer,
       FeaturePreviews.layer,
     ),
   ),

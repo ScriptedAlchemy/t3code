@@ -1,33 +1,33 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { linkedThreadSurface } from "../linkedThreadSurface";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useConnectLinkedEnvironment } from "./linkedThreadView";
 
-const pairing = vi.hoisted(() => ({
-  navigate: vi.fn(),
-  finish: vi.fn(),
+const pairing = rs.hoisted(() => ({
+  navigate: rs.fn(),
+  finish: rs.fn(),
 }));
 
-vi.mock("@effect/atom-react", () => ({
-  useAtom: () => [{ phase: "idle" }, vi.fn()],
-  useAtomSet: () => vi.fn(),
+rs.mock("@effect/atom-react", () => ({
+  useAtom: () => [{ phase: "idle" }, rs.fn()],
+  useAtomSet: () => rs.fn(),
   useAtomValue: () => true,
 }));
-vi.mock("@tanstack/react-router", () => ({
+rs.mock("@tanstack/react-router", () => ({
   useNavigate: () => pairing.navigate,
   useRouter: () => ({ state: { location: { href: "/env-1/thread-A" } } }),
 }));
-vi.mock("../connection/onboarding", () => ({
+rs.mock("../connection/onboarding", () => ({
   connectPairing: "connect",
   reachesEnvironment: "reaches",
 }));
-vi.mock("./peerLinks", () => ({
-  peerLinkEnvironment: { pairClient: { permissionAtom: vi.fn() } },
+rs.mock("./peerLinks", () => ({
+  peerLinkEnvironment: { pairClient: { permissionAtom: rs.fn() } },
 }));
-vi.mock("./use-atom-command", () => ({
+rs.mock("./use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
     if (command === "connect") return pairing.finish;
     if (command === "reaches") return async () => ({ _tag: "Success", value: true });
@@ -42,9 +42,9 @@ vi.mock("./use-atom-command", () => ({
     });
   },
 }));
-vi.mock("./environments", () => ({}));
-vi.mock("./query", () => ({}));
-vi.mock("../lib/sideChatPane", () => ({}));
+rs.mock("./environments", () => ({}));
+rs.mock("./query", () => ({}));
+rs.mock("../lib/sideChatPane", () => ({}));
 
 const ref = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-A"));
 

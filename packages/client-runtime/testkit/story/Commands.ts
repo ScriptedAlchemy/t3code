@@ -13,7 +13,7 @@ import {
   type ProjectReadFileResult as ProjectReadFileResultType,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
-import { expect } from "@effect/vitest";
+import { expect } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

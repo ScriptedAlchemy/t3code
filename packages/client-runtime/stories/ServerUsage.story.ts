@@ -4,7 +4,7 @@ import {
   type UsagePricing,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import * as Story from "../testkit/story/Story.ts";
 

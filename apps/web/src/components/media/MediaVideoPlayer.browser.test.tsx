@@ -1,9 +1,10 @@
+import { commands } from "@rstest/browser";
 import { StrictMode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render, stubGlobal, type Screen } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
+import { within } from "@testing-library/dom";
 
 // The observer never reports the video as visible, so it keeps preload="none" and never
 // requests these fake URLs; the test fires the media events itself.
@@ -13,43 +14,42 @@ class HiddenIntersectionObserver {
 }
 
 function expectVideoSrc(screen: Screen, src: string) {
-  return expect.element(screen.getByLabelText("clip")).toHaveAttribute("src", src);
+  return expect.element(screen.getByLabel("clip")).toHaveAttribute("src", src);
 }
 
 async function loadMetadata(screen: Screen) {
   await act(() => {
-    screen.getByLabelText("clip").element().dispatchEvent(new Event("loadedmetadata"));
+    within(screen.container)
+      .getByLabelText("clip", { exact: false })
+      .dispatchEvent(new Event("loadedmetadata"));
   });
 }
 
 describe("MediaVideoPlayer", () => {
   it("cancels the metadata request when the player closes", async () => {
-    const session = cdp();
-    const paused = vi.fn<(event: { networkId?: string }) => void>();
-    const failed = vi.fn();
-    session.on("Fetch.requestPaused", paused);
-    session.on("Network.loadingFailed", failed);
-    await session.send("Network.enable");
+    const paused = rs.fn<(event: { networkId?: string }) => void>();
+    const failed = rs.fn();
+    await commands.traceRequests("*/pending-video.mp4");
     try {
-      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-video.mp4" }] });
       await using screen = await render(
         <StrictMode>
           <MediaVideoPlayer src="/pending-video.mp4" label="clip" preload="metadata" />
         </StrictMode>,
       );
-      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+      await rs.waitFor(async () => {
+        for (const event of await commands.takePausedRequests()) paused(event);
+        expect(paused).toHaveBeenCalledTimes(1);
+      });
       const requestId = paused.mock.calls[0]![0].networkId;
       expect(requestId).toBeDefined();
       await expectVideoSrc(screen, "/pending-video.mp4");
       await screen.unmount();
-      await vi.waitFor(() =>
-        expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
-      );
+      await rs.waitFor(async () => {
+        for (const event of await commands.takeFailedRequests()) failed(event);
+        expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true }));
+      });
     } finally {
-      session.off("Fetch.requestPaused", paused);
-      session.off("Network.loadingFailed", failed);
-      await session.send("Fetch.disable");
-      await session.send("Network.disable");
+      await commands.stopTracingRequests();
     }
   });
 

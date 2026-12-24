@@ -1,14 +1,15 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const state = vi.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
+const state = rs.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
 
-vi.mock(import("~/state/use-atom-command"), async () => {
-  const { PullRequestOperationError } = await import("@t3tools/contracts");
-  const { Cause } = await import("effect");
-  const { AsyncResult } = await import("effect/reactivity");
+rs.mock(import("~/state/use-atom-command"), () => {
+  const { PullRequestOperationError } =
+    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
+  const { Cause } = rs.requireActual<typeof import("effect")>("effect");
+  const { AsyncResult } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     useAtomCommand: (() => async (call: { readonly input: unknown }) => {
       state.sent.push(call.input);
@@ -73,7 +74,7 @@ it.each([{ label: "Merge stack", detail: HEAD_MOVED, description: HEAD_MOVED }])
       await screen.getByRole("button", { name: row.label, exact: true }).click();
     }
     await page.getByRole("dialog").getByRole("button", { name: row.label, exact: true }).click();
-    await expect.element(page.getByText(row.description, { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText(row.description, { exact: true })).toBeAttached();
     // The stack's own read can be ahead of the head the reader was shown; a merge lands only that one.
     expect(state.sent).toEqual([
       expect.objectContaining(

@@ -6,10 +6,10 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
 import { useEffect } from "react";
 import { act, render } from "../../../test/render";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const { listEntries, mocks } = vi.hoisted(() => ({
-  listEntries: vi.fn(),
+const { listEntries, mocks } = rs.hoisted(() => ({
+  listEntries: rs.fn(),
   mocks: {
     reconnect: false,
     generation: 0,
@@ -17,12 +17,12 @@ const { listEntries, mocks } = vi.hoisted(() => ({
     connectedSession: null as unknown as Atom.Writable<number>,
   },
 }));
-vi.mock("~/connection/catalog", () => ({
+rs.mock("~/connection/catalog", () => ({
   environmentCatalog: {
     sessionGenerationAtom: () => Atom.make((get) => get(mocks.connectedSession)),
   },
 }));
-vi.mock("~/state/projects", () => {
+rs.mock("~/state/projects", () => {
   const queries = new Map<string, ReturnType<typeof makeQuery>>();
   const makeQuery = (request: unknown) => Atom.make(Effect.promise(() => listEntries(request)));
   return {
@@ -207,10 +207,10 @@ it("reads a folder that failed while unreachable again once a new session is up"
     // The hook probe does not navigate.
     { router: false },
   );
-  await expect.element(screen.getByText("Environment is reconnecting.")).toBeInTheDocument();
+  await expect.element(screen.getByText("Environment is reconnecting.")).toBeAttached();
   await act(() => {
     appAtomRegistry.set(mocks.reachable, true);
     appAtomRegistry.set(mocks.connectedSession, 2);
   });
-  await expect.element(screen.getByText("README.md")).toBeInTheDocument();
+  await expect.element(screen.getByText("README.md")).toBeAttached();
 });

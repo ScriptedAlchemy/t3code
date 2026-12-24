@@ -24,27 +24,7 @@ interface TaskRunSummary {
   }>;
 }
 
-// Vite Task records every directory Vitest's `include` globs list as an input, so a new file anywhere
-// would miss every cached task; generated commands set this marker to include only the named files.
-// Inspect with `vp run -vv` (each cached run's inputs) or `vp run --dry-run --json` (would it hit).
-const includeMarker = "T3_CACHED_TEST_INCLUDE";
-
-/** The literal `test.include` for a generated cached test command, or undefined for any other run. */
-export async function cachedTestInclude(
-  env = process.env,
-  argv = process.argv,
-  cwd = process.cwd(),
-) {
-  if (env[includeMarker] !== "1") return undefined;
-  const { cliTestFiles } = await import("./cli-test-files.ts");
-  const files = await cliTestFiles(argv, cwd);
-  const root = NodePath.resolve(import.meta.dirname, "../..");
-  return files?.map((file) =>
-    NodePath.relative(cwd, NodePath.join(root, file))
-      .replaceAll("\\", "/")
-      .replace(/[\\*?[\]{}()!+@|]/g, "\\$&"),
-  );
-}
+const shellQuote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
 // vp keeps one last-summary.json per cache, rewritten by every `vp run`, so a run is
 // recognized by an uncached task that every test depends on and that carries its id.
@@ -129,7 +109,7 @@ export function cachedTestTasks(
     const manifest: unknown = JSON.parse(
       NodeFS.readFileSync(NodePath.join(directory, "package.json"), "utf8"),
     );
-    const command =
+    const script =
       directory !== root &&
       typeof manifest === "object" &&
       manifest !== null &&
@@ -139,10 +119,27 @@ export function cachedTestTasks(
       "test" in manifest.scripts &&
       typeof manifest.scripts.test === "string"
         ? manifest.scripts.test
-        : "vp test run";
-    if (!command.startsWith("vp test run")) {
+        : "rs test run";
+    const cwd = NodePath.relative(root, directory);
+    const prepare =
+      cwd.replaceAll("\\", "/") === "apps/server"
+        ? "node ../../native/project-memory/build.mjs"
+        : undefined;
+    const command =
+      prepare && script.startsWith(`${prepare} && `) ? script.slice(prepare.length + 4) : script;
+    if (!/^rs test run(?: |$)/.test(command)) {
       throw new Error(`Unsupported test command in ${directory}`);
     }
+    const dependencies = [runTask];
+    if (prepare) {
+      const task = "test-cache:prepare-server";
+      tasks[task] = { command: prepare, cwd, cache: false };
+      dependencies.push(task);
+    }
+    // Exact includes avoid scanning unrelated directories in single-project runs.
+    // Multi-project configs use their own includes to route files by environment.
+    const hasSingleProject =
+      prepare || !NodeFS.existsSync(NodePath.join(directory, "rstack.config.ts"));
     const cacheable = entries.filter((file) => !uncached.includes(file));
     const groups: Array<Array<string>> = [];
     for (let index = 0; index < cacheable.length; index += request.groupSize) {
@@ -152,21 +149,28 @@ export function cachedTestTasks(
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
       const cached = !uncached.includes(group[0]!);
+      const args = group.flatMap((file) => {
+        const relative = NodePath.relative(directory, NodePath.join(root, file)).replaceAll(
+          "\\",
+          "/",
+        );
+        return cached && hasSingleProject
+          ? ["--include", shellQuote(relative.replace(/[\\*?[\]{}()!+@|]/g, "\\$&"))]
+          : [shellQuote(`"./${relative}"`)];
+      });
       tasks[`test-cache:${key}`] = {
-        dependsOn: [runTask],
-        command: `${cached ? `${includeMarker}=1 ` : ""}${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
-        ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
+        dependsOn: dependencies,
+        command: `${command} ${args.join(" ")}`,
+        ...(cwd ? { cwd } : {}),
         cache: cached
           ? {
-              // Vitest reads and rewrites these caches while running otherwise unchanged tests.
+              // Rstest rewrites its results file on every run, so concurrent tasks would invalidate each other.
               input: [
                 { auto: true },
                 "!**/node_modules/.vite/**",
-                "!**/node_modules/.vitest-cache/**",
+                "!**/node_modules/.cache/.rstest-results/**",
               ],
               output: [],
-              // Vite+ withholds GITHUB_* from cached tasks; Vitest needs these for CI annotations
-              // and the job summary.
               untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
             }
           : false,

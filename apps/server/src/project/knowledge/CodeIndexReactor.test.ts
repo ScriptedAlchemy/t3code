@@ -19,7 +19,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
@@ -321,6 +321,7 @@ function reactorHarness(options: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly projectRoots?: ReadonlyArray<string>;
   readonly autoCodeIndexEnabled?: boolean;
+  readonly projectPlugin?: boolean;
   /** Worktrees the mocked service reports an index for. */
   readonly indexed?: ReadonlyArray<string>;
   /** Checkouts the mocked orphan sweep would find an index for. */
@@ -370,7 +371,9 @@ function reactorHarness(options: {
           }),
           Layer.mock(StorageCleanup)({ reports: Stream.fromQueue(reports) }),
           Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
-            latestApplicationSequence: Effect.succeed(0),
+            latestApplicationSequence: options.projectPlugin
+              ? Effect.die("The built-in indexer should not subscribe to agent runs")
+              : Effect.succeed(0),
             streamApplicationEvents: () => Stream.fromQueue(events),
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -379,7 +382,13 @@ function reactorHarness(options: {
                 options.threads.flatMap((thread) =>
                   thread.worktreePath === null
                     ? []
-                    : [{ threadId: thread.id, worktreePath: thread.worktreePath }],
+                    : [
+                        {
+                          threadId: thread.id,
+                          projectId: thread.projectId,
+                          worktreePath: thread.worktreePath,
+                        },
+                      ],
                 ),
               ),
             getThreadShell: (threadId) => Effect.succeed(threadsById.get(threadId) ?? null),
@@ -400,7 +409,13 @@ function reactorHarness(options: {
         ),
       ),
     );
-    yield* Layer.build(layer).pipe(Effect.orDie);
+    yield* Layer.build(layer).pipe(
+      Effect.provideService(
+        HostProcess.Environment,
+        options.projectPlugin ? { T3CODE_PROJECT_CODE_PLUGIN: "example/code" } : {},
+      ),
+      Effect.orDie,
+    );
 
     const untilSentinel = (
       collected: ReadonlyArray<string>,
@@ -433,6 +448,19 @@ function reactorHarness(options: {
 /** Records the checkouts a sweep's `known` predicate rejected, for its orphan pass. */
 
 describe("CodeIndexReactor", () => {
+  it.effect(
+    "keeps orphan cleanup without watching agent runs when a project plugin owns indexing",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* reactorHarness({
+          threads: [],
+          projectPlugin: true,
+          orphanOwners: [WORKTREE],
+        });
+        assert.deepEqual(yield* harness.orphansRejected, [WORKTREE]);
+      }),
+  );
+
   it.effect("requests an index once per run, and again for a new run", () =>
     Effect.gen(function* () {
       const harness = yield* reactorHarness({ threads: [shell()] });

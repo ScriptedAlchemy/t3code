@@ -2,7 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 
 import { CodexSettings } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { describe, it } from "vite-plus/test";
+import { describe, it } from "@rstest/core";
 
 import {
   codexMcpListLaunchArgs,

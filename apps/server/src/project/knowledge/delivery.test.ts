@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   MessageId,
   ProjectId,
@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as ProjectKnowledge from "./ProjectKnowledge.ts";
 import { readKnowledgeDeliveryState } from "./delivery.ts";
@@ -28,7 +28,7 @@ it.effect(
         nativeThreadId: "original-native",
       };
       const state = { sent: false, sentThisAttempt: false, uncertain: true };
-      const readDeliveryState = vi.fn<
+      const readDeliveryState = rs.fn<
         ProjectKnowledge.ProjectKnowledge["Service"]["readDeliveryState"]
       >(() => Effect.succeed(state));
       yield* Effect.gen(function* () {

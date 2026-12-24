@@ -1,6 +1,6 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   type ComposerImageAttachment,
@@ -11,8 +11,8 @@ import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 import { discardComposerDraft, discardComposerDraftContent } from "./discardComposerDraft";
 
-vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
-vi.mock("../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
+rs.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: rs.fn() }));
+rs.mock("../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: rs.fn() }));
 
 const environmentId = EnvironmentId.make("environment-local");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
@@ -20,7 +20,7 @@ const draftId = DraftId.make("draft-1");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread-1"));
 
 function undoNotice() {
-  const options = vi.mocked(showThreadUndoNotice).mock.calls.at(-1)?.[0];
+  const options = rs.mocked(showThreadUndoNotice).mock.calls.at(-1)?.[0];
   if (!options) throw new Error("Undo notice is missing");
   return options;
 }
@@ -45,7 +45,7 @@ function imagePreview(name = "image.png") {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},

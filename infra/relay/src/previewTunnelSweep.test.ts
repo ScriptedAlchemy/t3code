@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect } from "@rstest/core";
 
 import * as PreviewTunnelSweep from "./previewTunnelSweep.ts";
 

@@ -6,7 +6,7 @@ import {
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { AsyncResult } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import * as previewRuntime from "./browser/previewRuntime";
 import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
@@ -111,7 +111,7 @@ describe("workspace panel lifetime", () => {
     const closed = useClosedViewStore.getState().entries[0]!;
     expect(closed).toMatchObject({ kind: "panel-tab", threadRef, surface: tab });
     owner.unregister();
-    const openPreview = vi.fn();
+    const openPreview = rs.fn();
     expect(await reopenClosedView(closed, { workspaceAvailable: true, openPreview })).toBe(false);
     owner.register();
     expect(openRegisteredWorkspacePanel(threadRef, registry, panel)).toBeNull();
@@ -221,7 +221,7 @@ describe("reopenClosedView", () => {
       expect(entries).toEqual([
         { id: expect.any(String), kind: "panel-tab", threadRef, surface: expected },
       ]);
-      const openPreview = vi.fn();
+      const openPreview = rs.fn();
       const reopened = await reopenClosedView(entries[0]!, {
         openPreview,
         workspaceAvailable: true,
@@ -239,8 +239,8 @@ describe("reopenClosedView", () => {
   );
 
   it("recreates a server browser tab with its saved URL, viewport, profile, zoom and appearance, then selects its new ID", async () => {
-    using _runtime = vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
-    const openPreview = vi.fn(async () => AsyncResult.success({ ...snapshot, tabId: "new-tab" }));
+    using _runtime = rs.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
+    const openPreview = rs.fn(async () => AsyncResult.success({ ...snapshot, tabId: "new-tab" }));
     const result = await reopenClosedView(
       { kind: "browser", threadRef, snapshot },
       { openPreview, workspaceAvailable: false },

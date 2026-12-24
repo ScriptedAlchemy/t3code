@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 export class ClientStoryStepError extends Schema.TaggedError<ClientStoryStepError>()(
   "ClientStoryStepError",
@@ -776,6 +776,6 @@ export const recordRpcStream = <Item = unknown>(
 
 export const useFakePollingTimers = (): Effect.Effect<void, never, Scope.Scope> =>
   Effect.acquireRelease(
-    Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
-    () => Effect.sync(() => vi.useRealTimers()),
+    Effect.sync(() => rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+    () => Effect.sync(() => rs.useRealTimers()),
   ).pipe(Effect.asVoid);

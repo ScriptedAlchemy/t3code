@@ -1,16 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { replaceOutdatedService } from "./OpenCode2Service.ts";
 
-const service = vi.hoisted(() => ({ discover: vi.fn(), stop: vi.fn(), ensure: vi.fn() }));
-vi.mock("@opencode/client/effect/service", () => ({ Service: service }));
+const service = rs.hoisted(() => ({ discover: rs.fn(), stop: rs.fn(), ensure: rs.fn() }));
+rs.mock("@opencode/client/effect/service", () => ({ Service: service }));
 
 const runtimeWithBinaryVersion = (stdout: string) =>
   ({

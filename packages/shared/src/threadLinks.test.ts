@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { mSource } from "gt-i18n";
 import type { Nodes } from "mdast";
@@ -204,7 +204,7 @@ describe("thread links", () => {
 
   it("lists a message's thread links on runtimes whose matchAll omits named groups, such as Hermes", () => {
     const matchAll = String.prototype.matchAll;
-    using _hermes = vi.spyOn(String.prototype, "matchAll").mockImplementation(function (
+    using _hermes = rs.spyOn(String.prototype, "matchAll").mockImplementation(function (
       this: string,
       regexp: RegExp,
     ) {

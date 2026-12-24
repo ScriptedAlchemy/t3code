@@ -5,12 +5,11 @@ import {
   type PullRequestReviewGuide,
 } from "@t3tools/contracts";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
-const guideDiffFiles = vi.hoisted(() => new Map<string, FileDiffMetadata>());
-vi.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: vi.fn() }));
-vi.mock(import("./guide/useGuideDiffFiles"), () => ({
+const guideDiffFiles = rs.hoisted(() => new Map<string, FileDiffMetadata>());
+rs.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: rs.fn() }));
+rs.mock(import("./guide/useGuideDiffFiles"), () => ({
   useGuideDiffFiles: () => ({
     files: guideDiffFiles,
     loading: false,
@@ -23,6 +22,7 @@ import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { useChatShortcuts } from "../chat/useChatShortcuts";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
+import { pressKeys } from "../../../test/browserActions";
 
 const reference: PullRequestRef = {
   projectId: ProjectId.make("project"),
@@ -83,7 +83,7 @@ function ChatBeside({
 }
 
 it("steps with J and K beside a chat, also after a stop button or while the chat is maximized away", async () => {
-  vi.mocked(useReviewGuideWriter).mockReturnValue({
+  rs.mocked(useReviewGuideWriter).mockReturnValue({
     query: { isPending: false, error: null } as never,
     data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
     running: false,
@@ -113,21 +113,21 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
   );
   await using screen = await render(tree(true));
 
-  await userEvent.keyboard("j");
+  await pressKeys("j");
   await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
   await screen.rerender(tree(false));
-  await userEvent.click(screen.getByText("Prose for the second stop."));
-  await userEvent.keyboard("k");
+  await screen.getByText("Prose for the second stop.").click();
+  await pressKeys("k");
   await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Next stop" }));
-  await userEvent.keyboard("j");
+  await screen.getByRole("button", { name: "Next stop" }).click();
+  await pressKeys("j");
   await expect.element(screen.getByText("Prose for the third stop.")).toBeVisible();
-  await userEvent.keyboard("k");
+  await pressKeys("k");
   await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
   (document.activeElement ?? document.body).dispatchEvent(
     new KeyboardEvent("keydown", { key: "J", bubbles: true, cancelable: true, composed: true }),
   );
   await expect.element(screen.getByText("Prose for the third stop.")).toBeVisible();
-  await userEvent.keyboard("a");
+  await pressKeys("a");
   expect(composerKeys).toEqual(["a"]);
 });

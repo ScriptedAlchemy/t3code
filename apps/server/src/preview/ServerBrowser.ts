@@ -3,6 +3,7 @@
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import {
+  BrowserCredentialError,
   BrowserProfile,
   BrowserProfileId,
   BUILT_IN_BROWSER_PROFILES,
@@ -97,9 +98,11 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FeaturePluginSelectionError, InstalledFeatures } from "../plugins/FeatureRuntime.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as BrowserCredentialTargets from "./BrowserCredentialTargets.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
+import * as ServerBrowserCredentialTarget from "./ServerBrowserCredentialTarget.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -819,7 +822,11 @@ const make = Effect.gen(function* () {
     const installed =
       configuredFeatures !== undefined || installedFeatures !== undefined
         ? installedFeatures
-        : yield* readFeatureInstallation(config.stateDir, config.featureActivation);
+        : yield* readFeatureInstallation(
+            config.stateDir,
+            config.featureActivation,
+            config.packagedPluginDefaults,
+          );
     return yield* Effect.try({
       try: () => browserHostOriginPolicy(configuredFeatures, installed),
       catch: (cause) => new FeaturePluginSelectionError({ cause }),
@@ -4376,6 +4383,74 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
   const environmentId = yield* environment.getEnvironmentId;
+  const credentialTargets = yield* Effect.serviceOption(
+    BrowserCredentialTargets.BrowserCredentialTargets,
+  );
+  if (Option.isSome(credentialTargets)) {
+    const browserSessionId = NodeCrypto.randomUUID();
+    const incarnations = new WeakMap<Page, string>();
+    yield* credentialTargets.value
+      .register({
+        id: "server-browser",
+        capture: Effect.fn("ServerBrowser.captureCredential")(function* (caller, input) {
+          const key = tabKey(caller.threadId, input.tabId);
+          const tab = tabs.get(key);
+          // Attached Electron guests stay unsupported until their native driver proof is executed.
+          if (tab === undefined || tab.desktop !== null)
+            return yield* new BrowserCredentialError({ reason: "unsupported" });
+          const agentId = PreviewAutomationBroker.hostAssignmentKey({
+            environmentId,
+            thread: caller,
+          });
+          const generation = tab.control.generation;
+          const navigation = tab.navigationGeneration;
+          const isCurrent = () =>
+            tabs.get(key) === tab &&
+            !tab.closing &&
+            !tab.page.isClosed() &&
+            !tab.loading &&
+            tab.dialog === null &&
+            tab.control.generation === generation &&
+            tab.navigationGeneration === navigation &&
+            tab.control.agentCanActNow(agentId);
+          if (!isCurrent()) return yield* new BrowserCredentialError({ reason: "stale" });
+          let incarnation = incarnations.get(tab.page);
+          if (incarnation === undefined) {
+            incarnation = NodeCrypto.randomUUID();
+            incarnations.set(tab.page, incarnation);
+          }
+          return yield* ServerBrowserCredentialTarget.capture({
+            cdp: tab.cdp,
+            selector: input.selector,
+            identity: {
+              adapterId: "server-browser",
+              executionHostId: `environment:${environmentId}`,
+              browserSessionId,
+              sessionGeneration: generation,
+              profileId:
+                tab.profileId ?? (tab.isolatedContext ? `isolated:${incarnation}` : "default"),
+              tabId: input.tabId,
+              tabIncarnation: incarnation,
+            },
+            isCurrent,
+            enqueue: (operation) => tab.control.agent(agentId, operation),
+            onInvalidation: (listener) => {
+              const unsubscribe = tab.control.subscribeGeneration(listener);
+              tab.page.on("close", listener);
+              tab.page.on("crash", listener);
+              tab.page.on("dialog", listener);
+              return () => {
+                unsubscribe();
+                tab.page.off("close", listener);
+                tab.page.off("crash", listener);
+                tab.page.off("dialog", listener);
+              };
+            },
+          });
+        }),
+      })
+      .pipe(Effect.orDie);
+  }
   const hostSession = broker
     .connect(
       {

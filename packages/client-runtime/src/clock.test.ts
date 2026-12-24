@@ -1,29 +1,29 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { deadlineStore, recordServerClock, secondTick, toServerClock } from "./clock.ts";
 
 describe("deadlineStore", () => {
   afterEach(() => {
-    vi.useRealTimers();
+    rs.useRealTimers();
   });
 
   it("flips once at the deadline and notifies every subscriber from one timer", () => {
-    vi.useFakeTimers({ now: 10_000 });
+    rs.useFakeTimers({ now: 10_000 });
     const store = deadlineStore(10_500);
-    const first = vi.fn();
-    const second = vi.fn();
+    const first = rs.fn();
+    const second = rs.fn();
     const unsubscribeFirst = store.subscribe(first);
     const unsubscribeSecond = deadlineStore(10_500).subscribe(second);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(rs.getTimerCount()).toBe(1);
     expect(store.getSnapshot()).toBe(false);
 
-    vi.advanceTimersByTime(499);
+    rs.advanceTimersByTime(499);
     expect(store.getSnapshot()).toBe(false);
-    vi.advanceTimersByTime(1);
+    rs.advanceTimersByTime(1);
     expect(store.getSnapshot()).toBe(true);
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(rs.getTimerCount()).toBe(0);
     unsubscribeFirst();
     unsubscribeSecond();
   });
@@ -31,21 +31,21 @@ describe("deadlineStore", () => {
 
 describe("secondTick", () => {
   afterEach(() => {
-    vi.useRealTimers();
+    rs.useRealTimers();
   });
 
   it("advances on wall-clock second boundaries", () => {
-    vi.useFakeTimers({ now: 5_250 });
-    const listener = vi.fn();
+    rs.useFakeTimers({ now: 5_250 });
+    const listener = rs.fn();
     const unsubscribe = secondTick.subscribe(listener);
     expect(secondTick.getSnapshot()).toBe(5_000);
-    vi.advanceTimersByTime(749);
+    rs.advanceTimersByTime(749);
     expect(listener).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    rs.advanceTimersByTime(1);
     expect(secondTick.getSnapshot()).toBe(6_000);
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
-    expect(vi.getTimerCount()).toBe(0);
+    expect(rs.getTimerCount()).toBe(0);
   });
 });
 

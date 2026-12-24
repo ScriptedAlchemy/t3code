@@ -1,5 +1,5 @@
 import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   createInboxReturnTracker,
@@ -36,12 +36,12 @@ function thread(id: string, working: boolean) {
 
 describe("createInboxReturnTracker", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(10_000);
+    rs.useFakeTimers();
+    rs.setSystemTime(10_000);
   });
   afterEach(() => {
-    vi.clearAllTimers();
-    vi.useRealTimers();
+    rs.clearAllTimers();
+    rs.useRealTimers();
   });
   it("stamps a thread when it stops working, but never on the first observation", () => {
     const tracker = createInboxReturnTracker();
@@ -50,7 +50,7 @@ describe("createInboxReturnTracker", () => {
     expect(first.returnedAt(thread("b", false))).toBeUndefined();
 
     const held = tracker.observe([thread("a", false), thread("b", false)]);
-    vi.advanceTimersByTime(2_000);
+    rs.advanceTimersByTime(2_000);
     const second = tracker.observe([thread("a", false), thread("b", false)]);
     expect(second.returnedAt(thread("a", false))).toBeDefined();
     expect(second.returnedAt(thread("b", false))).toBeUndefined();
@@ -62,17 +62,17 @@ describe("createInboxReturnTracker", () => {
 
   it("holds only placement, then expires and notifies without another shell event", () => {
     const tracker = createInboxReturnTracker();
-    const notify = vi.fn();
+    const notify = rs.fn();
     const unsubscribe = tracker.subscribe(notify);
     tracker.observe([thread("a", true)]);
     tracker.observe([thread("a", false)]);
     expect(isThreadWorking(thread("a", false))).toBe(false);
     expect(tracker.isWorking(thread("a", false))).toBe(true);
-    vi.advanceTimersByTime(1_999);
+    rs.advanceTimersByTime(1_999);
     tracker.observe([thread("a", false)]);
     expect(tracker.isWorking(thread("a", false))).toBe(true);
     expect(tracker.returnedAt(thread("a", false))).toBeUndefined();
-    vi.advanceTimersByTime(1);
+    rs.advanceTimersByTime(1);
     expect(tracker.isWorking(thread("a", false))).toBe(false);
     expect(tracker.returnedAt(thread("a", false))).toBe(12_000);
     expect(notify).toHaveBeenCalledTimes(1);
@@ -86,14 +86,14 @@ describe("createInboxReturnTracker", () => {
     tracker.observe([thread("a", true)]);
     expect(tracker.isWorking(thread("a", true))).toBe(true);
     tracker.observe([thread("a", false)]);
-    vi.advanceTimersByTime(1_500);
+    rs.advanceTimersByTime(1_500);
     tracker.observe([thread("a", true)]);
-    vi.advanceTimersByTime(1_000);
+    rs.advanceTimersByTime(1_000);
     expect(tracker.returnedAt(thread("a", true))).toBeUndefined();
     tracker.observe([thread("a", false)]);
-    vi.advanceTimersByTime(1_999);
+    rs.advanceTimersByTime(1_999);
     expect(tracker.isWorking(thread("a", false))).toBe(true);
-    vi.advanceTimersByTime(1);
+    rs.advanceTimersByTime(1);
     expect(tracker.returnedAt(thread("a", false))).toBe(14_500);
   });
 
@@ -106,7 +106,7 @@ describe("createInboxReturnTracker", () => {
       tracker.observe([{ ...thread("a", false), ...change }]);
       expect(tracker.isWorking(thread("a", false))).toBe(false);
       expect(tracker.returnedAt(thread("a", false))).toBe(10_000);
-      expect(vi.getTimerCount()).toBe(0);
+      expect(rs.getTimerCount()).toBe(0);
     },
   );
 
@@ -134,10 +134,10 @@ describe("createInboxReturnTracker", () => {
     expect(sortInboxThreadsByReturn([middle, top, returned])).toEqual([returned, top, middle]);
 
     const tracker = createInboxReturnTracker();
-    vi.setSystemTime(Date.parse(returned.latestRun.completedAt) + 100);
+    rs.setSystemTime(Date.parse(returned.latestRun.completedAt) + 100);
     tracker.observe([{ ...moved, ...thread("moved", true) }]);
     tracker.observe([returned]);
-    vi.advanceTimersByTime(2_000);
+    rs.advanceTimersByTime(2_000);
     expect(tracker.returnedAt(returned)).toBe(Date.parse(returned.latestRun.completedAt));
 
     // A move after the return wins, even when its server stamp reads older than the return.
@@ -151,12 +151,12 @@ describe("createInboxReturnTracker", () => {
     const b = { ...thread("b", false), createdAt: "1970-01-01T00:00:00Z" };
     tracker.observe([thread("a", true), thread("b", true)]);
     tracker.observe([a, thread("b", true)]);
-    vi.advanceTimersByTime(500);
+    rs.advanceTimersByTime(500);
     tracker.observe([a, b]);
-    vi.advanceTimersByTime(1_500);
+    rs.advanceTimersByTime(1_500);
     expect(tracker.returnedAt(a)).toBe(12_000);
     expect(tracker.returnedAt(b)).toBeUndefined();
-    vi.advanceTimersByTime(500);
+    rs.advanceTimersByTime(500);
     expect(sortInboxThreadsByReturn([a, b], tracker.returnedAt).map((entry) => entry.id)).toEqual([
       "b",
       "a",

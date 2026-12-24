@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as FileSystem from "effect/FileSystem";
 import * as Cause from "effect/Cause";
@@ -100,11 +100,13 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
   return path.join(input.root, archiveName);
 });
 
+const encodeFixtureCacheManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const WINDOWS_PAYLOAD_FIXTURE_VERSION = "1.2.3";
 
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
   readonly copyUnpackedNatives: boolean;
   readonly serverEntrySource?: string;
+  readonly extraServerModules?: number;
   readonly wslRuntime?: "valid" | "loose-server-tree" | "missing-pty" | "bad-digest";
   readonly targetArch?: "x64" | "arm64";
   readonly ptyPrebuildArch?: "x64" | "arm64";
@@ -121,6 +123,12 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
   yield* fs.writeFileString(nativePath, "MZ native-binary");
+  for (let index = 0; index < (input.extraServerModules ?? 0); index++) {
+    yield* fs.writeFileString(
+      path.join(path.dirname(serverEntryPath), `warmed-${String(index)}.mjs`),
+      "export const warmed = true;\n",
+    );
+  }
 
   const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
   yield* packWindowsServerAsar({ sourceDir, asarPath: generatedAsarPath, arch: "x64" });
@@ -524,6 +532,26 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect("stages the index companion outside ASAR only for the requested fixture", () =>
+    Effect.gen(function* () {
+      const build = (env: Record<string, string>) =>
+        createBuildConfig("linux", "AppImage", "0.0.33", false, false, undefined, undefined).pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+          Effect.map((config) => config.extraResources as Array<{ from: string; to: string }>),
+        );
+      const stock = yield* build({});
+      const fixture = yield* build({ T3CODE_DESKTOP_INDEX_FIXTURE: "true" });
+      assert.isFalse(stock.some(({ to }) => to === "feature-companion"));
+      assert.deepEqual(
+        fixture.filter(({ to }) => to !== "feature-companion"),
+        stock,
+      );
+      const extra = fixture.find(({ to }) => to === "feature-companion");
+      assert.isDefined(extra);
+      assert.equal(NodePath.basename(extra.from), "index-companion");
+    }),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
@@ -943,6 +971,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
         assert.equal(error.reason, "file-limit-exceeded");
         assert.isAbove(error.fileCount ?? 0, 2);
+        assert.equal(error.payloadPaths?.length, error.fileCount);
+        assert.include(error.message, "resources/resource-monitor/t3-resource-monitor.exe");
+        assert.include(error.message, "resources/server.asar");
       }),
     ),
   );
@@ -979,6 +1010,94 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.provideService(HostProcess.Platform, "win32"),
       Effect.provideService(HostProcess.Architecture, "x64"),
     ),
+  );
+
+  it.effect.each([
+    "valid",
+    "unlisted",
+    "missing",
+    "unsafe-module",
+    "unsafe-blob",
+    "absent-module",
+    "wrong-arch",
+    "duplicate-module",
+    "nested",
+    "over-budget",
+  ] as const)(
+    "checks the %s native Windows compile cache before applying the ordinary file budget",
+    (scenario) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* makeWindowsPayloadFixture({
+          copyUnpackedNatives: true,
+          extraServerModules: scenario === "valid" ? 127 : 0,
+        });
+        const input = {
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64" as const,
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        };
+        const baseline = yield* validateWindowsPackagedPayload(input);
+        const validate = validateWindowsPackagedPayload({
+          ...input,
+          fileLimit: baseline.fileCount,
+        });
+        const cache = path.join(fixture.packagedAppDir, "resources", "server-compile-cache");
+        yield* fs.makeDirectory(cache);
+        const entry = { module: "server.asar/apps/server/dist/bin.mjs", file: "12345678" };
+        if (scenario === "unsafe-module") entry.module = "server.asar/apps/server/dist/../bin.mjs";
+        if (scenario === "unsafe-blob") entry.file = "../12345678";
+        if (scenario === "absent-module") entry.module = "server.asar/apps/server/dist/missing.mjs";
+        const warmed = scenario === "valid" ? 128 : 1;
+        const entries = [
+          entry,
+          ...Array.from({ length: warmed - 1 }, (_, index) => ({
+            module: `server.asar/apps/server/dist/warmed-${String(index)}.mjs`,
+            file: (index + 1).toString(16).padStart(8, "0"),
+          })),
+        ];
+        if (scenario === "duplicate-module") entries.push({ ...entry, file: "12345679" });
+        const arch = scenario === "wrong-arch" ? "arm64" : "x64";
+        yield* fs.writeFileString(
+          path.join(cache, "manifest.json"),
+          yield* encodeFixtureCacheManifest({
+            format: 1,
+            runtime: `44.0.0-v24.0.0-win32-${arch}-1`,
+            entries,
+          }),
+        );
+        if (scenario !== "missing") {
+          for (const cached of entries) {
+            const name = scenario === "unsafe-blob" ? "12345678" : cached.file;
+            yield* fs.writeFileString(path.join(cache, name), "fixture bytecode");
+          }
+        }
+        if (scenario === "nested") yield* fs.makeDirectory(path.join(cache, "extra"));
+        if (scenario === "unlisted")
+          yield* fs.writeFileString(path.join(cache, "12345679"), "undeclared");
+        if (scenario === "over-budget")
+          for (let i = 0; i < 128; i++)
+            yield* fs.writeFileString(
+              path.join(cache, i.toString(16).padStart(8, "0")),
+              "overflow",
+            );
+        if (scenario === "valid") {
+          const result = yield* validate;
+          assert.equal(result.fileCount, baseline.fileCount + warmed + 1);
+          yield* fs.writeFileString(path.join(fixture.packagedAppDir, "extra.dat"), "ordinary");
+          const failure = yield* validate.pipe(Effect.flip);
+          assert.instanceOf(failure, WindowsPackagedPayloadValidationError);
+          assert.equal(failure.reason, "file-limit-exceeded");
+        } else {
+          const failure = yield* validate.pipe(Effect.flip);
+          assert.instanceOf(failure, WindowsPackagedPayloadValidationError);
+          assert.equal(failure.reason, "compile-cache-invalid");
+          if (scenario === "over-budget")
+            assert.include(failure.message, "at most 128 bytecode files");
+        }
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("rejects a sidecar whose extracted server bundle cannot resolve", () =>

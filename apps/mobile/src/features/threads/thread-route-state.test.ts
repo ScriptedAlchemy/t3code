@@ -1,5 +1,5 @@
 import * as NodeModule from "node:module";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import {
   draftRouteIdentity,
   isDraftThreadRoute,

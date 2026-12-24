@@ -2,12 +2,12 @@ import { defineRule, type ESTree } from "@oxlint/plugins";
 
 const DOM_ENVIRONMENT_PACKAGE = /^(?:jsdom|happy-dom)(?:\/|$)/u;
 const MESSAGE =
-  "Select test environments in Vitest project configuration instead of a per-file pragma or a DOM emulator import. Web DOM tests belong in *.browser.test.{ts,tsx}.";
+  "Select test environments in Rstest project configuration instead of a per-file pragma or a DOM emulator import. Web DOM tests belong in *.browser.test.{ts,tsx}.";
 
 export default defineRule({
   meta: {
     type: "problem",
-    docs: { description: "Reject per-file Vitest environments and DOM emulator imports." },
+    docs: { description: "Reject per-file test environments and DOM emulator imports." },
   },
   create(context) {
     const checkImport = (source: ESTree.Node | null) => {
@@ -25,7 +25,8 @@ export default defineRule({
 
     return {
       Program() {
-        const index = context.sourceCode.text.indexOf("@vitest-environment");
+        // Rstest still honors the Vitest spelling.
+        const index = context.sourceCode.text.search(/@(?:rstest|vitest)-environment/u);
         if (index !== -1) {
           context.report({ loc: context.sourceCode.getLocFromIndex(index), message: MESSAGE });
         }

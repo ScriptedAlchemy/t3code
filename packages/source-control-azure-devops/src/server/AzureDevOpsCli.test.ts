@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it, afterEach, describe, expect, vi } from "@effect/vitest";
+import { assert, it, afterEach, describe, expect, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,7 +21,7 @@ const processOutput = (stdout: string): SourceControlHost.SourceControlProcessOu
   stderrTruncated: false,
 });
 
-const mockRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
+const mockRun = rs.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
 
 // The CLI layer is exercised on a host that spawns `az` itself, so the launcher upgrade stays out of these assertions.
 const layerSupport = Layer.mergeAll(

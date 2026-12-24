@@ -55,7 +55,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Disallow manually creating or running Effect runtimes in tests; use @effect/vitest.",
+        "Disallow manually creating or running Effect runtimes in tests; use effect-rstest.",
     },
     schema: [
       {
@@ -89,7 +89,7 @@ export default defineRule({
 
         context.report({
           node: node.callee,
-          message: `Do not use ${runner.value} in tests. Use @effect/vitest with it.effect(...) and test layers instead.`,
+          message: `Do not use ${runner.value} in tests. Use effect-rstest with it.effect(...) and test layers instead.`,
         });
       },
     };

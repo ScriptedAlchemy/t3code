@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,9 +31,9 @@ const setup = Effect.fn("test.setupBundledCompanion")(function* () {
   yield* fs.makeDirectory(path.dirname(link));
   yield* fs.symlink(executable, link);
   const scratch = path.join(home, "scratch");
-  const companion = yield* writeCompanion(scratch);
-  // Extraction can restore owner-write to files declared read-only in the inventory.
-  yield* fs.chmod(path.join(companion.artifact, "files", companion.resources, "engine.mjs"), 0o644);
+  const companion = yield* writeCompanion(scratch, { executableWorker: true });
+  // `tar` without -p drops the group and other bits of the declared 0o555 under umask 077.
+  yield* fs.chmod(path.join(companion.artifact, "files", companion.resources, "engine.mjs"), 0o500);
   const bundled = path.join(runtime, BUNDLED_FEATURE_COMPANIONS, companion.pin);
   yield* fs.makeDirectory(path.dirname(bundled), { recursive: true });
   yield* fs.rename(scratch, bundled);
@@ -129,6 +129,16 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           "engine.mjs",
         );
         expect(yield* fs.readFileString(engine)).toBe("export {};");
+        expect((yield* fs.lstat(engine)).mode & 0o7777).toBe(0o555);
+
+        // Installed copies must match the declared mode exactly, unlike extracted ones.
+        for (const mode of [0o500, 0o755]) {
+          yield* fs.chmod(engine, mode);
+          expect((yield* service.status())?.unavailable).toEqual([
+            { pluginId: companion.pluginId, reason: "Artifact file mode differs from inventory." },
+          ]);
+        }
+        yield* fs.chmod(engine, 0o555);
 
         // An explicit selection replaces installed features, and disabling keeps them off.
         expect(yield* readInstalled({ T3CODE_FEATURE_PLUGINS: '{"format":1,"plugins":[]}' })).toBe(
@@ -175,6 +185,43 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
       }).pipe(Effect.scoped),
     );
 
+    it.effect("refuses extracted modes that change owner-execute or add special bits", () =>
+      Effect.gen(function* () {
+        const { fs, path, home, link, bundled, companion } = yield* setup();
+        const executable = asExecutable(link);
+        const files = path.join(
+          bundled,
+          "plugin-artifacts",
+          "installed",
+          companion.inventorySha256,
+          "files",
+        );
+        const worker = path.join(files, companion.resources, "engine.mjs");
+        const data = path.join(files, "node", "remoteEntry.js");
+        const service = yield* installer(path.join(home, "state"));
+        const source = yield* executable(bundledCompanionSource(companion.pin));
+        const problem = "Artifact file mode differs from inventory.";
+
+        for (const [file, accepted, refused] of [
+          [worker, 0o500, [0o444, 0o644, 0o4555, 0o2555, 0o1555]],
+          [data, 0o400, [0o500, 0o744, 0o4444, 0o2444, 0o1444]],
+        ] as const) {
+          for (const mode of refused) {
+            yield* fs.chmod(file, mode);
+            expect((yield* fs.lstat(file)).mode & 0o7777).toBe(mode);
+            expect(yield* onCompanionHost(executable(listBundledCompanions()))).toEqual([
+              { manifestSha256: companion.pin, unavailable: problem },
+            ]);
+            const failure = yield* service.enable(source, companion.pin).pipe(Effect.flip);
+            expect(failure.message).toBe(problem);
+          }
+          yield* fs.chmod(file, accepted);
+        }
+        expect(yield* service.status()).toBeUndefined();
+        yield* service.enable(source, companion.pin);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("refuses a damaged bundled copy before installing it", () =>
       Effect.gen(function* () {
         const { fs, path, home, link, bundled, companion } = yield* setup();
@@ -188,6 +235,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           companion.resources,
           "engine.mjs",
         );
+        yield* fs.chmod(engine, 0o700);
         yield* fs.writeFileString(engine, "export {}");
 
         const [listed] = yield* onCompanionHost(executable(listBundledCompanions()));

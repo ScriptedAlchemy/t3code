@@ -1,11 +1,11 @@
 import * as Schema from "effect/Schema";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { defineComposerContextCodec } from "./uiComposerContext.ts";
 
 it("keeps explicit search separate from decoding and preparing a selected reference", async () => {
   const reference = JSON.stringify({ id: 7 });
-  const search = vi.fn(async () => [{ label: "Decision 7", reference }]);
-  const prepare = vi.fn(({ id }: { id: number }) => ({
+  const search = rs.fn(async () => [{ label: "Decision 7", reference }]);
+  const prepare = rs.fn(({ id }: { id: number }) => ({
     text: `recall ${id}`,
     sources: [{ sourceId: String(id), sourceRevision: "r1" }],
   }));

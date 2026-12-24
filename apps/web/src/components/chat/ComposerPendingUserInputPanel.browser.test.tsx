@@ -1,7 +1,6 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ReactNode } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 
@@ -10,6 +9,8 @@ import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { useChatShortcuts } from "./useChatShortcuts";
+import { within } from "@testing-library/dom";
+import { pressKeys } from "../../../test/browserActions";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -39,8 +40,8 @@ function panel(onToggleOption: (questionId: string, optionValue: string) => bool
       answers={{}}
       questionIndex={0}
       onToggleOption={onToggleOption}
-      onAdvance={vi.fn()}
-      onDismiss={vi.fn()}
+      onAdvance={rs.fn()}
+      onDismiss={rs.fn()}
     />
   );
 }
@@ -59,7 +60,7 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
 ])(
   "digit shortcut with focus in $focus toggles an option: $toggles",
   async ({ control, toggles }) => {
-    const onToggleOption = vi.fn(() => true);
+    const onToggleOption = rs.fn(() => true);
     await using screen = await render(
       <>
         {control}
@@ -67,16 +68,16 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
       </>,
     );
     await expect.element(screen.getByText("Incremental")).toBeVisible();
-    screen.getByLabelText("Focused").element().focus();
+    within(screen.container).getByLabelText("Focused", { exact: false }).focus();
 
-    await userEvent.keyboard("1");
+    await pressKeys("1");
 
     expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
   },
 );
 
 it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
-  const onToggleOption = vi.fn(() => true);
+  const onToggleOption = rs.fn(() => true);
   await using screen = await render(
     <>
       <button type="button" aria-label="Outside" />
@@ -87,18 +88,18 @@ it("picks an option with Alt+1 from the answer box while keeping bare digits typ
   const optionButton = screen.getByRole("button", { name: /Incremental/ });
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 
-  screen.getByLabelText("Answer").element().focus();
+  within(screen.container).getByLabelText("Answer", { exact: false }).focus();
   await expect.element(optionButton.getByText(/^(?:⌥|Alt\+)1$/)).toBeVisible();
 
-  await userEvent.keyboard("{Alt>}1{/Alt}");
+  await pressKeys("{Alt>}1{/Alt}");
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-  expect(screen.getByLabelText("Answer").element().textContent).toBe("");
+  expect(within(screen.container).getByLabelText("Answer", { exact: false }).textContent).toBe("");
 
-  await userEvent.keyboard("{Meta>}1{/Meta}{Alt>}{Shift>}1{/Shift}{/Alt}1");
+  await pressKeys("{Meta>}1{/Meta}{Alt>}{Shift>}1{/Shift}{/Alt}1");
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-  expect(screen.getByLabelText("Answer").element().textContent).toBe("1");
+  expect(within(screen.container).getByLabelText("Answer", { exact: false }).textContent).toBe("1");
 
-  screen.getByLabelText("Outside").element().focus();
+  within(screen.container).getByLabelText("Outside", { exact: false }).focus();
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 });
 
@@ -112,7 +113,7 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
 ])(
   "digit shortcut with focus in $focus inside a shadow root toggles an option: $toggles",
   async ({ html, nested, typed, toggles }) => {
-    const onToggleOption = vi.fn(() => true);
+    const onToggleOption = rs.fn(() => true);
     await using screen = await render(
       <>
         <div data-testid="shadow-host" />
@@ -120,14 +121,14 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
       </>,
     );
     await expect.element(screen.getByText("Incremental")).toBeVisible();
-    let root = screen.getByTestId("shadow-host").element().attachShadow({ mode: "open" });
+    let root = within(screen.container).getByTestId("shadow-host").attachShadow({ mode: "open" });
     if (nested)
       root = root.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
     root.innerHTML = html;
     const focused = root.querySelector<HTMLElement>("[data-focus]")!;
     focused.focus();
 
-    await userEvent.keyboard("1");
+    await pressKeys("1");
 
     expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
     expect("value" in focused ? focused.value : focused.textContent).toBe(typed);
@@ -180,21 +181,21 @@ function PanelWithChatShortcuts({
 
 it("lets active option digits answer the question before type-to-focus types into the composer", async () => {
   const composerKeys: string[] = [];
-  const onToggleOption = vi.fn(() => true);
+  const onToggleOption = rs.fn(() => true);
   await using screen = await render(
     <PanelWithChatShortcuts composerKeys={composerKeys} onToggleOption={onToggleOption} />,
   );
   await expect.element(screen.getByText("Incremental")).toBeVisible();
 
-  await userEvent.click(screen.getByLabelText("Timeline"));
-  await userEvent.keyboard("12a");
+  await screen.getByLabel("Timeline").click();
+  await pressKeys("12a");
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(composerKeys).toEqual(["2", "a"]);
 
-  await userEvent.click(screen.getByTitle("Hide the question and its options"));
-  await userEvent.click(screen.getByLabelText("Timeline"));
-  await userEvent.keyboard("1");
+  await screen.getByTitle("Hide the question and its options").click();
+  await screen.getByLabel("Timeline").click();
+  await pressKeys("1");
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(composerKeys).toEqual(["2", "a", "1"]);
@@ -221,9 +222,9 @@ it("shows the next question from the top after the previous one was scrolled", a
         respondingRequestIds={[]}
         answers={{}}
         questionIndex={questionIndex}
-        onToggleOption={vi.fn(() => true)}
-        onAdvance={vi.fn()}
-        onDismiss={vi.fn()}
+        onToggleOption={rs.fn(() => true)}
+        onAdvance={rs.fn()}
+        onDismiss={rs.fn()}
       />
     </div>
   );
@@ -235,7 +236,7 @@ it("shows the next question from the top after the previous one was scrolled", a
   expect(viewport.scrollTop).toBeGreaterThan(0);
 
   await screen.rerender(tallPanel(1));
-  await expect.element(screen.getByText("Question 2 text")).toBeInTheDocument();
+  await expect.element(screen.getByText("Question 2 text")).toBeAttached();
 
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);

@@ -1,9 +1,9 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 describe("provider client startup catalog", () => {
   it("uses initialized metadata and retains it after a rejected duplicate update", async () => {
-    vi.resetModules();
+    rs.resetModules();
     const clients = await import("./providerClients.ts");
     const original = clients.providerClients;
     const grok = original.get(ProviderDriverKind.make("cursor"))!;

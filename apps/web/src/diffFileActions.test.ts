@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "./diffFileActions";
 import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
@@ -16,7 +16,7 @@ describe("openDiffFilePrimaryAction", () => {
   });
 
   it("opens repository-relative diff files from a nested project", () => {
-    const openInEditor = vi.fn();
+    const openInEditor = rs.fn();
 
     openDiffFilePrimaryAction({
       threadRef: THREAD_REF,
@@ -36,7 +36,7 @@ describe("openDiffFilePrimaryAction", () => {
   });
 
   it("opens a file outside the thread's folder by its exact name in the editor", () => {
-    const openInEditor = vi.fn();
+    const openInEditor = rs.fn();
 
     openDiffFilePrimaryAction({
       threadRef: null,
@@ -94,7 +94,7 @@ describe("openDiffFilePrimaryAction", () => {
   it.each(["backend/server.ts", "frontend2/app.ts", "frontend/../secret.ts", "/etc/passwd"])(
     "does not open an out-of-project diff path: %s",
     (filePath) => {
-      const openInEditor = vi.fn();
+      const openInEditor = rs.fn();
 
       openDiffFilePrimaryAction({
         threadRef: THREAD_REF,

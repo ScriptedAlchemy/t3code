@@ -1,8 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no KeyObject, generateKeyPairSync, or sign.
 import * as NodeCrypto from "node:crypto";
 
-import { assert, describe, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { assert, describe, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 
 import {
   computeDpopAccessTokenHash,
@@ -59,7 +59,7 @@ describe("verifyDpopProof", () => {
   it("computes the RFC 7638 thumbprint whatever the host locale", () => {
     // Latvian collation sorts "y" before "kty", which broke every remote client.
     const latvian = new Intl.Collator("lv");
-    const localeCompare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
+    const localeCompare = rs.spyOn(String.prototype, "localeCompare").mockImplementation(function (
       this: string,
       that: string,
     ) {

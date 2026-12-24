@@ -17,7 +17,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
@@ -34,16 +34,20 @@ import { toastManager } from "../ui/toast";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { useComposerContextImport } from "./useComposerContextImport";
 
-vi.mock("~/state/use-atom-query-runner", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/state/use-atom-query-runner")>()),
+rs.mock("~/state/use-atom-query-runner", () => ({
+  ...rs.requireActual<typeof import("~/state/use-atom-query-runner")>(
+    "~/state/use-atom-query-runner",
+  ),
   useAtomQueryRunner: () => async () => ({ _tag: "Success", value: { relativeUrl: "/file" } }),
 }));
-vi.mock("../../state/use-atom-command", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../state/use-atom-command")>()),
+rs.mock("../../state/use-atom-command", () => ({
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: () => () => {},
 }));
-vi.mock("~/state/session", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/state/session")>()),
+rs.mock("~/state/session", () => ({
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readPreparedConnection: () => ({ httpBaseUrl: "http://localhost" }),
 }));
 
@@ -110,7 +114,7 @@ it.each([
   const target = isQuestion
     ? questionAttachmentDraftId(thread.environmentId, thread.threadId, requestId, question.id)
     : DraftId.make(`clipboard-${kind}-${edit}`);
-  using _requests = vi
+  using _requests = rs
     .spyOn(environmentThreadDetails, "pendingRequestsAtom")
     .mockImplementation((ref) => {
       expect(ref).toEqual(thread);
@@ -152,7 +156,7 @@ it.each([
       },
     ]);
   }
-  using toast = vi.spyOn(toastManager, "add");
+  using toast = rs.spyOn(toastManager, "add");
   const downloaded = deferred<Response>();
   const requested = deferred<void>();
   const settled = deferred<void>();
@@ -182,7 +186,7 @@ it.each([
     />,
   );
   const end = pendingDraftWork.end.bind(pendingDraftWork);
-  using _settled = vi.spyOn(pendingDraftWork, "end").mockImplementation((key) => {
+  using _settled = rs.spyOn(pendingDraftWork, "end").mockImplementation((key) => {
     end(key);
     settled.resolve();
   });
@@ -195,7 +199,7 @@ it.each([
   const serializing = deferred<void>();
   const resumeSerialization = deferred<void>();
   const readAsDataURL = FileReader.prototype.readAsDataURL;
-  using reader = vi.spyOn(FileReader.prototype, "readAsDataURL");
+  using reader = rs.spyOn(FileReader.prototype, "readAsDataURL");
   if (pauseSerialization) {
     reader.mockImplementation(function (this: FileReader, blob) {
       serializing.resolve();
@@ -375,7 +379,7 @@ it.each([
     using _copy = {
       [Symbol.dispose]: () => rememberCopiedComposerAttachments(sourceEnvironmentId, new Map()),
     };
-    using toast = vi.spyOn(toastManager, "add");
+    using toast = rs.spyOn(toastManager, "add");
     using _fetch = stubGlobal(
       "fetch",
       async () => new Response("notes", { headers: { "Content-Type": mimeType } }),
@@ -426,7 +430,7 @@ it.each([
         `${prompt}${formatInlineContextReference({ kind, contextId: pasted, label: "notes.txt" })} `,
       );
     };
-    const settle = () => vi.waitFor(() => expect(pendingDraftWork.has(target)).toBe(false));
+    const settle = () => rs.waitFor(() => expect(pendingDraftWork.has(target)).toBe(false));
     await act(async () => {
       paste();
       if (!concurrent) await settle();
@@ -482,7 +486,7 @@ it.each([
     using _copy = {
       [Symbol.dispose]: () => rememberCopiedComposerAttachments(sourceEnvironmentId, new Map()),
     };
-    using toast = vi.spyOn(toastManager, "add");
+    using toast = rs.spyOn(toastManager, "add");
     using _fetch = stubGlobal(
       "fetch",
       async () => new Response("notes", { headers: { "Content-Type": "text/plain" } }),
@@ -531,7 +535,7 @@ it.each([
         target,
         formatInlineContextReference({ kind: "file", contextId: pasted, label: "notes.txt" }),
       );
-      await vi.waitFor(() => expect(pendingDraftWork.has(target)).toBe(false));
+      await rs.waitFor(() => expect(pendingDraftWork.has(target)).toBe(false));
     });
     const draft = store.getComposerDraft(target)!;
     expect(toast).not.toHaveBeenCalled();

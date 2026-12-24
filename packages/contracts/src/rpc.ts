@@ -1,4 +1,16 @@
 import {
+  PluginCatalog,
+  PluginCatalogError,
+  PluginChangeInput,
+  PluginChangeResult,
+  PluginListInput,
+  PluginSettings,
+  PluginSettingsChangeInput,
+  PluginSettingsChangeResult,
+  PluginSettingsError,
+  PluginSettingsReadInput,
+} from "./pluginCatalog.ts";
+import {
   ConversationSummaryDescribeInput,
   ConversationSummaryError,
   ConversationSummaryExpandInput,
@@ -250,6 +262,11 @@ import {
   ReviewDiffPreviewResult,
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
+import {
+  PeekabooAccessError,
+  PeekabooAccessInput,
+  PeekabooAccessStatus,
+} from "./peekabooAccess.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -474,6 +491,7 @@ import {
   ProviderPluginManagementResult,
   ProviderRuntimeModeLimitsInput,
   ProviderRuntimeModeLimitsResult,
+  ServerRestartError,
   ServerSelfUpdateError,
   ServerNpmRelease,
   ServerNpmReleaseError,
@@ -595,6 +613,8 @@ import {
   PluginCommandInput,
   PluginCommandResult,
   PluginSubscriptionError,
+  PluginGenerationUsage,
+  PluginGenerationUsageError,
   PluginSubscriptionFrame,
   PluginSubscriptionInput,
   PluginOperationError,
@@ -631,6 +651,7 @@ export const WS_METHODS = {
   projectsAdd: "projects.add",
   projectsRemove: "projects.remove",
   pluginsInvoke: "plugins.invoke",
+  pluginsGenerationUsage: "plugins.generationUsage",
   pluginsCommand: "plugins.command",
   pluginsSubscribe: "plugins.subscribe",
   pluginsPreviewWatch: "plugins.preview.watch",
@@ -757,6 +778,7 @@ export const WS_METHODS = {
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
+  serverRestart: "server.restart",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
@@ -775,6 +797,11 @@ export const WS_METHODS = {
   serverUpdateSettings: "server.updateSettings",
   serverManageProviderPlugins: "server.manageProviderPlugins",
   serverManageFeatureCompanions: "server.manageFeatureCompanions",
+  serverListPlugins: "server.listPlugins",
+  serverChangePlugins: "server.changePlugins",
+  serverReadPluginSettings: "server.readPluginSettings",
+  serverChangePluginSettings: "server.changePluginSettings",
+  serverManagePeekabooAccess: "server.managePeekabooAccess",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1217,6 +1244,11 @@ const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabas
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
 });
 
+const WsServerRestartRpc = Rpc.make(WS_METHODS.serverRestart, {
+  payload: Schema.Struct({}),
+  error: Schema.Union([ServerRestartError, EnvironmentAuthorizationError]),
+});
+
 const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
   payload: Schema.Struct({}),
   success: Schema.Struct({ links: Schema.Array(PeerLinkSummary) }),
@@ -1305,10 +1337,40 @@ const WsServerManageFeatureCompanionsRpc = Rpc.make(WS_METHODS.serverManageFeatu
   error: Schema.Union([FeatureCompanionManagementError, EnvironmentAuthorizationError]),
 });
 
+const WsServerManagePeekabooAccessRpc = Rpc.make(WS_METHODS.serverManagePeekabooAccess, {
+  payload: PeekabooAccessInput,
+  success: PeekabooAccessStatus,
+  error: Schema.Union([PeekabooAccessError, EnvironmentAuthorizationError]),
+});
+
 const WsServerManageProviderPluginsRpc = Rpc.make(WS_METHODS.serverManageProviderPlugins, {
   payload: ProviderPluginManagementInput,
   success: ProviderPluginManagementResult,
   error: Schema.Union([ProviderPluginManagementError, EnvironmentAuthorizationError]),
+});
+
+const WsServerListPluginsRpc = Rpc.make(WS_METHODS.serverListPlugins, {
+  payload: PluginListInput,
+  success: PluginCatalog,
+  error: Schema.Union([PluginCatalogError, EnvironmentAuthorizationError]),
+});
+
+const WsServerChangePluginsRpc = Rpc.make(WS_METHODS.serverChangePlugins, {
+  payload: PluginChangeInput,
+  success: PluginChangeResult,
+  error: Schema.Union([PluginCatalogError, EnvironmentAuthorizationError]),
+});
+
+const WsServerReadPluginSettingsRpc = Rpc.make(WS_METHODS.serverReadPluginSettings, {
+  payload: PluginSettingsReadInput,
+  success: PluginSettings,
+  error: Schema.Union([PluginSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerChangePluginSettingsRpc = Rpc.make(WS_METHODS.serverChangePluginSettings, {
+  payload: PluginSettingsChangeInput,
+  success: PluginSettingsChangeResult,
+  error: Schema.Union([PluginSettingsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
@@ -2614,6 +2676,15 @@ const WsOrchestrationV2ListThreadPolicyApprovalsRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetThreadPolicyApprovalMessageRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage,
+  {
+    payload: OrchestrationV2RpcSchemas.getThreadPolicyApprovalMessage.input,
+    success: OrchestrationV2RpcSchemas.getThreadPolicyApprovalMessage.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2RespondThreadPolicyApprovalRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval,
   {
@@ -3077,6 +3148,11 @@ export const WsRpcGroup = RpcGroup.make(
     success: PluginOperationResult,
     error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
   }),
+  Rpc.make(WS_METHODS.pluginsGenerationUsage, {
+    payload: Schema.Struct({}),
+    success: PluginGenerationUsage,
+    error: Schema.Union([PluginGenerationUsageError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make(WS_METHODS.pluginsCommand, {
     payload: PluginCommandInput,
     success: PluginCommandResult,
@@ -3152,9 +3228,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
+  WsServerRestartRpc,
   WsServerUpdateSettingsRpc,
   WsServerManageProviderPluginsRpc,
   WsServerManageFeatureCompanionsRpc,
+  WsServerListPluginsRpc,
+  WsServerChangePluginsRpc,
+  WsServerReadPluginSettingsRpc,
+  WsServerChangePluginSettingsRpc,
+  WsServerManagePeekabooAccessRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
@@ -3387,6 +3469,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2RebindThreadPolicyRpc,
   WsOrchestrationV2RecoverThreadPolicyRpc,
   WsOrchestrationV2ListThreadPolicyApprovalsRpc,
+  WsOrchestrationV2GetThreadPolicyApprovalMessageRpc,
   WsOrchestrationV2RespondThreadPolicyApprovalRpc,
   WsOrchestrationV2RecoverThreadPolicyApprovalRpc,
   WsOrchestrationV2LaunchThreadRpc,

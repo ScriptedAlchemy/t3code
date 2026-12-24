@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createLazyVoiceRecorder, type VoiceRecordingInput } from "./lazyVoiceRecorder";
 
@@ -12,27 +12,27 @@ function createNativeRecorder(uri: string) {
   return {
     uri: null as string | null,
     prepared: uri,
-    prepareToRecordAsync: vi.fn(async function (this: { uri: string | null; prepared: string }) {
+    prepareToRecordAsync: rs.fn(async function (this: { uri: string | null; prepared: string }) {
       if (isPrepared) throw new Error("Recorder is already prepared");
       isPrepared = true;
       this.uri = this.prepared;
     }),
-    record: vi.fn(),
-    stop: vi.fn(async (): Promise<void> => {
+    record: rs.fn(),
+    stop: rs.fn(async (): Promise<void> => {
       isPrepared = false;
     }),
-    getStatus: vi.fn((): State => ({ isRecording: true })),
-    addListener: vi.fn((_event: "recordingStatusUpdate", listener: (status: Status) => void) => {
+    getStatus: rs.fn((): State => ({ isRecording: true })),
+    addListener: rs.fn((_event: "recordingStatusUpdate", listener: (status: Status) => void) => {
       listeners.add(listener);
       return { remove: () => listeners.delete(listener) };
     }),
-    getAvailableInputs: vi.fn((): ReadonlyArray<VoiceRecordingInput> => [
+    getAvailableInputs: rs.fn((): ReadonlyArray<VoiceRecordingInput> => [
       { uid: "car", name: "CarPlay", type: "CarAudio" },
       { uid: "built-in", name: "iPhone Microphone", type: "MicrophoneBuiltIn" },
     ]),
-    setInput: vi.fn((_uid: string): void | Promise<void> => undefined),
-    cancelInputSelection: vi.fn((): void => undefined),
-    release: vi.fn(),
+    setInput: rs.fn((_uid: string): void | Promise<void> => undefined),
+    cancelInputSelection: rs.fn((): void => undefined),
+    release: rs.fn(),
     emit: (status: Status) => listeners.forEach((listener) => listener(status)),
   };
 }

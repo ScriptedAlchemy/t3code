@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import type { ComposerImageAttachment } from "../../composerDraftStore";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import { serializeComposerImages } from "./composerImagePersistence";
 
-vi.mock("../../lib/imageCompression", () => ({ readFileAsDataUrl: vi.fn() }));
+rs.mock("../../lib/imageCompression", () => ({ readFileAsDataUrl: rs.fn() }));
 
 function image(id: string): ComposerImageAttachment {
   const file = new File([id], `${id}.png`, { type: "image/png" });
@@ -21,13 +21,13 @@ function image(id: string): ComposerImageAttachment {
 
 describe("serializeComposerImages", () => {
   beforeEach(() => {
-    vi.mocked(readFileAsDataUrl).mockReset();
+    rs.mocked(readFileAsDataUrl).mockReset();
   });
 
   it("reads only new images and drops removed images without rereading retained bytes", async () => {
     const a = image("a");
     const b = image("b");
-    vi.mocked(readFileAsDataUrl).mockImplementation(async (file) =>
+    rs.mocked(readFileAsDataUrl).mockImplementation(async (file) =>
       file === a.file ? "data:image/png;base64,YQ==" : "data:image/png;base64,Yg==",
     );
 

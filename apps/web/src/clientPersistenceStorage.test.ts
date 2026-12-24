@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 function createLocalStorageStub(): Storage {
   const store = new Map<string, string>();
@@ -25,15 +25,15 @@ function getTestWindow(): Window & typeof globalThis {
   const testWindow = {
     localStorage,
   } as Window & typeof globalThis;
-  vi.stubGlobal("window", testWindow);
-  vi.stubGlobal("localStorage", localStorage);
+  rs.stubGlobal("window", testWindow);
+  rs.stubGlobal("localStorage", localStorage);
   return testWindow;
 }
 
 afterEach(() => {
-  vi.resetModules();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  rs.resetModules();
+  rs.unstubAllGlobals();
+  rs.restoreAllMocks();
 });
 
 describe("clientPersistenceStorage", () => {

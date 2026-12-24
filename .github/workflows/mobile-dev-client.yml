@@ -12,7 +12,8 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('Dev client {0}
 # - workflow_dispatch: `mobile:install` starts this for the checkout's HEAD on a
 #   cache miss, when the person running it may dispatch workflows here, and
 #   waits for the client in the cache. The run name is how it finds its run.
-# - pull_request (this file or the script): builds without sharing, as a check.
+# - pull_request (this file or the script), when `run-ci` is added: builds without
+#   sharing, as a check. Remove and re-add the label to check a later push.
 on:
   push:
     branches: [main]
@@ -31,6 +32,7 @@ on:
       - pnpm-workspace.yaml
       - .github/workflows/mobile-dev-client.yml
   pull_request:
+    types: [labeled]
     paths:
       - .github/workflows/mobile-dev-client.yml
       - scripts/mobile-native-client.ts
@@ -70,7 +72,7 @@ permissions:
 jobs:
   android:
     name: Android ${{ matrix.abi }}${{ matrix.app == 'nitro' && ' (Nitro)' || '' }}
-    if: github.repository == 'pingdotgg/t3code' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'android')
+    if: github.repository == 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') && (github.event_name != 'workflow_dispatch' || inputs.platform == 'android')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -244,7 +246,7 @@ jobs:
 
   ios:
     name: iOS simulator${{ matrix.app == 'nitro' && ' (Nitro)' || '' }}
-    if: github.repository == 'pingdotgg/t3code' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'ios')
+    if: github.repository == 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') && (github.event_name != 'workflow_dispatch' || inputs.platform == 'ios')
     runs-on: macos-latest
     timeout-minutes: 60
     strategy:

@@ -5,33 +5,34 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
+import { assert, beforeEach, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   allowed: new Set<string>(),
-  run: vi.fn(),
-  getPreference: vi.fn(),
-  setPreference: vi.fn(),
+  run: rs.fn(),
+  getPreference: rs.fn(),
+  setPreference: rs.fn(),
 }));
 
-vi.mock("gt-react", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react")>();
+rs.mock("gt-react", () => {
+  const gt = actualGtReact;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
-vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
-vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
-vi.mock("./state/session", () => ({
+rs.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
+rs.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
+rs.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
+rs.mock("./state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId),
 }));
-vi.mock("./hooks/useLocalStorage", () => ({
+rs.mock("./hooks/useLocalStorage", () => ({
   getLocalStorageItem: state.getPreference,
   setLocalStorageItem: state.setPreference,
-  useLocalStorage: vi.fn(),
+  useLocalStorage: rs.fn(),
 }));
 
 import { useOpenInPreferredEditor } from "./editorPreferences";
+import * as actualGtReact from "gt-react" with { rstest: "importActual" };
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");

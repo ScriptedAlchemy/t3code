@@ -86,6 +86,7 @@ export function ScopedHostView<K extends UiViewName>(
       allowView={(view) => workspaceRuntimeRequestGeneration(config, scope, view) !== null}
       renderView={(view, children) => (
         <HostFeatureClientProvider
+          pluginId={view.pluginId}
           key={JSON.stringify([scope, workspaceRuntimeRequestGeneration(config, scope, view)])}
           scope={scope}
         >

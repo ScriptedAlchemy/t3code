@@ -3,20 +3,20 @@ import { AtomRegistry } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { AppStateStatus } from "react-native";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { EnvironmentId } from "@t3tools/contracts";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   focused: true,
   appState: "active" as AppStateStatus,
   appStateListeners: new Set<(state: AppStateStatus) => void>(),
   players: [] as ReturnType<typeof createPlayer>[],
-  refresh: vi.fn<() => Promise<string | null>>(),
-  replace: vi.fn<() => Promise<void>>(),
-  thumbnail: vi.fn<(key: string, source: unknown, signal: AbortSignal) => Promise<null>>(),
+  refresh: rs.fn<() => Promise<string | null>>(),
+  replace: rs.fn<() => Promise<void>>(),
+  thumbnail: rs.fn<(key: string, source: unknown, signal: AbortSignal) => Promise<null>>(),
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
-vi.mock("react-native", () => ({
+rs.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
+rs.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { absoluteFill: {} },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -43,8 +43,8 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-vi.mock("expo", async () => {
-  const { useSyncExternalStore } = await import("react");
+rs.mock("expo", () => {
+  const { useSyncExternalStore } = react2;
   return {
     requireOptionalNativeModule: () => null,
     useEvent: (player: ReturnType<typeof createPlayer>, event: string, initial: unknown) => {
@@ -53,9 +53,9 @@ vi.mock("expo", async () => {
     },
   };
 });
-vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
-vi.mock("expo-video", async () => {
-  const { useState } = await import("react");
+rs.mock("expo/fetch", () => ({ fetch: rs.fn() }));
+rs.mock("expo-video", () => {
+  const { useState } = react2;
   return {
     useVideoPlayer: (
       _source: unknown,
@@ -75,41 +75,41 @@ vi.mock("expo-video", async () => {
     ),
   };
 });
-vi.mock("expo-audio", () => ({
-  AudioModule: { setAudioSessionOwner: vi.fn() },
-  setAudioModeAsync: vi.fn().mockResolvedValue(undefined),
-  setIsAudioActiveAsync: vi.fn().mockResolvedValue(undefined),
+rs.mock("expo-audio", () => ({
+  AudioModule: { setAudioSessionOwner: rs.fn() },
+  setAudioModeAsync: rs.fn().mockResolvedValue(undefined),
+  setIsAudioActiveAsync: rs.fn().mockResolvedValue(undefined),
 }));
-vi.mock("expo-image", () => ({ Image: () => null }));
-vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../components/ui/AppText", () => ({
+rs.mock("expo-image", () => ({ Image: () => null }));
+rs.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+rs.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+rs.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("../components/MediaActionsMenu", () => ({
+rs.mock("../components/MediaActionsMenu", () => ({
   MediaActionsMenu: ({ children }: { children?: ReactNode }) => children,
 }));
-vi.mock("../components/ui/NativePresentation", () => ({
+rs.mock("../components/ui/NativePresentation", () => ({
   PresentationSource: ({ children }: { children?: ReactNode }) => children,
 }));
-vi.mock("../state/mediaActions", () => ({
+rs.mock("../state/mediaActions", () => ({
   useMediaActions: () => ({ actions: [], sharing: false }),
 }));
-vi.mock("../state/assets", () => ({
+rs.mock("../state/assets", () => ({
   useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
   useRefreshAssetUrl: () => mocks.refresh,
 }));
-vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
-vi.mock("./videoThumbnails", () => ({
+rs.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: rs.fn() }));
+rs.mock("./videoThumbnails", () => ({
   cachedVideoThumbnail: () => null,
   loadVideoThumbnail: mocks.thumbnail,
 }));
-vi.mock("../components/ui/FilePreviewGallery", () => ({
+rs.mock("../components/ui/FilePreviewGallery", () => ({
   useFilePreviewGallery: () => (value: unknown) => value,
 }));
-vi.mock("../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
-vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
-vi.mock("../features/threads/ThreadMarkdownImage", () => ({ ThreadMarkdownImageView: () => null }));
+rs.mock("../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+rs.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
+rs.mock("../features/threads/ThreadMarkdownImage", () => ({ ThreadMarkdownImageView: () => null }));
 
 import {
   ThreadMarkdownVideo,
@@ -121,6 +121,7 @@ import {
   PullRequestMediaVisibleContext,
 } from "../features/pull-requests/PullRequestMedia";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
+import * as react2 from "react" with { rstest: "importActual" };
 
 function createPlayer() {
   let playing = false;
@@ -137,9 +138,9 @@ function createPlayer() {
     get playing() {
       return playing;
     },
-    play: vi.fn(() => setPlaying(true)),
-    pause: vi.fn(() => setPlaying(false)),
-    replaceAsync: vi.fn(() => mocks.replace()),
+    play: rs.fn(() => setPlaying(true)),
+    pause: rs.fn(() => setPlaying(false)),
+    replaceAsync: rs.fn(() => mocks.replace()),
     addListener(event: string, listener: (event: { isPlaying: boolean }) => void) {
       if (event === "playingChange") playingListeners.add(listener);
       return { remove: () => playingListeners.delete(listener) };

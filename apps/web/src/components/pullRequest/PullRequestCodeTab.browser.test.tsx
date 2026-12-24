@@ -5,8 +5,9 @@ import {
   type PullRequestDetailView,
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import type { PullRequestCodeViewProps } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
@@ -16,7 +17,7 @@ import "~/index.css";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
-const diffAtoms = await vi.hoisted(async () => {
+const diffAtoms = await rs.hoisted(async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const filePatch = (path: string, addition = "after()") =>
     [
@@ -107,7 +108,7 @@ const {
   pagedDiffAtom,
 } = diffAtoms;
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   paged: false,
   shortPages: false,
   withTestFile: false,
@@ -125,12 +126,12 @@ function deliverViewedPaths(paths: ReadonlySet<string> | null) {
   for (const listener of mocks.viewedListeners) listener();
 }
 
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => vi.fn()) as never,
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
+  useAtomCommand: (() => rs.fn()) as never,
 }));
-vi.mock(import("./usePullRequestFilesViewed"), async () => {
-  const { useSyncExternalStore } = await import("react");
+rs.mock(import("./usePullRequestFilesViewed"), () => {
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const subscribe = (listener: () => void) => {
     mocks.viewedListeners.add(listener);
     return () => mocks.viewedListeners.delete(listener);
@@ -156,8 +157,8 @@ vi.mock(import("./usePullRequestFilesViewed"), async () => {
     },
   };
 });
-vi.mock(import("~/state/pullRequests"), async (original) => {
-  const actual = await original();
+rs.mock(import("~/state/pullRequests"), () => {
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
   return {
     ...actual,
     pullRequestEnvironment: {
@@ -175,6 +176,9 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 });
 import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
+
+import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -292,7 +296,7 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
 
   await expect
     .element(screen.getByText("This pull request has no file changes."))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
 });
 
@@ -315,12 +319,16 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
 
   await screen.getByRole("button", { name: "Expand diff", exact: true }).click();
   await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  screen.getByRole("checkbox", { name: "Viewed" }).element().focus();
-  await userEvent.keyboard(" ");
+  within(screen.container)
+    .getByRole("checkbox", { name: accessibleName("Viewed", false) })
+    .focus();
+  await pressKeys(" ");
   await expect.element(screen.getByRole("checkbox", { name: "Viewed" })).not.toBeChecked();
   await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  screen.getByRole("checkbox", { name: "Viewed" }).element().focus();
-  await userEvent.keyboard(" ");
+  within(screen.container)
+    .getByRole("checkbox", { name: accessibleName("Viewed", false) })
+    .focus();
+  await pressKeys(" ");
   await expect
     .element(screen.getByRole("button", { name: "Expand diff", exact: true }))
     .toHaveAttribute("aria-expanded", "false");
@@ -349,16 +357,24 @@ function pagedContainer() {
   return container;
 }
 
+function diffHeader(container: HTMLElement, path: string): HTMLElement {
+  for (const host of container.querySelectorAll("diffs-container")) {
+    const title = host.shadowRoot?.querySelector<HTMLElement>("[data-title] bdi");
+    if (title?.textContent === path) return title;
+  }
+  return within(container).getByText(path);
+}
+
 async function expectFileHeaderShown(
   screen: Awaited<ReturnType<typeof render>>,
   container: HTMLElement,
   path: string,
 ) {
   const header = screen.getByText(path, { exact: true }).first();
-  await expect.element(header).toBeInTheDocument();
-  await vi.waitFor(() => {
+  await expect.element(header).toBeAttached();
+  await rs.waitFor(() => {
     const bounds = container.querySelector(".diff-render-surface")!.getBoundingClientRect();
-    const { top, bottom } = header.element().getBoundingClientRect();
+    const { top, bottom } = diffHeader(container, path).getBoundingClientRect();
     expect(top).toBeGreaterThanOrEqual(bounds.top);
     expect(bottom).toBeLessThanOrEqual(bounds.bottom);
   });
@@ -390,7 +406,7 @@ it("keeps the live review inside a selected layout and revokes its callbacks on 
       window.localStorage.removeItem(key);
     },
   };
-  const capture = vi.fn<(props: PullRequestCodeViewProps) => void>();
+  const capture = rs.fn<(props: PullRequestCodeViewProps, features: FeatureClient) => void>();
   registry.register(release, {
     uiPlugin: {
       ...release,
@@ -398,20 +414,24 @@ it("keeps the live review inside a selected layout and revokes its callbacks on 
       contributions: [
         {
           ...declaration,
-          Component: (props: PullRequestCodeViewProps) => (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  capture(props);
-                  void props.revealLocation("late.test.ts", { side: "right", line: 1 });
-                }}
-              >
-                Inspect later file
-              </button>
-              {props.children}
-            </>
-          ),
+          Component: function CustomReview(props: PullRequestCodeViewProps) {
+            // This pull request has no linked thread, and a layout may still ask for the client.
+            const features = useFeatureClient();
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    capture(props, features);
+                    void props.revealLocation("late.test.ts", { side: "right", line: 1 });
+                  }}
+                >
+                  Inspect later file
+                </button>
+                {props.children}
+              </>
+            );
+          },
         },
       ],
     },
@@ -420,15 +440,23 @@ it("keeps the live review inside a selected layout and revokes its callbacks on 
   await using screen = await render(tab(0), { container });
   const menu = screen.getByRole("button", { name: "Review layout" });
   const inspect = screen.getByRole("button", { name: "Inspect later file" });
-  await expect.element(inspect).not.toBeInTheDocument();
+  await expect.element(inspect).not.toBeAttached();
   await menu.click();
   await page.getByRole("menuitemradio", { name: "Custom review" }).click();
   await inspect.click();
   await expectFileHeaderShown(screen, container, "late.test.ts");
-  const [view] = capture.mock.calls[0]!;
+  const [view, features] = capture.mock.calls[0]!;
+  expect(view.featureContext).toBeUndefined();
+  expect(
+    features.availability(
+      release,
+      { localId: "query", version: "1", scope: "thread", access: "read" },
+      { environmentId: "environment", projectId: detail.projectId, threadId: "unlinked" },
+    ),
+  ).toEqual({ available: false, code: "unavailable" });
   await menu.click();
   await page.getByRole("menuitemradio", { name: "Default" }).click();
-  await expect.element(inspect).not.toBeInTheDocument();
+  await expect.element(inspect).not.toBeAttached();
   await expect(view.revealLocation("early-0.ts")).resolves.toEqual({ status: "stale" });
   await expect(view.readRevisionFile("early-0.ts")).resolves.toEqual({ status: "inactive" });
 });
@@ -476,8 +504,12 @@ it("keeps an unfinished inline comment when a background refresh changes another
   await using screen = await render(reviewTab(0), { container });
   const header = screen.getByText("early-0.ts", { exact: true }).first();
   await expect.element(header).toBeVisible();
-  const root = header.element().getRootNode() as ShadowRoot;
-  await userEvent.click(root.querySelector<HTMLElement>('[data-column-number="1"]')!);
+  await screen.locator
+    .locator("diffs-container")
+    .filter({ hasText: "early-0.ts" })
+    .locator('[data-column-number="1"]')
+    .first()
+    .click();
   const input = () => screen.getByRole("textbox", { name: "Comment on lines early-0.ts:1" });
   await input().fill("Unsent review note");
 
@@ -556,7 +588,7 @@ it("keeps an unsent reply to a review conversation when a background refresh cha
   await screen.rerender(reviewTab(2));
   await expect.element(screen.getByText("3 files", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Reply", exact: true })).toBeVisible();
-  await expect.element(input()).not.toBeInTheDocument();
+  await expect.element(input()).not.toBeAttached();
 });
 
 it("keeps an unsaved edit to a review comment when a background refresh changes the diff", async () => {
@@ -651,12 +683,12 @@ it("comes back at the diff scroll position it left when remounted", async () => 
     await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
     surface().scrollTop = 600;
     surface().dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+    await rs.waitFor(() => expect(surface().scrollTop).toBe(600));
   }
 
   await using screen = await render(tab(0), { container: pagedContainer() });
-  await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
-  await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+  await expect.element(screen.getByText(/\.ts$/).first()).toBeAttached();
+  await rs.waitFor(() => expect(surface().scrollTop).toBe(600));
 });
 
 it("refreshes inline review pagination when comment count or cursor changes", async () => {
@@ -692,7 +724,7 @@ it("refreshes inline review pagination when comment count or cursor changes", as
   await expect.element(screen.getByRole("button", { name: "Open · 2 comments" })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await screen.rerender(tab(0, null, undefined, undefined, thread(2, "page-2")));
   await expect
     .element(screen.getByRole("button", { name: "Load more comments", exact: true }))

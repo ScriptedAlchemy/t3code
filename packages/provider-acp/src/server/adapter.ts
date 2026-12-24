@@ -2179,6 +2179,8 @@ interface ActiveAcpTurn {
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** Per-turn steer boundary classifier supplied by `flavor.promptSteerBoundary`. */
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
+  /** Natively steered messages the agent queued but has not read, by the agent's steer id. */
+  readonly unreadSteers: Map<string, MessageId>;
   /** Prompt-steers deferred until the agent finishes its prior reply and starts answering them. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
   /**
@@ -4586,24 +4588,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* emitSteerStatus(context, steer.messageId, "pending");
         });
 
-        const settlePendingPromptSteers = Effect.fnUntraced(function* (
-          context: ActiveAcpTurn,
-          settledStatus: "completed" | "interrupted" | "failed" | "cancelled",
-        ) {
+        const settlePendingPromptSteers = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           context.completedPreSteerStep = null;
+          // A different overlapping prompt can complete the turn. Only the steer's own
+          // reply or an observed model-step boundary can confirm that input.
           for (const steer of context.pendingPromptSteers.splice(0)) {
-            const everDispatched = yield* Deferred.isDone(steer.dispatched);
-            const inFlight =
-              steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
-            if (settledStatus === "completed" && inFlight) {
-              if (steer.pendingEmitted) {
-                yield* emitSteerStatus(context, steer.messageId, "completed");
-              }
-              continue;
-            }
-            // Interrupted, failed, cancelled, or unaccepted: leave pending so orchestration
-            // either reports delivery unconfirmed on Stop or requeues the unread steer.
-            if (everDispatched) yield* emitPendingSteer(context, steer);
+            if (yield* Deferred.isDone(steer.dispatched)) yield* emitPendingSteer(context, steer);
           }
         });
 
@@ -9620,6 +9610,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const injectedSteerId = flavor.steering?.injectedSteerId?.(rawNotification);
               if (injectedSteerId !== undefined) {
                 yield* Deferred.succeed(steerInjection(injectedSteerId), undefined);
+                const context = yield* Ref.get(activeTurn);
+                const readMessageId = context?.unreadSteers.get(injectedSteerId);
+                if (context && readMessageId !== undefined) {
+                  context.unreadSteers.delete(injectedSteerId);
+                  steerInjections.delete(injectedSteerId);
+                  yield* emitSteerStatus(context, readMessageId, "completed", true);
+                }
               }
               yield* markPromptStarted(rawNotification);
               const embedded = embeddedTerminalIdsFromSessionUpdate(rawNotification);
@@ -11360,7 +11357,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
-          yield* settlePendingPromptSteers(context, settledStatus);
+          yield* settlePendingPromptSteers(context);
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
@@ -12539,7 +12536,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {
                     if (!pendingReply && !pendingSteerReply) {
-                      yield* settlePendingPromptSteers(context, status);
+                      yield* settlePendingPromptSteers(context);
                     }
                     yield* closeTextStreams(context);
                     yield* schedulePostSettleHoldExpiry(context);
@@ -12888,6 +12885,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               inactivityOutcomeCheck: undefined,
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
+              unreadSteers: new Map(),
               pendingPromptSteers: [],
               completedPreSteerStep: null,
             };
@@ -13165,6 +13163,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return yield* runtimeTransitionPermit.withPermit(startTurnUnlocked(turnInput));
         });
 
+        const steerPreparationFailed =
+          (input: ProviderAdapter.ProviderAdapterSteerInput) => (cause: unknown) =>
+            new ProviderAdapter.ProviderAdapterSteerRunError({
+              driver,
+              providerThreadId: input.providerThread.id,
+              providerTurnId: input.providerTurnId,
+              deliveryUnknown: false,
+              cause,
+            });
+
         const steerWithPrompt = Effect.fn("AcpAdapter.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
@@ -13179,7 +13187,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const attachmentBlocks = yield* promptAttachmentBlocks(
             text,
             turnInput.message.attachments,
-          );
+          ).pipe(Effect.mapError(steerPreparationFailed(turnInput)));
           const dispatch = yield* runtimeTransitionPermit.withPermit(
             Effect.gen(function* () {
               const context = yield* Ref.get(activeTurn);
@@ -13189,9 +13197,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.interrupted ||
                 context.providerTurnId !== turnInput.providerTurnId
               ) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver,
-                  detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
                 });
               }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
@@ -13396,6 +13405,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           ),
                         superseded,
                       ).pipe(
+                        Effect.tap(
+                          Effect.fnUntraced(function* (result) {
+                            if (
+                              !trackSteer ||
+                              trackedSteer?.released ||
+                              result.stopReason === "cancelled" ||
+                              result.stopReason === "refusal" ||
+                              result.stopReason === "error"
+                            )
+                              return;
+                            if (trackedSteer !== undefined) {
+                              yield* emitPendingSteer(context, trackedSteer);
+                              trackedSteer.released = true;
+                              const index = context.pendingPromptSteers.indexOf(trackedSteer);
+                              if (index !== -1) context.pendingPromptSteers.splice(index, 1);
+                            }
+                            yield* emitSteerStatus(
+                              context,
+                              turnInput.message.messageId,
+                              "completed",
+                            );
+                          }),
+                        ),
                         Effect.tapError(() =>
                           trackSteer && context.steerBoundary !== undefined && superseded()
                             ? runRuntimeCallbackAtGeneration(
@@ -13468,9 +13500,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }),
           );
           if (dispatch === undefined || !(yield* Fiber.join(dispatch))) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
               driver,
-              detail: `Provider turn ${turnInput.providerTurnId} ended before it could be steered.`,
+              providerThreadId: turnInput.providerThread.id,
+              providerTurnId: turnInput.providerTurnId,
             });
           }
         });
@@ -13668,7 +13701,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   const providerThread =
                     threadInput.forceNewNativeThread && threadInput.existingProviderThread
-                      ? { ...created, id: threadInput.existingProviderThread.id }
+                      ? {
+                          ...created,
+                          id: threadInput.existingProviderThread.id,
+                        }
                       : { ...created, contextUsage };
                   yield* Ref.update(providerThreadByNativeSessionId, (current) =>
                     new Map(current).set(sessionId, providerThread),
@@ -13788,9 +13824,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.finalized ||
                 context.providerTurnId !== turnInput.providerTurnId
               ) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver,
-                  detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
                 });
               }
               // An agent that drops an early cancel drops an early steer too.
@@ -13806,7 +13843,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
-              const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
+              const images = yield* imageAttachmentBlocks(turnInput.message.attachments).pipe(
+                Effect.mapError(steerPreparationFailed(turnInput)),
+              );
               const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,
@@ -13827,32 +13866,56 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : appContextEntries.map(formatAcpAppContextEntry).join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
-              const steerId = yield* steering.send(
-                runtime,
-                context.nativeThreadId,
-                steerText,
-                images,
-              );
+              const steerId = yield* steering
+                .send(runtime, context.nativeThreadId, steerText, images)
+                .pipe(
+                  // Invalid request, unknown method and invalid params reject the call
+                  // before dispatch. ACP also wraps failed extension replies as -32603.
+                  Effect.mapError((cause) => {
+                    const target = {
+                      driver,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: turnInput.providerTurnId,
+                    };
+                    return cause._tag === "AcpRequestError" &&
+                      (cause.code === -32600 || cause.code === -32601 || cause.code === -32602)
+                      ? new ProviderAdapter.ProviderAdapterSteerDeclinedError(target)
+                      : new ProviderAdapter.ProviderAdapterSteerRunError({
+                          ...target,
+                          deliveryUnknown: true,
+                          cause,
+                        });
+                  }),
+                );
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);
-                // The agent reads a steer at its next step. One that lands after the last
-                // step is dropped, and the turn settles right after; the orchestrator then
-                // sends it as a follow-up. The bound keeps Stop from queueing behind a tool.
+                // Only an injection event confirms a read. The bound keeps Stop from
+                // queueing behind a tool.
                 const outcome = yield* Effect.raceFirst(
                   Deferred.await(injected).pipe(Effect.as("injected" as const)),
                   Deferred.await(context.promptWireSettled).pipe(Effect.as("settled" as const)),
                 ).pipe(Effect.timeoutOption(STEER_DELIVERY_BOUND));
-                steerInjections.delete(steerId);
                 if (Option.contains(outcome, "settled") && !(yield* Deferred.isDone(injected))) {
-                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  steerInjections.delete(steerId);
+                  return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
                     driver,
-                    detail: `Provider turn ${turnInput.providerTurnId} ended before it read the steering message.`,
+                    providerThreadId: turnInput.providerThread.id,
+                    providerTurnId: turnInput.providerTurnId,
+                    deliveryUnknown: true,
                   });
                 }
-                // A steer still unread at the bound may yet be dropped, so its notes stay unsent.
+                // A steer still unread at the bound can be confirmed by a later injection.
                 steerConfirmed = yield* Deferred.isDone(injected);
+                if (steerConfirmed) {
+                  steerInjections.delete(steerId);
+                } else {
+                  context.unreadSteers.set(steerId, turnInput.message.messageId);
+                  yield* emitSteerStatus(context, turnInput.message.messageId, "pending");
+                }
               }
+              if (steerConfirmed)
+                yield* emitSteerStatus(context, turnInput.message.messageId, "completed");
               if (
                 steerConfirmed &&
                 appContextEntries.length > 0 &&
@@ -13876,6 +13939,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               effect.pipe(
                 Effect.mapError((cause) =>
                   cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerRunError" ||
                   cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({

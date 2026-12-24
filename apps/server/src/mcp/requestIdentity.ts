@@ -1,9 +1,19 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Hex from "effect/encoding/Hex";
 
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
+
+export const requestKeyReused = () =>
+  Effect.fail(
+    new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        "This clientRequestId was already used for a different request. Use a new key for new work.",
+    }),
+  );
 
 const encodeParts = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 

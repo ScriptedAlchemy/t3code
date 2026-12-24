@@ -1,5 +1,5 @@
 import * as NodeOS from "node:os";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { loadNativeSpeechModel } from "./native.ts";
 

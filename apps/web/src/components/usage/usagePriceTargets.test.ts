@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { writeUsagePrices, type UsagePriceTarget } from "./usagePriceTargets";
 
@@ -15,8 +15,8 @@ const target = (id: string, overrides: Partial<UsagePriceTarget> = {}): UsagePri
 
 describe("model price writes", () => {
   it("sends all table changes in one patch per environment and skips unchanged destinations", async () => {
-    const write = vi.fn(async () => ({ _tag: "Success" as const }));
-    const onResult = vi.fn();
+    const write = rs.fn(async () => ({ _tag: "Success" as const }));
+    const onResult = rs.fn();
     await writeUsagePrices({
       targets: [target("edited"), target("unchanged")],
       changes: new Map([

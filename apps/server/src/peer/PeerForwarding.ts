@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
@@ -202,6 +203,18 @@ const make = Effect.gen(function* () {
         message: "A launch in a linked environment cannot carry attachments yet.",
       });
     }
+    const request = yield* AgentRequest.Current;
+    const write =
+      request &&
+      !request.previous &&
+      typeof args.clientRequestId === "string" &&
+      (request.tool === toolName ||
+        (request.tool === "delegate_task" && toolName === "t3_thread_launch"))
+        ? {
+            reserve: request.commit({ pending: true }).pipe(Effect.mapError(unavailable)),
+            release: request.release.pipe(Effect.mapError(unavailable), Effect.uninterruptible),
+          }
+        : undefined;
     if (typeof args.clientRequestId === "string") {
       // Every caller reaches the peer as one link; its own durable identity must survive forwarding.
       args.clientRequestId = `fwd:${yield* requestIdentity(
@@ -223,6 +236,7 @@ const make = Effect.gen(function* () {
     return yield* peers.call({
       environmentId,
       tool: toolName,
+      ...(write && { write }),
       questionCursor,
       arguments: args,
       ...(admit && { admit }),

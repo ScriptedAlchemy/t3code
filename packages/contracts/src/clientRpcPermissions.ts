@@ -15,6 +15,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
+import { PeekabooAccessInput } from "./peekabooAccess.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -46,6 +47,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   [WS_METHODS.serverManageProviderPlugins]: AuthTerminalOperateScope,
   [WS_METHODS.serverManageFeatureCompanions]: AuthSettingsWriteScope,
+  [WS_METHODS.serverListPlugins]: AuthOrchestrationReadScope,
+  // A plugin runs its publisher's code on the server, and adding a registry offers one.
+  [WS_METHODS.serverChangePlugins]: AuthTerminalOperateScope,
+  // Restarting loads the plugins a change selected, so it takes the same grant.
+  [WS_METHODS.serverRestart]: AuthTerminalOperateScope,
+  [WS_METHODS.serverReadPluginSettings]: AuthProvidersManageScope,
+  [WS_METHODS.serverChangePluginSettings]: AuthProvidersManageScope,
+  [WS_METHODS.serverManagePeekabooAccess]: AuthSettingsWriteScope,
   // Refreshing moves skill folders in the host's harness homes, as the switch does.
   [WS_METHODS.serverRefreshSkillsLibrary]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
@@ -109,6 +118,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: AuthOrchestrationReadScope,
+  [ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
@@ -141,6 +151,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodePeekabooAccess = Schema.decodeUnknownSync(PeekabooAccessInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -169,6 +180,12 @@ export function clientRpcRequiredScopes(
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
   }
+  // Granting Peekaboo input takes holding native input, as handing out any access does.
+  if (method === WS_METHODS.serverManagePeekabooAccess && input !== undefined) {
+    const payload = decodePeekabooAccess(input);
+    if (payload.action === "enable" || (payload.action === "set-level" && payload.level === "full"))
+      return [AuthSettingsWriteScope, AuthNativeInputScope];
+  }
   // Handing out access takes holding it: the caller gets back a credential it can spend itself.
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
     const held = mcpClientScopes(decodeLinkPairing(input).access);
@@ -181,7 +198,11 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
-  if (method === WS_METHODS.serverManageProviderPlugins) {
+  if (
+    method === WS_METHODS.serverManageProviderPlugins ||
+    method === WS_METHODS.serverChangePlugins ||
+    method === WS_METHODS.serverRestart
+  ) {
     return [AuthTerminalOperateScope, AuthProvidersManageScope, AuthEnvironmentMaintainScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)

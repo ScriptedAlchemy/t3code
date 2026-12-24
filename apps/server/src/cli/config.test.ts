@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { assert, expect, it, vi } from "@effect/vitest";
+import { assert, expect, it, rs } from "effect-rstest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -358,7 +358,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
   it.effect("keeps trailing whitespace in the startup directory", () =>
     Effect.gen(function* () {
       const startupDir = NodePath.join(NodeOS.tmpdir(), "t3-cli-config-trailing-space ");
-      const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(startupDir);
+      const cwdSpy = rs.spyOn(process, "cwd").mockReturnValue(startupDir);
       yield* Effect.addFinalizer(() => Effect.sync(() => cwdSpy.mockRestore()));
 
       const resolved = yield* resolveServerConfig(

@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise HTTP authentication with the real SDK.
 import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import type { ToolPart } from "@opencode-ai/sdk/v2";
 import {
   CheckpointId,
@@ -2654,7 +2654,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
               promptIds.push(i.messageID);
               if (promptIds.length === 1) return ok(true);
               if (timing === "during") await eventsRef.push(ev.status("idle"));
-              throw new Error("steer rejected", { cause: { body: "steer rejected", status: 503 } });
+              throw new Error("steer rejected", { cause: { body: "steer rejected", status: 400 } });
             },
           },
         });
@@ -2679,6 +2679,96 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         if (timing !== "busy-during-status")
           assert.equal(statusCalls, timing === "idle-during-status" ? 2 : 1);
       }),
+  );
+
+  it.effect(
+    "confirms both observed OpenCode steers through one assistant parent before clean end",
+    () =>
+      Effect.gen(function* () {
+        const ids: string[] = [];
+        const { harness, thread, push } = yield* openHarness({
+          suffix: "steer-batch",
+          session: {
+            status: async () => ok({ root: { type: "busy" } }),
+            promptAsync: async (i: { messageID: string }) => {
+              ids.push(i.messageID);
+              return ok(true);
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("hello");
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* push(ev.user(ids[0]!, "root", now));
+        yield* turn.awaitStarted();
+        const first = yield* turn.steer("one");
+        yield* push(ev.user(ids[1]!, "root", now + 1));
+        yield* turn.steer("unseen");
+        const second = yield* turn.steer("two");
+        yield* push(ev.user(ids[3]!, "root", now + 2));
+        yield* turn.steer("later");
+        yield* push(
+          ev.user(ids[4]!, "root", now + 3),
+          ev.asst("step", "root", ids[3]),
+          ev.asst("step", "root", ids[3], now + 4),
+          ev.status("idle"),
+        );
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+          [
+            [first, "completed"],
+            [second, "completed"],
+          ],
+        );
+        assert.lengthOf(ids, 5);
+      }),
+  );
+
+  it.effect.each([
+    "refuses",
+    "cannot prepare",
+    "accepts, then its reply is lost",
+    502,
+    503,
+    504,
+  ] as const)("says whether a steer can be sent again when OpenCode %s it", (outcome) =>
+    Effect.gen(function* () {
+      const promptIds: Array<string> = [];
+      const { thread, push } = yield* openHarness({
+        suffix: `steer-verdict-${String(outcome).length}`,
+        session: {
+          status: async () => ok({ root: { type: "busy" } }),
+          promptAsync: async (i: { messageID: string }) => {
+            promptIds.push(i.messageID);
+            if (promptIds.length === 1) return ok(true);
+            throw new Error("steer failed", {
+              cause:
+                typeof outcome === "number"
+                  ? { status: outcome }
+                  : outcome === "refuses"
+                    ? { status: 400 }
+                    : { code: "ECONNRESET" },
+            });
+          },
+        },
+      });
+      const turn = yield* thread.startTurn("hello");
+      yield* push(ev.user(promptIds[0]!, "root", DateTime.toEpochMillis(yield* DateTime.now)));
+      yield* turn.awaitStarted();
+      const error = yield* turn
+        .steer(outcome === "cannot prepare" ? "" : "also cover README")
+        .pipe(Effect.flip);
+      if (outcome === "cannot prepare") {
+        assert.lengthOf(promptIds, 1);
+        assert.deepInclude(error, { _tag: "ProviderAdapterSteerRunError", deliveryUnknown: false });
+      } else if (outcome === "refuses")
+        assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+      else
+        assert.deepInclude(error, {
+          _tag: "ProviderAdapterSteerRunError",
+          deliveryUnknown: true,
+        });
+    }),
   );
 
   it.effect.each(["preparing", "submitted"] as const)("stops a pending prompt (%s)", (stage) =>

@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { cacheKey, seedPreparedCache } from "./server-compile-cache.ts";
 
 it.each([
@@ -34,6 +34,13 @@ it.each([
   },
 );
 
+const writeUndiciFixture = (archive: string) => {
+  const undici = NodePath.join(archive, "node_modules/undici");
+  NodeFS.mkdirSync(NodePath.join(undici, "lib"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(undici, "index.js"), "module.exports = require('./lib/api');");
+  NodeFS.writeFileSync(NodePath.join(undici, "lib/api.js"), "module.exports = { answer: 44 };");
+};
+
 // macOS runs on an ARM64 host to exercise the Rosetta build-host check.
 it.each([
   {
@@ -58,6 +65,7 @@ it.each([
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 42;");
     NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
+    writeUndiciFixture(archive);
     NodeFS.writeFileSync(
       helper,
       `module.exports = require(${JSON.stringify(NodeURL.fileURLToPath(new URL("./server-compile-cache.ts", import.meta.url)))});`,
@@ -102,6 +110,14 @@ it.each([
       },
       {
         module: "app.asar/apps/server/dist/server-fixture.mjs",
+        file: expect.stringMatching(/^[a-f0-9]{8}$/),
+      },
+      {
+        module: "app.asar/node_modules/undici/index.js",
+        file: expect.stringMatching(/^[a-f0-9]{8}$/),
+      },
+      {
+        module: "app.asar/node_modules/undici/lib/api.js",
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
     ]);
@@ -159,6 +175,60 @@ it("seeds relocated cache entries without allowing writes into shipped resources
   }
 });
 
+it("keeps both Windows server entries when the warmed cache exceeds its file budget", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const resources = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-windows-cache-"));
+  try {
+    const dist = NodePath.join(resources, "server.asar/apps/server/dist");
+    NodeFS.mkdirSync(dist, { recursive: true });
+    const chunks = Array.from({ length: 128 }, (_, index) => `chunk-${index}.mjs`);
+    for (const chunk of chunks) {
+      NodeFS.writeFileSync(NodePath.join(dist, chunk), "export const answer = 42;");
+    }
+    NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 43;");
+    NodeFS.writeFileSync(
+      NodePath.join(dist, "server-fixture.mjs"),
+      chunks.map((chunk) => `import "./${chunk}";`).join("\n"),
+    );
+    const helper = new URL("./server-compile-cache.ts", import.meta.url).href;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import {generatePreparedServerCache} from ${JSON.stringify(helper)};
+         Object.defineProperty(process, "platform", { value: "win32" });
+         await generatePreparedServerCache(${JSON.stringify(resources)});`,
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          NODE_COMPILE_CACHE: undefined,
+          NODE_DISABLE_COMPILE_CACHE: undefined,
+        },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const prepared = NodePath.join(resources, "server-compile-cache");
+    const manifest = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(prepared, "manifest.json"), "utf8"),
+    );
+    expect(manifest.entries).toHaveLength(128);
+    expect(manifest.entries.map((entry: { module: string }) => entry.module)).toEqual(
+      expect.arrayContaining([
+        "server.asar/apps/server/dist/binCli-fixture.mjs",
+        "server.asar/apps/server/dist/server-fixture.mjs",
+      ]),
+    );
+    expect(NodeFS.readdirSync(prepared).sort()).toEqual(
+      ["manifest.json", ...manifest.entries.map((entry: { file: string }) => entry.file)].sort(),
+    );
+  } finally {
+    NodeFS.rmSync(resources, { recursive: true, force: true });
+  }
+});
+
 it.each(["app"])(
   "generates %s.asar cache with the consumer engine and falls back after damage",
   async (archive) => {
@@ -194,13 +264,14 @@ it.each(["app"])(
         NodePath.join(producer, `${archive}.asar/apps/server/dist/server-fixture.mjs`),
         "export const answer = 43;",
       );
+      writeUndiciFixture(NodePath.join(producer, `${archive}.asar`));
       run(
         `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
       );
       NodeFS.cpSync(producer, consumer, { recursive: true });
-      const consume = (home: string, appImage = false) =>
+      const consume = (home: string, appImage = false, enabled = true) =>
         run(
-          `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(!enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))})) throw Error('cache disabled'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); if(m.answer!==42 || (await m.loadServer()).answer!==43) throw Error('source fallback failed');`,
+          `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))}) !== ${enabled}) throw Error('unexpected cache state'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); const { createRequire } = await import('node:module'); if(createRequire(${JSON.stringify(NodePath.join(consumer, relative))})('undici').answer!==44) throw Error('undici failed'); if(m.answer!==42 || (await m.loadServer()).answer!==43) throw Error('source fallback failed');`,
         );
       const prepared = NodePath.join(consumer, "server-compile-cache");
       NodeFS.chmodSync(prepared, 0o555);
@@ -208,6 +279,7 @@ it.each(["app"])(
         const first = consume("first-user");
         expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
         expect(first).toMatch(/server-fixture\.mjs was accepted/);
+        expect(first).toMatch(/undici\/lib\/api\.js was accepted/);
         expect(consume("appimage-user", true)).toContain("was accepted");
         expect(NodeFS.readdirSync(NodePath.join(root, "appimage-user", "server"))).toEqual([]);
       } finally {
@@ -221,7 +293,8 @@ it.each(["app"])(
         expect(NodeFS.readFileSync(NodePath.join(prepared, file), "utf8")).toBe("broken");
       }
       NodeFS.rmSync(prepared, { recursive: true });
-      expect(consume("third-user")).toContain("was not initialized");
+      // The first start then runs uncached instead of writing the whole cache when it quits.
+      expect(consume("third-user", false, false)).not.toContain("fixture.mjs");
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

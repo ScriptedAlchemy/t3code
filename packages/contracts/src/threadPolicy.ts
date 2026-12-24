@@ -259,16 +259,19 @@ export class ThreadPolicyRefusal extends Schema.TaggedError<ThreadPolicyRefusal>
     ]),
     expectedRevision: Schema.optional(PositiveInt),
     actualRevision: Schema.optional(PositiveInt),
+    /** Replaces the general advice for `reason` when the host knows the actual fault. */
+    detail: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
+    if (this.detail !== undefined) return this.detail;
     switch (this.reason) {
       case "unavailable":
         return "The selected thread policy is unavailable. Restore its plugin before sending another message. Thread history and Stop remain available.";
       case "incompatible":
         return "The selected thread policy requires a compatible plugin version. Thread history and Stop remain available.";
       case "invalid-config":
-        return "The selected thread policy configuration is invalid.";
+        return "The selected thread policy configuration is invalid. Correct it before sending another message. Thread history and Stop remain available.";
       case "invalid-decision":
         return "The selected thread policy returned an invalid decision. Update or correct its plugin before sending another message. Thread history and Stop remain available.";
       case "refused":
@@ -278,7 +281,7 @@ export class ThreadPolicyRefusal extends Schema.TaggedError<ThreadPolicyRefusal>
       case "stale-binding":
         return "The thread policy changed before this command committed. Refresh the thread and retry with its current selection.";
       case "busy":
-        return "The thread policy cannot change while this thread has unfinished work.";
+        return "The thread policy cannot change while this thread has unfinished work. Finish or cancel queued and active work, and resolve pending approvals before trying again.";
     }
   }
 }
@@ -320,6 +323,12 @@ export const ThreadPolicyApprovalListInput = Schema.Struct({
   limit: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(100))),
 });
 export type ThreadPolicyApprovalListInput = typeof ThreadPolicyApprovalListInput.Type;
+
+export const ThreadPolicyApprovalMessageInput = Schema.Struct({
+  scope: ThreadPolicyScope,
+  proposalId: Identifier,
+});
+export type ThreadPolicyApprovalMessageInput = typeof ThreadPolicyApprovalMessageInput.Type;
 
 export const ThreadPolicyApprovalRespondRequest = Schema.Struct({
   scope: ThreadPolicyScope,
