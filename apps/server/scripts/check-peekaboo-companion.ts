@@ -40,7 +40,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 // oxlint-disable-next-line t3code/no-raw-mcp-registration -- Read the in-process server built by McpHttpServer.layerFeatureToolkit to exercise its installed tools.
 import { McpSchema, McpServer } from "effect/ai";
-import * as Digest from "effect/crypto/Digest";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
@@ -258,9 +257,10 @@ const stores = Layer.mergeAll(
 const check = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
-  const pin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
-  const digest = yield* Digest.Digest;
+  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v3/c6467f2b4ddd/";
+  const pin = "c6467f2b4ddd873739f402d65275c016d41f498dc74530a62b81b5e4c102e37a";
+  const priorDist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
+  const priorPin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
     const unsupported = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
@@ -288,17 +288,11 @@ const check = Effect.gen(function* () {
   const download = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
     Effect.provide(FeaturePluginInstaller.layer(staging)),
   );
-  yield* download.stage(dist, pin);
+  yield* download.stage(priorDist, priorPin);
   const store = yield* featureInstallationRoot(staging);
   yield* fs.copy(path.join(store, "installed"), path.join(previous, "plugin-artifacts/installed"));
   const manifest = path.join(previous, FEATURE_COMPANION_MANIFEST);
-  const older = (yield* fs.readFileString(path.join(store, "locks", pin + ".json"))).replaceAll(
-    '"minNapi":8',
-    '"minNapi":7',
-  );
-  yield* fs.writeFileString(manifest, older);
-  const priorPin = yield* digest.digestHex(Digest.sha256, yield* fs.readFile(manifest));
-  NodeAssert.notEqual(priorPin, pin);
+  yield* fs.copyFile(path.join(store, "locks", priorPin + ".json"), manifest);
   yield* installer.enable(previous, priorPin);
   yield* installer.stage(dist, pin);
   NodeAssert.equal((yield* installer.status())?.lockSha256, priorPin);
@@ -308,6 +302,7 @@ const check = Effect.gen(function* () {
   NodeAssert.equal(peekabooSelection(installed), "installed");
   const release = installed.selection.plugins[0]!.release;
   NodeAssert.ok("operations" in release);
+  NodeAssert.equal(release.releaseId, peekabooRelease.releaseId);
   NodeAssert.deepStrictEqual(release.tools, peekabooRelease.tools);
   const selection = yield* serveInstalledNode({
     selection: projectServerFeatures(installed.selection),
