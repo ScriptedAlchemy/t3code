@@ -58,6 +58,7 @@ function OpenRequest(props: { label: string; request: Request | undefined; resto
         // A disabled button cannot take focus, so it mounts again once it can.
         key={String(ready)}
         type="button"
+        value={request?.requestId}
         autoFocus={returning}
         disabled={!ready}
         onClick={() => void open()}
