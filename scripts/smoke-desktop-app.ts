@@ -45,6 +45,7 @@ import {
 } from "./provider-plugin-smoke-selection.ts";
 
 import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
+import { watchServerQuitCache } from "./lib/server-quit-cache-report.ts";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
 // does for every upgrading user. It holds one project and two threads, nothing else.
@@ -217,7 +218,16 @@ const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
     child.once("error", onError);
   });
 
+const packagedResources = (file: string) => {
+  const directory = NodePath.dirname(NodePath.resolve(file));
+  return NodePath.join(
+    directory,
+    NodePath.basename(directory) === "MacOS" ? "../Resources" : "resources",
+  );
+};
+
 let step = "launching the app";
+let quitCache: ReturnType<typeof watchServerQuitCache> | undefined;
 let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
@@ -304,11 +314,7 @@ try {
       installedEntry = distribution.release.artifacts.web.entry;
     }
     step = "registering the fixture with the packaged CLI";
-    const executableDir = NodePath.dirname(NodePath.resolve(executable));
-    const resourcesDir = NodePath.join(
-      executableDir,
-      NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
-    );
+    const resourcesDir = packagedResources(executable);
     // Windows packages keep the server in its own archive.
     const archive = NodeFS.existsSync(NodePath.join(resourcesDir, "server.asar"))
       ? "server.asar"
@@ -362,6 +368,20 @@ try {
     );
   }
   step = "launching the app";
+  const platform = HostProcess.Platform.defaultValue();
+  const resources = packagedResources(executable);
+  // Windows ends the server without letting it write, and an unpackaged app has no prepared cache.
+  if (!values.app && platform !== "win32" && NodeFS.existsSync(resources)) {
+    const cacheHome =
+      platform === "linux"
+        ? process.env.XDG_CACHE_HOME ||
+          NodePath.join(isolatedHome.env.HOME ?? NodeOS.homedir(), ".cache")
+        : NodeOS.tmpdir();
+    quitCache = watchServerQuitCache(
+      resources,
+      NodePath.join(cacheHome, "t3code", "compile-cache"),
+    );
+  }
   child = NodeChildProcess.spawn(
     executable,
     [
@@ -1181,9 +1201,29 @@ ${scoringSeed.resultText}
   if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
     const exited = new Promise((resolve) => child?.once("exit", resolve));
+    quitCache?.quitting();
+    const quitAt = performance.now();
     child.kill("SIGTERM");
     await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
+    const quitMs = performance.now() - quitAt;
     child.kill("SIGKILL");
+    try {
+      const report = quitCache?.report(
+        NodePath.join(t3Home, "userdata/logs/desktop.trace.ndjson"),
+        { code: child.exitCode, ms: quitMs },
+      );
+      if (report) {
+        NodeFS.mkdirSync(artifactsDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "server-quit-cache.json"),
+          JSON.stringify(report, null, 2),
+        );
+        const { modules: _, ...summary } = report;
+        console.log(`Server compile cache at quit: ${JSON.stringify(summary)}`);
+      }
+    } catch (error) {
+      console.error("Could not measure the server's compile cache at quit.", error);
+    }
   }
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
