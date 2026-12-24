@@ -21,6 +21,18 @@ A plugin runs with full access to that machine. Install plugins only from publis
 If the plugin connects provider accounts, select **Connect an account** on its page. T3 Code opens
 that account in **Settings → Providers**, at the setting to change.
 
+## Choose Peekaboo access
+
+Open Peekaboo in the environment that runs your threads and select **Manage access**.
+Check the Mac name before you turn on **Full access**. Agents can list apps and windows,
+capture a window and click in it. Choose **Observe only** to prevent clicks. Thread permissions,
+host policy and macOS privacy settings still apply.
+
+The choice covers all threads in that environment for your macOS user. It survives restarts.
+Restoring a complete backup on the same Mac under the same user can also restore that choice.
+After restoring a backup, check **Manage access** before starting an agent. To end access for
+all threads, select **Turn off Peekaboo access**.
+
 ## Change a plugin
 
 Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also
