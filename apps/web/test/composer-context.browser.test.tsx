@@ -44,10 +44,11 @@ import {
   bindComposerContext,
   prepareComposerContext,
   prepareInlineComposerContexts,
+  reattachInlineComposerContexts,
 } from "~/components/chat/composerContextAction";
 import { pressKeys } from "./browserActions";
 
-it.each(["standalone", "mixed"] as const)("authorizes a %s draft on send", async (mode) => {
+it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send", async (mode) => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory(mode, 1);
   const target = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
@@ -144,7 +145,7 @@ it.each(["standalone", "mixed"] as const)("authorizes a %s draft on send", async
     await page.getByTestId("composer-editor").click();
     await pressKeys("{Enter}");
   };
-  if (mode === "mixed") {
+  if (mode !== "standalone") {
     const record: PluginContextRecord = {
       version: 1,
       kind: "plugin",
@@ -159,7 +160,8 @@ it.each(["standalone", "mixed"] as const)("authorizes a %s draft on send", async
       sources: [{ sourceId: "decisions/7", sourceRevision: "r1" }],
       payload: "private-key",
     };
-    const prompt = `Compare ${formatComposerContextReference(record)} with the current code`;
+    const reference = formatComposerContextReference(record);
+    const prompt = mode === "mixed" ? `Compare ${reference} with the current code` : reference;
     const key = composerTargetKey(target);
     await act(() => {
       useComposerDraftStore.getState().setPrompt(target, prompt);
@@ -191,6 +193,18 @@ it.each(["standalone", "mixed"] as const)("authorizes a %s draft on send", async
     const optional = await prepare({ codecId: "missing", required: false });
     expect(JSON.stringify(optional.records)).not.toContain("private-key");
     expect(requests).toEqual([]);
+    const reattach = (change: Partial<PluginContextRecord>) =>
+      reattachInlineComposerContexts(
+        scope,
+        prompt,
+        [{ ...record, ...change }],
+        new AbortController().signal,
+      );
+    for (const change of [
+      { scope: { ...scope, threadId: ThreadId.make("other") } },
+      { sources: [{ sourceId: "decisions/8", sourceRevision: "r1" }] },
+    ])
+      await expect(reattach(change)).rejects.toThrow();
     revision = "r2";
     await send();
     await expect.element(page.getByText(/This context is no longer available/)).toBeVisible();
@@ -199,7 +213,16 @@ it.each(["standalone", "mixed"] as const)("authorizes a %s draft on send", async
       extensionContexts: [record],
     });
     expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
-    revision = "r1";
+    await page.getByRole("button", { name: "Attach again" }).click();
+    const sources = [{ sourceId: "decisions/7", sourceRevision: "r2" }];
+    await rs.waitFor(() =>
+      expect(useComposerDraftStore.getState().getComposerDraft(target)).toMatchObject({
+        prompt,
+        extensionContexts: [{ ...record, sources }],
+      }),
+    );
+    await expect.element(page.getByText("recall 7")).toBeVisible();
+    expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
     await send();
     await rs.waitFor(() =>
       expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(true),
@@ -215,7 +238,7 @@ it.each(["standalone", "mixed"] as const)("authorizes a %s draft on send", async
             payload: {
               scope,
               generation: "active",
-              prepared: { releaseId: "v1", text: "recall 7", sources: record.sources },
+              prepared: { releaseId: "v1", text: "recall 7", sources },
             },
           },
         ],

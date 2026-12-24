@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  type PluginContextRecord,
   type PluginOperationScope,
 } from "@t3tools/contracts";
 import type { RegisteredContextCodec } from "@t3tools/plugin-api/ui-registry";
@@ -22,7 +23,11 @@ import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerBannerStack } from "./ComposerBannerStack";
 import { ComposerControl } from "./ComposerControl";
-import { bindComposerContext, resolveComposerContext } from "./composerContextAction";
+import {
+  bindComposerContext,
+  reattachInlineComposerContexts,
+  resolveComposerContext,
+} from "./composerContextAction";
 import type { ComposerContextDraft } from "./composerContextDraft";
 
 type Owner = NonNullable<ReturnType<typeof bindComposerContext>>;
@@ -159,14 +164,90 @@ function ContextPicker({
   );
 }
 
+function InlineContextBanner({
+  scope,
+  records,
+  active,
+}: {
+  scope: PluginOperationScope;
+  records: ReadonlyArray<PluginContextRecord>;
+  active: boolean;
+}) {
+  const gt = useGT();
+  const [status, setStatus] = useState<"busy" | "failed" | null>(null);
+  const [attached, setAttached] = useState<{
+    records: ReadonlyArray<PluginContextRecord>;
+    text: string;
+  }>();
+  const request = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the read when this draft leaves the composer
+  useLayoutEffect(() => () => request.current?.abort(), []);
+  const reattach = async () => {
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setStatus("busy");
+    try {
+      const store = useComposerDraftStore.getState();
+      const target = scopeThreadRef(scope.environmentId, scope.threadId);
+      const prompt = store.getComposerDraft(target)?.prompt ?? "";
+      const fresh = await reattachInlineComposerContexts(scope, prompt, records, signal);
+      if (signal.aborted) return;
+      if (!fresh.current() || !store.replaceExtensionContexts(target, records, fresh.records)) {
+        setStatus("failed");
+        return;
+      }
+      setAttached({ records: fresh.records, text: fresh.text });
+      setStatus(null);
+    } catch {
+      if (!signal.aborted) setStatus("failed");
+    }
+  };
+  const showsText = !!attached && records.every((record) => attached.records.includes(record));
+  return (
+    <ComposerBannerStack
+      items={[
+        {
+          id: "inline-plugin-context",
+          icon: <BookOpenIcon />,
+          variant: status === "failed" ? "warning" : "info",
+          title:
+            status === "failed"
+              ? gt`This context is no longer available.`
+              : records.map((record) => record.label).join(", "),
+          description:
+            status === "busy"
+              ? gt`Loading…`
+              : status === null && showsText
+                ? attached.text
+                : undefined,
+          actions: (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={!active || status === "busy"}
+              onClick={() => void reattach()}
+            >
+              {gt`Attach again`}
+            </Button>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
 function LiveContextActions({
   scope,
   entries,
   draft,
+  inline,
 }: {
   scope: PluginOperationScope;
   entries: readonly RegisteredContextCodec[];
   draft?: ComposerContextDraft | undefined;
+  inline?: ReadonlyArray<PluginContextRecord> | undefined;
 }) {
   const gt = useGT();
   const { environmentId } = scope;
@@ -217,6 +298,15 @@ function LiveContextActions({
       />
     );
   }
+  if (inline?.length)
+    return (
+      <InlineContextBanner
+        key={JSON.stringify([scope, sessionId])}
+        scope={scope}
+        records={inline}
+        active={active}
+      />
+    );
   if (!active) return null;
   return entries.map((entry) => {
     const generation = workspaceRuntimeRequestGeneration(config, scope, entry);
@@ -238,9 +328,11 @@ function LiveContextActions({
 export function ComposerContextActions({
   scope,
   draft,
+  inline,
 }: {
   scope: PluginOperationScope;
   draft?: ComposerContextDraft | undefined;
+  inline?: ReadonlyArray<PluginContextRecord> | undefined;
 }) {
   const registry = useUiComposition();
   const { contextCodecs } = useSyncExternalStore(
@@ -248,6 +340,6 @@ export function ComposerContextActions({
     registry.getSnapshot,
     registry.getSnapshot,
   );
-  if (!draft && !contextCodecs.some((entry) => entry.codec.action)) return null;
-  return <LiveContextActions scope={scope} entries={contextCodecs} draft={draft} />;
+  if (!draft && !inline?.length && !contextCodecs.some((entry) => entry.codec.action)) return null;
+  return <LiveContextActions scope={scope} entries={contextCodecs} draft={draft} inline={inline} />;
 }

@@ -5454,8 +5454,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     />
   );
   const composerContextItems =
-    extensionScope && extensionContext ? (
-      <ComposerContextActions scope={extensionScope} draft={extensionContext} />
+    extensionScope && (extensionContext || inlinePluginContexts?.length) ? (
+      <ComposerContextActions
+        scope={extensionScope}
+        draft={extensionContext}
+        inline={inlinePluginContexts}
+      />
     ) : null;
   const selectedLayout = useUiCompositionValue((snapshot) => snapshot.layout);
   const layoutConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));

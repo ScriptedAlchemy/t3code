@@ -347,8 +347,8 @@ const sameSources = (
       source.sourceRevision === after[index]?.sourceRevision,
   );
 
-/** Prepares every inline record again for one send. Draft payloads never enter the receipts. */
-export async function prepareInlineComposerContexts(
+/** Reads every inline record through its live codec. One failure cancels the rest. */
+async function readInlineComposerContexts(
   scope: PluginOperationScope,
   prompt: string,
   records: ReadonlyArray<PluginContextRecord>,
@@ -360,11 +360,9 @@ export async function prepareInlineComposerContexts(
   const active = AbortSignal.any([signal, siblings.signal]);
   const current = () => bindings.every(({ live }) => !live || live.owner.current());
   try {
-    const receipts = await Promise.all(
-      bindings.map(async ({ record, live }): Promise<ComposerContextRecord> => {
-        const { pluginId, codecId, schemaVersion, contextId, label } = record;
-        const base = { kind: "plugin" as const, version: 1 as const, contextId, label };
-        if (!live) return { ...base, payload: { pluginId, codecId, schemaVersion } };
+    const reads = await Promise.all(
+      bindings.map(async ({ record, live }) => {
+        if (!live) return { record, fresh: null };
         const { pin, run } = live.owner;
         const prepared = await run(active, async (invoke, signal) => {
           const payload = structuredClone(record.payload);
@@ -376,26 +374,70 @@ export async function prepareInlineComposerContexts(
             releaseId: pin.releaseId,
           });
         });
-        if (!sameSources(record.sources, prepared.sources)) throw unavailable();
-        const receipt = {
-          ...base,
-          payload: {
-            pluginId,
-            codecId,
-            schemaVersion,
-            generation: pin.generation,
-            scope: pin.scope,
-            prepared,
-          },
-        };
-        // The server drops records it cannot decode, so an oversized one must stop the send.
-        if (!isContextRecord(receipt)) throw unavailable();
-        return receipt;
+        return { record, fresh: { pin, prepared } };
       }),
     );
     if (signal.aborted || !current()) throw unavailable();
-    return { records: receipts, current };
+    return { reads, current };
   } finally {
     siblings.abort();
   }
+}
+
+/** Prepares every inline record again for one send. Draft payloads never enter the receipts. */
+export async function prepareInlineComposerContexts(
+  scope: PluginOperationScope,
+  prompt: string,
+  records: ReadonlyArray<PluginContextRecord>,
+  signal: AbortSignal,
+) {
+  const { reads, current } = await readInlineComposerContexts(scope, prompt, records, signal);
+  const receipts = reads.map(({ record, fresh }): ComposerContextRecord => {
+    const { pluginId, codecId, schemaVersion, contextId, label } = record;
+    const base = { kind: "plugin" as const, version: 1 as const, contextId, label };
+    if (!fresh) return { ...base, payload: { pluginId, codecId, schemaVersion } };
+    const { pin, prepared } = fresh;
+    if (!sameSources(record.sources, prepared.sources)) throw unavailable();
+    const receipt = {
+      ...base,
+      payload: {
+        pluginId,
+        codecId,
+        schemaVersion,
+        generation: pin.generation,
+        scope: pin.scope,
+        prepared,
+      },
+    };
+    // The server drops records it cannot decode, so an oversized one must stop the send.
+    if (!isContextRecord(receipt)) throw unavailable();
+    return receipt;
+  });
+  return { records: receipts, current };
+}
+
+/**
+ * Accepts the current revision of the same sources after an explicit request. It never widens a
+ * record's scope or swaps its sources, and the next send still prepares and checks it again.
+ */
+export async function reattachInlineComposerContexts(
+  scope: PluginOperationScope,
+  prompt: string,
+  records: ReadonlyArray<PluginContextRecord>,
+  signal: AbortSignal,
+) {
+  const { reads, current } = await readInlineComposerContexts(scope, prompt, records, signal);
+  const reattached = reads.map(({ record, fresh }): PluginContextRecord => {
+    if (!fresh) return record;
+    const { sources } = fresh.prepared;
+    if (
+      sources.length !== record.sources.length ||
+      sources.some((source, index) => source.sourceId !== record.sources[index]?.sourceId)
+    )
+      throw unavailable();
+    const { prepared: _preview, ...unprepared } = record;
+    return { ...unprepared, sources };
+  });
+  const text = reads.flatMap(({ fresh }) => fresh?.prepared.text ?? []).join("\n\n");
+  return { records: reattached, text, current };
 }

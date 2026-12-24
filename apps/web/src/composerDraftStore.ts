@@ -888,6 +888,12 @@ interface ComposerDraftStoreState {
   /** Remembers that a held approval message was put back in this draft. */
   addRestoredMessage: (threadRef: ComposerThreadTarget, restored: RestoredHeldMessage) => void;
   setExtensionContext: (target: ScopedThreadRef, context: ComposerContextDraft | null) => boolean;
+  /** Swaps every inline record at once. Refuses if the draft no longer holds the ones that were read. */
+  replaceExtensionContexts: (
+    target: ScopedThreadRef,
+    previous: ReadonlyArray<PluginContextRecord>,
+    next: ReadonlyArray<PluginContextRecord>,
+  ) => boolean;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
     threadRef: ComposerThreadTarget,
@@ -3845,6 +3851,27 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             draftsByThreadKey[key] = next;
           }
           set({ draftsByThreadKey });
+          return true;
+        },
+        replaceExtensionContexts: (target, previous, next) => {
+          const key = resolveComposerDraftKey(get(), target);
+          const existing = key ? get().draftsByThreadKey[key] : undefined;
+          const held = existing?.extensionContexts;
+          // Typing rebuilds the list but keeps its records, so compare the records.
+          if (
+            !key ||
+            !existing ||
+            held?.length !== previous.length ||
+            next.length !== previous.length ||
+            held.some((record, index) => record !== previous[index])
+          )
+            return false;
+          set((state) => ({
+            draftsByThreadKey: {
+              ...state.draftsByThreadKey,
+              [key]: { ...existing, extensionContexts: next },
+            },
+          }));
           return true;
         },
         setPrompt: (threadRef, prompt) => {
