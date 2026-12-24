@@ -7,10 +7,10 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import {
+  canMoveDraftToProject,
   composerDraftHasUserContent,
   composerTargetKey,
   type DraftId,
-  transitionPluginDraft,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
@@ -36,10 +36,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     return false;
   }
   const projectRef = scopeProjectRef(project.environmentId, project.id);
-  const draft = store.getComposerDraft(draftId);
-  if (draft && !transitionPluginDraft(draft, { ...projectRef, threadId: session.threadId })) {
-    return false;
-  }
+  if (!canMoveDraftToProject(store, draftId, projectRef)) return false;
   carryFanoutSelections(session, project.environmentId);
   store.setLogicalProjectDraftThreadId(
     deriveLogicalProjectKeyFromSettings(

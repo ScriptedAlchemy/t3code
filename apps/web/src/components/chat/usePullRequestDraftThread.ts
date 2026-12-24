@@ -16,6 +16,7 @@ import { buildDraftThreadRouteParams } from "../../threadRoutes";
 import {
   type DraftCheckoutPullRequest,
   type DraftThreadEnvMode,
+  canMoveDraftToProject,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
@@ -33,7 +34,8 @@ interface PullRequestDraftThreadInput {
 
 /**
  * Checking out a pull request into a thread: opens the dialog, then puts the prepared branch or
- * worktree on the project's draft thread, reusing the one already open when there is one.
+ * worktree on the project's draft thread, reusing the one already open when there is one. A draft
+ * whose plugin context cannot move to this project is left as it is, and a new draft opens.
  */
 export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
   const m = useMessages();
@@ -81,7 +83,9 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
       projectGroupingSettings,
     );
     const storedDraftSession = getDraftSessionByLogicalProjectKey(logicalProjectKey);
-    if (storedDraftSession) {
+    const canMoveDraft = (id: DraftId) =>
+      canMoveDraftToProject(useComposerDraftStore.getState(), id, activeProjectRef);
+    if (storedDraftSession && canMoveDraft(storedDraftSession.draftId)) {
       setDraftThreadContext(storedDraftSession.draftId, input);
       setLogicalProjectDraftThreadId(
         logicalProjectKey,
@@ -102,7 +106,12 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
     }
 
     const activeDraftSession = routeKind === "draft" && draftId ? getDraftSession(draftId) : null;
-    if (!isServerThread && activeDraftSession?.logicalProjectKey === logicalProjectKey && draftId) {
+    if (
+      !isServerThread &&
+      activeDraftSession?.logicalProjectKey === logicalProjectKey &&
+      draftId &&
+      canMoveDraft(draftId)
+    ) {
       setDraftThreadContext(draftId, input);
       setLogicalProjectDraftThreadId(logicalProjectKey, activeProjectRef, draftId, {
         threadId: activeDraftSession.threadId,

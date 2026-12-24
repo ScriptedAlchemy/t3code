@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
+  canMoveDraftToProject,
   draftHoldsMessage,
   markPromotedDraftThreadByRef,
   type DraftId,
@@ -140,6 +141,10 @@ export function createNewThreadHandler(router: AnyRouter) {
     } = useComposerDraftStore.getState();
     const holdsMessage = (draftId: DraftId) =>
       draftHoldsMessage(useComposerDraftStore.getState(), draftId);
+    // A draft that cannot move to this project is left as it is, and a new draft opens.
+    const canReuse = (draftId: DraftId) =>
+      !holdsMessage(draftId) &&
+      canMoveDraftToProject(useComposerDraftStore.getState(), draftId, projectRef);
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
       if (options?.prompt === undefined) return;
@@ -291,7 +296,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
     const emptyStoredDraftThread =
-      reusableStoredDraftThread && !holdsMessage(reusableStoredDraftThread.draftId)
+      reusableStoredDraftThread && canReuse(reusableStoredDraftThread.draftId)
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget
@@ -385,7 +390,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       // An open group draft stays that group's draft; an ordinary draft does not become one.
       latestActiveDraftThread.group?.id === group?.id &&
       latestActiveDraftThread.promotedTo == null &&
-      !holdsMessage(currentRouteTarget.draftId)
+      canReuse(currentRouteTarget.draftId)
     ) {
       if (
         hasBranchOption ||
