@@ -191,6 +191,56 @@ jobs:
         run: |
           python3 -B .github/scripts/stage-preview-bundle.test.py
           node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
+      - name: Measure Linux child memory attribution
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 2
+        working-directory: scripts
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- metrics/server metrics/core; then exit 0; fi
+          timeout --kill-after=5s 45s node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { spawn } from "node:child_process";
+          import { once } from "node:events";
+          import { appendFileSync } from "node:fs";
+          import * as NodeServices from "@effect/platform-node/NodeServices";
+          import * as Effect from "effect/Effect";
+          import { linuxMemory } from "./metrics/server/linuxMemory.ts";
+
+          const child = spawn(process.execPath, ["-e", `
+            process.on("message", () => {
+              globalThis.pages = Buffer.alloc(64 * 1024 * 1024, 1);
+              process.send("allocated");
+            });
+            process.send("ready");
+          `], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+          const sample = async () => {
+            const { server, children, cgroup } = await Effect.runPromise(
+              linuxMemory(process.pid).pipe(Effect.provide(NodeServices.layer)),
+            );
+            return { parent: server, child: children?.find(p => p.pid === child.pid), cgroup };
+          };
+          try {
+            await once(child, "message");
+            const before = await sample();
+            const allocated = once(child, "message");
+            child.send("allocate");
+            await allocated;
+            const after = await sample();
+            const report = JSON.stringify({ before, after }, null, 2);
+            console.log(report);
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+              "### Linux memory attribution (bytes)",
+              "Synthetic Node parent and child before and after touching 64 MiB in the child.",
+              "Cgroup counters cover the whole group. No T3 server or provider workload.",
+              "~~~json", report, "~~~", "",
+            ].join("\n"));
+            assert(before.parent.rssBytes > 0 && after.parent.rssBytes > 0);
+            assert(before.child?.rssBytes > 0 && after.child?.rssBytes > 0);
+            assert(after.child.rssBytes - before.child.rssBytes >= 48 * 1024 * 1024);
+          } finally {
+            child.kill();
+          }
+          NODE
       - name: Test affected packages
         if: needs.changes.outputs.test != 'false'
         env:
