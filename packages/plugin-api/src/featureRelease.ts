@@ -1,5 +1,7 @@
 import {
   FeatureOperationDeclaration,
+  PluginModelRole,
+  PluginSkillPack,
   PluginOperationDeclaration,
   PluginPreviewDeclaration,
   PluginSubscriptionDeclaration,
@@ -78,6 +80,8 @@ const HostedFeaturePluginRelease = Schema.Struct({
   projectWorkers: unsupportedDeclaration,
   domains: unsupportedDeclaration,
   tools: unsupportedDeclaration,
+  modelRoles: unsupportedDeclaration,
+  skillPack: unsupportedDeclaration,
   finalizations: unsupportedDeclaration,
   subscriptions: unsupportedDeclaration,
   resources: unsupportedDeclaration,
@@ -162,6 +166,16 @@ const newerReleaseFields = {
   ),
   tools: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureToolDeclaration).check(Schema.isMaxLength(32)),
+  ),
+  skillPack: Schema.optionalKey(PluginSkillPack),
+  modelRoles: Schema.optionalKey(
+    Schema.NonEmptyArray(PluginModelRole).check(
+      Schema.isMaxLength(32),
+      Schema.makeFilter(
+        (roles) => new Set(roles.map(({ localId }) => localId)).size === roles.length,
+        { message: "Model role IDs must be unique" },
+      ),
+    ),
   ),
   finalizations: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureFinalizationDeclaration).check(Schema.isMaxLength(32)),

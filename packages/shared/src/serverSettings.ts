@@ -465,6 +465,9 @@ export function applyServerSettingsPatch(
     setModelFavorites,
     setModelsHidden,
     setProviderModelOrder,
+    setPluginModelRoles,
+    setPluginModelPreferences,
+    setPluginModelExclusions,
     providerModelPreferences,
     automaticGitFetchInterval,
     providerHealthRefreshInterval,
@@ -752,6 +755,22 @@ export function applyServerSettingsPatch(
             current.extensionSettings,
             extensionSettingsPatch,
           ),
+        }
+      : {}),
+    ...(setPluginModelRoles !== undefined
+      ? { pluginModelRoles: mergeSettingsEntries(current.pluginModelRoles, setPluginModelRoles) }
+      : {}),
+    ...(setPluginModelExclusions !== undefined
+      ? {
+          pluginModelExclusions: { ...current.pluginModelExclusions, ...setPluginModelExclusions },
+        }
+      : {}),
+    ...(setPluginModelPreferences !== undefined
+      ? {
+          pluginModelPreferences: {
+            ...current.pluginModelPreferences,
+            ...setPluginModelPreferences,
+          },
         }
       : {}),
     ...(usagePriceOverridesPatch !== undefined

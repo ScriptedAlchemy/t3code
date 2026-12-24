@@ -5689,9 +5689,8 @@ effectIt.effect.each([
         mode !== "notification" &&
         mode !== "delegated-completion"
       ) {
-        if (mode === "project-disabled")
-          expect(text).toContain("Fallback: architect runners seat 1");
-        else expect(text).not.toContain("Fallback:");
+        if (mode === "project-disabled") expect(text).toContain("is unavailable:");
+        else expect(text).not.toContain("is unavailable:");
         expect(text).toContain("<t3_pstack>");
         expect(text).not.toContain("$pstack:architect");
       } else {

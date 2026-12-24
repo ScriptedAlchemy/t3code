@@ -320,6 +320,7 @@ export const make = Effect.gen(function* () {
       oneTimeSchedules: true,
       modelEvaluations: true,
       pluginGenerationControls: true,
+      pluginModelRoles: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
       scheduledTaskSendMode: true,

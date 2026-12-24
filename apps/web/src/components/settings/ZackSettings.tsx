@@ -292,9 +292,7 @@ function PstackRow() {
       serverScoped
       settingKeys={["pstackEnabled"]}
       {...setting("pstack")}
-      description={gt`Offer the pstack plugin's workflows as skills in every provider. Install pstack in Settings → Plugins, then run ${{
-        command: "$pstack:setup-pstack",
-      }} once to choose models.`}
+      description={gt`Offer the pstack plugin's workflows as skills in every provider. Install pstack and choose its models in Settings → Plugins.`}
       resetAction={
         settings.pstackEnabled !== DEFAULT_UNIFIED_SETTINGS.pstackEnabled ? (
           <SettingResetButton

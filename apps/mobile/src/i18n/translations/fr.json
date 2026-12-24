@@ -15291,7 +15291,7 @@
   "01abb29a31d9a92b": "When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs summaries.",
   "60493c31e2a8039c": ["Above ", ["count"], " tokens"],
   "1ffdf863970808a6": "LCM: external history",
-  "8d2047ced2ba5214": "Propose les workflows du plugin pstack sous forme de skills chez tous les fournisseurs. Installez pstack dans Paramètres → Plugins sur le Web ou l’application de bureau, puis exécutez $pstack:setup-pstack une fois pour choisir les modèles.",
+  "99a992f94b07cabe": "Propose les workflows du plugin pstack comme skills chez tous les fournisseurs. Installez pstack et choisissez ses modèles dans Paramètres → Plugins, sur le web ou l'ordinateur.",
   "bfc709fe24d24e25": "Skills library",
   "ea50d5b1a0a37d61": "Share skills across providers and accounts. Off restores separate skill folders.",
   "c7567355e92abb14": "Refresh skills library",

@@ -18156,6 +18156,41 @@
   "84f1752d64c3152e": "Ajoute les actions déclarées par ce checkout sans les modifier d’abord.",
   "7802c1a28d81ded4": "Ce fournisseur n’est pas disponible dans cet environnement.",
   "ac497701853768ee": [["provider"], " est désactivé."],
+  "b4a331b48a30ea1f": [["provider"], " n'est pas installé."],
+  "909773af42d36774": [["provider"], " est déconnecté."],
+  "c0de1e8823e810d8": [["provider"], " ne fonctionne pas pour le moment."],
+  "2c2b70298334477c": [["provider"], " ne propose plus ce modèle."],
+  "5ce70a944917e3f7": [
+    ["model"],
+    " n'a plus les options que vous aviez enregistrées. Choisissez-le à nouveau."
+  ],
+  "b82358de73e03a0b": ["Aucun de vos fournisseurs ne propose ", ["model"], "."],
+  "adb6f76f60e2222b": ["« Ne jamais utiliser » exclut ", ["model"], "."],
+  "d9824909f419d016": "Vous n'avez aucun modèle d'un autre éditeur pour cette place.",
+  "b09e02b65f53402e": ["Aucun fournisseur utilisable actuellement n'exécute ", ["model"], "."],
+  "654f826b234b9d93": ["T3 Code utilise ", ["model"], " sur ", ["provider"], " à la place."],
+  "ee89f4411c8b0708": "T3 Code utilise le modèle du fil à la place.",
+  "6f7e8841212617c7": "Par défaut",
+  "8b15127c4caffcca": "Ne jamais utiliser",
+  "bed4f71bc164f1e0": "T3 Code applique cette liste : il ne choisit jamais un modèle correspondant pour un rôle, même choisi ci-dessus. Les rôles qui utilisent le modèle du fil continuent de suivre le fil. Écrivez une entrée par ligne. Une entrée correspond à une partie du nom du modèle, de son ID ou de l'ID de son fournisseur.",
+  "0a04baac091c9a19": "Ne correspond actuellement à aucun de vos modèles.",
+  "5d34cf5518b91ca7": ["Exclut actuellement : ", ["models"], " et ", ["count"], " de plus"],
+  "9599388b09f55398": ["Exclut actuellement : ", ["models"]],
+  "45dd30973a82902f": "Vos règles",
+  "671bb5f58b69a386": "Conseils aux agents lorsqu'ils suggèrent des modèles pour ce plugin. T3 Code ne les impose pas. Pour exclure un modèle, utilisez « Ne jamais utiliser ».",
+  "ca9c23f243363b3d": "Par exemple : répartir les revues entre deux éditeurs différents et utiliser des modèles moins chers pour les petites tâches.",
+  "a13500458d570eeb": [
+    "Choisissez les modèles des agents de ce plugin. Les changements s'appliquent aux nouvelles tâches sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Les rôles avec un modèle par tâche utilisent le premier qui fonctionne, sauf si l'agent en choisit un autre. « Automatique » suit les modèles dont vous disposez : d'abord celui du fil, puis vos modèles favoris et le modèle par défaut de chaque fournisseur, avec un éditeur différent pour chaque place."
+  ],
+  "e9294e4896f408fd": "Raisonnement pour tous",
+  "915466e02155535d": "Chaque modèle reçoit ce niveau ou le plus proche dont il dispose.",
+  "b689f967ef6699ef": "Utiliser le modèle du fil",
+  "8bfb7356123e45c4": "Choisir automatiquement",
   "200ff55eaf23c2f1": [["provider"], " n’est pas disponible."],
   "97c143e17621f8a1": "Modèle par défaut non enregistré",
   "c64ab020a8d1c210": "Modèle",
@@ -18496,6 +18531,36 @@
   "35ec87449559ba42": "Configuration",
   "7785b9c923092c58": "Environnement d’exécution",
   "245c4473a9c5c88f": "Modèles",
+  "51cc7d25bfcb6a8b": "Tous les rôles utilisent les valeurs par défaut du plugin",
+  "7c78c00671d2d80a": ["Rétablir les valeurs par défaut du plugin pour ", ["role"]],
+  "420a83bb8de13b81": "Rétablir les valeurs par défaut du plugin",
+  "5978868bb41460ca": "Tous les modèles ensemble",
+  "2b39c315359853b2": "Un modèle par tâche",
+  "b4cefaebe3d1385e": "Valeur par défaut du plugin",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Utilise ",
+          ["count"],
+          " modèle de plus dès que vous en avez un d'un autre éditeur."
+        ],
+        "other": ["Utilise ", ["count"], " modèles de plus dès que vous en avez d'autres éditeurs."]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automatique : ", ["model"]],
+  "9655bf6697e4788a": "Automatique",
+  "4d38176457b35b92": "Même modèle que le fil",
+  "08d884ee90f00b6b": [["role"], ", modèle ", ["number"]],
+  "e8aebe080c718a7f": ["Exclu par « ", ["entry"], " » dans « Ne jamais utiliser »"],
+  "dfe7f76e062ec1e1": ["Raisonnement pour ", ["seat"]],
+  "a79d9276ca8f41fb": ["Modifier ", ["seat"]],
+  "291685096cf33912": ["Ajouter un modèle à ", ["role"]],
+  "120268943c9c97ad": ["Un rôle peut avoir jusqu'à ", ["count"], " modèles"],
+  "5f65df6c1518960e": "Le fournisseur de ce modèle a été supprimé.",
   "e141c49816ed7a1f": "Remplacé pour ce projet",
   "efdd729d1ffcfa07": [
     "Authentifié en tant que",
@@ -18568,6 +18633,7 @@
   "1f52ac7bf9eba697": "Ajouter un modèle personnalisé",
   "05766f1d708a32a9": "Monter",
   "f3208165e06efd92": "Descendre",
+  "d5b51fad95208520": "Retirer",
   "b6ad307ba765d6f4": "Modifier le nom et les options",
   "082c6baa31baf1c7": "Supprimer le modèle personnalisé",
   "6dd647ab5f06aad0": "Arguments de lancement",
@@ -21406,11 +21472,28 @@
   "abf30d2b57772b3b": "Faible",
   "bba997742bff6876": "Moyen",
   "822b2e379e3b5146": "Élevé",
+  "c4a6fa6919957ea6": "Très élevé",
   "e2e8d16bb34d30c9": "Très élevé",
   "e3b9b812bf577bde": "Vitesse",
   "cbe8fe54536d2f1a": "Standard",
   "b708198b57dd1531": "Rapide",
   "a2095e1dd5ceb0a2": "Max",
+  "ca8d8d82db366b9f": [
+    "Tous les modèles utilisent déjà ",
+    ["level"],
+    ", ou le niveau le plus proche dont ils disposent"
+  ],
+  "0e6f9be695ce209c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Raisonnement réglé sur ", ["level"], " pour ", ["count"], " rôle"],
+        "other": ["Raisonnement réglé sur ", ["level"], " pour ", ["count"], " rôles"]
+      }
+    ]
+  ],
+  "92837cff58426190": "Les modèles par défaut que vous ne pouvez pas utiliser actuellement ont été omis. Réinitialisez un rôle pour les retrouver.",
   "21c4783f565470ea": "Mode rapide",
   "6c454ad3dfb0f8f3": "Réflexion",
   "3b240ec4e6df5717": "Désactivé",
@@ -25295,11 +25378,7 @@
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
   "5f1ca6a116a5f77e": "Automatically find and search agent conversations on an environment. Sources stay in place.",
-  "138ce7607c3a4a83": [
-    "Propose les workflows du plugin pstack sous forme de skills chez tous les fournisseurs. Installez pstack dans Paramètres → Plugins, puis exécutez ",
-    ["command"],
-    " une fois pour choisir les modèles."
-  ],
+  "4dde87042cfa279d": "Propose les workflows du plugin pstack comme skills chez tous les fournisseurs. Installez pstack et choisissez ses modèles dans Paramètres → Plugins.",
   "7cd11a39c4f59f53": "Reset pstack to default",
   "a4ebecc4a44a34f7": [
     "T3 sends supported ",
@@ -25622,6 +25701,8 @@
     },
     ", comme une installation ou une mise à jour. Elle ne peut pas rétablir un plugin désinstallé."
   ],
+  "d40a27b95bebb885": ["Modèles de ", ["plugin"]],
+  "a1e9f5fc60f1d574": "choisir modèle fournisseur raisonnement effort niveau rôle agents règles",
   "40a88370dc955bd5": "La connexion a été interrompue. Après la reconnexion, vérifiez le plugin avant de réessayer.",
   "324994b59ffaf94f": [
     {

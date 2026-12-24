@@ -50,6 +50,8 @@ import { FeatureStartupSection } from "./FeatureStartupRows";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
 import { PluginModelUse } from "./PluginGenerationSettings";
+import { PluginModelRoles } from "./PluginModelRoles";
+import { pluginWithModelRoles } from "./PluginModelRoles.logic";
 import {
   OfficialBadge,
   PluginIcon,
@@ -558,8 +560,10 @@ function InstalledPluginOptions(
   const { serverConfig, environmentId } = environment;
   const usesModels =
     supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
+  const withModelRoles = pluginWithModelRoles(serverConfig, plugin.pluginId);
   const hasOptions =
     pages.length > 0 ||
+    withModelRoles !== undefined ||
     usesModels ||
     plugin.hasSettings ||
     editors.length > 0 ||
@@ -699,6 +703,9 @@ function InstalledPluginOptions(
         />
       ) : null}
       <PluginOptions {...props} peekabooPlugin={enabled ? "enabled" : "disabled"} />
+      {withModelRoles ? (
+        <PluginModelRoles plugin={withModelRoles} environment={environment} />
+      ) : null}
       {usesModels ? (
         <PluginModelUse pluginId={plugin.pluginId} environmentId={environmentId} />
       ) : null}

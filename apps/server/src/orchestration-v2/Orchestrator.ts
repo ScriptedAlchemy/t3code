@@ -12103,6 +12103,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         title: command.title ?? null,
         model: modelSelection.model,
         modelSelection,
+        ...(command.modelRole === undefined ? {} : { modelRole: command.modelRole }),
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
         status: "running",
         result: null,

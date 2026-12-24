@@ -1,6 +1,9 @@
+import { msg } from "gt-react";
+
 import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
 import { usePluginSearchEntries } from "./pluginCatalog";
 import { PEEKABOO_PLUGIN_ID } from "./pluginCatalog.logic";
+import { pluginWithModelRoles } from "./PluginModelRoles.logic";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { SettingsSearchItem } from "./settingsSearch";
 import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
@@ -60,5 +63,26 @@ export function useWithPluginSearchItems(
             },
           ],
     ),
+    ...entries.flatMap(({ pluginId, title, installed }): SettingsSearchItem[] => {
+      const roles = installed
+        ? pluginWithModelRoles(environment?.serverConfig ?? null, pluginId)?.modelRoles
+        : undefined;
+      return roles && environment
+        ? [
+            {
+              id: `plugin-model-roles-${pluginId}`,
+              title: msg`${{ plugin: title }} models`,
+              to: "/settings/plugins",
+              targetId: "plugin-model-roles",
+              pluginId,
+              machine: environment.environmentId,
+              searchTerms: [
+                msg("choose model provider reasoning effort level role agents rules"),
+                ...roles.map((role) => role.title),
+              ],
+            },
+          ]
+        : [];
+    }),
   ];
 }

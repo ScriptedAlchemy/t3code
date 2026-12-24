@@ -95,6 +95,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   modelEvaluations: Schema.optionalKey(Schema.Boolean),
   /** Enforces pausePluginGeneration and pluginGeneration, and answers plugins.generationUsage. */
   pluginGenerationControls: Schema.optionalKey(Schema.Boolean),
+  /** Saves pluginModelRoles and pluginModelPreferences, and runs delegated tasks by role. */
+  pluginModelRoles: Schema.optionalKey(Schema.Boolean),
   projectKnowledge: Schema.optionalKey(Schema.Boolean),
   /** projectKnowledge.readFact, projectKnowledge.status and the supersede mutation. */
   projectKnowledgeHistory: Schema.optionalKey(Schema.Boolean),

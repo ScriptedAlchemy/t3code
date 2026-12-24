@@ -58,6 +58,8 @@ ones you haven't installed, and the options of installed ones.
 - **Needs attention** lists app plugins that did not start, or that started after this page loaded.
   Some need setup on the machine that runs T3 Code. Select **Website** to see what a plugin needs,
   then restart T3 Code. Select **Try again** or **Reload** if the plugin offers it.
+- **Models** appears if the plugin's agents run on models you can choose. See
+  [Choose a plugin's models](#choose-a-plugins-models).
 - **Model use** appears if a plugin can call a model in the background. Turn that on or off, or set a
   daily limit.
 - **Always allowed tools** lists the plugin's tools that agents use without asking you. Select
@@ -85,6 +87,36 @@ replaces the saved list. Unset it and restart T3 Code to make changes here.
 If you can see plugins but not change them, your connection doesn't have permission to manage them.
 Without permission to manage providers, you see only the names of a plugin's saved servers and
 whether accounts can choose them, not their addresses or keys.
+
+## Choose a plugin's models
+
+Some plugins hand work to agents in roles, such as a reviewer or a planner. Their page has a **Models**
+section where you choose what each role runs on. Changes apply to new tasks on that environment, and
+each environment has its own choices.
+
+- A role runs either **one model per task** or **all models together**. With one model per task, T3 Code
+  uses the first that works, unless the agent picks another, so put your favorite first.
+- **Same model as the thread** follows whatever the thread uses.
+- A role can have up to eight models. The menu beside a model moves or removes it.
+- **Automatic** follows the providers and models you have now. It takes the thread's model first, then
+  your starred models and each provider's default, with a different maker for each model in the role. If
+  you have fewer makers than the plugin asks for, the role runs fewer models. The page shows the picks for
+  a new thread on your default model.
+- If a chosen model's provider is off, signed out or removed, T3 Code runs the same model on another of
+  your providers. If none has it, a role with one model per task moves on to its next model, and a role
+  that runs all models together uses the thread's model in its place. The page says what happens now.
+- **Plugin default** marks a role you haven't changed. After you change a role, it no longer follows the
+  plugin's defaults, though its automatic models stay automatic. Default models you can't use now are not
+  kept, so reset the role to get them back.
+- **Reasoning for all** sets one level for every model in every role. A model without that level gets the
+  nearest one it has.
+- **Never use** is a list that T3 Code enforces. It never picks a matching model for a role, even one you
+  chose. Roles that use the thread's model still follow the thread. Each line matches part of a model's
+  name, its ID or its provider's ID, so `preview` rules out every model with that word in its name.
+- **Your rules** is advice in your own words, such as "keep reviews on two different makers". Agents read it
+  when they suggest models, but T3 Code does not enforce it.
+
+You can also ask for a model in your message. That choice wins over the role.
 
 ## Add another source
 
@@ -115,4 +147,5 @@ t3 plugins registry add <address>
 
 ## On your phone
 
-The mobile app can't manage plugins. Use the web or desktop app.
+The mobile app can't manage plugins or choose their models. Use the web or desktop app. Your choices
+also apply to threads you start on your phone.

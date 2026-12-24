@@ -93,6 +93,14 @@
       "types": "./src/mobileSourceMaps.ts",
       "import": "./src/mobileSourceMaps.ts"
     },
+    "./modelRoles": {
+      "types": "./src/modelRoles.ts",
+      "import": "./src/modelRoles.ts"
+    },
+    "./orchestrationTargets": {
+      "types": "./src/orchestrationTargets.ts",
+      "import": "./src/orchestrationTargets.ts"
+    },
     "./model": {
       "types": "./src/model.ts",
       "import": "./src/model.ts"

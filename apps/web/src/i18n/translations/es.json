@@ -18055,6 +18055,38 @@
   "84f1752d64c3152e": "Añade las acciones que declara este checkout sin editarlas antes.",
   "7802c1a28d81ded4": "Este proveedor no está disponible en este entorno.",
   "ac497701853768ee": [["provider"], " está desactivado."],
+  "b4a331b48a30ea1f": [["provider"], " no está instalado."],
+  "909773af42d36774": [["provider"], " no tiene la sesión iniciada."],
+  "c0de1e8823e810d8": [["provider"], " no funciona en este momento."],
+  "2c2b70298334477c": [["provider"], " ya no ofrece este modelo."],
+  "5ce70a944917e3f7": [["model"], " ya no tiene las opciones que guardaste. Elígelo de nuevo."],
+  "b82358de73e03a0b": ["Ninguno de tus proveedores ofrece ", ["model"], "."],
+  "adb6f76f60e2222b": ["«No usar nunca» descarta ", ["model"], "."],
+  "d9824909f419d016": "No tienes ningún modelo de otro fabricante para este puesto.",
+  "b09e02b65f53402e": ["Ningún proveedor que puedas usar ahora ejecuta ", ["model"], "."],
+  "654f826b234b9d93": ["T3 Code usa ", ["model"], " en ", ["provider"], " en su lugar."],
+  "ee89f4411c8b0708": "T3 Code usa el modelo del hilo en su lugar.",
+  "6f7e8841212617c7": "Predeterminado",
+  "8b15127c4caffcca": "No usar nunca",
+  "bed4f71bc164f1e0": "T3 Code aplica esta lista: nunca elige para un rol un modelo que coincida, aunque lo hayas elegido arriba. Los roles que usan el modelo del hilo siguen al hilo. Escribe una entrada por línea. Una entrada coincide con parte del nombre del modelo, de su ID o del ID de su proveedor.",
+  "0a04baac091c9a19": "No coincide con ninguno de tus modelos ahora.",
+  "5d34cf5518b91ca7": ["Descarta ahora: ", ["models"], " y ", ["count"], " más"],
+  "9599388b09f55398": ["Descarta ahora: ", ["models"]],
+  "45dd30973a82902f": "Tus reglas",
+  "671bb5f58b69a386": "Consejos para los agentes cuando sugieren modelos para este plugin. T3 Code no los impone. Para descartar un modelo, usa «No usar nunca».",
+  "ca9c23f243363b3d": "Por ejemplo: hacer las revisiones con dos fabricantes distintos y usar modelos más baratos para tareas pequeñas.",
+  "a13500458d570eeb": [
+    "Elige con qué se ejecutan los agentes de este plugin. Los cambios se aplican a las tareas nuevas en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Los roles con un modelo por tarea usan el primero que funcione, salvo que el agente elija otro. «Automático» sigue los modelos que tienes: primero el del hilo, luego tus modelos destacados y el predeterminado de cada proveedor, con un fabricante distinto en cada puesto."
+  ],
+  "e9294e4896f408fd": "Razonamiento para todos",
+  "915466e02155535d": "Cada modelo recibe este nivel o el más cercano que tenga.",
+  "b689f967ef6699ef": "Usar el modelo del hilo",
+  "8bfb7356123e45c4": "Elegir automáticamente",
   "200ff55eaf23c2f1": [["provider"], " no está disponible."],
   "97c143e17621f8a1": "No se guardó el modelo predeterminado",
   "c64ab020a8d1c210": "Modelo",
@@ -18395,6 +18427,32 @@
   "35ec87449559ba42": "Configuración",
   "7785b9c923092c58": "Entorno de ejecución",
   "245c4473a9c5c88f": "Modelos",
+  "51cc7d25bfcb6a8b": "Todos los roles usan los valores predeterminados del plugin",
+  "7c78c00671d2d80a": ["Restablecer ", ["role"], " a los valores predeterminados del plugin"],
+  "420a83bb8de13b81": "Restablecer los valores predeterminados del plugin",
+  "5978868bb41460ca": "Todos los modelos juntos",
+  "2b39c315359853b2": "Un modelo por tarea",
+  "b4cefaebe3d1385e": "Predeterminado del plugin",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usa ", ["count"], " modelo más cuando tengas uno de otro fabricante."],
+        "other": ["Usa ", ["count"], " modelos más cuando tengas de otros fabricantes."]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automático: ", ["model"]],
+  "9655bf6697e4788a": "Automático",
+  "4d38176457b35b92": "El mismo modelo que el hilo",
+  "08d884ee90f00b6b": [["role"], ", modelo ", ["number"]],
+  "e8aebe080c718a7f": ["Descartado por «", ["entry"], "» en «No usar nunca»"],
+  "dfe7f76e062ec1e1": ["Razonamiento para ", ["seat"]],
+  "a79d9276ca8f41fb": ["Cambiar ", ["seat"]],
+  "291685096cf33912": ["Añadir un modelo a ", ["role"]],
+  "120268943c9c97ad": ["Un rol puede tener hasta ", ["count"], " modelos"],
+  "5f65df6c1518960e": "Se eliminó el proveedor de este modelo.",
   "e141c49816ed7a1f": "Anulado para este proyecto",
   "efdd729d1ffcfa07": [
     "Autenticado como",
@@ -18463,6 +18521,7 @@
   "1f52ac7bf9eba697": "Añadir modelo personalizado",
   "05766f1d708a32a9": "Subir",
   "f3208165e06efd92": "Bajar",
+  "d5b51fad95208520": "Quitar",
   "b6ad307ba765d6f4": "Editar nombre y opciones",
   "082c6baa31baf1c7": "Quitar modelo personalizado",
   "6dd647ab5f06aad0": "Argumentos de inicio",
@@ -21269,11 +21328,28 @@
   "abf30d2b57772b3b": "Bajo",
   "bba997742bff6876": "Medio",
   "822b2e379e3b5146": "Alto",
+  "c4a6fa6919957ea6": "Muy alto",
   "e2e8d16bb34d30c9": "Muy alto",
   "e3b9b812bf577bde": "Velocidad",
   "cbe8fe54536d2f1a": "Estándar",
   "b708198b57dd1531": "Rápida",
   "a2095e1dd5ceb0a2": "Máximo",
+  "ca8d8d82db366b9f": [
+    "Todos los modelos ya usan ",
+    ["level"],
+    " o el nivel más cercano que tienen"
+  ],
+  "0e6f9be695ce209c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Razonamiento en ", ["level"], " para ", ["count"], " rol"],
+        "other": ["Razonamiento en ", ["level"], " para ", ["count"], " roles"]
+      }
+    ]
+  ],
+  "92837cff58426190": "Se omitieron los modelos predeterminados que no puedes usar ahora. Restablece un rol para recuperarlos.",
   "21c4783f565470ea": "Modo rápido",
   "6c454ad3dfb0f8f3": "Razonamiento",
   "3b240ec4e6df5717": "Desactivado",
@@ -25177,11 +25253,7 @@
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
   "5f1ca6a116a5f77e": "Automatically find and search agent conversations on an environment. Sources stay in place.",
-  "138ce7607c3a4a83": [
-    "Ofrece los flujos de trabajo del plugin pstack como skills en todos los proveedores. Instala pstack en Ajustes → Plugins y ejecuta ",
-    ["command"],
-    " una vez para elegir los modelos."
-  ],
+  "4dde87042cfa279d": "Ofrece los flujos de trabajo del plugin pstack como skills en todos los proveedores. Instala pstack y elige sus modelos en Ajustes → Plugins.",
   "7cd11a39c4f59f53": "Reset pstack to default",
   "a4ebecc4a44a34f7": [
     "T3 sends supported ",
@@ -25504,6 +25576,8 @@
     },
     ", como una instalación o una actualización. No puede restaurar un plugin desinstalado."
   ],
+  "d40a27b95bebb885": ["Modelos de ", ["plugin"]],
+  "a1e9f5fc60f1d574": "elegir modelo proveedor razonamiento esfuerzo nivel rol agentes reglas",
   "40a88370dc955bd5": "Se interrumpió la conexión. Cuando vuelvas a conectarte, comprueba el plugin antes de intentarlo de nuevo.",
   "324994b59ffaf94f": [
     {
