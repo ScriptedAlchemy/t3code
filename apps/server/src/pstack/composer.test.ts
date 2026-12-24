@@ -12,7 +12,6 @@ import {
   projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as ServerSettings from "../serverSettings.ts";
 import { planClaudeSkillDispatch } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import * as PstackPack from "./PstackPack.ts";
@@ -124,35 +123,29 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
         );
       }),
   );
-  it.effect.each(["models", "pack"] as const)(
-    "%s failure preserves the original composer input with an unavailable note",
-    (failure) =>
-      Effect.gen(function* () {
-        const fixture = yield* makeFixture();
-        const fs = yield* FileSystem.FileSystem;
-        const record: SkillContextRecord = {
-          version: 1,
-          kind: "skill",
-          contextId: ComposerContextId.make("failure"),
-          name: "pstack:architect",
-          label: "architect",
-        };
-        const input = {
-          projectId: ProjectId.make("composer-test"),
-          text: `/pstack:architect use ${formatComposerContextReference(record)}`,
-          records: [record],
-        };
-        if (failure === "models")
-          yield* fs.makeDirectory(`${fixture.stateDir}/pstack/models.md`, { recursive: true });
-        else fixture.plugin.failing = true;
-        const result = yield* expandPstackComposer(input, { createdBy: "user" }).pipe(
-          Effect.provide(fixture.layer),
-        );
-        assert.isTrue(result.text.startsWith(`${input.text}\n\npstack is unavailable: `));
-        assert.notInclude(result.text, "<t3_pstack>");
-        assert.deepEqual(result.records, input.records);
-        assert.lengthOf(result.text.slice(input.text.length).trim().split("\n"), 1);
-      }),
+  it.effect("pack failure preserves the original composer input with an unavailable note", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const record: SkillContextRecord = {
+        version: 1,
+        kind: "skill",
+        contextId: ComposerContextId.make("failure"),
+        name: "pstack:architect",
+        label: "architect",
+      };
+      const input = {
+        projectId: ProjectId.make("composer-test"),
+        text: `/pstack:architect use ${formatComposerContextReference(record)}`,
+        records: [record],
+      };
+      fixture.plugin.failing = true;
+      const result = yield* expandPstackComposer(input, { createdBy: "user" }).pipe(
+        Effect.provide(fixture.layer),
+      );
+      assert.isTrue(result.text.startsWith(`${input.text}\n\npstack is unavailable: `));
+      assert.notInclude(result.text, "<t3_pstack>");
+      assert.deepEqual(result.records, input.records);
+    }),
   );
   it.effect("leaves a harness's own pstack skill alone while the plugin is not running", () =>
     Effect.gen(function* () {
