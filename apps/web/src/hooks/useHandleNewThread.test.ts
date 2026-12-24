@@ -29,6 +29,7 @@ const testState = rs.hoisted(() => {
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let openDraftGroup: { readonly id: string; readonly name: string } | undefined;
   let draftHasExplicitModelPick = false;
+  let draftCanMove = true;
   const router = {
     state: {
       location: { href: "/" },
@@ -95,6 +96,12 @@ const testState = rs.hoisted(() => {
     pickModelInDraft() {
       draftHasExplicitModelPick = true;
     },
+    get draftCanMove() {
+      return draftCanMove;
+    },
+    refuseDraftMoves() {
+      draftCanMove = false;
+    },
     get openDraftRoute() {
       return openDraftRoute;
     },
@@ -116,6 +123,7 @@ const testState = rs.hoisted(() => {
       openDraftRoute = null;
       openDraftGroup = undefined;
       draftHasExplicitModelPick = false;
+      draftCanMove = true;
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -220,6 +228,7 @@ rs.mock("../composerDraftStore", () => {
     getState: () => testState.draftStore,
   });
   return {
+    canMoveDraftToProject: () => testState.draftCanMove,
     draftHoldsMessage: () => false,
     markPromotedDraftThreadByRef: rs.fn(),
     useComposerDraftStore,
@@ -341,6 +350,37 @@ describe("useNewThreadHandler", () => {
     expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(
       "draft-open",
       "Read the playbook. ",
+    );
+  });
+});
+
+describe("useNewThreadHandler with a draft that cannot change project", () => {
+  it.each(["stored", "open"])("leaves the %s draft alone and opens a new one", async (kind) => {
+    testState.reset(
+      kind === "stored"
+        ? {
+            draftId: "draft-refused",
+            environmentId: "environment-ssh",
+            promotedTo: null,
+            threadId: "thread-refused",
+          }
+        : null,
+    );
+    if (kind === "open") testState.openEmptyDraft("draft-refused");
+    testState.refuseDraftMoves();
+
+    const opened = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { branch: "feature", worktreePath: "/remote/feature", envMode: "worktree" },
+    );
+
+    expect(opened?.draftId).toBe("draft-delayed");
+    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledExactlyOnceWith(
+      "remote-project",
+      expect.anything(),
+      "draft-delayed",
+      expect.objectContaining({ worktreePath: "/remote/feature" }),
     );
   });
 });

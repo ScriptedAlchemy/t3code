@@ -29,6 +29,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 
+import { attachBlockedPluginContext } from "../../../test/blockedPluginContext";
 import { act, render, type Screen } from "../../../test/render";
 import type { Project } from "../../types";
 
@@ -502,6 +503,40 @@ describe("project settings permissions", () => {
       });
       expect(useComposerDraftStore.getState().getComposerDraft(id)?.prompt).toBe(prompt);
     }
+  });
+
+  it("keeps a checkout whose draft cannot move until its plugin context is removed", async () => {
+    setup();
+    const draftId = DraftId.make("draft-refused");
+    const remoteRef = scopeProjectRef(remoteId, state.projects[1]!.id);
+    const drafts = useComposerDraftStore.getState();
+    drafts.setLogicalProjectDraftThreadId("github.com/example/shared-repo", remoteRef, draftId);
+    const session = drafts.getDraftSession(draftId);
+    // The context arrives while the removal is being confirmed.
+    state.confirm.mockImplementationOnce(async () => {
+      attachBlockedPluginContext(draftId, remoteRef);
+      return true;
+    });
+    await using screen = await mountPanel();
+
+    await asLocator(removeCheckout(screen, "/work/remote")).click();
+    await rs.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "error", title: "Failed to remove project" }),
+      ),
+    );
+    expect(state.delete).not.toHaveBeenCalled();
+    expect(state.releaseUploads).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+    expect(drafts.getDraftSession(draftId)).toBe(session);
+    expect(drafts.getComposerDraft(draftId)?.extensionContexts).toHaveLength(1);
+
+    drafts.setPrompt(draftId, "Review");
+    await asLocator(removeCheckout(screen, "/work/remote")).click();
+    await rs.waitFor(() => expect(state.clearDraft).toHaveBeenCalledOnce());
+    expect(state.delete).toHaveBeenCalledOnce();
+    expect(drafts.getDraftSession(draftId)?.environmentId).toBe(primaryId);
+    expect(drafts.getComposerDraft(draftId)?.prompt).toBe("Review");
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {

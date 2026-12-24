@@ -1,13 +1,26 @@
 import { page } from "@rstest/browser";
-import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  type ProjectCloneSnapshot,
+} from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, rs } from "@rstest/core";
 
+import { attachBlockedPluginContext } from "../../test/blockedPluginContext";
 import { act, render } from "../../test/render";
 
 const clone = rs.hoisted(() => rs.fn());
+const openThread = rs.hoisted(() => rs.fn());
+const route = rs.hoisted(() => ({ draftId: undefined as string | undefined }));
 const snapshots = rs.hoisted(() => rs.fn<() => ReadonlyArray<ProjectCloneSnapshot>>());
 
+rs.mock(import("@tanstack/react-router"), () => ({
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
+  useParams: (() => ({ draftId: route.draftId })) as never,
+}));
 rs.mock(import("../lib/addProjectToMachine"), () => ({
   ...rs.requireActual<typeof import("../lib/addProjectToMachine")>("../lib/addProjectToMachine"),
   addProjectToMachine: clone,
@@ -81,7 +94,7 @@ rs.mock(import("../state/projects"), () => {
 });
 rs.mock(import("../hooks/useHandleNewThread"), () => ({
   ...rs.requireActual<typeof import("../hooks/useHandleNewThread")>("../hooks/useHandleNewThread"),
-  useNewThreadHandler: (() => () => undefined) as never,
+  useNewThreadHandler: (() => openThread) as never,
 }));
 rs.mock(import("../hooks/useAddProjectTargets"), () => ({
   ...rs.requireActual<typeof import("../hooks/useAddProjectTargets")>(
@@ -110,6 +123,8 @@ import {
 } from "./AddProjectToMachineDialog";
 
 import { pressKeys } from "../../test/browserActions";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { toastManager } from "./ui/toast";
 
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
@@ -139,5 +154,41 @@ describe("AddProjectToMachineDialog", () => {
     await act(() => ready.resolve(projectId));
     await expect.element(page.getByRole("dialog")).not.toBeAttached();
     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
+  });
+
+  it("opens a new draft on the clone when plugin context keeps the open one in place", async () => {
+    project.setup(PROJECT);
+    openThread.mockClear();
+    const draftId = DraftId.make("draft-refused-clone");
+    route.draftId = draftId;
+    using _route = { [Symbol.dispose]: () => void (route.draftId = undefined) };
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId);
+    store.setModelSelection(
+      draftId,
+      createModelSelection(ProviderInstanceId.make("codex"), "source-model"),
+    );
+    attachBlockedPluginContext(draftId, projectRef);
+    const session = store.getDraftSession(draftId);
+    const draft = store.getComposerDraft(draftId);
+    const projectId = ProjectId.make("cloned-project");
+    clone.mockResolvedValueOnce(projectId);
+    using toast = rs.spyOn(toastManager, "add");
+    const targetEnvironmentId = EnvironmentId.make("environment-2");
+    await using _screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId }));
+    await page.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
+    await pressKeys("{Enter}");
+    await rs.waitFor(() =>
+      expect(openThread).toHaveBeenCalledExactlyOnceWith(
+        scopeProjectRef(targetEnvironmentId, projectId),
+      ),
+    );
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: "Could not switch machine" }),
+    );
+    expect(store.getDraftSession(draftId)).toBe(session);
+    expect(store.getComposerDraft(draftId)).toBe(draft);
   });
 });

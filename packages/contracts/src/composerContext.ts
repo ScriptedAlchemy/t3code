@@ -11,6 +11,7 @@ import {
   GuestShareId,
   NonNegativeInt,
   PositiveInt,
+  ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -38,7 +39,7 @@ export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 const CONTEXT_ID_MAX_CHARS = 128;
 const CONTEXT_ID_PATTERN = /^[a-z0-9_-]+$/i;
 const CONTEXT_KIND_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
-const KNOWN_KIND_PATTERN = new RegExp(`^(?!(?:${COMPOSER_CONTEXT_KINDS.join("|")})$)`);
+const KNOWN_KIND_PATTERN = new RegExp(`^(?!(?:${COMPOSER_CONTEXT_KINDS.join("|")}|plugin)$)`);
 
 export const COMPOSER_CONTEXT_LABEL_MAX_CHARS = 200;
 export const COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS = 64_000;
@@ -278,6 +279,25 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
+const isJson = Schema.is(Schema.Json);
+const ContextPayload = Schema.Unknown.check(
+  Schema.makeFilter((payload) => {
+    try {
+      const encoded = JSON.stringify(payload);
+      return encoded !== undefined && encoded.length <= 64_000 && isJson(payload);
+    } catch {
+      return false;
+    }
+  }),
+);
+
+export const PluginContextScope = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: Schema.NullOr(ProjectId),
+  threadId: Schema.NullOr(ThreadId),
+});
+export type PluginContextScope = typeof PluginContextScope.Type;
+
 export const PluginContextSource = Schema.Struct({
   sourceId: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
   sourceRevision: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
@@ -291,25 +311,51 @@ export const PluginContextPrepared = Schema.Struct({
 });
 export type PluginContextPrepared = typeof PluginContextPrepared.Type;
 
-const isJson = Schema.is(Schema.Json);
+/** A saved preview is data only. It cannot authorize another send. */
+export const PluginContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("plugin"),
+  pluginId: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(128),
+    Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*(?:\/[a-zA-Z][a-zA-Z0-9._-]*)+$/),
+  ),
+  codecId: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(128),
+    Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/),
+  ),
+  schemaVersion: PositiveInt,
+  required: Schema.Boolean,
+  scope: PluginContextScope,
+  scopePolicy: Schema.Literals(["retain", "remove", "block"]),
+  payload: ContextPayload,
+  sources: Schema.Array(PluginContextSource).check(Schema.isMaxLength(64)),
+  prepared: Schema.optionalKey(PluginContextPrepared),
+});
+export type PluginContextRecord = typeof PluginContextRecord.Type;
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
 export const UnknownContextRecord = Schema.Struct({
   ...recordBase,
   kind: ComposerContextKind.check(Schema.isPattern(KNOWN_KIND_PATTERN)),
-  payload: Schema.Unknown.check(
-    Schema.makeFilter((payload) => {
-      let encoded: string | undefined;
-      try {
-        encoded = JSON.stringify(payload);
-      } catch {
-        return false;
-      }
-      return encoded !== undefined && encoded.length <= 64_000 && isJson(payload);
-    }),
-  ),
+  payload: ContextPayload,
 });
 export type UnknownContextRecord = typeof UnknownContextRecord.Type;
+
+// Current web sends carry a citation receipt in payload. A malformed scoped draft
+// must never decode as a receipt and lose its admission requirements.
+const PluginContextReceipt = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("plugin"),
+  payload: ContextPayload,
+  pluginId: Schema.optionalKey(Schema.Never),
+  codecId: Schema.optionalKey(Schema.Never),
+  schemaVersion: Schema.optionalKey(Schema.Never),
+  required: Schema.optionalKey(Schema.Never),
+  scope: Schema.optionalKey(Schema.Never),
+  scopePolicy: Schema.optionalKey(Schema.Never),
+  sources: Schema.optionalKey(Schema.Never),
+  prepared: Schema.optionalKey(Schema.Never),
+});
 
 export const KnownComposerContextRecord = Schema.Union([
   ImageContextRecord,
@@ -329,6 +375,8 @@ export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 
 export const ComposerContextRecord = Schema.Union([
   ...KnownComposerContextRecord.members,
+  PluginContextRecord,
+  PluginContextReceipt,
   UnknownContextRecord,
 ]);
 export type ComposerContextRecord = typeof ComposerContextRecord.Type;

@@ -11685,6 +11685,7 @@
   "c9cebcbb002b8170": "Mantener los adjuntos en esta máquina",
   "57c5c4fe882f1167": "Quita los adjuntos antes de elegir el enrutamiento automático y adjúntalos en la máquina seleccionada.",
   "f7f2709e6c390635": "No se pudo cambiar de máquina",
+  "7b60841e40805f3f": "Un borrador sin enviar tiene contexto de plugin que no se puede mover. Quita ese contexto y vuelve a intentarlo.",
   "1d682d16a7fd7437": "Este proyecto ya no está disponible.",
   "36a3e7febd54104c": "Comprobando máquinas…",
   "74030afb758bbdd2": "Equilibrio automático no disponible",

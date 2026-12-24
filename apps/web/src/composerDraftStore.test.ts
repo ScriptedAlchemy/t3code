@@ -1016,6 +1016,76 @@ describe("composerDraftStore project draft thread mapping", () => {
     resetComposerDraftStore();
   });
 
+  it.each(["block", "remove", "retain"])(
+    "recovers an inline plugin draft and honors %s on a project move",
+    (scopePolicy) => {
+      const store = useComposerDraftStore.getState();
+      store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+      const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+      const record = {
+        version: 1,
+        kind: "plugin",
+        contextId: "build",
+        pluginId: "example/build",
+        codecId: "excerpt",
+        schemaVersion: 1,
+        required: true,
+        scope: { ...projectRef, threadId },
+        scopePolicy,
+        label: "Build",
+        sources: [{ sourceId: "build", sourceRevision: "r1" }],
+        payload: { lines: ["done"] },
+        prepared: { releaseId: "v1", text: "Previous send", sources: [] },
+      };
+      const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+        {
+          ...saved,
+          draftsByThreadKey: {
+            [draftId]: {
+              prompt: "Review [Private](t3-context://v1/plugin/private)",
+              attachments: [],
+              extensionContexts: [
+                record,
+                ...["private", "unlinked"].map((contextId) => ({
+                  ...record,
+                  contextId,
+                  scope: { ...otherProjectRef, threadId },
+                  scopePolicy: "remove",
+                })),
+              ],
+            },
+          },
+        },
+        useComposerDraftStore.getInitialState(),
+      );
+      useComposerDraftStore.setState(hydrated);
+      const before = store.getComposerDraft(draftId);
+      expect(before?.prompt).toContain("Review");
+      expect(before?.prompt).not.toContain("plugin/private");
+      expect(before?.prompt).not.toContain("plugin/unlinked");
+      expect(before?.prompt).toContain("t3-context://v1/plugin/build");
+      expect(before?.extensionContexts).toEqual([record]);
+      expect(before?.extensionContext).toBeUndefined();
+      store.setProjectDraftThreadId(otherProjectRef, draftId, { threadId });
+      const after = store.getComposerDraft(draftId);
+      if (scopePolicy === "block") {
+        expect(store.getDraftSession(draftId)?.projectId).toBe(projectId);
+        expect(after).toBe(before);
+        return;
+      }
+      expect(store.getDraftSession(draftId)?.projectId).toBe(otherProjectId);
+      if (scopePolicy === "remove") {
+        expect(after?.prompt.trim()).toBe("Review");
+        expect(after?.extensionContexts ?? []).toEqual([]);
+      } else {
+        expect(after?.extensionContexts?.[0]?.payload).toEqual(record.payload);
+        expect(after?.extensionContexts?.[0]?.prepared).toBeUndefined();
+        store.setPrompt(draftId, "Replaced");
+        expect(store.getComposerDraft(draftId)?.extensionContexts ?? []).toEqual([]);
+      }
+    },
+  );
+
   it("clears composer data for one environment without touching another", () => {
     const store = useComposerDraftStore.getState();
     const localThreadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
