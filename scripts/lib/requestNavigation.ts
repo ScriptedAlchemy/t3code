@@ -193,8 +193,7 @@ export async function checkRequestNavigation(input: {
   enter("opening another project's request over the page");
   const overview = await openPage(other, otherProjectId);
   const dialog = page.getByRole("dialog").filter({ has: chat(other.threadId) });
-  const close = async () => {
-    await press(dialog.getByRole("button", { name: "Close", exact: true }).last());
+  const expectReturnToPage = async () => {
     await dialog.waitFor({ state: "detached" });
     await focused(requestPageButton).waitFor();
     NodeAssert.equal(page.url(), overview, "The page stays open under the request.");
@@ -204,11 +203,13 @@ export async function checkRequestNavigation(input: {
   await focusedRequest(other).waitFor();
   await requirePending(other);
   await input.capture(`request-${surface}-other-project`);
-  enter("closing the unanswered request");
-  await close();
+  enter("dismissing the unanswered request with Escape without stopping its turn");
+  await page.keyboard.press("Escape");
+  await expectReturnToPage();
   await requirePending(other);
   enter("declining with the host's button");
   await page.keyboard.press("Enter");
   await answer(other, "Decline", "decline");
-  await close();
+  await press(dialog.getByRole("button", { name: "Close", exact: true }).last());
+  await expectReturnToPage();
 }
