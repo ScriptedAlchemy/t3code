@@ -11,6 +11,10 @@ import type { ResolvedModelRole } from "../provider/modelRoles.ts";
 const RoleSeat = Schema.Union([
   Schema.Struct({ inherit: Schema.Literal(true) }),
   Schema.Struct({
+    auto: Schema.Literal(true),
+    effort: Schema.optionalKey(Schema.Literals(["low", "medium", "high", "xhigh", "max"])),
+  }),
+  Schema.Struct({
     providerInstanceId: ProviderInstanceId,
     model: TrimmedNonEmptyString,
     options: Schema.optionalKey(OrchestratorMcpTargetOptions),
@@ -50,13 +54,18 @@ export function modelRoleView({
         case "inherit":
           return { inherit: true };
         case "unavailable":
-          return { unavailable: seat.wanted, reason: seat.reason };
+          return {
+            unavailable: seat.wanted,
+            reason: seat.reason,
+            ...(seat.auto && { auto: true as const }),
+          };
         case "model":
           return {
             providerInstanceId: seat.selection.instanceId,
             model: seat.selection.model,
             ...(seat.selection.options?.length ? { options: seat.selection.options } : {}),
             ...(seat.note === undefined ? {} : { note: seat.note }),
+            ...(seat.auto && { auto: true as const }),
           };
       }
     }),

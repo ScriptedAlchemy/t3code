@@ -95,7 +95,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const ModelRolesUpdateTool = Tool.make("t3_model_roles_update", {
   description:
-    "Update local plugin model roles, preferences, and exclusions. Use role IDs from orchestrator_capabilities. Null resets a role. Empty preferences or exclusions clear them.",
+    "Update local plugin model roles, preferences, and exclusions. Use role IDs from orchestrator_capabilities. `auto` seats follow the live models. Null resets a role. Empty preferences or exclusions clear them.",
   parameters: ModelRolesUpdateInput,
   success: ModelRolesUpdateResult,
   failure: OrchestratorMcpFailure,

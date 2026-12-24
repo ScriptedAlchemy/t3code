@@ -3487,6 +3487,11 @@ const make = Effect.gen(function* () {
             seats,
             (seat): Effect.Effect<PluginModelRoleSeat, OrchestratorMcpFailure> => {
               if ("inherit" in seat) return Effect.succeed({ kind: "inherit" } as const);
+              if ("auto" in seat)
+                return Effect.succeed({
+                  kind: "auto" as const,
+                  ...(seat.effort !== undefined && { effort: seat.effort }),
+                });
               const provider = providers.find(
                 ({ instanceId }) => instanceId === seat.providerInstanceId,
               );

@@ -400,7 +400,12 @@ describe("orchestrator MCP toolkit", () => {
         });
 
         const updatedRole = yield* invoke("t3_model_roles_update", {
-          roles: { [reviewRoleId]: [{ providerInstanceId: codexInstanceId, model: codexModel }] },
+          roles: {
+            [reviewRoleId]: [
+              { auto: true, effort: "high" },
+              { providerInstanceId: codexInstanceId, model: codexModel },
+            ],
+          },
           preferences: { [pluginId]: "Use the review model." },
           exclusions: { [pluginId]: ["retired-review-model"] },
         });
@@ -409,7 +414,7 @@ describe("orchestrator MCP toolkit", () => {
             {
               id: reviewRoleId,
               chosenByUser: true,
-              seats: [{ providerInstanceId: codexInstanceId, model: codexModel }],
+              seats: [{ auto: true }, { providerInstanceId: codexInstanceId, model: codexModel }],
             },
           ],
         });

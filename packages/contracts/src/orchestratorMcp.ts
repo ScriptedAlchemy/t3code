@@ -187,8 +187,14 @@ export const OrchestratorMcpModelRole = Schema.Struct({
         model: Schema.String,
         options: Schema.optional(Schema.Array(ProviderOptionSelection)),
         note: Schema.optional(Schema.String),
+        /** T3 picked this model and picks again for each task. */
+        auto: Schema.optional(Schema.Literal(true)),
       }),
-      Schema.Struct({ unavailable: Schema.String, reason: Schema.String }),
+      Schema.Struct({
+        unavailable: Schema.String,
+        reason: Schema.String,
+        auto: Schema.optional(Schema.Literal(true)),
+      }),
     ]),
   ),
 });
