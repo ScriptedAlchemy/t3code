@@ -13,6 +13,8 @@ on:
       - "packages/contracts/**"
       - "packages/client-runtime/**"
       - "packages/shared/**"
+      - "examples/plugin-thread-context/**"
+      - "scripts/feature-plugin-smoke-selection.ts"
       - "scripts/fixtures/native-federation/**"
       - "scripts/check-native-federation-device.ts"
       - "scripts/mobile-native-client.ts"
@@ -73,7 +75,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || 'Actual T3 Code iOS interactions' }}
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: macos-latest
-    timeout-minutes: 125
+    timeout-minutes: 185
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       APP_VARIANT: development
@@ -98,6 +100,9 @@ jobs:
       - name: Verify native harness readiness and simulator selection
         working-directory: scripts
         run: vp exec rs test run -c ../rstack.config.ts mobile-behavior
+      - name: Build the Thread Context Node release for the server read check
+        working-directory: examples/plugin-thread-context
+        run: vp exec rslib build --config rslib.node.config.ts
       - name: Expose the installed pnpm
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
@@ -150,6 +155,19 @@ jobs:
         env:
           T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
         run: node scripts/check-native-federation-device.ts --platform ios --device "$T3_FEDERATION_SIMULATOR" --out "$RUNNER_TEMP/native-federation-device"
+      - name: Reinstall the prepared dev client without the previous check's state
+        timeout-minutes: 12
+        env:
+          T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -o pipefail
+          xcrun simctl uninstall "$T3_FEDERATION_SIMULATOR" com.t3tools.t3code.dev
+          node scripts/mobile-native-client.ts ensure ios "$T3_FEDERATION_SIMULATOR" --app expo 2>&1 | tee -a "$RUNNER_TEMP/native-federation-client.log"
+      - name: Exercise authenticated server reads and their refusal after a disconnect
+        timeout-minutes: 47
+        env:
+          T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
+        run: node scripts/check-native-federation-device.ts --server-read --platform ios --device "$T3_FEDERATION_SIMULATOR" --out "$RUNNER_TEMP/native-federation-device"
       - name: Upload native interaction evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -177,7 +195,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     # Reuses the account-free SDK/emulator recipe from mobile-showcase-screenshots.yml.
     runs-on: ubuntu-24.04
-    timeout-minutes: 130
+    timeout-minutes: 177
     env:
       APP_VARIANT: development
       CI: "1"
@@ -201,6 +219,9 @@ jobs:
       - name: Verify native harness readiness
         working-directory: scripts
         run: vp exec rs test run -c ../rstack.config.ts mobile-behavior
+      - name: Build the Thread Context Node release for the server read check
+        working-directory: examples/plugin-thread-context
+        run: vp exec rslib build --config rslib.node.config.ts
       - name: Expose the installed pnpm
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
@@ -260,7 +281,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Install T3 Code and exercise native federation on the owned emulator
-        timeout-minutes: 65
+        timeout-minutes: 112
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 36
@@ -276,6 +297,8 @@ jobs:
             test -n "$ANDROID_SERIAL"
             bash -o pipefail -c 'node scripts/mobile-native-client.ts ensure android "$ANDROID_SERIAL" --app expo 2>&1 | tee -a "$RUNNER_TEMP/native-federation-client.log"'
             node scripts/check-native-federation-device.ts --platform android --device "$ANDROID_SERIAL" --out "$RUNNER_TEMP/native-federation-device"
+            adb -s "$ANDROID_SERIAL" shell pm clear com.t3tools.t3code.dev
+            node scripts/check-native-federation-device.ts --server-read --platform android --device "$ANDROID_SERIAL" --out "$RUNNER_TEMP/native-federation-device"
       - name: Upload Android native interaction evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

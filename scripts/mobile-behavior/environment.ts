@@ -468,6 +468,24 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   });
 
   return {
+    /** Stops the server while the device session stays open; the scope's own stop then finds it gone. */
+    stop: child
+      .kill({ forceKillAfter: "10 seconds" })
+      .pipe(
+        Effect.mapError(
+          (cause) => new EnvironmentError({ message: "Stopping the server failed.", cause }),
+        ),
+      ),
+    /** Starts a thread in a new project beside the scratch workspace's own. */
+    launchInNewProject: Effect.fn("environment.launchInNewProject")(function* (
+      projectTitle: string,
+      title: string,
+      prompt: string,
+    ) {
+      const root = NodePath.join(input.baseDir, "workspace", projectTitle);
+      NodeFS.mkdirSync(root, { recursive: true });
+      return yield* create(title, prompt, yield* createProject(projectTitle, root));
+    }),
     /** An empty thread in its own project; `lock` then disables `evalbot` there, so sends are rejected. */
     launchLockable: Effect.fn("environment.launchLockable")(function* (title: string) {
       const root = NodePath.join(input.baseDir, `workspace/locked-${(yield* uuid).slice(0, 6)}`);

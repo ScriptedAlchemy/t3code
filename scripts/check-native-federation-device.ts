@@ -3,7 +3,7 @@
 /**
  * Runs actual T3 mobile acceptance on an explicitly supplied disposable device with a preinstalled
  * unsigned dev client. Measured actions use native touches or public OS links; additional probe
- * receipts are read-only. Bootstrap reuses the existing isolated session helper.
+ * receipts are read-only. `--server-read` proves the paired Thread Context reads instead.
  */
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
@@ -43,7 +43,15 @@ import { acceptIosLinkPrompt } from "./mobile-behavior/ios-open-prompt.ts";
 import { waitForAndroidProcessExit } from "./mobile-behavior/android-process.ts";
 import { reconcileNativeDraft, waitForNativeEditor } from "./mobile-behavior/native-editor.ts";
 import { waitForPersistedDrafts, waitPersistedDraft } from "./mobile-behavior/persisted-draft.ts";
+import {
+  readServerContext,
+  SERVER_READ_UNAVAILABLE,
+  waitForServerDisconnect,
+} from "./mobile-behavior/native-server-read.ts";
 import { reverseAndroidPorts, startSession } from "./mobile-behavior/session.ts";
+import { acquireThreadContextArtifacts } from "../examples/plugin-thread-context/scripts/artifacts.ts";
+import { threadContextIdentity } from "../examples/plugin-thread-context/src/identity.ts";
+import { featurePluginSmokeSelection } from "./feature-plugin-smoke-selection.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
 const PLUGIN = "example/native-notes";
@@ -160,9 +168,9 @@ function buildRemote(
   out: string,
   release: "v1" | "v2",
   platform: NativePlatform,
-  target: "pages" | "services" = "pages",
+  target: "pages" | "services" | "server-read" = "pages",
 ) {
-  const root = NodePath.join(out, target === "services" ? "services" : release);
+  const root = NodePath.join(out, target === "pages" ? release : target);
   const log = NodeFS.openSync(NodePath.join(out, `remote-${target}-${release}.log`), "w");
   try {
     NodeChildProcess.execFileSync(
@@ -194,8 +202,8 @@ function buildRemote(
           EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID: release,
           T3_NATIVE_FIXTURE_TARGET: target,
           EXPO_PUBLIC_T3_NATIVE_FIXTURE_SCOPED: "1",
-          // The selection pins example/native-notes, not the server-read Thread Context pairing.
-          EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ: "",
+          // Matches the selection: example/native-notes, or the Thread Context pairing.
+          EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ: target === "server-read" ? "1" : "",
         },
         stdio: ["ignore", log, log],
         timeout: 600_000,
@@ -206,8 +214,10 @@ function buildRemote(
   }
   const platformRoot = NodePath.join(root, platform);
   const code = NodeFS.readFileSync(NodePath.join(platformRoot, "exposed/native.bundle"), "utf8");
-  if (target === "pages")
+  if (target !== "services")
     NodeAssert.ok(code.includes(NESTED), "The independent fixture must contain its nested chunk.");
+  // This variant's identity is the Thread Context release's, which the host checks on load.
+  if (target === "server-read") return platformRoot;
   // The fixture's releaseId expression varies in shape; the inlined plain release literal does not.
   const releases = new Set(Array.from(code.matchAll(/(["'`])(v\d+)\1/g), (match) => match[2]));
   NodeAssert.deepEqual(
@@ -221,10 +231,12 @@ function buildRemote(
 const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
   out: string,
   platform: NativePlatform,
+  serverRead: boolean,
 ) {
-  const available = buildRemote(out, "v1", platform);
-  const mismatched = buildRemote(out, "v2", platform);
-  const services = buildRemote(out, "v1", platform, "services");
+  const available = buildRemote(out, "v1", platform, serverRead ? "server-read" : "pages");
+  // A server-read run never selects another phase and provides no native services.
+  const mismatched = serverRead ? available : buildRemote(out, "v2", platform);
+  const services = serverRead ? undefined : buildRemote(out, "v1", platform, "services");
   const journal = NodePath.join(out, "evidence/remote-requests.jsonl");
   const manifestFile = NodePath.join(out, "expo-manifest.json");
   const log = NodeFS.openSync(NodePath.join(out, "remote-server.log"), "w");
@@ -241,7 +253,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
           mismatched,
           journal,
           manifestFile,
-          services,
+          ...(services === undefined ? [] : [services]),
         ],
         { cwd: REPO_ROOT, stdio: ["ignore", log, log, "ipc"] },
       );
@@ -324,9 +336,9 @@ const press = (device: Device, label: string) =>
   device.runOnce(["press", `label=${JSON.stringify(label)}`]);
 const waitButton = (device: Device, label: string, enabled: boolean) =>
   device.run(["wait", `label=${JSON.stringify(label)} enabled=${enabled}`, "60000"], 90_000);
-const isPage = (state: ProbeState, name: string, pageId: string) =>
+const isPage = (state: ProbeState, name: string, pageId: string, pluginId: string = PLUGIN) =>
   state.route?.name === name &&
-  state.route.params.pluginId === PLUGIN &&
+  state.route.params.pluginId === pluginId &&
   state.route.params.pageId === pageId;
 
 function assertDrafts(
@@ -373,6 +385,12 @@ const main = Command.make(
     out: Flag.String("out").pipe(
       Flag.withDescription("Parent directory for unique run artifacts."),
     ),
+    serverRead: Flag.Boolean("server-read").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Prove authenticated server reads and their refusal after a disconnect, instead of the page and composer flow. Build the Thread Context Node release first.",
+      ),
+    ),
   },
   Effect.fn("nativeDevice.main")(
     function* (flags) {
@@ -415,7 +433,9 @@ const main = Command.make(
         runtimeVersion,
         "The installed dev client's Expo runtimeVersion must be known.",
       );
-      const remote = yield* serveRemote(out, flags.platform);
+      // Fails before the slow remote build when the Node release has not been built.
+      const serverRelease = flags.serverRead ? yield* acquireThreadContextArtifacts(0) : undefined;
+      const remote = yield* serveRemote(out, flags.platform, flags.serverRead);
       if (flags.platform === "android")
         yield* reverseAndroidPorts(flags.device, [new URL(remote.entry).port]);
       const selection = command(process.execPath, [
@@ -423,7 +443,7 @@ const main = Command.make(
         remote.entry,
         runtimeVersion,
         flags.platform,
-        "--services",
+        flags.serverRead ? "--server-read" : "--services",
       ]);
       NodeFS.writeFileSync(NodePath.join(evidence, "selection.json"), selection);
       const deviceConfig = NodePath.join(out, "agent-device.json");
@@ -431,7 +451,7 @@ const main = Command.make(
         deviceConfig,
         JSON.stringify({ stateDir: NodePath.join(out, "agent-device-state") }),
       );
-      const { env, device, metro, longThread } = yield* startSession({
+      const { env, device, metro, longThread, longTitle } = yield* startSession({
         out,
         host: "127.0.0.1",
         agentDevice: NodePath.join(
@@ -457,6 +477,15 @@ const main = Command.make(
         forgetOtherEnvironments: false,
         longTurns: 1,
         metroEnv: { EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS: selection, EXPO_NO_DOTENV: "1" },
+        ...(serverRelease && {
+          environment: {
+            serverEnv: {
+              T3CODE_FEATURE_PLUGINS: JSON.stringify(
+                featurePluginSmokeSelection(serverRelease.entry),
+              ),
+            },
+          },
+        }),
       });
       const checkpoints: string[] = [];
       const lifecycle: Array<{ phase: string; terminatedPid: number; launchedPid: number }> = [];
@@ -508,7 +537,7 @@ const main = Command.make(
       };
       const target: NativePageTarget = {
         ...scope,
-        pluginId: PLUGIN,
+        pluginId: flags.serverRead ? threadContextIdentity.pluginId : PLUGIN,
         pageId: "notes",
       };
       let linkNumber = 0;
@@ -617,7 +646,16 @@ const main = Command.make(
           ? pressIosMenuItem(nativeInteraction, label)
           : press(device, label);
         yield* device.waitFor("the composer extension route", (state) =>
-          isPage(state, route, pageId),
+          isPage(state, route, pageId, target.pluginId),
+        );
+      });
+      const passed = Effect.fn("nativeDevice.passed")(function* (assertions: readonly string[]) {
+        NodeFS.writeFileSync(
+          NodePath.join(evidence, "passed.json"),
+          JSON.stringify({ platform: flags.platform, appId: APP_ID, assertions }, null, 2),
+        );
+        yield* Console.log(
+          `Actual T3 Code ${flags.platform} federation interaction proof passed. Evidence: ${evidence}`,
         );
       });
 
@@ -626,6 +664,55 @@ const main = Command.make(
       yield* openLink("settings", { label: "General", enabled: true });
       yield* device.waitFor("Settings", (state) => state.route?.name === "Settings");
       yield* waitForNativePages(device);
+      if (flags.serverRead) {
+        const otherTitle = "Other project thread";
+        const other = yield* env.launchInNewProject(
+          "other-app",
+          otherTitle,
+          "Reply. [[eval:reply]]",
+        );
+        yield* env.settled(other);
+        const otherShell = (yield* env.shell()).threads.find((value) => value.id === other);
+        NodeAssert.ok(otherShell);
+        NodeAssert.notEqual(otherShell.projectId, thread.projectId);
+        const openReadPage = Effect.fn("nativeDevice.openReadPage")(function* (
+          page: NativePageTarget & { readonly threadId: string },
+          title: string,
+          checkpoint: string,
+        ) {
+          yield* openThread(page.threadId);
+          yield* composerPage("Federated notes", "notes", "NativePluginPage");
+          yield* waitText(device, NESTED);
+          yield* waitButton(device, "Read server thread context", true);
+          // The page knows only ids, so these titles can come only from the server's reply.
+          yield* readServerContext(device, title);
+          assertRoute(yield* capture(checkpoint), page);
+        });
+        yield* openReadPage(
+          { ...target, threadId: longThread },
+          `acme-app / ${longTitle}`,
+          "server-read-first-project",
+        );
+        yield* nativeBack;
+        yield* device.waitFor(
+          "the thread after page Back",
+          (state) => state.route?.name === "Thread",
+        );
+        const otherTarget = { ...target, projectId: otherShell.projectId, threadId: other };
+        yield* openReadPage(otherTarget, `other-app / ${otherTitle}`, "server-read-second-project");
+        yield* env.stop;
+        yield* waitForServerDisconnect(device, env.environmentId);
+        yield* readServerContext(device, SERVER_READ_UNAVAILABLE);
+        const disconnected = yield* capture("server-read-disconnected");
+        assertRoute(disconnected, otherTarget);
+        NodeAssert.ok(disconnected.pages.every((page) => page.status === "available"));
+        yield* passed([
+          "authenticated-server-read",
+          "second-project-scope",
+          "unavailable-after-disconnect",
+        ]);
+        return;
+      }
       if (flags.platform === "android") {
         yield* revealAndroidRow(device, "Federated notes");
       } else {
@@ -1013,36 +1100,22 @@ const main = Command.make(
           );
         if (phase === "available") yield* waitRemoteButton("Insert note", true);
       }
-      NodeFS.writeFileSync(
-        NodePath.join(evidence, "passed.json"),
-        JSON.stringify(
-          {
-            platform: flags.platform,
-            appId: APP_ID,
-            assertions: [
-              "settings",
-              "nested-remote",
-              "composer-page-and-sheet",
-              "native-scoped-service",
-              "native-back",
-              "scoped-text-and-file-tokens",
-              "composer-sheet-text-and-file-tokens",
-              "draft-retention",
-              "deep-link",
-              "cold-restoration",
-              "restored-page-insertion",
-              "missing-release",
-              "mismatched-release",
-              "release-recovery",
-            ],
-          },
-          null,
-          2,
-        ),
-      );
-      yield* Console.log(
-        `Actual T3 Code ${flags.platform} federation interaction proof passed. Evidence: ${evidence}`,
-      );
+      yield* passed([
+        "settings",
+        "nested-remote",
+        "composer-page-and-sheet",
+        "native-scoped-service",
+        "native-back",
+        "scoped-text-and-file-tokens",
+        "composer-sheet-text-and-file-tokens",
+        "draft-retention",
+        "deep-link",
+        "cold-restoration",
+        "restored-page-insertion",
+        "missing-release",
+        "mismatched-release",
+        "release-recovery",
+      ]);
     },
     Effect.scoped,
     Effect.timeout("44 minutes"),
