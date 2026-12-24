@@ -26,6 +26,7 @@ import {
 } from "@t3tools/plugin-api/ui";
 import type { BrowserUiPluginSelection } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import { use } from "react";
@@ -269,6 +270,7 @@ async function openHost(
   const foreign: FakeThread = answerable
     ? {
         ...asking,
+        worktreePath: `/worktrees/${asking.id}`,
         runtimeRequests: asking.runtimeRequests!.map((request) => ({
           ...request,
           responseCapability: {
@@ -313,7 +315,7 @@ async function openHost(
           thread: {
             id: threadId,
             projectId: projectOf(threadId),
-            worktreePath: null,
+            worktreePath: threads.find((thread) => thread.id === threadId)?.worktreePath ?? null,
             deletedAt: null,
           },
         }),
@@ -516,7 +518,7 @@ it("sends only the user's approval to its owner, then opens the exact source fro
   await host.visits.click();
   const path = host.router.history.location.href;
   const responses = () =>
-    dispatchedCommands().filter(({ type }) => type === "runtime-request.respond");
+    dispatchedCommands().filter((command) => command.type === "runtime-request.respond");
   const { actions } = host.reading("alpha:child");
   const resource = host.request();
   await expect(actions!.openRuntimeRequest(resource)).resolves.toEqual({ status: "completed" });
@@ -538,19 +540,32 @@ it("sends only the user's approval to its owner, then opens the exact source fro
   await expect.element(approve).toBeEnabled();
   await approve.click();
   await rs.waitFor(() => expect(responses()).toHaveLength(1));
-  expect(responses()[0]).toMatchObject({
+  const response = responses()[0]!;
+  expect(response).toMatchObject({
     threadId: host.foreign.id,
     requestId: resource.requestId,
     decision: "accept",
   });
 
+  const answeredAt = DateTime.makeUnsafe("2026-03-17T19:13:00.000Z");
   await act(() =>
     publishFakeThread({
       ...host.foreign,
-      runtimeRequests: host.foreign.runtimeRequests!.map((request) => ({
-        ...request,
-        status: "resolved",
-      })),
+      runtimeRequests: host.foreign.runtimeRequests!.map((request) =>
+        request.id === response.requestId
+          ? {
+              ...request,
+              status: "resolved",
+              resolvedAt: answeredAt,
+              decision: response.decision,
+            }
+          : request,
+      ),
+      items: host.foreign.items.map((item) =>
+        item.type === "approval_request" && item.requestId === response.requestId
+          ? { ...item, status: "completed", completedAt: answeredAt, updatedAt: answeredAt }
+          : item,
+      ),
     }),
   );
   await expect.element(approval).not.toBeAttached();
@@ -565,16 +580,21 @@ it("sends only the user's approval to its owner, then opens the exact source fro
   );
   await expect.element(page.getByRole("dialog")).not.toBeAttached();
   await expect(actions!.openSource!(cited)).resolves.toEqual({ status: "completed" });
-  const file = page.getByRole("dialog", {
-    name: `Read-only · src/main.ts:1 · ${other.title}`,
-    exact: true,
-  });
+  const fileName = `Read-only · src/main.ts:1 · ${other.title}`;
+  const file = page.getByRole("dialog", { name: fileName, exact: true });
   await expect.element(file).toBeVisible();
+  await rs.waitFor(() =>
+    expect(
+      within(document.body)
+        .getByRole("dialog", { name: accessibleName(fileName, true) })
+        .contains(document.activeElement),
+    ).toBe(true),
+  );
   expect(
     host.reads.map(({ input }) => input).filter(({ relativePath }) => relativePath === cited.path),
   ).toEqual(
     Array.from({ length: 2 }, () => ({
-      cwd: `/workspace/${other.title}`,
+      cwd: host.foreign.worktreePath,
       relativePath: cited.path,
       includeSourceIdentity: true,
     })),
