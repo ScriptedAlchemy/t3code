@@ -375,9 +375,8 @@ const make = Effect.gen(function* () {
     targetKey.startsWith(rootKey) &&
     (rootKey.endsWith(path.sep) || targetKey[rootKey.length] === path.sep);
   const inside = (root: string, target: string) => insideKey(pathKey(root), pathKey(target));
-  const canonicalPath = Effect.fn("StorageCleanup.canonicalPath")((target: string) =>
-    Effect.promise(() => NodeFSP.realpath(target).catch(() => null)),
-  );
+  const canonicalPath = (target: string) =>
+    Effect.promise(() => NodeFSP.realpath(target).catch(() => null));
 
   // pnpm imports packages by clone or reflink when its store shares a device
   // with the worktree. Those files have one link but share blocks with the
