@@ -397,7 +397,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         )).text;
         assert.include(
           restricted!,
-          "Seat 1 (claudeAgent/claude-opus-5-5) is unavailable: Provider instance is disabled",
+          "Seat 1 (claudeAgent/claude-opus-5-5) is unavailable: Its provider is turned off.",
         );
         const allowed = (yield* pack.expandComposer(
           { text: "$pstack:architect", records: [], projectId: ProjectId.make("allowed") },
@@ -571,7 +571,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         } else {
           assert.include(
             expansion.text,
-            `Seat 1 (${route}/claude-opus-5-5) is unavailable: Provider instance is disabled.`,
+            `Seat 1 (${route}/claude-opus-5-5) is unavailable: Its provider is turned off.`,
           );
         }
       }),
