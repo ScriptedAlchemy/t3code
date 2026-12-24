@@ -23,10 +23,18 @@ const listen = async (server: NodeHttp.Server) => {
 // Whichever process writes the cache holds its own thread until the server answers a request, then
 // waits for the server to kill it, because Node also writes on exit. Any entry found after the
 // server quits then came from the server.
-// A server that writes the cache itself can never answer; the timeout only ends that deadlock.
+// A server that turns the cache on for itself reports that at once, so the test ends and kills it.
 const holdCacheWrite = (serverPort: number, reportPort: number) => `
 import { spawnSync } from "node:child_process";
 import * as NodeModule from "node:module";
+// Only the server itself; the processes it starts would inherit the variable otherwise.
+if (process.env.T3_TEST_SERVER_PROCESS) {
+  delete process.env.T3_TEST_SERVER_PROCESS;
+  NodeModule.default.enableCompileCache = () => {
+    spawnSync(process.execPath, ["-e", 'fetch("http://127.0.0.1:${reportPort}/server-cached")']);
+    return { status: NodeModule.constants.compileCacheStatus.DISABLED };
+  };
+}
 const probe = \`
   const answered = await fetch("http://127.0.0.1:${serverPort}/.well-known/t3/environment", {
     signal: AbortSignal.timeout(5000),
@@ -97,6 +105,7 @@ it.each([
         CODEX_HOME: NodePath.join(home, "codex"),
         CLAUDE_CONFIG_DIR: NodePath.join(home, "claude"),
         NODE_OPTIONS: `--import ${NodeURL.pathToFileURL(hook).href}`,
+        T3_TEST_SERVER_PROCESS: "1",
       },
     },
   );
@@ -110,7 +119,11 @@ it.each([
     assert.strictEqual(request.url, "/true");
     server.kill();
     await exited;
-    const files = await NodeFSP.readdir(cache, { recursive: true, withFileTypes: true });
+    // Provider CLIs the server probes may use Node's own default cache in the same temp folder.
+    const files = await NodeFSP.readdir(NodePath.join(cache, "t3code"), {
+      recursive: true,
+      withFileTypes: true,
+    });
     const entries = files.filter((file) => file.isFile() && /^[0-9a-f]{8}$/.test(file.name));
     assert.strictEqual(entries.length, 0, "cache entries the server wrote while quitting");
   } finally {
