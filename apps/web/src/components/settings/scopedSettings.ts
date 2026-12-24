@@ -59,7 +59,15 @@ interface ScopedSettingsEnvironment {
   } | null;
 }
 
-const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
+/** Patch keys that change single entries of a setting stored under another name. */
+const ENTRY_PATCH_SETTINGS: Readonly<Record<string, keyof ServerSettings>> = {
+  setPluginModelRoles: "pluginModelRoles",
+  setPluginModelPreferences: "pluginModelPreferences",
+};
+const SERVER_KEYS = new Set<string>([
+  ...Object.keys(ServerSettings.fields),
+  ...Object.keys(ENTRY_PATCH_SETTINGS),
+]);
 const CLIENT_KEYS = new Set<string>(Object.keys(ClientSettingsSchema.fields));
 const PROJECT_SCOPED_KEYS = new Set<string>(PROJECT_SCOPED_SERVER_SETTING_KEYS);
 
@@ -734,13 +742,8 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
         ? [key]
         : [];
     }
-    return writeWasDropped(
-      value,
-      write.previous[key as keyof ServerSettings],
-      saved[key as keyof ServerSettings],
-    )
-      ? [key]
-      : [];
+    const setting = ENTRY_PATCH_SETTINGS[key] ?? (key as keyof ServerSettings);
+    return writeWasDropped(value, write.previous[setting], saved[setting]) ? [key] : [];
   });
 }
 

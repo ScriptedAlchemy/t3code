@@ -397,6 +397,16 @@ describe("scoped settings writes", () => {
           upgradedLaptop({ reviewGuidesEnabled: true }),
         ),
       ).toEqual({ saved: [laptop.label], failed: unsupported });
+      // This patch key differs from the setting it changes.
+      const seats = [{ kind: "inherit" }] as const;
+      expect(
+        await outcome(
+          planScopedSettingsPatch(all, environments, {
+            setPluginModelRoles: { "example/plugin/reviewers": seats },
+          }),
+          upgradedLaptop({ pluginModelRoles: { "example/plugin/reviewers": seats } }),
+        ),
+      ).toEqual({ saved: [laptop.label], failed: unsupported });
     });
 
     it("does not tell the user to update an environment newer than this app", async () => {
