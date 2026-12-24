@@ -50,6 +50,7 @@ export const waitPersistedDraft = Effect.fn("nativeDevice.waitPersistedDraft")(f
   directory: string,
   key: string,
   expected: PersistedDraft,
+  watch: (path: string, changed: () => void) => NodeFS.FSWatcher = NodeFS.watch,
 ) {
   const draftDirectory = NodePath.join(directory, "Documents/composer-drafts");
   const persisted = yield* Deferred.make<void>();
@@ -70,7 +71,7 @@ export const waitPersistedDraft = Effect.fn("nativeDevice.waitPersistedDraft")(f
   };
   // A callback canceller only runs on interruption; the scope closes the watcher on success too.
   yield* Effect.acquireRelease(
-    Effect.sync(() => NodeFS.watch(draftDirectory, check)),
+    Effect.sync(() => watch(draftDirectory, check)),
     (watcher) =>
       Effect.sync(() => {
         finished = true;

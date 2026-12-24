@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercises the subprocess transport with an owned fixture.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
@@ -10,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
-import { rs } from "@rstest/core";
 
 import { APP_ID, SCHEME, DeviceError, makeDevice, type AxNode } from "./device.ts";
 import {
@@ -348,47 +346,26 @@ it.effect("does not let the real device transport replay Open after a pool respo
     Effect.gen(function* () {
       const fixtureDevice = yield* fixture();
       const executed: ReadonlyArray<string>[] = [];
-      const execute = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-            "node:child_process",
-          );
-          const spy = rs
-            .spyOn(childProcess, "execFile")
-            .mockImplementation((_file, args, _options, callback) => {
-              executed.push(args as ReadonlyArray<string>);
-              const error = Object.assign(new Error("Unknown result"), {
-                stderr: "Daemon request timed out",
-              });
-              (callback as (error: Error, stdout: string, stderr: string) => void)(
-                error,
-                "",
-                error.stderr,
-              );
-              return new NodeChildProcess.ChildProcess();
-            });
-          NodeModule.syncBuiltinESMExports();
-          return spy;
-        }),
-        (spy) =>
-          Effect.sync(() => {
-            spy.mockRestore();
-            NodeModule.syncBuiltinESMExports();
-          }),
+      const transport = makeDevice(
+        {
+          agentDevice: "agent-device-owned",
+          targetArgs: ["--platform", "ios", "--udid", "owned-simulator"],
+          metro: "http://127.0.0.1:8081",
+          deviceName: "",
+        },
+        (file, args, _options, callback) => {
+          expect(file).toBe("agent-device-owned");
+          executed.push(args);
+          callback(new Error("Unknown result"), "", "Daemon request timed out");
+          return new NodeChildProcess.ChildProcess();
+        },
       );
-      const transport = makeDevice({
-        agentDevice: "agent-device-owned",
-        targetArgs: ["--platform", "ios", "--udid", "owned-simulator"],
-        metro: "http://127.0.0.1:8081",
-        deviceName: "",
-      });
       const accepting = yield* acceptIosOpenPrompt(
         { ...transport, snapshotOnce: fixtureDevice.snapshotOnce },
         launch,
       ).pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
       yield* TestClock.adjust("25 seconds");
       expect((yield* Fiber.join(accepting)).message).toContain("Daemon request timed out");
-      expect(execute).toHaveBeenCalledTimes(1);
       expect(executed).toEqual([
         ["press", "@e3", "--platform", "ios", "--udid", "owned-simulator"],
       ]);

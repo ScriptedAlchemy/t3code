@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Observes actual fs.watch lifetime and checks natural child-process exit.
-import * as NodeModule from "node:module";
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
@@ -12,7 +11,6 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import { rs } from "@rstest/core";
 
 import { waitForPersistedDrafts, waitPersistedDraft } from "./persisted-draft.ts";
 
@@ -48,33 +46,24 @@ const fixture = Effect.fn("persistedDraft.fixture")(function* () {
   const draftDirectory = path.join(directory, "Documents/composer-drafts");
   yield* fs.makeDirectory(draftDirectory, { recursive: true });
   const watches: Array<{ watcher: NodeFS.FSWatcher; closed: boolean }> = [];
-  const nativeFS: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
-  const { watch } = nativeFS;
-  yield* Effect.acquireRelease(
+  const watch = (directory: string, changed: () => void) => {
+    const watcher = NodeFS.watch(directory, changed);
+    const observation = { watcher, closed: false };
+    const close = watcher.close.bind(watcher);
+    watcher.close = () => {
+      observation.closed = true;
+      close();
+    };
+    watches.push(observation);
+    return watcher;
+  };
+  yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
-      const spy = rs.spyOn(nativeFS, "watch").mockImplementation((...args) => {
-        const watcher = watch(...args);
-        const observation = { watcher, closed: false };
-        const close = watcher.close.bind(watcher);
-        watcher.close = () => {
-          observation.closed = true;
-          close();
-        };
-        watches.push(observation);
-        return watcher;
-      });
-      NodeModule.syncBuiltinESMExports();
-      return spy;
+      for (const observation of watches) observation.watcher.close();
     }),
-    (spy) =>
-      Effect.sync(() => {
-        for (const observation of watches) observation.watcher.close();
-        spy.mockRestore();
-        NodeModule.syncBuiltinESMExports();
-      }),
   );
   return {
-    directory,
+    wait: waitPersistedDraft(directory, key, expected, watch),
     watches,
     publish: (draft: { readonly text: string; readonly context?: unknown } = expected) =>
       Effect.gen(function* () {
@@ -90,7 +79,7 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
     Effect.gen(function* () {
       const state = yield* fixture();
       yield* state.publish();
-      yield* waitPersistedDraft(state.directory, key, expected);
+      yield* state.wait;
       expect(state.watches).toHaveLength(1);
       expect(state.watches[0]!.closed).toBe(true);
     }),
@@ -101,9 +90,7 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
     (notification) =>
       Effect.gen(function* () {
         const state = yield* fixture();
-        const waiting = yield* waitPersistedDraft(state.directory, key, expected).pipe(
-          Effect.forkScoped({ startImmediately: true }),
-        );
+        const waiting = yield* state.wait.pipe(Effect.forkScoped({ startImmediately: true }));
         expect(state.watches).toHaveLength(1);
         expect(state.watches[0]!.closed).toBe(false);
         const { watcher } = state.watches[0]!;
@@ -128,7 +115,7 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
     Effect.gen(function* () {
       const state = yield* fixture();
       yield* state.publish(draft);
-      const waiting = yield* waitPersistedDraft(state.directory, key, expected).pipe(
+      const waiting = yield* state.wait.pipe(
         Effect.flip,
         Effect.forkScoped({ startImmediately: true }),
       );
@@ -144,9 +131,7 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
   it.effect("releases the watcher when its caller stops waiting", () =>
     Effect.gen(function* () {
       const state = yield* fixture();
-      const waiting = yield* waitPersistedDraft(state.directory, key, expected).pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
+      const waiting = yield* state.wait.pipe(Effect.forkScoped({ startImmediately: true }));
       expect(state.watches[0]!.closed).toBe(false);
       yield* Fiber.interrupt(waiting);
       expect(state.watches[0]!.closed).toBe(true);

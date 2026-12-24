@@ -212,13 +212,25 @@ export interface DeviceOptions {
   readonly deviceName: string;
 }
 
-export function makeDevice(options: DeviceOptions) {
+export function makeDevice(
+  options: DeviceOptions,
+  execFile: (
+    file: string,
+    args: string[],
+    options: { encoding: "utf8"; timeout: number; signal: AbortSignal },
+    callback: (
+      error: NodeChildProcess.ExecFileException | null,
+      stdout: string,
+      stderr: string,
+    ) => void,
+  ) => NodeChildProcess.ChildProcess = NodeChildProcess.execFile,
+) {
   const runOnce = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
     Effect.tryPromise({
       // Keep the harness event loop free for fixture RPC heartbeats while XCTest runs.
       try: (signal) =>
         new Promise<string>((resolve, reject) => {
-          const child = NodeChildProcess.execFile(
+          const child = execFile(
             options.agentDevice,
             [...args, ...options.targetArgs],
             { encoding: "utf8", timeout: timeoutMs, signal },
