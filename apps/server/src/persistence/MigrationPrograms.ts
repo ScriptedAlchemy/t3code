@@ -194,6 +194,7 @@ import f153 from "./FederationMigrations/153_FeatureProviderDispatches.ts";
 import f155 from "./FederationMigrations/155_RestoreProviderMetadataRevisions.ts";
 import f156 from "./FederationMigrations/156_TurnItemEvidenceRevisions.ts";
 import f157 from "./FederationMigrations/157_AttachmentRemovals.ts";
+import f158 from "./FederationMigrations/158_ThreadPolicyStopExceptions.ts";
 
 export const core = new Map([
   [1, m001],
@@ -395,4 +396,5 @@ export const federation = new Map([
   [155, f155],
   [156, f156],
   [157, f157],
+  [158, f158],
 ]);

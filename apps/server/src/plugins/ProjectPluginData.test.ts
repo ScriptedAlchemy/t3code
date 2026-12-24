@@ -197,6 +197,7 @@ const keptTables = [
   "plugin_feature_state_migrations",
   "plugin_finalization_definitions",
   "plugin_thread_policy_continuation_definitions",
+  "plugin_thread_policy_stop_exceptions",
   "plugin_thread_policy_stop_fences",
 ];
 
