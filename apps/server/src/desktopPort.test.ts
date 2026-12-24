@@ -61,14 +61,21 @@ it.live.each([false, true])("a network listener keeps 127.0.0.1 (desktop=%s)", (
         NodeHttp.get({ host: "127.0.0.1", port: free, agent: false }, (reply) => reply.resume());
       });
       // Closing waits for a request that arrived there, as for any other.
+      const connections = yield* Effect.callback<number, Error>((resume) => {
+        server.getConnections((error, count) =>
+          resume(error ? Effect.fail(error) : Effect.succeed(count)),
+        );
+      });
       let closed = false;
       const closing = yield* Deferred.make<void>();
       yield* Effect.callback<void>((resume) => {
+        // Only a separate loopback listener lets the wildcard listener drain before response.end().
+        if (connections === 0) server.once("close", () => resume(Effect.void));
         server.close(() => {
           closed = true;
           Deferred.doneUnsafe(closing, Effect.void);
         });
-        server.once("close", () => resume(Effect.void));
+        if (connections > 0) resume(Effect.void);
       });
       assert.isFalse(closed);
       response.end();
