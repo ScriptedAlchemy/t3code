@@ -710,7 +710,9 @@ it.effect.each([
         assert.strictEqual((yield* Effect.flip(execute(erase))).code, refusal);
         assert.deepEqual(yield* durable, before);
         assert.deepEqual((yield* execute(save)).value, { text: "private fact" });
-        return;
+        if (journal !== "failing") return;
+        // Retry the identical command after the journal recovers.
+        yield* sql`DROP TRIGGER fail_erasure`;
       }
       yield* execute(erase);
       const after = yield* durable;

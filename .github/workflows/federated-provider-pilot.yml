@@ -147,6 +147,9 @@ on:
       - apps/web/test/federation*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/src/rightPanelStore.ts
+      - apps/web/src/components/RightPanelTabs.tsx
+      - apps/web/src/hooks/useRightPanelSurfaceClose.ts
       - apps/web/test/HostWorkspacePanel*
       - apps/web/test/browser-toolbar*
       - apps/web/src/components/preview/BrowserExtensionSurface.tsx
