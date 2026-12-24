@@ -166,6 +166,8 @@ export type RetainerGrowth = typeof RetainerGrowth.Type;
 
 const ProcessMemory = Schema.Struct({
   pid: Schema.Number,
+  /** With the pid, identifies one process across samples; null when it was gone after the read. */
+  startTicks: Schema.NullOr(Schema.Number),
   name: Schema.NullOr(Schema.String),
   rssBytes: Schema.NullOr(Schema.Number),
   pssBytes: Schema.NullOr(Schema.Number),

@@ -1510,7 +1510,11 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
   timing: { readonly warmupSeconds: number; readonly windowSeconds: number },
   /** The first turn's marker number; each window needs its own range, as ids never repeat. */
   firstMarker: number,
-  sampleActive: Effect.Effect<void, never, FileSystem.FileSystem>,
+  sampleActive: Effect.Effect<
+    void,
+    never,
+    FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
+  >,
 ) {
   // One pending turn per thread: its message id and when the run's end reached the client.
   const pending = new Map<string, { messageId: string; done: Deferred.Deferred<string> }>();
@@ -1571,10 +1575,11 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
   return yield* Effect.raceFirst(
     Effect.gen(function* () {
       yield* Effect.sleep(Duration.seconds(timing.warmupSeconds));
-      yield* sampleActive;
       const from = yield* nowMs;
       const window = yield* server.measure(timing.windowSeconds);
       const to = yield* nowMs;
+      // The window ends in a forced GC, which the completed sample matches.
+      yield* sampleActive;
       // Every thread finishes the turn it is on, so the next window starts from idle threads.
       stopping = true;
       yield* Effect.forEach(workers, Fiber.join, { discard: true });
@@ -1657,6 +1662,16 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
     if (platform !== "linux") return;
     const elapsedMs = Math.round((yield* nowMs) - started);
     memorySamples.push({ phase, elapsedMs, ...(yield* linuxMemory(server.pid)) });
+  });
+  // Samples compared with each other get the same idle time and forced GC first.
+  const recordSettledMemory = Effect.fn("serverMetrics.recordSettledMemory")(function* (
+    server: Server,
+    phase: string,
+  ) {
+    if (platform !== "linux") return;
+    yield* Effect.sleep(Duration.seconds(options.profile.settleSeconds));
+    yield* server.heapAfterGc;
+    yield* recordMemory(server, phase);
   });
   let soakHeapGrowth: ReturnType<typeof heapGrowth> | undefined;
   let soakRetainerGrowth: ReadonlyArray<RetainerGrowth> | undefined;
@@ -1812,7 +1827,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
             30_000 + index * 10_000,
             recordMemory(server, `working.active.${count}`),
           );
-          yield* recordMemory(server, `working.completed.${count}`);
+          yield* recordSettledMemory(server, `working.completed.${count}`);
         }
         const fit = (pick: (point: WorkingPoint) => number) =>
           round(slope(counts.map((count) => [count, pick(active[`${count}`]!)] as const)), 3);
@@ -1978,6 +1993,20 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
           });
           let scope = yield* clientScope;
           let client = yield* connect(threads).pipe(Scope.provide(scope));
+          const reconnect = Effect.fn("serverMetrics.soakReconnect")(function* (
+            threadIds: ReadonlyArray<string>,
+          ) {
+            const retiring = client;
+            yield* Scope.close(scope, Exit.void);
+            // A loss since the last check still counts against the run.
+            yield* retiring.healthy.pipe(
+              Effect.mapError(
+                (error) => new MetricsError({ message: `the retired client: ${error.message}` }),
+              ),
+            );
+            scope = yield* clientScope;
+            client = yield* connect(threadIds).pipe(Scope.provide(scope));
+          });
           yield* Effect.sleep(Duration.seconds(60));
           // The first snapshot inflates RSS once, so the slopes start after it.
           const snapshots = [yield* server.snapshot];
@@ -2020,29 +2049,23 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
               yield* takeSample;
               nextSample += 120_000;
             }
-            // Users come and go: a new thread replaces the oldest, which is archived and deleted,
-            // and the client reconnects, so state kept per thread or per connection must be freed.
+            // Users come and go: the oldest thread is archived and deleted, then a new one replaces
+            // it, and the client reconnects, so state kept per thread or connection must be freed.
             if (turn > 0 && turn % SOAK_CHURN_TURNS === 0) {
               yield* client.healthy;
-              const [fresh] = yield* openThreads(server, SOAK_THREADS + turn, 1);
               const [oldest, ...rest] = threads;
-              if (fresh === undefined || oldest === undefined)
+              if (oldest === undefined)
                 return yield* new MetricsError({ message: "no soak thread to churn" });
-              threads = [...rest, fresh];
-              const retiring = client;
-              yield* Scope.close(scope, Exit.void);
-              // A loss while the replacement thread started still counts against the run.
-              yield* retiring.healthy.pipe(
-                Effect.mapError(
-                  (error) => new MetricsError({ message: `the retired client: ${error.message}` }),
-                ),
-              );
-              scope = yield* clientScope;
-              client = yield* connect(threads).pipe(Scope.provide(scope));
-              yield* forge.advanceRemote;
+              // Unsubscribe from the oldest thread first, so both samples hold the same client and
+              // only the retirement lies between them.
+              yield* reconnect(rest);
+              yield* recordSettledMemory(server, "soak.beforeRetire");
               yield* client.retire("thread.archive", oldest, `bench-archive-${turn}`);
               yield* client.retire("thread.delete", oldest, `bench-delete-${turn}`);
-              yield* recordMemory(server, "soak.retired");
+              yield* recordSettledMemory(server, "soak.retired");
+              yield* forge.advanceRemote;
+              threads = [...rest, ...(yield* openThreads(server, SOAK_THREADS + turn, 1))];
+              yield* reconnect(threads);
             }
             // Round robin, so two soaks send the same turns to the same threads.
             const threadId = threads[turn % threads.length];

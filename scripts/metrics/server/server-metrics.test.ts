@@ -3,6 +3,7 @@ import { describe, expect } from "@rstest/core";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { cgroupMemory, linuxMemory, processMemory } from "./linuxMemory.ts";
 import { compareMetrics, heapRetainers, retainerGrowth, ServerMetrics } from "./report.ts";
 
@@ -189,6 +190,40 @@ describe("Linux process and service memory", () => {
       }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("drops counters read from a process that reused a child's pid", () => {
+    const stat = (pid: number, parent: number, start: number) =>
+      `${pid} (node) S ${parent} ${"0 ".repeat(17)}${start} 0`;
+    let childReads = 0;
+    return Effect.gen(function* () {
+      const { server, children } = yield* linuxMemory(10);
+      expect(server).toMatchObject({ startTicks: 50, rssBytes: 4096 });
+      expect(children).toEqual([
+        {
+          pid: 11,
+          startTicks: null,
+          name: null,
+          rssBytes: null,
+          pssBytes: null,
+          peakRssBytes: null,
+        },
+      ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(
+        FileSystem.layerNoop({
+          readDirectory: () => Effect.succeed(["10", "11"]),
+          readFileString: (file) =>
+            Effect.sync(() => {
+              if (file === "/proc/10/stat") return stat(10, 1, 50);
+              if (file === "/proc/11/stat") return stat(11, 10, childReads++ === 0 ? 100 : 200);
+              return file.endsWith("/status") ? "Name:\tnode\nVmRSS: 4 kB\n" : "";
+            }),
+        }),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
+  });
 
   it("distinguishes shared pages, file cache and inaccessible counters", () => {
     const status = "Name:\tclaude\nVmHWM:   4500 kB\nVmRSS: 4000 kB\n";

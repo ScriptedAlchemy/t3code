@@ -197,7 +197,7 @@ jobs:
         working-directory: scripts
         run: |
           if git diff --quiet HEAD^1 HEAD -- metrics/server metrics/core; then exit 0; fi
-          timeout --kill-after=5s 45s node --input-type=module <<'NODE'
+          timeout --kill-after=5s 45s node --expose-gc --input-type=module <<'NODE'
           import assert from "node:assert/strict";
           import { spawn } from "node:child_process";
           import { once } from "node:events";
@@ -206,14 +206,22 @@ jobs:
           import * as Effect from "effect/Effect";
           import { linuxMemory } from "./metrics/server/linuxMemory.ts";
 
-          const child = spawn(process.execPath, ["-e", `
-            process.on("message", () => {
-              globalThis.pages = Buffer.alloc(64 * 1024 * 1024, 1);
-              process.send("allocated");
+          const child = spawn(process.execPath, ["--expose-gc", "-e", `
+            process.on("message", (command) => {
+              if (command === "allocate") globalThis.pages = Buffer.alloc(64 * 1024 * 1024, 1);
+              gc();
+              gc();
+              setTimeout(() => process.send("settled"), 1000);
             });
             process.send("ready");
           `], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
-          const sample = async () => {
+          // Both samples follow the same GC and idle time in the child and the parent.
+          const sample = async (command) => {
+            const settled = once(child, "message");
+            child.send(command);
+            await settled;
+            gc();
+            gc();
             const { server, children, cgroup } = await Effect.runPromise(
               linuxMemory(process.pid).pipe(Effect.provide(NodeServices.layer)),
             );
@@ -221,11 +229,8 @@ jobs:
           };
           try {
             await once(child, "message");
-            const before = await sample();
-            const allocated = once(child, "message");
-            child.send("allocate");
-            await allocated;
-            const after = await sample();
+            const before = await sample("settle");
+            const after = await sample("allocate");
             const report = JSON.stringify({ before, after }, null, 2);
             console.log(report);
             appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
@@ -234,9 +239,22 @@ jobs:
               "Cgroup counters cover the whole group. No T3 server or provider workload.",
               "~~~json", report, "~~~", "",
             ].join("\n"));
-            assert(before.parent.rssBytes > 0 && after.parent.rssBytes > 0);
-            assert(before.child?.rssBytes > 0 && after.child?.rssBytes > 0);
-            assert(after.child.rssBytes - before.child.rssBytes >= 48 * 1024 * 1024);
+            for (const { parent, child, cgroup } of [before, after]) {
+              for (const memory of [parent, child]) {
+                assert(memory?.rssBytes > 0, "process RSS is unavailable");
+                assert(memory.pssBytes > 0, "process PSS is unavailable");
+              }
+              assert(cgroup, "cgroup v2 memory is unavailable");
+              for (const [counter, value] of Object.entries(cgroup)) {
+                assert(value > 0, `cgroup ${counter} is unavailable`);
+              }
+            }
+            assert(before.child.startTicks > 0, "child start time is unavailable");
+            assert.equal(after.child.startTicks, before.child.startTicks);
+            for (const counter of ["rssBytes", "pssBytes"]) {
+              const growth = after.child[counter] - before.child[counter];
+              assert(growth >= 48 * 1024 * 1024, `child ${counter} grew by only ${growth}`);
+            }
           } finally {
             child.kill();
           }

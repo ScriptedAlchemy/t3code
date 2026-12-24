@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { descendantsOf } from "../core/run.ts";
+import { descendantProcesses, parseLinuxStat } from "../core/run.ts";
 
 const bytes = (text: string, field: RegExp, unit = 1) => {
   const value = field.exec(text)?.[1];
@@ -31,16 +31,28 @@ export const linuxMemory = Effect.fn("serverMetrics.linuxMemory")(function* (pid
   const fs = yield* FileSystem.FileSystem;
   // A short-lived child can disappear or deny smaps access. Keep missing values distinct from zero.
   const read = (file: string) => fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
-  const processInfo = (id: number) =>
-    Effect.gen(function* () {
-      const status = yield* read(`/proc/${id}/status`);
-      const rollup = yield* read(`/proc/${id}/smaps_rollup`);
-      return { pid: id, ...processMemory(status, rollup) };
-    });
-  const server = yield* processInfo(pid);
+  const startOf = (id: number) =>
+    read(`/proc/${id}/stat`).pipe(Effect.map((stat) => parseLinuxStat(stat)?.startTicks ?? null));
+  // The pid can pass to another process between reads, so counters count only when the start time
+  // seen before them still holds after them.
+  const processInfo = Effect.fn("serverMetrics.processInfo")(function* (
+    id: number,
+    startTicks: number | null,
+  ) {
+    const status = yield* read(`/proc/${id}/status`);
+    const rollup = yield* read(`/proc/${id}/smaps_rollup`);
+    const same = startTicks !== null && (yield* startOf(id)) === startTicks;
+    return {
+      pid: id,
+      startTicks: same ? startTicks : null,
+      ...(same ? processMemory(status, rollup) : processMemory("", "")),
+    };
+  });
+  const serverStart = yield* startOf(pid);
   const group = /^0::(\/.*)$/m.exec(yield* read(`/proc/${pid}/cgroup`))?.[1];
+  const server = yield* processInfo(pid, serverStart);
   let cgroup = null;
-  if (group && !group.split("/").includes("..")) {
+  if (server.startTicks !== null && group && !group.split("/").includes("..")) {
     const root = `/sys/fs/cgroup${group}`;
     cgroup = cgroupMemory(
       yield* read(`${root}/memory.stat`),
@@ -48,8 +60,12 @@ export const linuxMemory = Effect.fn("serverMetrics.linuxMemory")(function* (pid
       yield* read(`${root}/memory.peak`),
     );
   }
-  const children = yield* descendantsOf(pid).pipe(
-    Effect.flatMap((ids) => Effect.forEach(ids, processInfo, { concurrency: 4 })),
+  const children = yield* descendantProcesses(pid).pipe(
+    Effect.flatMap((found) =>
+      Effect.forEach(found, (child) => processInfo(child.pid, child.startTicks), {
+        concurrency: 4,
+      }),
+    ),
     Effect.orElseSucceed(() => null),
   );
   return { server, children, cgroup };

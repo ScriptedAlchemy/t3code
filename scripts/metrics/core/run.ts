@@ -40,9 +40,23 @@ export const nowMs = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nano
 export const httpServerOn = (port: number) =>
   NodeHttpServer.layer(() => NodeHttp.createServer(), { port, host: "127.0.0.1" });
 
-/** Every process below `pid`. Windows needs none: taskkill /T stops the tree. */
-export const descendantsOf = Effect.fn("serverMetrics.descendantsOf")(function* (pid: number) {
+/** A Linux process's parent and start time; a pid with another start time is another process. */
+export const parseLinuxStat = (stat: string) => {
+  const close = stat.lastIndexOf(") ");
+  if (close < 0) return null;
+  // Fields after the name start at the state, field 3: ppid 4, starttime 22.
+  const fields = stat.slice(close + 2).split(" ");
+  const parent = Number(fields[1]);
+  const startTicks = Number(fields[19]);
+  return Number.isFinite(parent) && Number.isFinite(startTicks) ? { parent, startTicks } : null;
+};
+
+/** Every process below `pid`, with its start time on Linux. Windows lists none. */
+export const descendantProcesses = Effect.fn("serverMetrics.descendantProcesses")(function* (
+  pid: number,
+) {
   const platform = yield* HostProcess.Platform;
+  const startTicks = new Map<number, number>();
   const children = new Map<number, number[]>();
   const add = (child: number, parent: number) =>
     children.set(parent, [...(children.get(parent) ?? []), child]);
@@ -53,8 +67,10 @@ export const descendantsOf = Effect.fn("serverMetrics.descendantsOf")(function* 
       const stat = yield* fs
         .readFileString(`/proc/${entry}/stat`)
         .pipe(Effect.orElseSucceed(() => ""));
-      const parent = Number(stat.split(") ")[1]?.split(" ")[1]);
-      if (parent) add(Number(entry), parent);
+      const parsed = parseLinuxStat(stat);
+      if (!parsed?.parent) continue;
+      add(Number(entry), parsed.parent);
+      startTicks.set(Number(entry), parsed.startTicks);
     }
   } else if (platform === "darwin") {
     const table = yield* output("ps", ["-A", "-o", "pid=,ppid="]);
@@ -64,16 +80,20 @@ export const descendantsOf = Effect.fn("serverMetrics.descendantsOf")(function* 
       if (child && parent) add(child, parent);
     }
   } else return [];
-  const found: number[] = [];
+  const found: Array<{ pid: number; startTicks: number | null }> = [];
   const pending = [pid];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     for (const child of children.get(next) ?? []) {
-      found.push(child);
+      found.push({ pid: child, startTicks: startTicks.get(child) ?? null });
       pending.push(child);
     }
   }
   return found;
 });
+
+/** Every process id below `pid`. Windows needs none: taskkill /T stops the tree. */
+export const descendantsOf = (pid: number) =>
+  descendantProcesses(pid).pipe(Effect.map((found) => found.map((child) => child.pid)));
 
 /** A free loopback port: bind 0, read it, let it go. */
 export const freePort = Effect.scoped(
