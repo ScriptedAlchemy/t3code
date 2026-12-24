@@ -476,6 +476,22 @@ export class ThreadPolicyDefaultError extends Schema.TaggedError<ThreadPolicyDef
   }
 }
 
+function preservePluginModelChoices(current: ServerSettings, patch: ServerSettingsPatch) {
+  return {
+    ...patch,
+    setPluginModelRoles: Object.fromEntries(
+      Object.entries(patch.setPluginModelRoles ?? {}).filter(
+        ([id]) => !Object.hasOwn(current.pluginModelRoles, id),
+      ),
+    ),
+    setPluginModelPreferences: Object.fromEntries(
+      Object.entries(patch.setPluginModelPreferences ?? {}).filter(
+        ([id]) => !Object.hasOwn(current.pluginModelPreferences, id),
+      ),
+    ),
+  };
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -507,7 +523,10 @@ export class ServerSettingsService extends Context.Service<
     /** `allowThreadPolicyDefaultChanges: false` refuses a write that changes a thread policy default. */
     readonly updateSettings: (
       patch: ServerSettingsPatch,
-      options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
+      options?: {
+        readonly allowThreadPolicyDefaultChanges?: boolean;
+        readonly preserveSavedPluginModelChoices?: boolean;
+      },
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
@@ -624,7 +643,15 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ),
     updateSettings: (patch, options) =>
       updateTestSettings(
-        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        (current) =>
+          Effect.succeed(
+            applyServerSettingsPatch(
+              current,
+              options?.preserveSavedPluginModelChoices
+                ? preservePluginModelChoices(current, patch)
+                : patch,
+            ),
+          ),
         options,
         { patch },
       ),
@@ -2328,7 +2355,13 @@ const make = Effect.gen(function* () {
             try: () =>
               applyServerSettingsPatch(
                 current,
-                prepareSecretProviderPatch(current, patch, secretProviders),
+                prepareSecretProviderPatch(
+                  current,
+                  options?.preserveSavedPluginModelChoices
+                    ? preservePluginModelChoices(current, patch)
+                    : patch,
+                  secretProviders,
+                ),
               ),
             catch: (cause) =>
               new ServerSettingsError({ settingsPath, operation: "write-secret-provider", cause }),

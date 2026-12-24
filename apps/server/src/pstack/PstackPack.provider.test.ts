@@ -75,17 +75,6 @@ const release = decodeFeaturePluginSelection({
   ],
 }).plugins[0]!.release;
 const entries = Object.entries({
-  "roles.json": JSON.stringify({
-    schemaVersion: 1,
-    roles: [
-      { label: "architect runners", kind: "panel", defaults: [{ kind: "inherit" }] },
-      {
-        label: "feature, refactoring",
-        kind: "pool",
-        defaults: [{ kind: "model", model: "claude-opus-5-5" }],
-      },
-    ],
-  }),
   "skills/architect/SKILL.md": "---\nname: architect\n---\nDesign.\n",
   // Larger than one reply, so the pack arrives in several chunks.
   "skills/statechart/scripts/statechart": `#!/bin/sh\n${"# padding\n".repeat(8_000)}`,
@@ -182,6 +171,21 @@ const makeProvider = Effect.fn("makeProvider")(function* (
     available: true,
     generation,
     operations: [...release.operations],
+    skillPack: { prefix: "pstack", operationId: PSTACK_PROVIDER_OPERATION.localId },
+    modelRoles: [
+      {
+        localId: "architect-runners",
+        title: "architect runners",
+        kind: "panel",
+        defaults: [{ kind: "inherit" }],
+      },
+      {
+        localId: "feature-refactoring",
+        title: "feature, refactoring",
+        kind: "pool",
+        defaults: [{ kind: "model", model: "claude-opus-5-5" }],
+      },
+    ],
   };
   const catalog: ServerFeaturePlugin[] = [entry];
   const runtime: PstackFeatureHost.PstackFeatureBinding["runtime"] = {
@@ -242,12 +246,11 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
         assert.isTrue(catalog?.every((skill) => skill.path.startsWith(packDir)));
         return (yield* pack.expandComposer(architect, { createdBy: "user" })).text;
       }).pipe(Effect.provide(layers.provider));
-      assert.include(first, `<pstack>: ${packDir}\n<models>: ${modelsPath}\n`);
-      assert.match(
-        first,
-        /- architect runners: \[1\] {"providerInstanceId":"claudeAgent","model":"claude-fable-5-2"[^\n]*}\n/,
-      );
-      assert.match(first, /- feature, refactoring: \[1\] [^\n]*"claude-opus-5-5"/);
+      assert.include(first, `<pstack>: ${packDir}\n`);
+      assert.include(first, "- architect runners: t3/pstack/architect-runners (panel, 1 seats)");
+      assert.include(first, "- feature, refactoring: t3/pstack/feature-refactoring (pool)");
+      assert.notInclude(first, modelsPath);
+      assert.notInclude(first, "providerInstanceId");
       // One index read, then chunks; every read is project-scoped and names no path.
       const calls = provider.calls.length;
       assert.isAbove(calls, 1);
