@@ -821,6 +821,23 @@ it.effect.each(["account", "domain"] as const)(
   },
 );
 
+it.effect("requires fresh consent for an older selection without a revision", () =>
+  Effect.gen(function* () {
+    const { generation, rows } = yield* bindTransport();
+    const [choice] = yield* generation.provider!.models;
+    assert.isDefined(choice);
+    const { revision: _revision, ...legacy } = choice;
+    const failure = yield* generation
+      .provider!.generate({
+        ...providerRequest,
+        modelSelection: legacy as typeof choice,
+      })
+      .pipe(Effect.flip);
+    assert.strictEqual(failure.code, "stale");
+    assert.isEmpty(yield* rows);
+  }).pipe(Effect.scoped, Effect.provide(layerTransport({}))),
+);
+
 it.effect.each(["configuration", "unidentified account"] as const)(
   "refuses consent saved before the provider's %s was replaced",
   (changed) => {
@@ -833,7 +850,9 @@ it.effect.each(["configuration", "unidentified account"] as const)(
       const { generation, rows } = yield* bindTransport();
       const [modelSelection] = yield* generation.provider!.models;
       assert.isDefined(modelSelection);
+      replaced = true;
       if (changed === "configuration") {
+        assert.deepEqual((yield* generation.provider!.models)[0], modelSelection);
         const settings = yield* ServerSettings.ServerSettingsService;
         const { providerInstances } = yield* settings.getSettings;
         const saved = providerInstances[modelSelection.instanceId]!;
@@ -843,7 +862,7 @@ it.effect.each(["configuration", "unidentified account"] as const)(
             [modelSelection.instanceId]: { ...saved, config: { homePath: "/other-account" } },
           },
         });
-      } else replaced = true;
+      }
       const failure = yield* generation
         .provider!.generate({ ...providerRequest, modelSelection })
         .pipe(Effect.flip);

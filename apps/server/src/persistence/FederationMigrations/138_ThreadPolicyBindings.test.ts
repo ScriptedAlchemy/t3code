@@ -60,12 +60,12 @@ it.effect("fills 138 on an install whose federation ledger already recorded late
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
-it.effect("converts revisioned bindings from a database that already ran migration 138", () =>
+it.effect.each([139, 159] as const)("converts revisioned bindings in migration %i", (migration) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* runMigrations();
-    yield* sql`DELETE FROM federation_sql_migrations WHERE migration_id = 139`;
-    yield* sql`DROP TABLE orchestration_v2_thread_policy_commands`;
+    yield* sql`DELETE FROM federation_sql_migrations WHERE migration_id = ${migration}`;
+    if (migration === 139) yield* sql`DROP TABLE orchestration_v2_thread_policy_commands`;
     const binding = {
       kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
       configVersion: 1,
@@ -81,12 +81,18 @@ it.effect("converts revisioned bindings from a database that already ran migrati
         ${at}, ${at}, ${JSON.stringify({ policyBinding: binding })})`;
     yield* sql`INSERT INTO orchestration_v2_thread_policy_history
       VALUES (${threadId}, 2, ${JSON.stringify(binding)}, ${at})`;
+    const expected = [
+      [
+        migration,
+        migration === 139 ? "ThreadPolicyCommands" : "RestoreThreadPolicySummaries",
+      ] as const,
+    ];
     const { pendingFederation } = yield* checkMigrations();
     assert.deepEqual(
-      pendingFederation.map(([id, name]) => [id, name]),
-      [[139, "ThreadPolicyCommands"]],
+      pendingFederation.map(([id, name]) => [id, name] as const),
+      expected,
     );
-    assert.deepEqual(yield* runMigrations(), [[139, "ThreadPolicyCommands"]]);
+    assert.deepEqual(yield* runMigrations(), expected);
     const [thread] = yield* sql<{ payload_json: string }>`
       SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
     const { config: _config, ...policy } = binding;
@@ -96,5 +102,6 @@ it.effect("converts revisioned bindings from a database that already ran migrati
       WHERE thread_id = ${threadId}`,
       [{ binding_json: JSON.stringify(binding) }],
     );
+    assert.deepEqual(yield* runMigrations(), []);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

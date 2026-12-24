@@ -334,7 +334,9 @@ describe("verified project worker resources", () => {
             return child.pid;
           }),
         );
-        const activePid = yield* HostProcess.ProcessId;
+        const activeHost = yield* spawner.spawn(
+          ChildProcess.make(executable, ["-e", "process.stdin.resume()"], { stdin: "pipe" }),
+        );
         const dead = path.join(staging, "t3-project-worker-dead");
         const active = path.join(staging, "t3-project-worker-active");
         const unknown = path.join(staging, "t3-project-worker-unknown");
@@ -343,7 +345,7 @@ describe("verified project worker resources", () => {
         yield* fs.writeFileString(path.join(dead, ".t3-stage-owner.json"), JSON.stringify({ pid }));
         yield* fs.writeFileString(
           path.join(active, ".t3-stage-owner.json"),
-          JSON.stringify({ pid: activePid }),
+          JSON.stringify({ pid: activeHost.pid }),
         );
         const resource = yield* add("echo", "echo.mjs", echo);
         if (!(yield* HostProcess.isWindows)) {
@@ -351,7 +353,8 @@ describe("verified project worker resources", () => {
           yield* fs.chmod(staging, 0o777);
           expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("unavailable");
           expect(yield* fs.exists(dead)).toBe(true);
-          yield* fs.chmod(staging, 0o700);
+          // Linux inherits setgid from a group-owned temporary directory.
+          yield* fs.chmod(staging, 0o2700);
         }
         yield* prepare([resource]);
         expect(yield* fs.exists(dead)).toBe(false);
