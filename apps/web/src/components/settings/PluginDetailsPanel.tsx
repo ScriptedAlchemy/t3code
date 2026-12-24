@@ -603,7 +603,7 @@ function InstalledPluginOptions(
           {intelligence.map(({ capability, selected, overridden }) => {
             const title = {
               code: gt`Code search in drafts and threads`,
-              memory: gt`Memory recall and curation`,
+              memory: gt`Memory search, recall and curation`,
               summaries: gt`Summary planning and search`,
             }[capability];
             return (
@@ -656,7 +656,7 @@ function InstalledPluginOptions(
               control={
                 <Switch
                   checked={selected}
-                  disabled={disabled || !enabled}
+                  disabled={disabled || (!enabled && !selected)}
                   readOnly={busy}
                   aria-label={gt`Use this plugin's editor`}
                   onCheckedChange={(next) =>
@@ -678,7 +678,7 @@ function InstalledPluginOptions(
               control={
                 <Switch
                   checked={selected}
-                  disabled={disabled || !enabled}
+                  disabled={disabled || (!enabled && !selected)}
                   readOnly={busy}
                   aria-label={gt`Use this plugin's footer`}
                   onCheckedChange={(next) =>

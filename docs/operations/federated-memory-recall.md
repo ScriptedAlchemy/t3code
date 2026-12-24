@@ -2,7 +2,7 @@
 
 ## Use an installed feature
 
-[Enable the paired release](federated-provider-pilot.md#install-a-paired-release) on the server that owns the projects. For TraceDecay, use the `tracedecay/workspace` feature. Confirm it is enabled with `t3 plugins feature status`. In **Settings → Plugins**, open the installed feature. Under **Project intelligence**, turn on **Memory recall and curation**, **Summary planning and search**, or both. Restart the server or desktop app. These choices do not start background generation.
+[Enable the paired release](federated-provider-pilot.md#install-a-paired-release) on the server that owns the projects. For TraceDecay, use the `tracedecay/workspace` feature. Confirm it is enabled with `t3 plugins feature status`. In **Settings → Plugins**, open the installed feature. Under **Project intelligence**, turn on **Memory search, recall and curation**, **Summary planning and search**, or both. Restart the server or desktop app. These choices do not start background generation.
 
 An operator can set the following variables instead. They override the saved choices and lock the corresponding switches. Either legacy memory container variable also overrides the saved memory choice. An explicit memory plugin variable takes precedence over both containers.
 
@@ -71,7 +71,7 @@ Return one `{ index, eligible }` per candidate in preference order. A planner ca
 
 If the selected planner cannot load, fails, times out, or returns an invalid plan, the turn continues with a `recall_failed` omission. T3 skips automatic recall for that turn without retrying with the built-in planner. Manually attached knowledge is independent.
 
-Explicit search does not use the recall plan. When the selected installed release is stopped, or its search service has another version, fails, times out or returns invalid scores, the search fails with a scoring error and is not retried with the built-in scoring. Local containers do not change explicit search.
+Explicit search does not use the recall plan. When the selected installed release is stopped, or its search service has another version, fails, times out or returns invalid scores, the search fails with a scoring error and is not retried with the built-in scoring. If you disabled the plugin, enable it again or turn off **Memory search, recall and curation** in its settings, then restart the server or desktop app. Local containers do not change explicit search.
 
 ## Plan scheduled curation with TraceDecay
 

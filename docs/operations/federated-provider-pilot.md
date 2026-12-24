@@ -416,7 +416,7 @@ The feature installer also accepts one browser-only release. The [PR Lens instru
 
 Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. To use an installed footer replacement, run `t3 plugins feature footer t3/composer-layout/compact`, or turn it on from the plugin's page in **Settings → Plugins**, then restart and reload. `t3 plugins feature footer default` restores the built-in footer. The editor is a separate choice, and a custom build's explicit `selectedReplacement` takes precedence.
 
-Before downgrading to a host without footer selection, run `t3 plugins feature footer default` on the newer host. Older hosts reject the saved footer field even when its plugin is disabled. Resetting the footer keeps the selected editor.
+Before downgrading to a host without footer selection, run `t3 plugins feature footer default` on the newer host. Older hosts reject the saved footer field even when its plugin is disabled. Resetting the footer keeps the selected editor. The previous selection still contains the footer, so avoid `t3 plugins feature rollback` on the older host until another feature change replaces that selection.
 
 ### Choose an installed editor
 

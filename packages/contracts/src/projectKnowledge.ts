@@ -596,7 +596,7 @@ export class ProjectKnowledgeError extends Schema.TaggedError<ProjectKnowledgeEr
       case "invalid_cursor":
         return "This search continuation belongs to another query. Search again.";
       case "scoring":
-        return "Project knowledge scoring failed. Try a smaller query or try again.";
+        return "Project knowledge scoring failed. If you selected a memory plugin, check that it's enabled in Settings → Plugins and restart the server. Otherwise, try a smaller query.";
       case "storage":
         return "Project knowledge storage is unavailable.";
       case "superseded":
