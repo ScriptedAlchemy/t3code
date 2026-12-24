@@ -266,6 +266,7 @@ import {
 import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as CloudCliState from "./cloud/CliState.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
+import { holdOtherAddress, refuseAnsweredPort } from "./desktopPort.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServerRestart from "./cloud/serverRestart.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
@@ -464,7 +465,19 @@ const layerHttpServer = Layer.unwrap(
       tailscaleServeEnabled: config.tailscaleServeEnabled,
       privateNetworkOnly: config.privateNetworkOnly,
     });
-    yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
+    const desktop = config.mode === "desktop";
+    let settleOtherAddress = (_server: NodeHttp.Server): Effect.Effect<void> => Effect.void;
+    let httpServer: NodeHttp.Server | undefined;
+    if (ManagedLimits.allowsRemoteClients(policy)) {
+      settleOtherAddress = yield* holdOtherAddress(bindHost, config.port, desktop);
+    } else if (desktop) {
+      yield* refuseAnsweredPort(config.port);
+    }
+    yield* ManagedLimits.closeTailscaleServeTo(policy, {
+      host: bindHost,
+      port: config.port,
+      desktop,
+    });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
     return NodeHttpServer.layer(
       () => {
@@ -477,6 +490,7 @@ const layerHttpServer = Layer.unwrap(
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
+        httpServer = server;
         return server;
       },
       {
@@ -489,7 +503,14 @@ const layerHttpServer = Layer.unwrap(
         // `threshold` when context takeover is disabled).
         websocket: { perMessageDeflate: true },
       },
-    ).pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
+    ).pipe(
+      (layer) =>
+        Layer.effectDiscard(
+          Effect.suspend(() => (httpServer ? settleOtherAddress(httpServer) : Effect.void)),
+        ).pipe(Layer.provideMerge(layer)),
+      Layer.merge(layerSpawner),
+      Layer.merge(layerFileSystem),
+    );
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
@@ -680,6 +701,8 @@ const layerServerEnvironment = ServerEnvironment.layer.pipe(
 );
 
 const layerAuth = EnvironmentAuth.layer.pipe(
+  // Only here, not in the CLI's layer, which runs beside a live server.
+  Layer.tap((context) => EnvironmentAuth.revokeDesktopSessions.pipe(Effect.provide(context))),
   Layer.provideMerge(layerPersistence),
   Layer.provide(layerServerEnvironment),
   Layer.provide(ServerSecretStore.layer),

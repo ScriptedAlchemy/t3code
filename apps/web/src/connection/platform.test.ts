@@ -413,4 +413,11 @@ describe("desktop-local bearer cache across token changes", () => {
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
   });
+
+  it("logs in again once the server restarted, which refuses the old bearer", () => {
+    const cached = { signature: "http://a|ws://a", registration: {} as never, serverPid: 1 };
+
+    expect(canReuseCachedPlatformRegistration(cached, "http://a|ws://a", 0, 1)).toBe(true);
+    expect(canReuseCachedPlatformRegistration(cached, "http://a|ws://a", 0, 2)).toBe(false);
+  });
 });

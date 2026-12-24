@@ -263,6 +263,9 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
             : bootstrap.desktopBootstrapToken
               ? { bootstrapToken: bootstrap.desktopBootstrapToken }
               : {}),
+        ...(snapshot.ready && Option.isSome(snapshot.activePid)
+          ? { serverPid: snapshot.activePid.value }
+          : {}),
       });
     }
     return bootstraps;
@@ -282,8 +285,6 @@ export const getLocalEnvironmentBearerToken = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.String,
   handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBearerToken")(function* () {
-    const attached = yield* (yield* DesktopBackendPool.DesktopBackendPool).attachedHomeOwner;
-    if (Option.isSome(attached)) return attached.value.token;
     const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
     return yield* localAuth.getBearerToken;
   }),

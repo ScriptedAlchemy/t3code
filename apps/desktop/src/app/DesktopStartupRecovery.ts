@@ -33,7 +33,8 @@ export type StartupRecoveryOffer =
   | { readonly _tag: "Update"; readonly version: string }
   | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
   | { readonly _tag: "Releases" }
-  | { readonly _tag: "ManagedPolicy" };
+  | { readonly _tag: "ManagedPolicy" }
+  | { readonly _tag: "None" };
 
 const STARTUP_RECOVERY_ACTIONS = ["update", "releases", "copy", "quit"] as const;
 type StartupRecoveryAction = (typeof STARTUP_RECOVERY_ACTIONS)[number];
@@ -50,6 +51,8 @@ export function resolveStartupRecoveryOffer(
   update: DesktopUpdateState,
   kind: BackendStartupFailure["kind"],
 ): StartupRecoveryOffer {
+  // The failure's own text says what to do; no other version can help.
+  if (kind === "port-in-use") return { _tag: "None" };
   if (
     update.status === "downloading" &&
     update.availableVersion !== null &&
@@ -117,6 +120,8 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
         ),
         action: "",
       };
+    case "None":
+      return { text: "", action: "" };
   }
 }
 
@@ -148,7 +153,7 @@ pre{flex:1;min-height:60px;margin:0;overflow:auto;background:var(--code);border:
 </style></head><body>
 <h1>${title}</h1>
 <p>${escapeHtml(input.failure.reason)}</p>
-<p>${escapeHtml(offer.text)}</p>
+${offer.text && `<p>${escapeHtml(offer.text)}</p>`}
 <div class="actions">${offer.action}${actionLink("copy", m(msg("Copy details")))}${actionLink("quit", m(msg({ context: "button, quits the app" })`Quit`))}</div>
 <pre>${escapeHtml(output.length > 0 ? output : m(msg("The server wrote no output.")))}</pre>
 <p class="muted">${escapeHtml(footer)}</p>

@@ -102,7 +102,14 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
   return Effect.fn("clientRuntime.connection.broker.primary")(function* (
     target: PrimaryConnectionTarget,
   ) {
-    const bearerToken = yield* auth.bearerToken;
+    // The token first: waiting for it can outlast a move to another port.
+    const readCurrent = Effect.gen(function* () {
+      const bearerToken = yield* auth.bearerToken;
+      const address = auth.address === undefined ? Option.none() : yield* auth.address;
+      const { httpBaseUrl, wsBaseUrl } = Option.getOrElse(address, () => target);
+      return { bearerToken, httpBaseUrl, wsBaseUrl };
+    });
+    const { bearerToken, httpBaseUrl, wsBaseUrl } = yield* readCurrent;
     if (Option.isNone(bearerToken)) {
       return {
         environmentId: target.environmentId,
@@ -114,13 +121,35 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       } satisfies PreparedConnection;
     }
 
-    const authorized = yield* remote.authorizeBearer({
-      expectedEnvironmentId: target.environmentId,
-      httpBaseUrl: target.httpBaseUrl,
-      wsBaseUrl: target.wsBaseUrl,
-      bearerToken: bearerToken.value,
-      connectionMethod: "direct",
-    });
+    // A restarted server can move, and refuses the token of the server before it.
+    const confirmSameServer = readCurrent.pipe(
+      Effect.flatMap((current) =>
+        current.httpBaseUrl === httpBaseUrl &&
+        Option.getOrUndefined(current.bearerToken) === bearerToken.value
+          ? Effect.void
+          : Effect.fail(
+              new ConnectionTransientError({
+                reason: "endpoint-unavailable",
+                detail: "The local server restarted.",
+              }),
+            ),
+      ),
+    );
+    const authorized = yield* remote
+      .authorizeBearer({
+        expectedEnvironmentId: target.environmentId,
+        httpBaseUrl,
+        wsBaseUrl,
+        bearerToken: bearerToken.value,
+        connectionMethod: "direct",
+        confirmAddress: confirmSameServer,
+      })
+      .pipe(
+        // Blocked connections do not retry by themselves, so only a current token may block.
+        Effect.tapError((error) =>
+          error._tag === "ConnectionBlockedError" ? confirmSameServer : Effect.void,
+        ),
+      );
     return {
       ...authorized,
       target,

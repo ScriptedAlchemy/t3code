@@ -4,7 +4,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
 import { verifyLoopbackDiscoveryProof } from "@t3tools/client-runtime/connection";
-import { AuthSessionId } from "@t3tools/contracts";
+import { AuthSessionId, DESKTOP_SHARED_HOME_SUBJECT } from "@t3tools/contracts";
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";
@@ -108,11 +108,52 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   );
 });
 
+const HOME_OWNER_PUBLISH_GRACE = Duration.seconds(20);
+
+/**
+ * Like `readLiveHomeOwner`, for an owner that may still be starting: a server takes the lock first
+ * and records itself only once it is ready.
+ */
+export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(
+  function* () {
+    while (true) {
+      const owner = yield* readLiveHomeOwner();
+      if (Option.isSome(owner)) return owner.value;
+      yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+    }
+  },
+  Effect.timeoutOption(HOME_OWNER_PUBLISH_GRACE),
+);
+
 const decodeSession = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ sessionId: AuthSessionId, token: Schema.String })),
 );
 
-export type HomeOwnerSession = { readonly port: number; readonly token: string };
+export type HomeOwnerSession = {
+  readonly pid: number;
+  readonly port: number;
+  readonly token: string;
+  readonly environmentId: string;
+};
+
+const readEnvironmentId = Effect.fn("DesktopHomeOwner.readEnvironmentId")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const { path, stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
+  return (yield* fs.readFileString(path.join(stateDir, "environment-id"))).trim();
+});
+
+/**
+ * Whether the server at `port` signed `token`, without sending the part that makes it usable. The
+ * answer covers a fresh nonce and the port, so another server cannot replay or relay one.
+ */
+export const signedToken = Effect.fn("DesktopHomeOwner.signedToken")(function* (
+  session: Omit<HomeOwnerSession, "pid">,
+) {
+  const nonce = Hex.encode(yield* (yield* SecureRandom.SecureRandom).randomBytes(32));
+  return yield* Effect.promise((signal) =>
+    verifyLoopbackDiscoveryProof({ ...session, nonce, fetchProof: fetch, signal }),
+  ).pipe(Effect.timeoutOrElse({ duration: "3 seconds", orElse: () => Effect.succeed(false) }));
+});
 
 export const authenticateHomeOwner = Effect.fn("DesktopHomeOwner.authenticateHomeOwner")(
   function* (owner: HomeOwner) {
@@ -128,10 +169,7 @@ export const authenticateHomeOwner = Effect.fn("DesktopHomeOwner.authenticateHom
     // Only the server can attest its enforced policy. A separately launched CLI cannot.
     if (yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read)
       return Option.none<HomeOwnerSession>();
-    const fs = yield* FileSystem.FileSystem;
-    const environmentId = (yield* fs.readFileString(
-      environment.path.join(environment.stateDir, "environment-id"),
-    )).trim();
+    const environmentId = yield* readEnvironmentId();
     if (!environmentId) return Option.none<HomeOwnerSession>();
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const sessionCommand = (args: ReadonlyArray<string>) =>
@@ -156,30 +194,22 @@ export const authenticateHomeOwner = Effect.fn("DesktopHomeOwner.authenticateHom
           ),
         )
         .pipe(Effect.timeout("15 seconds"));
-    const nonce = Hex.encode(yield* (yield* SecureRandom.SecureRandom).randomBytes(32));
     const desktopScope = yield* Scope.Scope;
     return yield* Effect.acquireUseRelease(
-      sessionCommand(["issue", "--label", "T3 Code Desktop", "--json"]).pipe(
-        Effect.flatMap(decodeSession),
-      ),
-      (session) =>
-        Effect.promise((signal) =>
-          verifyLoopbackDiscoveryProof({
-            token: session.token,
-            environmentId,
-            port: owner.port,
-            nonce,
-            fetchProof: fetch,
-            signal,
-          }),
-        ).pipe(
-          Effect.timeout("3 seconds"),
-          Effect.map((verified) =>
-            verified
-              ? Option.some({ port: owner.port, token: session.token })
-              : Option.none<HomeOwnerSession>(),
-          ),
-        ),
+      sessionCommand([
+        "issue",
+        "--label",
+        "T3 Code Desktop",
+        "--subject",
+        DESKTOP_SHARED_HOME_SUBJECT,
+        "--json",
+      ]).pipe(Effect.flatMap(decodeSession)),
+      ({ token }) => {
+        const session = { pid: owner.pid, port: owner.port, token, environmentId };
+        return signedToken(session).pipe(
+          Effect.map((signed) => (signed ? Option.some(session) : Option.none<HomeOwnerSession>())),
+        );
+      },
       ({ sessionId }, exit) => {
         const revoke = sessionCommand(["revoke", sessionId]).pipe(Effect.ignore);
         return Exit.isSuccess(exit) && Option.isSome(exit.value)

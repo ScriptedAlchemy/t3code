@@ -118,6 +118,7 @@ describe("DesktopWslBackend", () => {
         }),
       attachedHomeOwner: Effect.succeedNone,
       connectToHomeOwner: Effect.die("unexpected home owner"),
+      followHomeOwner: Effect.succeed(false),
       unregister: () =>
         Effect.sync(() => {
           registeredWsl = undefined;
