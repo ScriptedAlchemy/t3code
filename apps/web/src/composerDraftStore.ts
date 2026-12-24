@@ -445,6 +445,25 @@ export function transitionPluginDraft(
   };
 }
 
+/** Check before any write: the store refuses a disallowed move without reporting it. */
+export function canMoveDraftToProject(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
+  draftId: DraftId,
+  projectRef: ScopedProjectRef,
+): boolean {
+  const session = state.draftThreadsByThreadKey[draftId];
+  const draft = state.draftsByThreadKey[draftId];
+  if (
+    !session ||
+    !draft ||
+    (session.environmentId === projectRef.environmentId &&
+      session.projectId === projectRef.projectId)
+  ) {
+    return true;
+  }
+  return transitionPluginDraft(draft, { ...projectRef, threadId: session.threadId }) !== null;
+}
+
 function clearDraftKnowledgeReferences(draft: ComposerThreadDraftState): ComposerThreadDraftState {
   if (!draft.knowledgeContexts?.length) return draft;
   return {
