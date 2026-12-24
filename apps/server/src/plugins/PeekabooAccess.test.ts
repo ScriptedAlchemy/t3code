@@ -53,6 +53,11 @@ it.layer(layer)("Peekaboo access", (it) => {
           (yield* boot(baseDir, { uuid: "0A0A0A0A-0000-4000-8000-000000000B0B" })).current(),
         ).toBeUndefined();
         expect((yield* boot(baseDir, { userId: 502 })).current()).toBeUndefined();
+        expect(
+          (yield* boot(baseDir, {
+            environmentId: EnvironmentId.make("environment:other"),
+          })).current(),
+        ).toBeUndefined();
 
         const raise = {
           action: "set-level",

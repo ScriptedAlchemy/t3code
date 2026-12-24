@@ -235,7 +235,9 @@ const peekabooRequest = Effect.fn("test.peekabooRequest")(function* (
   registry: FeaturePreviews.FeaturePreviews["Service"],
   ordinal: number,
   isCurrent = Effect.succeed(true),
+  caller = { scope, sessionId: "agent" },
 ) {
+  const { threadId } = caller.scope;
   const run = makeRun(threadId, RunId.make("run:" + ordinal), now, { status: "running" });
   const message = makeMessage(threadId, run.userMessageId, now, {
     role: "user",
@@ -253,10 +255,10 @@ const peekabooRequest = Effect.fn("test.peekabooRequest")(function* (
   const admitted = registry.peekabooRequests(threadId)?.get(run.id);
   if (!admitted) return yield* Effect.die("Expected an admitted Peekaboo request");
   return yield* registry.bind({
-    peekaboo: { request: admitted, sessionId: "agent", isCurrent },
+    peekaboo: { request: admitted, sessionId: caller.sessionId, isCurrent },
     pluginId: PEEKABOO_PLUGIN_ID,
     generation: "generation",
-    scope,
+    scope: caller.scope,
     operationId: "op",
   });
 });
@@ -873,6 +875,143 @@ describe("shared feature preview sessions", () => {
         if (raise) expect((yield* Fiber.join(raise))._tag).toBe("Failure");
         yield* Fiber.join(changing);
         expect((yield* boot(baseDir, { environmentId })).current()).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "restores one environment's grant for every session after restart and revokes them together",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const local = {
+          environmentId,
+          baseDir: yield* fs.realPath(yield* fs.makeTempDirectoryScoped()),
+        };
+        const other = {
+          environmentId: EnvironmentId.make("environment:other"),
+          baseDir: yield* fs.realPath(yield* fs.makeTempDirectoryScoped()),
+        };
+        // Each start reads only what the previous one saved.
+        const startHost = Effect.fn("test.startPeekabooHost")(function* (selected: typeof local) {
+          const access = yield* boot(selected.baseDir, { environmentId: selected.environmentId });
+          const context = yield* Layer.build(
+            layer(
+              (id) => ({ ...thread, id }),
+              selected.environmentId,
+              undefined,
+              Layer.succeed(PeekabooAccess.PeekabooAccess, access),
+            ),
+          );
+          const registry = Context.get(context, FeaturePreviews.FeaturePreviews);
+          let clicks = 0;
+          yield* registry.register({
+            pluginId: PEEKABOO_PLUGIN_ID,
+            releaseId: "v1",
+            generation: "generation",
+            isCurrent: () => true,
+            implementation: {
+              declaration: { localId: "window", title: "Peekaboo", version: "1" },
+              capture: ({ authorize }) => authorize.pipe(Effect.as(captured)),
+              click: ({ authorize }) =>
+                authorize.pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      clicks++;
+                    }),
+                  ),
+                ),
+            },
+          });
+          let ordinal = 0;
+          const observe = Effect.fn("test.observeAs")(function* (name: string) {
+            const callerScope = {
+              ...scope,
+              environmentId: selected.environmentId,
+              threadId: ThreadId.make("thread:" + name),
+            };
+            const bound = yield* peekabooRequest(registry, ++ordinal, undefined, {
+              scope: callerScope,
+              sessionId: name,
+            });
+            const handle = yield* bound.open("window", target);
+            const { observation } = yield* bound.observe(handle);
+            return {
+              ...handle,
+              environmentId: callerScope.environmentId,
+              threadId: callerScope.threadId,
+              mediaId: observation.mediaId,
+              x: 0,
+              y: 0,
+            };
+          });
+          return {
+            registry,
+            host: (yield* access.executionHost)!,
+            services: { access, previews: registry, installed: undefined },
+            observe,
+            clicks: () => clicks,
+          };
+        });
+        const agent = (name: string) => ({
+          scopes: [AuthNativeInputScope],
+          peekabooSessionId: name,
+        });
+        const accessOff = { code: "forbidden", reason: "access-off" };
+
+        yield* Effect.gen(function* () {
+          const first = yield* startHost(local);
+          const second = yield* startHost(other);
+          const enable = {
+            action: "enable",
+            environmentId,
+            executionHost: first.host.id,
+          } as const;
+          yield* PeekabooAccess.manage(enable, first.services);
+          yield* first.registry.click(yield* first.observe("one"), agent("one"));
+
+          // The same Mac and user confer nothing on another environment.
+          expect(yield* Effect.flip(second.observe("one"))).toMatchObject(accessOff);
+          yield* Effect.flip(PeekabooAccess.manage(enable, second.services));
+          expect(yield* Effect.flip(second.observe("one"))).toMatchObject(accessOff);
+          yield* PeekabooAccess.manage(
+            { ...enable, environmentId: other.environmentId, executionHost: second.host.id },
+            second.services,
+          );
+        }).pipe(Effect.scoped);
+
+        yield* Effect.gen(function* () {
+          const restarted = yield* startHost(local);
+          const names = ["one", "two"];
+          for (const name of names)
+            yield* restarted.registry.click(yield* restarted.observe(name), agent(name));
+          expect(restarted.clicks()).toBe(2);
+
+          const frames = yield* Effect.forEach(names, (name) => restarted.observe(name));
+          // Sharing the grant does not share a session's frame.
+          expect(
+            yield* Effect.flip(restarted.registry.click(frames[0]!, agent("two"))),
+          ).toMatchObject({ code: "forbidden" });
+          yield* PeekabooAccess.manage({ action: "revoke" }, restarted.services);
+          for (const [index, name] of names.entries()) {
+            const frame = frames[index]!;
+            expect(yield* Effect.flip(restarted.registry.frame(frame, reader))).toMatchObject({
+              code: "ended",
+            });
+            expect(yield* Effect.flip(restarted.registry.click(frame, agent(name)))).toMatchObject(
+              accessOff,
+            );
+          }
+          expect(restarted.clicks()).toBe(2);
+        }).pipe(Effect.scoped);
+
+        yield* Effect.gen(function* () {
+          const revoked = yield* startHost(local);
+          for (const name of ["one", "two"])
+            expect(yield* Effect.flip(revoked.observe(name))).toMatchObject(accessOff);
+          const unaffected = yield* startHost(other);
+          yield* unaffected.registry.click(yield* unaffected.observe("one"), agent("one"));
+          expect(unaffected.clicks()).toBe(1);
+        }).pipe(Effect.scoped);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
