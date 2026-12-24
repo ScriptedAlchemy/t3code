@@ -57,6 +57,7 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       if (
         typeof entry?.module !== "string" ||
         typeof entry?.file !== "string" ||
+        (entry.esm !== undefined && entry.esm !== true) ||
         !/^[a-f0-9]{8}$/.test(entry.file) ||
         !/^(app|server)\.asar\/(apps\/server\/dist\/[^/\\]+\.mjs|node_modules\/(?:undici|node-pty|ffi-rs|@ff-labs\/fff-node)\/[\w/-]+\.js)$/.test(
           entry.module,
@@ -66,7 +67,7 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       const source = NodePath.join(prepared, entry.file);
       const destination = NodePath.join(
         active,
-        cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module)),
+        cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module), entry.esm),
       );
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
@@ -219,12 +220,21 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (NodePath.basename(active) !== portableCacheFolder())
     throw new Error("Packaged engine cache folder format is unsupported");
   const candidates = [`apps/server/dist/${cli}`, `apps/server/dist/${server}`, ...modules];
-  const entries: Array<{ module: string; file: string }> = [];
+  const entries: Array<{ module: string; file: string; esm?: true }> = [];
   for (const module of candidates) {
-    const key = cacheKey(active, NodePath.join(resources, archive, module));
+    // Some packages export ES modules as .js even through require(). Use the
+    // key the packaged engine actually wrote and preserve its type on relocation.
+    const filename = NodePath.join(resources, archive, module);
+    const defaultKey = cacheKey(active, filename);
+    const esm = module.endsWith(".js") && !NodeFS.existsSync(NodePath.join(active, defaultKey));
+    const key = esm ? cacheKey(active, filename, true) : defaultKey;
     if (!NodeFS.existsSync(NodePath.join(active, key))) continue;
     NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
-    entries.push({ module: `${archive}/${module}`, file: key });
+    entries.push({
+      module: `${archive}/${module}`,
+      file: key,
+      ...(esm ? { esm: true as const } : {}),
+    });
     if (process.platform === "win32" && entries.length === MAX_WINDOWS_CACHE_MODULES) break;
   }
   if (![cli, server].every((file) => entries.some((entry) => entry.module.endsWith(`/${file}`))))

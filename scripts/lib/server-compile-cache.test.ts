@@ -38,7 +38,15 @@ const writePackageFixtures = (archive: string) => {
   for (const name of ["node-pty", "ffi-rs", "@ff-labs/fff-node"]) {
     const folder = NodePath.join(archive, "node_modules", name);
     NodeFS.mkdirSync(folder, { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(folder, "index.js"), "module.exports = {};");
+    if (name === "@ff-labs/fff-node") {
+      NodeFS.writeFileSync(
+        NodePath.join(folder, "package.json"),
+        JSON.stringify({ type: "module", main: "index.js" }),
+      );
+      NodeFS.writeFileSync(NodePath.join(folder, "index.js"), "export const answer = 45;");
+    } else {
+      NodeFS.writeFileSync(NodePath.join(folder, "index.js"), "module.exports = {};");
+    }
   }
   const undici = NodePath.join(archive, "node_modules/undici");
   NodeFS.mkdirSync(NodePath.join(undici, "lib"), { recursive: true });
@@ -132,6 +140,7 @@ it.each([
     for (const module of expected) {
       expect(manifest.entries).toContainEqual({
         module: `app.asar/${module}`,
+        ...(module.includes("@ff-labs/") ? { esm: true } : {}),
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       });
     }
@@ -140,6 +149,11 @@ it.each([
     expect(
       seedPreparedCache(NodePath.join(resources, "server-compile-cache"), active, manifest.runtime),
     ).toBe(true);
+    if (platform === "darwin") {
+      const file = NodePath.join(archive, "node_modules/@ff-labs/fff-node/index.js");
+      expect(NodeFS.existsSync(NodePath.join(active, cacheKey(active, file, true)))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(active, cacheKey(active, file, false)))).toBe(false);
+    }
     expect(
       NodeFS.statSync(NodePath.join(resources, "server-compile-cache", manifest.entries[0].file))
         .size,
