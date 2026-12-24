@@ -63,6 +63,14 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./project-worker-metadata": {
+      "types": "./src/projectWorkerMetadata.ts",
+      "import": "./src/projectWorkerMetadata.ts"
+    },
+    "./project-worker-server": {
+      "types": "./src/projectWorkerServer.ts",
+      "import": "./src/projectWorkerServer.ts"
+    },
     "./project-reads-metadata": {
       "types": "./src/projectReadsMetadata.ts",
       "import": "./src/projectReadsMetadata.ts"
