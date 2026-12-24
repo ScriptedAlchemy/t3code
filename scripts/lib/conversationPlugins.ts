@@ -11,6 +11,10 @@ import {
 } from "@t3tools/plugin-thread-context/conversation-metadata";
 import { draftRelease } from "@t3tools/plugin-thread-context/draft-metadata";
 import { indexHelper, indexIdentity } from "@t3tools/plugin-thread-context/index-metadata";
+import {
+  requestNavigationIdentity,
+  requestNavigationRelease,
+} from "@t3tools/plugin-thread-context/request-navigation-metadata";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -20,12 +24,13 @@ import { packFeaturePlugin } from "../pack-feature-plugin.ts";
 import { artifactSha256 } from "./plugin-artifact-staging.ts";
 import { writeCompanion } from "./pluginCompanion.ts";
 
-/** The conversation's plugins with a server half; the composer one runs only in the browser. */
+/** The launch's plugins with a server half; the composer one runs only in the browser. */
 export const conversationServerPlugins = [
   notes.identity.pluginId,
   policy.identity.pluginId,
   conversationIdentity.pluginId,
   indexIdentity.pluginId,
+  requestNavigationIdentity.pluginId,
 ];
 
 const install = Effect.fn("ConversationPlugins.install")(
@@ -38,15 +43,17 @@ const install = Effect.fn("ConversationPlugins.install")(
     const installer = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
       Effect.provide(FeaturePluginInstaller.layer(stateDir)),
     );
-    for (const [name, directory, release] of [
-      ["notes", "context/notes-node", notes.release],
-      ["policy", "context/policy-node", policy.release],
-      ["conversation", "conversation/node", conversationRelease],
+    for (const [name, directory, release, web] of [
+      ["notes", "context/notes-node", notes.release, null],
+      ["policy", "context/policy-node", policy.release, null],
+      ["conversation", "conversation/node", conversationRelease, null],
+      ["requests", "request-navigation/node", requestNavigationRelease, "request-navigation/web"],
     ] as const) {
       const files = path.join(temporary, name, "files");
       const dist = path.join(temporary, name, "companion");
       yield* fs.makeDirectory(files, { recursive: true });
       yield* fs.copy(path.join(fixtures, directory), path.join(files, "node"));
+      if (web) yield* fs.copy(path.join(fixtures, web), path.join(files, "web"));
       const pin = yield* writeCompanion({
         release: release("node/mf-manifest.json"),
         files,
@@ -84,7 +91,7 @@ const install = Effect.fn("ConversationPlugins.install")(
 );
 
 /**
- * Installs the conversation's five plugins, because a stock app loads browser code only from
+ * Installs the last launch's six plugins, because a stock app loads browser code only from
  * installed ones. Returns the index plugin's installed helper.
  */
 export const installConversationPlugins = (stateDir: string) =>

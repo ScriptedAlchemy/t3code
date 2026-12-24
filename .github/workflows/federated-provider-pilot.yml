@@ -717,6 +717,7 @@ jobs:
           vp run --filter @t3tools/plugin-thread-context build:policy-recovery
           vp run --filter @t3tools/plugin-thread-context build:context
           vp run --filter @t3tools/plugin-thread-context build:conversation
+          vp run --filter @t3tools/plugin-thread-context build:request-navigation
           vp run --filter @t3tools/plugin-thread-context build:index
           companion="$PWD/examples/plugin-thread-context/dist/index-companion"
           echo 'T3CODE_DESKTOP_INDEX_FIXTURE=true' >> "$GITHUB_ENV"
@@ -831,9 +832,13 @@ jobs:
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --remote-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/remote"
 
-      - name: Recover policy work across launches with and without its code
+      - name: Install Chromium to pair with the packaged server
         if: matrix.variant == 'stock'
-        timeout-minutes: 8
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Recover policy work and open requests from an installed plugin
+        if: matrix.variant == 'stock'
+        timeout-minutes: 12
         env:
           NODE_OPTIONS: ""
         run: |
