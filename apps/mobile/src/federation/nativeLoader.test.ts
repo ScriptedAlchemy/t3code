@@ -37,7 +37,7 @@ const release: NativePluginRelease = {
     container: "native_notes",
   },
 };
-const selected = () => ({ format: 1, plugins: [{ enabled: true, release }] });
+const selected = (enabled = true) => ({ format: 1, plugins: [{ enabled, release }] });
 const remote = () => ({
   nativePlugin: defineNativePlugin(
     release,
@@ -135,6 +135,17 @@ describe("native runtime version resolution", () => {
 });
 
 describe("native artifact loading", () => {
+  it("shows no pages and contacts no origin for empty or disabled selections", async () => {
+    const load = rs.fn(async () => remote());
+    for (const selection of [{ format: 1, plugins: [] }, selected(false)]) {
+      const runtime = initializeNativePluginRuntime(selection, host, identity, load);
+      await runtime.ready;
+      expect(runtime.registry.getSnapshot()).toEqual([]);
+      runtime.dispose();
+    }
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("refuses an incompatible installed binary before contacting the artifact origin", async () => {
     const load = rs.fn(async () => remote());
     for (const incompatible of [

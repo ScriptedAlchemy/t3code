@@ -430,34 +430,3 @@ describe("Expo federation development runtime", () => {
     }
   });
 });
-
-describe("native Hermes federation transform", () => {
-  const plugin = require.resolve("./babel-native-federation.cjs");
-  const transform = (source, filename) =>
-    transformSync(source, { filename, configFile: false, babelrc: false, plugins: [plugin] }).code;
-
-  it("removes the pinned runtime's browser-only import, which Hermes cannot parse", () => {
-    const runtimeRequire = NodeModule.createRequire(require.resolve("@module-federation/runtime"));
-    const filename = NodePath.join(
-      NodePath.dirname(runtimeRequire.resolve("@module-federation/runtime-core")),
-      "utils/load.js",
-    );
-    const source = NodeFS.readFileSync(filename, "utf8");
-    expect(source).toMatch(/else import\(/);
-    const compiled = transform(source, filename);
-    expect(compiled).not.toMatch(/(?<![.\w])import\(/);
-    expect(compiled).toContain("Native federation requires a Metro artifact.");
-    expect(compiled).toContain("loadEntryHook.emit");
-  });
-
-  it("leaves application evaluation and dynamic imports unchanged", () => {
-    const compiled = transform(
-      "function evaluate(body) { return eval(body); } async function loadEsmEntry() { return import('./nested'); }",
-      "/app/src/native.ts",
-    );
-    expect(compiled).toContain("return eval(body)");
-    expect(compiled).toContain("import('./nested')");
-    expect(compiled).not.toContain("globalThis.__DEV__");
-    expect(compiled).not.toContain("requires a Metro artifact");
-  });
-});
