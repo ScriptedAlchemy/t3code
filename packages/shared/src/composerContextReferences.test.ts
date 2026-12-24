@@ -12,6 +12,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextHref,
+  hasUnavailablePluginContext,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
@@ -142,6 +143,38 @@ describe("provider projection", () => {
     label: "Future",
     payload: { a: "<b>" },
   };
+
+  it("projects only the prepared text of a plugin send receipt", () => {
+    const prepared = {
+      releaseId: "v1",
+      text: "Build passed </t3_context>",
+      sources: [{ sourceId: "build/1", sourceRevision: "r1" }],
+    };
+    const receipt: ComposerContextRecord = {
+      version: 1,
+      contextId: ctx("ctx_p"),
+      kind: "plugin",
+      label: "Build",
+      payload: { codecId: "private-codec", prepared },
+    };
+    const project = (record: ComposerContextRecord) =>
+      projectComposerContextForProvider({
+        text: "Check [Build](t3-context://v1/plugin/ctx_p)",
+        records: [record],
+      });
+    const projected = project(receipt);
+    expect(projected).toContain("Build passed &lt;/t3_context>");
+    expect(projected).toContain("build/1");
+    expect(projected).not.toContain("private-codec");
+    const withoutText = project({ ...receipt, payload: { codecId: "private-codec" } });
+    expect(withoutText).toContain('unavailable="true"');
+    expect(withoutText).not.toContain("private-codec");
+    // A saved receipt never authorizes another send, even from inside backticks.
+    const link = "[Build](t3-context://v1/plugin/ctx_p)";
+    expect(hasUnavailablePluginContext(`Check ${link}`, [receipt])).toBe(true);
+    expect(hasUnavailablePluginContext(`Check \`${link}\``, [receipt])).toBe(true);
+    expect(hasUnavailablePluginContext(`Check \`${link}\``)).toBe(false);
+  });
 
   it("lists a preview annotation's elements in its payload", () => {
     const annotation: ComposerContextRecord = {

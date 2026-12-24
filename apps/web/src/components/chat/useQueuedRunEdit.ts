@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  hasUnavailablePluginContext,
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -135,6 +136,9 @@ export async function submitQueuedRunEdit(input: {
   const m = await getMessages();
   const { environmentId, draftTarget, editing, content } = input;
   const editText = trimMessageText(content.prompt);
+  // The edit draft holds no plugin records; the queued message's own would be saved back unread.
+  if (hasUnavailablePluginContext(editText, editing.context?.records))
+    return m(msg("This context is no longer available. Remove it or attach it again."));
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const m = await getMessages();

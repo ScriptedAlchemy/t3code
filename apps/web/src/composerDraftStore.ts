@@ -907,6 +907,14 @@ interface ComposerDraftStoreState {
   /** Remembers that a held approval message was put back in this draft. */
   addRestoredMessage: (threadRef: ComposerThreadTarget, restored: RestoredHeldMessage) => void;
   setExtensionContext: (target: ScopedThreadRef, context: ComposerContextDraft | null) => boolean;
+  /** Adds an inline record and its reference, at the caret when the composer is open. */
+  addExtensionContext: (target: ScopedThreadRef, record: PluginContextRecord) => boolean;
+  /** Swaps every inline record at once. Refuses if the draft no longer holds the ones that were read. */
+  replaceExtensionContexts: (
+    target: ScopedThreadRef,
+    previous: ReadonlyArray<PluginContextRecord>,
+    next: ReadonlyArray<PluginContextRecord>,
+  ) => boolean;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
     threadRef: ComposerThreadTarget,
@@ -3866,6 +3874,51 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set({ draftsByThreadKey });
           return true;
         },
+        addExtensionContext: (target, record) => {
+          const key = resolveComposerDraftKey(get(), target);
+          const before = key ? get().draftsByThreadKey[key] : undefined;
+          if (
+            !key ||
+            before?.extensionContext ||
+            (before?.extensionContexts?.length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS
+          )
+            return false;
+          const placedAtCaret = contextInsertionHandlers.get(key)?.([record]) ?? false;
+          set((state) => {
+            const existing = state.draftsByThreadKey[key] ?? createEmptyThreadDraft();
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [key]: {
+                  ...existing,
+                  prompt: placedAtCaret
+                    ? existing.prompt
+                    : ensureInlineContextReferences(existing.prompt, [record]),
+                  extensionContexts: [...(existing.extensionContexts ?? []), record],
+                },
+              },
+            };
+          });
+          return true;
+        },
+        replaceExtensionContexts: (target, previous, next) => {
+          const key = resolveComposerDraftKey(get(), target);
+          const existing = key ? get().draftsByThreadKey[key] : undefined;
+          if (
+            !key ||
+            !existing ||
+            existing.extensionContexts !== previous ||
+            next.length !== previous.length
+          )
+            return false;
+          set((state) => ({
+            draftsByThreadKey: {
+              ...state.draftsByThreadKey,
+              [key]: { ...existing, extensionContexts: next },
+            },
+          }));
+          return true;
+        },
         setPrompt: (threadRef, prompt) => {
           const current = get();
           const threadKey = resolveComposerDraftKey(current, threadRef);
@@ -3877,9 +3930,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = { ...existing, prompt };
             if (existing.extensionContexts?.length) {
               const refs = collectComposerContextReferences(prompt);
-              nextDraft.extensionContexts = existing.extensionContexts.filter((record) =>
+              const kept = existing.extensionContexts.filter((record) =>
                 refs.some((ref) => ref.kind === "plugin" && ref.contextId === record.contextId),
               );
+              // Sends compare this list by identity, and a finished image rewrites the prompt.
+              if (kept.length < existing.extensionContexts.length)
+                nextDraft.extensionContexts = kept;
             }
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

@@ -8,11 +8,14 @@ import {
   type ElementContextDetails,
   type EnvironmentId,
   type KnownComposerContextRecord,
+  type PluginContextPrepared,
+  PluginContextReceiptPayload,
   type PluginContextScope,
   type ScopedThreadRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
+import * as Schema from "effect/Schema";
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -277,7 +280,7 @@ export function pluginContextMatchesScope(scope: PluginContextScope, target: Plu
   );
 }
 
-/** Inline plugin records have no live codec binding on these send paths. */
+/** Admission without a live codec: native sends, and web references that have no record. */
 export function hasUnavailablePluginContext(
   text: string,
   records: ReadonlyArray<ComposerContextRecord> = [],
@@ -292,12 +295,16 @@ export function hasUnavailablePluginContext(
     if (record.payload !== undefined) available.add(record.contextId);
   }
   if (!text.includes("](t3-context://v1/plugin/")) return false;
+  // As in the provider projection, a link in backticks is an example only while nothing is attached
+  // to it. An attached receipt would otherwise send its old prepared text again.
+  const attached = new Set(records.map((record) => record.contextId));
   const examples = codeRanges(text, true);
   return collectComposerContextReferences(text).some(
     (ref) =>
       ref.kind === "plugin" &&
       !available.has(ref.contextId) &&
-      !examples.some((range) => range.start <= ref.start && ref.end <= range.end),
+      (attached.has(ref.contextId) ||
+        !examples.some((range) => range.start <= ref.start && ref.end <= range.end)),
   );
 }
 
@@ -505,6 +512,31 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
   }
 }
 
+const isPreparedReceipt = Schema.is(PluginContextReceiptPayload);
+
+/** What a sent message told the agent. A draft's payload and saved preview never count as sent. */
+export function sentPluginContext(
+  record: ComposerContextRecord | undefined,
+): PluginContextPrepared | null {
+  if (record?.kind !== "plugin" || "pluginId" in record || !("payload" in record)) return null;
+  const { payload } = record;
+  return isPreparedReceipt(payload) ? payload.prepared : null;
+}
+
+/** Whether a message carries plugin context that was read for a turn starting right away. */
+export function carriesPluginReceipt(
+  context: { readonly records: ReadonlyArray<ComposerContextRecord> } | undefined,
+): boolean {
+  return (
+    context?.records.some((record) => record.kind === "plugin" && !("pluginId" in record)) ?? false
+  );
+}
+
+function preparedPluginText(record: ComposerContextRecord): string | null {
+  const prepared = sentPluginContext(record);
+  return prepared && JSON.stringify({ text: prepared.text, sources: prepared.sources });
+}
+
 function formatEnvelopeEntry(
   kind: ComposerContextKind,
   contextId: ComposerContextId,
@@ -512,14 +544,16 @@ function formatEnvelopeEntry(
   knowledgeText?: string,
 ): string {
   const open = `<${CONTEXT_ENTRY_TAG} kind="${escapeAttribute(kind)}" id="${escapeAttribute(contextId)}"`;
-  // Neither opaque plugin data nor a saved preview is freshly authorized provider input.
-  if (!record || record.kind === "plugin") return `${open} unavailable="true"/>`;
+  const pluginText = record?.kind === "plugin" ? preparedPluginText(record) : null;
+  if (!record || (record.kind === "plugin" && pluginText === null))
+    return `${open} unavailable="true"/>`;
   const body =
-    record.kind === "project-knowledge" && knowledgeText !== undefined
+    pluginText ??
+    (record.kind === "project-knowledge" && knowledgeText !== undefined
       ? knowledgeText
       : "payload" in record
         ? JSON.stringify(record.payload)
-        : formatComposerContextProviderPayload(record);
+        : formatComposerContextProviderPayload(record));
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 

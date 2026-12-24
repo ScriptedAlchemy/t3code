@@ -95,6 +95,18 @@ describe("mobile composer context", () => {
     const collision = { version: 1 as const, records: [terminal] };
     expect(composerContextSendBlockReason(collision, text)).not.toBeNull();
     expect(composerContextSendBlockReason(undefined, "ordinary text")).toBeNull();
+    const receipt = {
+      version: 1 as const,
+      kind: "plugin" as const,
+      contextId: record.contextId,
+      label: record.label,
+      payload: { prepared: preview },
+    };
+    const quoted = `\`${text}\``;
+    expect(
+      composerContextSendBlockReason({ version: 1, records: [receipt] }, quoted),
+    ).not.toBeNull();
+    expect(composerContextSendBlockReason(undefined, quoted)).toBeNull();
     const projected = projectComposerContextForProvider({
       text,
       records: [{ ...record, required: false, prepared: preview }],

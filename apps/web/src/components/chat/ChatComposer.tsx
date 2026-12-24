@@ -8,7 +8,7 @@ import {
   validateComposerInEnvironment,
 } from "./composerPreparation";
 import { ComposerContextActions } from "./ComposerContextActions";
-import { resolveComposerContext } from "./composerContextAction";
+import { resolveComposerContext, resolveInlineComposerContexts } from "./composerContextAction";
 import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -1031,6 +1031,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
   const extensionContext = attachmentDraft.extensionContext;
+  const inlinePluginContexts = attachmentDraft.extensionContexts;
   const extensionScope =
     routeKind === "server" &&
     activeProjectId &&
@@ -1046,7 +1047,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerImages.length +
     composerFiles.length +
     (activeEditingQueuedAttachments?.length ?? 0) +
-    (extensionContext ? 1 : 0);
+    (extensionContext ? 1 : 0) +
+    (inlinePluginContexts?.length ?? 0);
   const composerScopeKey = JSON.stringify([environmentId, attachmentTargetKey]);
   const inlineFileIdSet = (() => {
     if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
@@ -1179,6 +1181,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     knowledgeContexts: composerDraft.knowledgeContexts ?? [],
+    pluginContexts: inlinePluginContexts,
     environmentContexts: composerEnvironmentContexts,
     images: composerImages,
     files: composerFiles,
@@ -1616,7 +1619,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments.length +
       composerThreadContexts.length +
       composerEnvironmentContexts.length +
-      (extensionContext ? 1 : 0),
+      (extensionContext ? 1 : 0) +
+      (inlinePluginContexts?.length ?? 0),
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const slashCommandAtPromptStart =
@@ -2784,7 +2788,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !showPlanFollowUpPrompt &&
       !isSendBusy &&
       !voiceInputActive &&
-      !composerDraftHasUserContent(composerDraft) &&
+      !extensionContext &&
       !messageHasPreparingImages &&
       pendingUserInputs.length === 0 &&
       pendingApprovals.length === 0 ? (
@@ -3186,9 +3190,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             dispatchMode: resolvedDispatchMode,
           }
         : undefined;
+    const blocksInlineContext = inlinePluginContexts?.length
+      ? inlinePluginContexts !== getComposerDraft(attachmentDraftTarget)?.extensionContexts ||
+        !extensionScope ||
+        voiceInputActive ||
+        options?.afterDictation ||
+        !resolveInlineComposerContexts(extensionScope, promptRef.current, inlinePluginContexts)
+      : hasUnavailablePluginContext(promptRef.current);
     if (
-      attachmentDraft.extensionContexts?.length ||
-      hasUnavailablePluginContext(promptRef.current) ||
+      blocksInlineContext ||
       extensionContext !== getComposerDraft(attachmentDraftTarget)?.extensionContext ||
       (extensionContext &&
         (!extensionScope ||
@@ -3351,7 +3361,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const draft = useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget);
         submittedAttachmentCount =
           (draft
-            ? draft.images.length + draft.files.length + (draft.extensionContext ? 1 : 0)
+            ? draft.images.length +
+              draft.files.length +
+              (draft.extensionContext ? 1 : 0) +
+              (draft.extensionContexts?.length ?? 0)
             : 0) + (activeEditingQueuedAttachments?.length ?? 0);
         return submittedAttachmentCount;
       },
@@ -5442,8 +5455,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     />
   );
   const composerContextItems =
-    extensionScope && extensionContext ? (
-      <ComposerContextActions scope={extensionScope} draft={extensionContext} />
+    extensionScope && (extensionContext || inlinePluginContexts?.length) ? (
+      <ComposerContextActions
+        scope={extensionScope}
+        draft={extensionContext}
+        inline={inlinePluginContexts}
+      />
     ) : null;
   const selectedLayout = useUiCompositionValue((snapshot) => snapshot.layout);
   const layoutConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));

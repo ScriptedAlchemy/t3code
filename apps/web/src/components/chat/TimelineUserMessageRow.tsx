@@ -81,6 +81,7 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  sentPluginContext,
 } from "@t3tools/shared/composerContextReferences";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -867,6 +868,7 @@ function UserTimelineRow({
         <UserMessageContextReferenceChip
           reference={reference}
           record={record}
+          plugin={sentPluginContext(resolvedContext.recordsById.get(reference.contextId))}
           messageId={row.message.id}
           sourceThreadId={row.projectedItem?.sourceThreadId}
           annotationImage={annotationImage}

@@ -1080,6 +1080,8 @@ describe("composerDraftStore project draft thread mapping", () => {
       } else {
         expect(after?.extensionContexts?.[0]?.payload).toEqual(record.payload);
         expect(after?.extensionContexts?.[0]?.prepared).toBeUndefined();
+        store.setPrompt(draftId, `${after?.prompt} ![a.png](t3-context://v1/image/a)`);
+        expect(store.getComposerDraft(draftId)?.extensionContexts).toBe(after?.extensionContexts);
         store.setPrompt(draftId, "Replaced");
         expect(store.getComposerDraft(draftId)?.extensionContexts ?? []).toEqual([]);
       }
