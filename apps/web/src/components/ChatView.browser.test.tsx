@@ -2647,8 +2647,8 @@ async function renderNewThreadSend(name: string, options: { readonly elsewhere?:
         await fail("The page is gone.");
         await rs.waitFor(() => {
           for (const { threadId } of launches) {
-            const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, threadId));
-            expect(draftSendState(key).sendInFlight.current).toBe(false);
+            const ref = threadId ? scopeThreadRef(ENVIRONMENT_ID, threadId) : threadRef;
+            expect(draftSendState(scopedThreadKey(ref)).sendInFlight.current).toBe(false);
           }
         });
         toastManager.close();
