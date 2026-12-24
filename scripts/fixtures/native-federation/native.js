@@ -31,6 +31,25 @@ function NoteButton({ title, onPress, disabled = false }) {
   );
 }
 
+function ComposerButtons({ page }) {
+  return (
+    <>
+      <NoteButton
+        title="Insert note"
+        disabled={!page.canInsertComposerToken}
+        onPress={() =>
+          page.insertComposerToken({ kind: "text", text: "Review the native extension result." })
+        }
+      />
+      <NoteButton
+        title="Insert workspace file"
+        disabled={!page.canInsertComposerToken}
+        onPress={() => page.insertComposerToken({ kind: "file", path: "README.md" })}
+      />
+    </>
+  );
+}
+
 function Notes({ parameters, serverRead }) {
   const page = useNativePage();
   const foreground = useColorScheme() === "dark" ? "#f5f5f5" : "#1a1a1a";
@@ -71,18 +90,7 @@ function Notes({ parameters, serverRead }) {
         title="Open note sheet"
         onPress={() => page.openPage("note", { note: "Keep this native route" })}
       />
-      <NoteButton
-        title="Insert note"
-        disabled={!page.canInsertComposerToken}
-        onPress={() =>
-          page.insertComposerToken({ kind: "text", text: "Review the native extension result." })
-        }
-      />
-      <NoteButton
-        title="Insert workspace file"
-        disabled={!page.canInsertComposerToken}
-        onPress={() => page.insertComposerToken({ kind: "file", path: "README.md" })}
-      />
+      <ComposerButtons page={page} />
     </View>
   );
 }
@@ -93,6 +101,7 @@ function Note({ parameters }) {
   return (
     <View style={{ padding: 20, gap: 12 }}>
       <Text style={{ color: foreground }}>{parameters.note}</Text>
+      <ComposerButtons page={page} />
       <NoteButton title="Back to notes" onPress={page.back} />
     </View>
   );

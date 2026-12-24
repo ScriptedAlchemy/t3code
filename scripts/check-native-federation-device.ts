@@ -319,17 +319,27 @@ const isPage = (state: ProbeState, name: string, pageId: string) =>
   state.route.params.pluginId === PLUGIN &&
   state.route.params.pageId === pageId;
 
-function assertDrafts(receipt: Receipt, key: string, otherKey: string, prior?: DraftReceipt) {
+function assertDrafts(
+  receipt: Receipt,
+  key: string,
+  otherKey: string,
+  prior?: DraftReceipt,
+  expectedFiles = 2,
+) {
   const draft = receipt.drafts[key];
   NodeAssert.ok(draft, "The exact retained thread draft must exist.");
   NodeAssert.ok(draft.text.startsWith(ORIGINAL), "The retained thread's original draft was lost.");
   NodeAssert.ok(draft.text.includes(NOTE), "The text token did not reach the exact native draft.");
-  const mention = draft.context?.records.find(
-    (record) => record.kind === "mention" && "path" in record && record.path === "README.md",
-  );
-  NodeAssert.ok(mention, "The file token must be a semantic mention record.");
-  NodeAssert.equal(draft.context?.records.length, 1);
-  NodeAssert.equal(draft.text.split(`t3-context://v1/mention/${mention.contextId}`).length, 2);
+  const records = draft.context?.records ?? [];
+  NodeAssert.equal(records.length, expectedFiles);
+  NodeAssert.equal(new Set(records.map((record) => record.contextId)).size, expectedFiles);
+  for (const record of records) {
+    NodeAssert.ok(
+      record.kind === "mention" && "path" in record && record.path === "README.md",
+      "Each file token must be a semantic mention record.",
+    );
+    NodeAssert.equal(draft.text.split(`t3-context://v1/mention/${record.contextId}`).length, 2);
+  }
   NodeAssert.equal(draft.attachmentCount, 0, "The file reference must not become an attachment.");
   NodeAssert.deepEqual(receipt.drafts[otherKey], {
     text: OTHER,
@@ -610,6 +620,10 @@ const main = Command.make(
       } else {
         yield* device.runOnce(["scroll", "down", "--until", 'label="Federated notes"']);
         const rows = yield* device.nodes;
+        NodeAssert.ok(
+          !rows.some((row) => row.type === "Alert" || row.kind === "alert"),
+          "An iOS alert still covers Settings after the launch prompt.",
+        );
         if (!rows.some((row) => row.label === "Federated notes" && row.enabled && row.hittable))
           return yield* new DeviceError({
             message: "The iOS Federated notes row is not tappable after scrolling Settings.",
@@ -652,6 +666,35 @@ const main = Command.make(
       yield* typeDraft(otherThread, OTHER);
       yield* openThread(longThread);
       yield* typeDraft(longThread, ORIGINAL);
+      const key = `${env.environmentId}:${longThread}`;
+      const otherKey = `${env.environmentId}:${otherThread}`;
+      const insertTokens = Effect.fn("nativeDevice.insertTokens")(function* (
+        surface: "sheet" | "page",
+        before: string,
+      ) {
+        const sheet = surface === "sheet";
+        const route = sheet ? "NativePluginSheet" : "NativePluginPage";
+        const pageId = sheet ? "note" : "notes";
+        const withNote = `${before.trimEnd()} ${NOTE} `;
+        yield* waitRemoteButton("Insert note", true);
+        yield* pressRemote("Insert note");
+        yield* device.waitFor(
+          `text inserted from the native ${surface}`,
+          (state) => isPage(state, route, pageId) && state.composer.draft === withNote,
+        );
+        yield* waitRemoteButton("Insert workspace file", true);
+        yield* pressRemote("Insert workspace file");
+        yield* device.waitFor(
+          `semantic file reference inserted from the native ${surface}`,
+          (state) =>
+            isPage(state, route, pageId) &&
+            state.composer.draft?.startsWith(`${withNote}[README.md](t3-context://v1/mention/`) ===
+              true,
+        );
+        const receipt = yield* capture(sheet ? "composer-sheet-tokens" : "composer-tokens");
+        assertRoute(receipt, { ...target, pageId }, route);
+        return assertDrafts(receipt, key, otherKey, undefined, sheet ? 1 : 2);
+      });
       yield* composerPage("Native note", "note", "NativePluginSheet");
       yield* waitText(device, "Native note");
       assertRoute(
@@ -659,28 +702,16 @@ const main = Command.make(
         { ...target, pageId: "note" },
         "NativePluginSheet",
       );
+      const fromSheet = yield* insertTokens("sheet", ORIGINAL);
       yield* pressRemote("Back to notes");
       yield* device.waitFor(
         "the thread after native sheet Back",
-        (state) => state.route?.name === "Thread",
+        (state) => state.route?.name === "Thread" && state.composer.draft === fromSheet.text,
       );
       yield* composerPage("Federated notes", "notes", "NativePluginPage");
       yield* waitText(device, NESTED);
       assertRoute(yield* nativeReceipt(device), target);
-      yield* waitRemoteButton("Insert note", true);
-      yield* pressRemote("Insert note");
-      yield* device.waitFor(
-        "inserted text in the exact draft",
-        (state) => state.composer.draft?.includes(NOTE) === true,
-      );
-      yield* pressRemote("Insert workspace file");
-      yield* device.waitFor(
-        "inserted semantic file reference",
-        (state) => state.composer.draft?.includes("t3-context://v1/mention/") === true,
-      );
-      const key = `${env.environmentId}:${longThread}`;
-      const otherKey = `${env.environmentId}:${otherThread}`;
-      let retained = assertDrafts(yield* capture("composer-tokens"), key, otherKey);
+      let retained = yield* insertTokens("page", fromSheet.text);
       yield* nativeBack;
       yield* device.waitFor(
         "the native composer after page Back",
@@ -971,6 +1002,7 @@ const main = Command.make(
               "composer-page-and-sheet",
               "native-back",
               "scoped-text-and-file-tokens",
+              "composer-sheet-text-and-file-tokens",
               "draft-retention",
               "deep-link",
               "cold-restoration",
