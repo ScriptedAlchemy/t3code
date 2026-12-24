@@ -357,6 +357,9 @@ jobs:
           src/plugins/FeatureSubscriptions.test.ts
           src/plugins/FeatureTaskResources.test.ts
           src/plugins/DomainStore.test.ts
+          src/plugins/DomainErasure.test.ts
+          src/plugins/ContextProjectSourceErasure.test.ts
+          src/plugins/FeatureHostLayers.test.ts
           src/processRunner.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/ContextCoordinator.test.ts
