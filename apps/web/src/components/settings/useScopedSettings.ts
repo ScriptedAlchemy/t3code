@@ -13,6 +13,7 @@ import {
   type EnvironmentId,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
+  type ServerSettingsPatch,
   type UnifiedSettings,
 } from "@t3tools/contracts";
 
@@ -158,6 +159,25 @@ export function useUpdateScopedSettings() {
       environments,
       (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }, m),
       options?.onFailed,
+    );
+}
+
+/** Saves to one machine, for a page that is about that machine whatever the scope selects. */
+export function useUpdateEnvironmentSettings(environmentId: EnvironmentId) {
+  const m = useMessages();
+  const { environments } = useSettingsScope();
+  const run = useRunScopedPlan();
+  const label =
+    environments.find((environment) => environment.environmentId === environmentId)?.label ?? "";
+  return (patch: ServerSettingsPatch) =>
+    run(environments, (current) =>
+      planScopedSettingsPatch(
+        { kind: "environment", environmentId, label, members: [], environmentIds: [environmentId] },
+        current,
+        patch,
+        undefined,
+        m,
+      ),
     );
 }
 

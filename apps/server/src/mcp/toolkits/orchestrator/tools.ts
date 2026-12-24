@@ -47,12 +47,14 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { ModelRolesUpdateInput, ModelRolesUpdateResult } from "../../modelRoles.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 
@@ -79,7 +81,7 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List delegation models, options, modes, and observed model guidance when enabled. `search` finds others; `allModels` lists every model. Any catalog model works. Pass environmentId for linked providers.",
+    "List delegation models, options, modes, model guidance when enabled, and plugin roles with live seats. `search` finds models; `allModels` lists them all. Pass environmentId for linked providers.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
@@ -91,9 +93,22 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const ModelRolesUpdateTool = Tool.make("t3_model_roles_update", {
+  description:
+    "Update local plugin model roles, preferences, and exclusions. Use role IDs from orchestrator_capabilities. `auto` seats follow the live models. Null resets a role. Empty preferences or exclusions clear them.",
+  parameters: ModelRolesUpdateInput,
+  success: ModelRolesUpdateResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, ThreadCommandExecutor.ThreadCommandExecutor],
+})
+  .annotate(Tool.Title, "Update plugin model roles")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true);
+
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start a child with only task, no history. For a separate checkout/PR use isolation=worktree. Keep taskId for task_status/task_cancel. Set target.environmentId for a linked machine; target.projectId chooses project, else match this repo. A clientRequestId names one request for good. Completion wakes you. Use requested or inherited options. Native tools may ignore them. No secrets in task.",
+    "Start a child with only task, no history. Use target.role locally, with one task per panel seat. Omit target.seat for pools. For an explicit user model send providerInstanceId and model without a role. For a separate checkout/PR use isolation=worktree. Keep taskId for task_status/task_cancel. Set target.environmentId for a linked machine; target.projectId chooses project, else match this repo. Reuse clientRequestId on retries. Completion wakes you. Native tools may ignore options. No secrets in task.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -398,6 +413,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
+  ModelRolesUpdateTool,
   DelegateTaskTool,
   TaskStatusTool,
   TaskCancelTool,

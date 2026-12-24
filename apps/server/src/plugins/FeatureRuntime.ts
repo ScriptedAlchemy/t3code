@@ -552,6 +552,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     ...(release.threadKinds && {
       threadKinds: Object.freeze(release.threadKinds.map(copyThreadKindDeclaration)),
     }),
+    ...(release.modelRoles && { modelRoles: release.modelRoles }),
+    ...(release.skillPack && { skillPack: release.skillPack }),
     operations: Object.freeze(
       release.operations.map((operation) => Object.freeze({ ...operation })),
     ),

@@ -533,6 +533,13 @@ const make = Effect.gen(function* () {
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
+      if (input.target.role !== undefined || input.target.seat !== undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Model roles and seats are local. For a linked environment, use providerInstanceId and model from its orchestrator_capabilities.",
+        });
+      }
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const identity = yield* requestIdentity(scope, "remote-delegate", key).pipe(
         Effect.provideService(Digest.Digest, crypto),

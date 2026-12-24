@@ -18136,6 +18136,41 @@
   "84f1752d64c3152e": "Von diesem Checkout deklarierte Aktionen hinzufügen, ohne sie vorher zu bearbeiten.",
   "7802c1a28d81ded4": "Dieser Anbieter ist in dieser Umgebung nicht verfügbar.",
   "ac497701853768ee": [["provider"], " ist ausgeschaltet."],
+  "b4a331b48a30ea1f": [["provider"], " ist nicht installiert."],
+  "909773af42d36774": [["provider"], " ist abgemeldet."],
+  "c0de1e8823e810d8": [["provider"], " funktioniert gerade nicht."],
+  "2c2b70298334477c": [["provider"], " bietet dieses Modell nicht mehr an."],
+  "5ce70a944917e3f7": [
+    ["model"],
+    " hat die gespeicherten Optionen nicht mehr. Wähle es erneut aus."
+  ],
+  "b82358de73e03a0b": ["Keiner deiner Anbieter bietet ", ["model"], " an."],
+  "adb6f76f60e2222b": ["„Nie verwenden“ schließt ", ["model"], " aus."],
+  "d9824909f419d016": "Du hast für diesen Platz kein Modell eines anderen Herstellers.",
+  "b09e02b65f53402e": ["Kein Anbieter, den du gerade nutzen kannst, führt ", ["model"], " aus."],
+  "654f826b234b9d93": ["T3 Code verwendet stattdessen ", ["model"], " bei ", ["provider"], "."],
+  "ee89f4411c8b0708": "T3 Code verwendet stattdessen das Modell des Threads.",
+  "6f7e8841212617c7": "Standard",
+  "8b15127c4caffcca": "Nie verwenden",
+  "bed4f71bc164f1e0": "T3 Code setzt diese Liste durch: Es wählt nie ein passendes Modell für eine Rolle, auch wenn du es oben ausgewählt hast. Rollen mit dem Modell des Threads folgen weiterhin dem Thread. Schreibe einen Eintrag pro Zeile. Ein Eintrag passt auf einen Teil des Modellnamens, der Modell-ID oder der Anbieter-ID.",
+  "0a04baac091c9a19": "Passt derzeit auf keines deiner Modelle.",
+  "5d34cf5518b91ca7": ["Derzeit ausgeschlossen: ", ["models"], " und ", ["count"], " weitere"],
+  "9599388b09f55398": ["Derzeit ausgeschlossen: ", ["models"]],
+  "45dd30973a82902f": "Deine Regeln",
+  "671bb5f58b69a386": "Hinweise für Agenten, wenn sie Modelle für dieses Plugin vorschlagen. T3 Code setzt sie nicht durch. Um ein Modell auszuschließen, nutze „Nie verwenden“.",
+  "ca9c23f243363b3d": "Zum Beispiel: Reviews auf zwei verschiedene Hersteller verteilen und für kleine Aufgaben günstigere Modelle verwenden.",
+  "a13500458d570eeb": [
+    "Wähle aus, womit die Agenten dieses Plugins laufen. Änderungen gelten für neue Aufgaben auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Rollen mit einem Modell pro Aufgabe verwenden das erste, das funktioniert, sofern der Agent kein anderes wählt. „Automatisch“ richtet sich nach den Modellen, die du hast: zuerst das Modell des Threads, dann deine markierten Modelle und der Standard jedes Anbieters, mit einem anderen Hersteller für jeden Platz."
+  ],
+  "e9294e4896f408fd": "Denken für alle",
+  "915466e02155535d": "Jedes Modell erhält diese Stufe oder die nächstliegende, die es hat.",
+  "b689f967ef6699ef": "Modell des Threads verwenden",
+  "8bfb7356123e45c4": "Automatisch auswählen",
   "200ff55eaf23c2f1": [["provider"], " ist nicht verfügbar."],
   "97c143e17621f8a1": "Standardmodell nicht gespeichert",
   "c64ab020a8d1c210": "Modell",
@@ -18481,6 +18516,40 @@
   "35ec87449559ba42": "Einrichtung",
   "7785b9c923092c58": "Laufzeit",
   "245c4473a9c5c88f": "Modelle",
+  "51cc7d25bfcb6a8b": "Alle Rollen verwenden die Standardwerte des Plugins",
+  "7c78c00671d2d80a": [["role"], " auf die Standardwerte des Plugins zurücksetzen"],
+  "420a83bb8de13b81": "Auf die Standardwerte des Plugins zurücksetzen",
+  "5978868bb41460ca": "Alle Modelle zusammen",
+  "2b39c315359853b2": "Ein Modell pro Aufgabe",
+  "b4cefaebe3d1385e": "Plugin-Standard",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Verwendet ",
+          ["count"],
+          " weiteres Modell, sobald du eines von einem anderen Hersteller hast."
+        ],
+        "other": [
+          "Verwendet ",
+          ["count"],
+          " weitere Modelle, sobald du welche von anderen Herstellern hast."
+        ]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automatisch: ", ["model"]],
+  "9655bf6697e4788a": "Automatisch",
+  "4d38176457b35b92": "Gleiches Modell wie der Thread",
+  "08d884ee90f00b6b": [["role"], ", Modell ", ["number"]],
+  "e8aebe080c718a7f": ["Durch „", ["entry"], "“ unter „Nie verwenden“ ausgeschlossen"],
+  "dfe7f76e062ec1e1": ["Denken für ", ["seat"]],
+  "a79d9276ca8f41fb": [["seat"], " ändern"],
+  "291685096cf33912": ["Modell zu ", ["role"], " hinzufügen"],
+  "120268943c9c97ad": ["Eine Rolle kann bis zu ", ["count"], " Modelle haben"],
+  "5f65df6c1518960e": "Der Anbieter für dieses Modell wurde entfernt.",
   "e141c49816ed7a1f": "Für dieses Projekt überschrieben",
   "efdd729d1ffcfa07": [
     "Angemeldet als",
@@ -18549,6 +18618,7 @@
   "1f52ac7bf9eba697": "Benutzerdefiniertes Modell hinzufügen",
   "05766f1d708a32a9": "Nach oben",
   "f3208165e06efd92": "Nach unten",
+  "d5b51fad95208520": "Entfernen",
   "b6ad307ba765d6f4": "Name und Optionen bearbeiten",
   "082c6baa31baf1c7": "Benutzerdefiniertes Modell entfernen",
   "6dd647ab5f06aad0": "Startargumente",
@@ -21356,11 +21426,28 @@
   "abf30d2b57772b3b": "Niedrig",
   "bba997742bff6876": "Mittel",
   "822b2e379e3b5146": "Hoch",
+  "c4a6fa6919957ea6": "Sehr hoch",
   "e2e8d16bb34d30c9": "Sehr hoch",
   "e3b9b812bf577bde": "Geschwindigkeit",
   "cbe8fe54536d2f1a": "Standard",
   "b708198b57dd1531": "Schnell",
   "a2095e1dd5ceb0a2": "Max",
+  "ca8d8d82db366b9f": [
+    "Jedes Modell verwendet bereits ",
+    ["level"],
+    " oder die nächstliegende Stufe, die es hat"
+  ],
+  "0e6f9be695ce209c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Denken in ", ["count"], " Rolle auf ", ["level"], " gesetzt"],
+        "other": ["Denken in ", ["count"], " Rollen auf ", ["level"], " gesetzt"]
+      }
+    ]
+  ],
+  "92837cff58426190": "Standardmodelle, die du gerade nicht nutzen kannst, wurden ausgelassen. Setze eine Rolle zurück, um sie wiederherzustellen.",
   "21c4783f565470ea": "Schnellmodus",
   "6c454ad3dfb0f8f3": "Denkmodus",
   "3b240ec4e6df5717": "Aus",
@@ -25238,11 +25325,7 @@
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
   "5f1ca6a116a5f77e": "Automatically find and search agent conversations on an environment. Sources stay in place.",
-  "138ce7607c3a4a83": [
-    "Bietet die Workflows des pstack-Plugins als Skills bei jedem Anbieter an. Installiere pstack unter Einstellungen → Plugins und führe dann ",
-    ["command"],
-    " einmal aus, um Modelle auszuwählen."
-  ],
+  "4dde87042cfa279d": "Bietet die Workflows des pstack-Plugins als Skills bei jedem Anbieter an. Installiere pstack unter Einstellungen → Plugins und wähle dort seine Modelle aus.",
   "7cd11a39c4f59f53": "Reset pstack to default",
   "a4ebecc4a44a34f7": [
     "T3 sends supported ",
@@ -25561,6 +25644,8 @@
     },
     " rückgängig gemacht, etwa eine Installation oder Aktualisierung. Ein deinstalliertes Plugin lässt sich so nicht wiederherstellen."
   ],
+  "d40a27b95bebb885": [["plugin"], ": Modelle"],
+  "a1e9f5fc60f1d574": "modell auswählen anbieter denken reasoning stufe rolle agenten regeln",
   "40a88370dc955bd5": "Die Verbindung wurde unterbrochen. Prüfe nach dem Wiederverbinden das Plugin, bevor du es erneut versuchst.",
   "324994b59ffaf94f": [
     {

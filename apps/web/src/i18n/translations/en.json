@@ -17845,6 +17845,38 @@
   "84f1752d64c3152e": "Add actions declared by this checkout without editing them first.",
   "7802c1a28d81ded4": "This provider is not available on this environment.",
   "ac497701853768ee": [["provider"], " is turned off."],
+  "b4a331b48a30ea1f": [["provider"], " is not installed."],
+  "909773af42d36774": [["provider"], " is signed out."],
+  "c0de1e8823e810d8": [["provider"], " is not working right now."],
+  "2c2b70298334477c": [["provider"], " no longer offers this model."],
+  "5ce70a944917e3f7": [["model"], " no longer has the options you saved. Choose it again."],
+  "b82358de73e03a0b": ["None of your providers offer ", ["model"], "."],
+  "adb6f76f60e2222b": ["Never use rules out ", ["model"], "."],
+  "d9824909f419d016": "You have no model from another maker for this seat.",
+  "b09e02b65f53402e": ["No provider you can use now runs ", ["model"], "."],
+  "654f826b234b9d93": ["T3 Code uses ", ["model"], " on ", ["provider"], " instead."],
+  "ee89f4411c8b0708": "T3 Code uses the thread's model instead.",
+  "6f7e8841212617c7": "Default",
+  "8b15127c4caffcca": "Never use",
+  "bed4f71bc164f1e0": "T3 Code enforces this list: it never picks a matching model for a role, even one you chose above. Roles that use the thread's model still follow the thread. Write one entry per line. An entry matches part of a model's name, its ID or its provider's ID.",
+  "0a04baac091c9a19": "Matches none of your models now.",
+  "5d34cf5518b91ca7": ["Rules out now: ", ["models"], " and ", ["count"], " more"],
+  "9599388b09f55398": ["Rules out now: ", ["models"]],
+  "45dd30973a82902f": "Your rules",
+  "671bb5f58b69a386": "Advice for agents when they suggest models for this plugin. T3 Code does not enforce it. To rule out a model, use Never use.",
+  "ca9c23f243363b3d": "For example: keep reviews on two different makers, and use cheaper models for small jobs.",
+  "a13500458d570eeb": [
+    "Choose what this plugin's agents run on. Changes apply to new tasks on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Roles with one model per task use the first that works, unless the agent picks another. Automatic follows the models you have: the thread's model first, then your starred models and each provider's default, with a different maker for each seat."
+  ],
+  "e9294e4896f408fd": "Reasoning for all",
+  "915466e02155535d": "Each model gets this level or the nearest one it has.",
+  "b689f967ef6699ef": "Use the thread's model",
+  "8bfb7356123e45c4": "Choose automatically",
   "200ff55eaf23c2f1": [["provider"], " is unavailable."],
   "97c143e17621f8a1": "Default model not saved",
   "c64ab020a8d1c210": "Model",
@@ -18184,6 +18216,32 @@
   "35ec87449559ba42": "Setup",
   "7785b9c923092c58": "Runtime",
   "245c4473a9c5c88f": "Models",
+  "51cc7d25bfcb6a8b": "All roles use the plugin's defaults",
+  "7c78c00671d2d80a": ["Reset ", ["role"], " to the plugin's defaults"],
+  "420a83bb8de13b81": "Reset to the plugin's defaults",
+  "5978868bb41460ca": "All models together",
+  "2b39c315359853b2": "One model per task",
+  "b4cefaebe3d1385e": "Plugin default",
+  "c909ad7a7ec55653": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uses ", ["count"], " more model when you have one from another maker."],
+        "other": ["Uses ", ["count"], " more models when you have some from other makers."]
+      }
+    ]
+  ],
+  "15eedf08195713f7": ["Automatic: ", ["model"]],
+  "9655bf6697e4788a": "Automatic",
+  "4d38176457b35b92": "Same model as the thread",
+  "08d884ee90f00b6b": [["role"], ", model ", ["number"]],
+  "e8aebe080c718a7f": ["Ruled out by \"", ["entry"], "\" under Never use"],
+  "dfe7f76e062ec1e1": ["Reasoning for ", ["seat"]],
+  "a79d9276ca8f41fb": ["Change ", ["seat"]],
+  "291685096cf33912": ["Add a model to ", ["role"]],
+  "120268943c9c97ad": ["A role can have up to ", ["count"], " models"],
+  "5f65df6c1518960e": "The provider for this model was removed.",
   "e141c49816ed7a1f": "Overridden for this project",
   "efdd729d1ffcfa07": [
     "Authenticated as",
@@ -18251,6 +18309,7 @@
   "1f52ac7bf9eba697": "Add custom model",
   "05766f1d708a32a9": "Move up",
   "f3208165e06efd92": "Move down",
+  "d5b51fad95208520": "Remove",
   "b6ad307ba765d6f4": "Edit name and options",
   "082c6baa31baf1c7": "Remove custom model",
   "6dd647ab5f06aad0": "Launch arguments",
@@ -21031,11 +21090,24 @@
   "abf30d2b57772b3b": "Low",
   "bba997742bff6876": "Medium",
   "822b2e379e3b5146": "High",
+  "c4a6fa6919957ea6": "Extra high",
   "e2e8d16bb34d30c9": "Extra High",
   "e3b9b812bf577bde": "Speed",
   "cbe8fe54536d2f1a": "Standard",
   "b708198b57dd1531": "Fast",
   "a2095e1dd5ceb0a2": "Max",
+  "ca8d8d82db366b9f": ["Every model already uses ", ["level"], ", or the nearest level it has"],
+  "0e6f9be695ce209c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set reasoning to ", ["level"], " in ", ["count"], " role"],
+        "other": ["Set reasoning to ", ["level"], " in ", ["count"], " roles"]
+      }
+    ]
+  ],
+  "92837cff58426190": "Default models you can't use now were left out. Reset a role to get them back.",
   "21c4783f565470ea": "Fast Mode",
   "6c454ad3dfb0f8f3": "Thinking",
   "3b240ec4e6df5717": "Off",
@@ -24865,11 +24937,7 @@
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
   "5f1ca6a116a5f77e": "Automatically find and search agent conversations on an environment. Sources stay in place.",
-  "138ce7607c3a4a83": [
-    "Offer the pstack plugin's workflows as skills in every provider. Install pstack in Settings → Plugins, then run ",
-    ["command"],
-    " once to choose models."
-  ],
+  "4dde87042cfa279d": "Offer the pstack plugin's workflows as skills in every provider. Install pstack and choose its models in Settings → Plugins.",
   "7cd11a39c4f59f53": "Reset pstack to default",
   "a4ebecc4a44a34f7": [
     "T3 sends supported ",
@@ -25189,6 +25257,8 @@
     },
     ", such as an install or an update. It can't restore an uninstalled plugin."
   ],
+  "d40a27b95bebb885": [["plugin"], " models"],
+  "a1e9f5fc60f1d574": "choose model provider reasoning effort level role agents rules",
   "40a88370dc955bd5": "The connection was interrupted. After reconnecting, check the plugin before trying again.",
   "324994b59ffaf94f": [
     {

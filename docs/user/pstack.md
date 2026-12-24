@@ -23,21 +23,21 @@ Open **Settings → Labs → Zack** and turn off **pstack**. The setting applies
 effect without a restart, and keeps your model choices. You can also disable or uninstall the plugin in
 **Settings → Plugins**.
 
-## Choose models once
+## Choose models
 
-Run `$pstack:setup-pstack` in any thread. It reads the providers and models this environment offers,
-asks for a reasoning budget, shows every pstack role with its models, and saves your choices for every
-provider's threads on this machine. Run it again to change them, or after you enable or add a
-provider. Until you run it, pstack matches its defaults to models advertised by this environment's
-available providers, including models offered through another harness. Models without a reasoning
-setting keep their own defaults.
+Open **Settings → Plugins → pstack** on web or desktop. **Models** lists every pstack role with what it
+runs on now, and changes apply to new tasks without a restart. The defaults follow the providers and
+models you have, so they change when you add or remove one.
+[How plugin models work](./plugins.md#choose-a-plugins-models)
 
-Run setup in the project whose work should inform your choices. When blind model evaluations are
-enabled, setup can use that project's scored subagent work to explain a recommendation. The saved
-seats apply across the environment. [Model evaluations](model-evaluations.md)
+If you want help choosing, run `$pstack:setup-pstack` in a thread. It reads the providers and models of
+this environment and suggests a model for each role. You never have to run it. Run it in the project
+whose work should inform your choices: when blind model evaluations are enabled, it can use that
+project's scored subagent work to explain a recommendation. Choices apply across the environment.
+[Model evaluations](model-evaluations.md)
 
-List several models on a role to give pstack a pool that picks one per spawn. Arena runners,
-architect runners, and interrogate reviewers are panels that run every model listed.
+Arena runners, architect runners, and interrogate reviewers run all their models together. The other
+roles run one model per task.
 
 ## Run a workflow
 
@@ -49,14 +49,14 @@ Mentioning pstack without a skill, such as “use pstack principles”, points t
 
 When a model becomes unavailable, pools use their remaining choices; if none remain, they use your
 thread’s model. Panels keep every seat, using your thread’s model for unavailable entries. The reply
-explains each unavailable choice with `Fallback: …`; run `$pstack:setup-pstack` to change it.
+explains each unavailable choice with `Fallback: …`; change it on the plugin's page.
 If your thread's provider cannot start a child either, pstack reports the unavailable seat and checks
 the current capabilities before choosing another target.
 
 ## Good to know
 
-- pstack runs on the machine the thread runs on. A linked machine needs the plugin and its own
-  `$pstack:setup-pstack`, since its providers differ.
+- pstack runs on the machine the thread runs on. A linked machine needs the plugin and its own model
+  choices, since its providers differ.
 - OpenCode sessions using an external **Server URL** do not expose T3's orchestration tools. Leave
   that setting blank to let T3 manage the server before running a pstack workflow.
 - Long-running workflows use T3 Code's scheduled tasks and pull request watching. Remove schedules you
