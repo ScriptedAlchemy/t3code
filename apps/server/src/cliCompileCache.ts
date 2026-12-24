@@ -160,6 +160,7 @@ function cacheEntryNames(
 export async function writeServerCompileCache(
   cliUrl: string,
   loadServer: () => Promise<unknown>,
+  staging?: string,
 ): Promise<number> {
   enableServerCompileCache(cliUrl);
   if (pendingWarmUp === undefined) return 0;
@@ -169,7 +170,16 @@ export async function writeServerCompileCache(
     // Only ordering; a system that refuses it still gets the cache.
   }
   const { cache, marker, build } = pendingWarmUp;
-  NodeModule.enableCompileCache(cache);
+  // A sibling keeps portable cache keys relative to the same depth as the final folder.
+  // Direct invocations without a supervising server own their temporary directory.
+  const parent = NodePath.dirname(cache.directory);
+  NodeFS.mkdirSync(parent, { recursive: true });
+  using scratch = staging
+    ? undefined
+    : NodeFS.mkdtempDisposableSync(NodePath.join(parent, "warm-"));
+  const directory = staging ?? scratch!.path;
+  const result = NodeModule.enableCompileCache({ ...cache, directory });
+  if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED) return 0;
   const active = NodeModule.getCompileCacheDir();
   if (active === undefined) return 0;
   const entries = new Set<string>();
@@ -186,11 +196,19 @@ export async function writeServerCompileCache(
     },
   });
   await loadServer();
-  // Other processes can flush the same keys concurrently. Only Node knows which temp files it owns.
   NodeModule.flushCompileCache();
   const expected = [...entries];
-  // Node reports no write errors, so look for the files.
-  const unconfirmed = hasEntries(active, expected)
+  // Publish only complete entries. Other writers can flush these same keys concurrently.
+  const destination = NodePath.join(cache.directory, NodePath.basename(active));
+  NodeFS.mkdirSync(destination, { recursive: true });
+  for (const entry of expected) {
+    try {
+      NodeFS.renameSync(NodePath.join(active, entry), NodePath.join(destination, entry));
+    } catch {
+      // A missing write or a concurrent writer is accounted for by the check below.
+    }
+  }
+  const unconfirmed = hasEntries(destination, expected)
     ? 0
     : (readMarker(marker, build)?.unconfirmed ?? 0) + 1;
   const written: Marker = {

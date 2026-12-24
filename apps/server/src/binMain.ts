@@ -58,14 +58,17 @@ export async function runCliCommand() {
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
   } else if (command === "__warm-compile-cache") {
     const { loadUndici } = await import("./outboundHttp.ts");
-    const exitCode = await writeServerCompileCache(import.meta.url, () =>
-      Promise.all([
-        loadUndici(),
-        import("./cli/consoleStdin.ts"),
-        import("./binCli.ts"),
-        import("./cli/serverCommand.ts"),
-        import("./server.ts"),
-      ]),
+    const exitCode = await writeServerCompileCache(
+      import.meta.url,
+      () =>
+        Promise.all([
+          loadUndici(),
+          import("./cli/consoleStdin.ts"),
+          import("./binCli.ts"),
+          import("./cli/serverCommand.ts"),
+          import("./server.ts"),
+        ]),
+      process.argv[3],
     );
     // Loaded modules can hold the event loop open.
     process.exit(exitCode);

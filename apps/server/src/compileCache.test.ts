@@ -129,6 +129,12 @@ it.each([
     });
     const entries = files.filter((file) => file.isFile() && /^[0-9a-f]{8}$/.test(file.name));
     assert.strictEqual(entries.length, 0, "cache entries the server wrote while quitting");
+    assert.deepStrictEqual(
+      files
+        .filter((file) => file.isDirectory() && file.name.startsWith("warm-"))
+        .map((file) => NodePath.join(file.parentPath, file.name)),
+      [],
+    );
   } finally {
     server.kill();
     await exited;
@@ -225,15 +231,20 @@ import * as path from "node:path";
 import { crc32 } from "node:zlib";
 const url = ${JSON.stringify(new URL("./cli/consoleStdin.ts", import.meta.url).href)};
 const key = crc32(url, crc32(new Uint8Array([1]))).toString(16).padStart(8, "0");
-const temporary = suffix => path.join(NodeModule.getCompileCacheDir(), key + "." + suffix);
-NodeModule.default.flushCompileCache = () => fs.writeFileSync(temporary("new123"), "");
+let own, other;
+NodeModule.default.flushCompileCache = () => fs.writeFileSync(own, "");
 NodeModule.syncBuiltinESMExports();
 await Cache.writeServerCompileCache(cli, () => {
-  fs.writeFileSync(temporary("old123"), "");
+  const active = NodeModule.getCompileCacheDir();
+  own = path.join(active, key + ".new123");
+  const shared = path.join(process.env.XDG_CACHE_HOME, "t3code", "compile-cache", "installs", path.basename(active));
+  fs.mkdirSync(shared, { recursive: true });
+  other = path.join(shared, key + ".old123");
+  fs.writeFileSync(other, "");
   return load();
 });
-if (!fs.existsSync(temporary("new123")) || !fs.existsSync(temporary("old123"))) {
-  throw new Error("Warm-up removed another writer’s temporary file.");
+if (fs.existsSync(own) || !fs.existsSync(other)) {
+  throw new Error("Warm-up must remove only its own temporary file.");
 }`,
         env: {},
       },
