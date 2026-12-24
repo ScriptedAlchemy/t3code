@@ -292,7 +292,7 @@ For the environment-based pilot, restart the server and rebuild the browser or r
 
 ## Automated verification
 
-[The workflow](../../.github/workflows/federated-provider-pilot.yml) runs on relevant PRs targeting `main`, `original-base` and `codex/federated-provider-pilot`, including changes to the public API, fixture, registries, handshake, and packaged checks.
+[The workflow](../../.github/workflows/federated-provider-pilot.yml) runs when a maintainer applies `run-ci` to relevant PRs targeting `main`, `original-base` and `codex/federated-provider-pilot`, including changes to the public API, fixture, registries, handshake, and packaged checks.
 
 The first job typechecks affected packages, builds the provider fixtures and stages pinned browser releases from [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins), and runs focused compatibility, ownership, server registry, usage, client registry, and bootstrap tests. Its real Chromium checks load manifests, entries, and chunks through the normal browser loader. The fixture check proves the provider is absent before loading, registers its new ID, and gives the host a schema it can decode. The Grok check continues to cover replacing an existing contribution.
 

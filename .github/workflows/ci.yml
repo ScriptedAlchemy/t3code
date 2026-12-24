@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Pull requests run only when someone adds the run-ci label. Remove and add it
+  # again to test a newer commit.
   pull_request:
+    types: [labeled]
   push:
     branches:
       - main
@@ -9,8 +12,9 @@ on:
 permissions:
   contents: read
 
+# An unrelated label gets its own group, so it cannot cancel or replace a real run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -22,6 +26,7 @@ jobs:
   # open: if the diff cannot be resolved, everything runs.
   changes:
     name: Changes
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -72,6 +77,7 @@ jobs:
       contents: read
       id-token: write
     name: Lint
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -137,7 +143,7 @@ jobs:
       id-token: write
     name: Build
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.build != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -291,7 +297,7 @@ jobs:
       id-token: write
     name: Test
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.test != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -414,7 +420,7 @@ jobs:
       id-token: write
     name: Test Web ${{ matrix.shard }}
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.test_web != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -477,6 +483,7 @@ jobs:
       contents: read
       id-token: write
     name: Test Server ${{ matrix.shard }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     # Shards take 2-5 minutes. When the shared task cache throttles reads, each
     # failed fetch stalls vp for 15-90s, which pushed shards past 10 minutes.
@@ -642,7 +649,7 @@ jobs:
   rust:
     name: Rust
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -681,8 +688,8 @@ jobs:
   mobile_native_static_analysis:
     name: Mobile Native Static Analysis
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
-    runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest' }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.mobile_native != 'false' }}
+    runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -721,7 +728,7 @@ jobs:
       id-token: write
     name: Release Smoke
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.release_smoke != 'false' }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.release_smoke != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -748,8 +755,9 @@ jobs:
   # `always()` rather than `!cancelled()`: a skipped job reports success to
   # branch protection, so a cancelled run must still produce a failing check.
   check:
-    name: Check
-    if: ${{ always() }}
+    # A skipped job satisfies a required check, so an ignored label reports another name.
+    name: ${{ (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') && 'Check' || 'Check (label ignored)' }}
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') }}
     needs:
       [
         changes,

@@ -1,7 +1,9 @@
 name: Federated desktop targets
 
 on:
+  # Apply the run-ci label to test the current commit. Later pushes need it removed and applied again.
   pull_request:
+    types: [labeled]
     branches: [main]
     paths:
       - .github/workflows/federated-desktop-targets.yml
@@ -32,19 +34,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: federated-desktop-targets-${{ github.ref }}
+  # Unrelated labels get their own group so they cannot cancel or replace a run-ci run.
+  group: federated-desktop-targets-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   packaged:
-    name: Packaged provider on ${{ matrix.platform }} ${{ matrix.arch }}
+    # A skipped job counts as a passing required check, so an ignored label must not reuse the real name.
+    name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || format('Packaged provider on {0} {1}', matrix.platform, matrix.arch) }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ${{ github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest' }}
+          - runner: ${{ github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
             platform: mac
             arch: arm64
             rust: aarch64-apple-darwin

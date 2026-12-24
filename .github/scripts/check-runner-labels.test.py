@@ -73,6 +73,7 @@ class ScanWorkflowsTests(unittest.TestCase):
         for runner in (
             "macbook-pro",
             "[macbook-pro]",
+            labels.OWNER_MAC_CONDITION.replace("github.event.pull_request.user.id == github.repository_owner_id && ", ""),
             "${{ github.event_name != 'pull_request' && 'macbook-pro' || 'macos-latest' }}",
         ):
             with self.subTest(runner=runner):

@@ -1,7 +1,9 @@
 name: Expo federation proof
 
 on:
+  # Apply the run-ci label to test the current commit. Later pushes need it removed and applied again.
   pull_request:
+    types: [labeled]
     paths:
       - "scripts/fixtures/expo-federation/**"
       - ".github/workflows/expo-federation-proof.yml"
@@ -16,12 +18,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: expo-federation-${{ github.ref }}
+  # Unrelated labels get their own group so they cannot cancel or replace a run-ci run.
+  group: expo-federation-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    name: Verify Expo federation on ${{ matrix.platform }}
+    # A skipped job counts as a passing required check, so an ignored label must not reuse the real name.
+    name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || format('Verify Expo federation on {0}', matrix.platform) }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +34,7 @@ jobs:
     runs-on: >-
       ${{ matrix.platform == 'Linux' && 'ubuntu-latest' ||
           (vars.MACBOOK_IOS_SIMULATOR != 'true' || github.repository != 'ScriptedAlchemy/t3code') && 'macos-15' ||
-          github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest' }}
+          github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - name: Check out the exact fixture without credentials
