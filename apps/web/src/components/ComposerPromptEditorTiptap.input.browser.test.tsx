@@ -632,10 +632,13 @@ describe("Markdown markers around styled text", () => {
     if (typeof keys === "string") await pressKeys(keys);
     else await keys(editor);
     await pressKeys("{End}");
-    await rs.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
-    for (const name of ["bold", "italic", "code"] as const) {
-      expect(textWithMark(editor, name)).toEqual(marks[name as keyof typeof marks] ?? []);
-    }
+    // Marks return once the caret has left the markers, which can follow the text change.
+    await rs.waitFor(() => {
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+      for (const name of ["bold", "italic", "code"] as const) {
+        expect(textWithMark(editor, name)).toEqual(marks[name as keyof typeof marks] ?? []);
+      }
+    });
   });
 
   it("shows nested formatting as Markdown and restores it when the caret leaves", async () => {

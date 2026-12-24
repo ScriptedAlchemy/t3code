@@ -83,5 +83,6 @@ it("decodes a media link label's character references as the host does", async (
   await using screen = await renderBody("github", {
     text: "[Fix &amp; demo](https://example.com/shot.png)",
   });
-  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeAttached();
+  // The URL does not resolve, so the image is soon replaced: look in the page, not through Playwright.
+  expect(screen.container.querySelector("img")?.alt).toBe("Fix & demo");
 });

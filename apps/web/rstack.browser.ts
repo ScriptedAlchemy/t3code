@@ -26,6 +26,8 @@ export const browserProject = defineInlineProject({
   setupFiles: [fromWeb("./test/browserSetup.ts")],
   hookTimeout: 15_000,
   testTimeout: 15_000,
+  // Element assertions stop at 5s by default, which first loads of lazy viewers exceed on CI.
+  expect: { poll: { timeout: 14_000 } },
   source: { define: publicEnvDefine(false) },
   resolve: {
     dedupe: ["react", "react-dom"],
