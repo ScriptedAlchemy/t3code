@@ -1,4 +1,10 @@
 import { conversationEvidenceText } from "@t3tools/provider-core/server/conversationEvidence";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import {
+  pickModelRoleSeat,
+  resolveModelRoles,
+  type ModelRoleEnvironment,
+} from "../provider/modelRoles.ts";
 import {
   providerConstraints,
   invalidOptionSelections,
@@ -44,6 +50,7 @@ import {
   type OrchestratorMcpScheduleTaskInput,
   type OrchestratorMcpScheduleTaskResult,
   type OrchestratorMcpTarget,
+  type OrchestratorMcpTaskModelRole,
   type OrchestratorMcpTaskCancelInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpUpdateScheduledTaskInput,
@@ -68,6 +75,8 @@ import {
   type ProviderOptionDescriptor,
   type BrowserCredentialBinding,
   type ProviderOptionSelection,
+  pluginModelRoleId,
+  type PluginModelRoleSeat,
   ProviderRequestKind,
   type RuntimeMode,
   type ScheduledTask,
@@ -76,6 +85,8 @@ import {
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
+  type ServerSettings as ServerSettingsValue,
+  type ServerSettingsPatch,
   ThreadId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -187,6 +198,12 @@ import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.t
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as PstackFeatureHost from "../pstack/PstackFeatureHost.ts";
+import {
+  modelRoleView,
+  type ModelRolesUpdateInput,
+  type ModelRolesUpdateResult,
+} from "./modelRoles.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -246,6 +263,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input?: OrchestratorMcpCapabilitiesInput,
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
+  readonly updateModelRoles: (
+    scope: McpInvocationScope,
+    input: ModelRolesUpdateInput,
+  ) => Effect.Effect<typeof ModelRolesUpdateResult.Type, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
@@ -318,6 +339,28 @@ export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadM
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
+}
+
+function roleEnvironment(
+  providers: ModelRoleEnvironment["providers"],
+  capableInstanceIds: ModelRoleEnvironment["capableInstanceIds"],
+  settings: ServerSettingsValue,
+  projectId: ProjectId | undefined,
+  parentSelection: ModelRoleEnvironment["parentSelection"],
+): ModelRoleEnvironment {
+  return {
+    providers:
+      projectId === undefined
+        ? providers
+        : providers.map((provider) =>
+            resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId)
+              ? provider
+              : { ...provider, enabled: false },
+          ),
+    capableInstanceIds,
+    settings,
+    ...(parentSelection === undefined ? {} : { parentSelection }),
+  };
 }
 
 export function threadManagementFailure(error: unknown): OrchestratorMcpFailure {
@@ -1555,6 +1598,13 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const modelEvaluations = yield* ModelEvaluations.ModelEvaluations;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const featureHost = Option.getOrUndefined(
+    yield* Effect.serviceOption(PstackFeatureHost.PstackFeatureHost),
+  );
+  const pluginCatalog = () => featureHost?.current()?.runtime.catalog ?? [];
+  const loadRoleSettings = serverSettings.getSettings.pipe(
+    Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -1863,6 +1913,114 @@ const make = Effect.gen(function* () {
       Effect.provideService(ProviderAdapterRegistry.ProviderAdapterRegistryV2, providerAdapters),
       Effect.map(({ capableInstanceIds }) => capableInstanceIds),
     );
+
+  const pickRoleTarget = Effect.fn("OrchestratorMcpService.pickRoleTarget")(function* (
+    roleId: string,
+    seat: number | undefined,
+    projectId: ProjectId,
+    parentSelection: ModelSelection,
+    providers: ReadonlyArray<ServerProvider>,
+  ) {
+    const [settings, capableInstanceIds] = yield* Effect.all([
+      loadRoleSettings,
+      loadOrchestrationCapableInstanceIds(),
+    ]);
+    const roles = resolveModelRoles(
+      pluginCatalog(),
+      roleEnvironment(providers, capableInstanceIds, settings, projectId, parentSelection),
+    );
+    const role = roles.find(({ id }) => id === roleId);
+    if (role === undefined) {
+      return yield* failure(
+        "invalid_request",
+        `Unknown model role ${roleId}. Available roles: ${roles.map(({ id }) => id).join(", ") || "none"}.`,
+      );
+    }
+    const pick = pickModelRoleSeat(role, seat);
+    if (pick.type === "refused") return yield* failure("invalid_request", pick.message);
+    return pick;
+  });
+
+  /**
+   * Rechecks only the provider the user chose for this seat. A seat that stays unavailable costs
+   * one probe per task, not one for every provider. Automatic seats already follow the live list.
+   */
+  const refreshRoleProvider = Effect.fn("OrchestratorMcpService.refreshRoleProvider")(function* (
+    roleId: string,
+    seat: number | undefined,
+    projectId: ProjectId,
+    cwd: string | undefined,
+    providers: ReadonlyArray<ServerProvider>,
+  ) {
+    const settings = yield* loadRoleSettings;
+    const chosen = Object.hasOwn(settings.pluginModelRoles, roleId)
+      ? settings.pluginModelRoles[roleId]?.[(seat ?? 1) - 1]
+      : undefined;
+    if (chosen?.kind !== "model") return undefined;
+    const { instanceId } = chosen.selection;
+    if (
+      !providers.some((provider) => provider.instanceId === instanceId && provider.enabled) ||
+      !resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)
+    )
+      return undefined;
+    yield* providerRegistry.refreshInstance(instanceId);
+    if (cwd !== undefined) yield* scanWorkspace(instanceId, cwd, true);
+    return yield* loadProviders;
+  });
+
+  const resolveRoleTarget = Effect.fn("OrchestratorMcpService.resolveRoleTarget")(function* (
+    roleId: string,
+    seat: number | undefined,
+    projectId: ProjectId,
+    parentSelection: ModelSelection,
+    cwd: string | undefined,
+    currentProviders: ReadonlyArray<ServerProvider>,
+  ) {
+    let providers = currentProviders;
+    let pick = yield* pickRoleTarget(
+      roleId,
+      seat,
+      projectId,
+      parentSelection,
+      withWorkspaceModels(providers, cwd),
+    );
+    if (
+      pick.note !== undefined ||
+      (pick.target.kind === "model" && pick.target.note !== undefined)
+    ) {
+      const refreshed = yield* refreshRoleProvider(roleId, seat, projectId, cwd, providers);
+      if (refreshed !== undefined) {
+        providers = refreshed;
+        pick = yield* pickRoleTarget(
+          roleId,
+          seat,
+          projectId,
+          parentSelection,
+          withWorkspaceModels(providers, cwd),
+        );
+      }
+    }
+    const seatNote = pick.target.kind === "model" ? pick.target.note : undefined;
+    const note = [pick.note, seatNote === pick.note ? undefined : seatNote]
+      .filter(Boolean)
+      .join(" ");
+    const modelRole: OrchestratorMcpTaskModelRole = {
+      id: roleId,
+      seat: pick.seat,
+      ...(note.length === 0 ? {} : { note }),
+    };
+    const target: OrchestratorMcpTarget | undefined =
+      pick.target.kind === "inherit"
+        ? undefined
+        : {
+            providerInstanceId: pick.target.selection.instanceId,
+            model: pick.target.selection.model,
+            ...(pick.target.selection.options?.length
+              ? { options: pick.target.selection.options }
+              : {}),
+          };
+    return { target, modelRole, providers };
+  });
 
   /** Background agents miss foreground-only health probes; re-probe once before refusing. */
   const assertTargetEnabledForProject = (
@@ -2385,6 +2543,7 @@ const make = Effect.gen(function* () {
       hasPendingChildRuns: hasPendingChildRuns(childControls, childRun),
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
+      ...(task.modelRole === undefined ? {} : { modelRole: task.modelRole }),
       executedModel: runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
       summary: derivedResult,
@@ -3289,6 +3448,123 @@ const make = Effect.gen(function* () {
       return { status, secretRef: secretRef.value };
     }),
 
+    updateModelRoles: Effect.fn("OrchestratorMcpService.updateModelRoles")(
+      function* (scope, input) {
+        const { parent } = yield* loadCaller(scope, []);
+        const plugins = pluginCatalog().filter(({ available }) => available);
+        const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
+        const { providers: machineProviders, capableInstanceIds } =
+          yield* readOrchestrationProviders().pipe(
+            Effect.provideService(ProviderRegistry.ProviderRegistry, providerRegistry),
+            Effect.provideService(
+              ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+              providerAdapters,
+            ),
+          );
+        const providers = withWorkspaceModels(machineProviders, cwd);
+        const settings = yield* loadRoleSettings;
+        const roleIds = new Set(
+          plugins.flatMap(({ pluginId, modelRoles = [] }) =>
+            modelRoles.map(({ localId }) => pluginModelRoleId(pluginId, localId)),
+          ),
+        );
+        const roles: Record<
+          string,
+          NonNullable<ServerSettingsPatch["setPluginModelRoles"]>[string]
+        > = {};
+        for (const [id, seats] of Object.entries(input.roles ?? {})) {
+          if (!roleIds.has(id)) {
+            return yield* failure(
+              "invalid_request",
+              `Unknown model role ${id}. Available roles: ${[...roleIds].join(", ") || "none"}.`,
+            );
+          }
+          if (seats === null) {
+            roles[id] = null;
+            continue;
+          }
+          const selections = yield* Effect.forEach(
+            seats,
+            (seat): Effect.Effect<PluginModelRoleSeat, OrchestratorMcpFailure> => {
+              if ("inherit" in seat) return Effect.succeed({ kind: "inherit" } as const);
+              const provider = providers.find(
+                ({ instanceId }) => instanceId === seat.providerInstanceId,
+              );
+              if (provider === undefined) {
+                return Effect.fail(
+                  failure(
+                    "invalid_request",
+                    `Role ${id}: unknown provider instance ${seat.providerInstanceId}.`,
+                  ),
+                );
+              }
+              const model = provider.models.find(({ slug }) => slug === seat.model);
+              if (model === undefined) {
+                return Effect.fail(
+                  failure(
+                    "invalid_request",
+                    `Role ${id}: provider ${provider.instanceId} does not offer model ${seat.model}.`,
+                  ),
+                );
+              }
+              const problems = invalidOptionSelections(
+                seat.options ?? [],
+                model.capabilities?.optionDescriptors ?? [],
+              );
+              if (problems.length > 0) {
+                return Effect.fail(failure("invalid_request", `Role ${id}: ${problems.join(" ")}`));
+              }
+              return Effect.succeed({
+                kind: "model" as const,
+                selection: {
+                  instanceId: provider.instanceId,
+                  model: model.slug,
+                  ...(seat.options === undefined ? {} : { options: seat.options }),
+                },
+              });
+            },
+          );
+          roles[id] = selections;
+        }
+        for (const id of Object.keys({ ...input.preferences, ...input.exclusions })) {
+          if (!plugins.some(({ pluginId }) => pluginId === id)) {
+            return yield* failure("invalid_request", `Unknown running plugin ${id}.`);
+          }
+        }
+        const updated =
+          input.roles === undefined &&
+          input.preferences === undefined &&
+          input.exclusions === undefined
+            ? settings
+            : yield* serverSettings
+                .updateSettings({
+                  ...(input.roles === undefined ? {} : { setPluginModelRoles: roles }),
+                  ...(input.preferences === undefined
+                    ? {}
+                    : { setPluginModelPreferences: input.preferences }),
+                  ...(input.exclusions === undefined
+                    ? {}
+                    : { setPluginModelExclusions: input.exclusions }),
+                })
+                .pipe(
+                  Effect.mapError(() =>
+                    failure("orchestration_error", "Unable to update model role settings."),
+                  ),
+                );
+        return {
+          modelRoles: resolveModelRoles(
+            plugins,
+            roleEnvironment(
+              providers,
+              capableInstanceIds,
+              updated,
+              parent?.thread.projectId,
+              parent?.thread.modelSelection,
+            ),
+          ).map(modelRoleView),
+        };
+      },
+    ),
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
       const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
@@ -3395,7 +3671,29 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const plugins = scope.client?.linked === true ? [] : pluginCatalog();
+      const modelRoles =
+        plugins.length === 0
+          ? []
+          : resolveModelRoles(
+              plugins,
+              roleEnvironment(
+                providers,
+                orchestrationCapableInstanceIds,
+                settings,
+                parent?.thread.projectId,
+                parent?.thread.modelSelection,
+              ),
+            ).map(modelRoleView);
+      const modelRolePreferences = Object.fromEntries(
+        plugins.flatMap(({ available, pluginId }) => {
+          const preference = settings.pluginModelPreferences[pluginId];
+          return available && preference ? [[pluginId, preference] as const] : [];
+        }),
+      );
       const result: OrchestratorMcpCapabilitiesResult = {
+        ...(modelRoles.length === 0 ? {} : { modelRoles }),
+        ...(Object.keys(modelRolePreferences).length === 0 ? {} : { modelRolePreferences }),
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,
@@ -3527,18 +3825,39 @@ const make = Effect.gen(function* () {
         };
       }
       const title = firstLineTitle(input.title);
-      const environmentId =
-        input.target === undefined
-          ? undefined
-          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (input.target !== undefined && environmentId !== undefined) {
+      const requested = input.target;
+      const roleId = requested?.role;
+      const environmentId = PeerForwarding.remoteTarget(callerScope, requested?.environmentId);
+      if (roleId === undefined && requested?.seat !== undefined) {
+        return yield* failure("invalid_request", "target.seat requires target.role.");
+      }
+      if (requested !== undefined && roleId !== undefined) {
+        if (environmentId !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            "target.role is local. For a linked environment, use providerInstanceId and model from its orchestrator_capabilities.",
+          );
+        }
+        if (
+          requested.providerInstanceId !== undefined ||
+          requested.driverKind !== undefined ||
+          requested.model !== undefined ||
+          requested.options !== undefined
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "Use target.role by itself or specify providerInstanceId, driverKind, model, or options without a role.",
+          );
+        }
+      }
+      if (requested !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
+          target: { ...requested, environmentId },
         });
         return yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
@@ -3554,6 +3873,23 @@ const make = Effect.gen(function* () {
           "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
         );
       }
+      const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "delegate-task" });
+      const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      if (roleId !== undefined && isRetryOfAcceptedDelegation) {
+        const taskId = IdAllocator.derive.delegatedTaskNode({ commandId });
+        const recorded = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
+          ({ id }) => id === taskId,
+        );
+        if (
+          recorded !== undefined &&
+          (recorded.prompt !== taskPrompt(input) ||
+            recorded.title !== (title ?? null) ||
+            recorded.modelRole?.id !== roleId)
+        )
+          return yield* requestKeyReused();
+        return yield* readTask(scope, taskId, false, true);
+      }
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3568,14 +3904,24 @@ const make = Effect.gen(function* () {
         );
       }
       const providers = yield* loadProviders;
-      const key = yield* requestKey(input.clientRequestId);
-      const commandId = stableCommandId({ scope, requestKey: key, operation: "delegate-task" });
-      const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const cwd = yield* parentWorkspaceCwd(parent);
+      const roleTarget =
+        roleId === undefined
+          ? undefined
+          : yield* resolveRoleTarget(
+              roleId,
+              requested?.seat,
+              parent.thread.projectId,
+              parent.thread.modelSelection,
+              cwd,
+              providers,
+            );
+      const resolvedRequest = roleTarget === undefined ? requested : roleTarget.target;
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
-        providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        target: resolvedRequest,
+        providers: roleTarget?.providers ?? providers,
+        cwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
@@ -3602,7 +3948,7 @@ const make = Effect.gen(function* () {
                 projectId: parent.thread.projectId,
               },
               project: { environmentId: scope.environmentId, projectId: parent.thread.projectId },
-              ...delegationTargets(input.target, target.modelSelection),
+              ...delegationTargets(resolvedRequest, target.modelSelection),
             },
           })
           .pipe(Effect.mapError(delegationDenied));
@@ -3697,6 +4043,7 @@ const make = Effect.gen(function* () {
               task: taskPrompt(input),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
+              ...(roleTarget === undefined ? {} : { modelRole: roleTarget.modelRole }),
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
@@ -3976,6 +4323,16 @@ const make = Effect.gen(function* () {
     }),
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
+        if (
+          input.threads.some(
+            ({ target }) => target?.role !== undefined || target?.seat !== undefined,
+          )
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "Model roles and seats are available in delegate_task. For create_threads, specify providerInstanceId and model.",
+          );
+        }
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (

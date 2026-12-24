@@ -126,7 +126,7 @@ export function formatSkillPackBlock(input: {
     ...(roles.length === 0
       ? []
       : [
-          "Use each role ID as delegate_task target.role. For a panel, start one task per seat with its 1-based target.seat. For a pool, omit target.seat.",
+          "Use each role ID as delegate_task target.role. For a panel, start one task per seat with its 1-based target.seat. For a pool, omit target.seat for a single task and spread simultaneous tasks over its seats.",
           ...roles.flatMap(({ id, role, seats }) => [
             `- ${role.title}: ${id} (${role.kind === "panel" ? `panel, ${seats.length} ${seats.length === 1 ? "seat" : "seats"}` : "pool"})`,
             ...seats.flatMap((seat, index) =>
