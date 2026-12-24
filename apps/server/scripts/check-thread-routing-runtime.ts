@@ -18,6 +18,8 @@ import {
   ThreadId,
   threadPolicySummaryOf,
   type OrchestrationV2Command,
+  type OrchestrationV2Run,
+  type RunId,
 } from "@t3tools/contracts";
 import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
@@ -27,12 +29,15 @@ import {
   routingPluginId,
   threadRoutingRelease,
 } from "@t3tools/plugin-thread-context/thread-routing-metadata";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as Command from "effect/cli/Command";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -40,11 +45,13 @@ import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-c
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
+import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecovery from "../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainCommit from "../src/plugins/DomainCommit.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
@@ -56,6 +63,8 @@ import * as ThreadPolicyRegistry from "../src/plugins/ThreadPolicyRegistry.ts";
 import * as ThreadPolicyRouting from "../src/plugins/ThreadPolicyRouting.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import * as ServerSettings from "../src/serverSettings.ts";
+import { makeControlledProvider } from "../testkit/ControlledProvider.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 
 const environmentId = EnvironmentId.make("routing-environment");
@@ -113,7 +122,19 @@ const load: FeatureRuntime.FeatureRemoteLoader = async (release) => {
   return remote;
 };
 
-function host(filename: string, release: ReturnType<typeof threadRoutingRelease>) {
+const offlineAdapters = ProviderAdapterRegistry.layerSingle({
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("Unexpected provider session"),
+});
+
+function host(
+  filename: string,
+  release: ReturnType<typeof threadRoutingRelease>,
+  adapters: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2> = offlineAdapters,
+) {
   const database = SqlitePersistence.layerFromPath(filename).pipe(
     Layer.provide(NodeServices.layer),
   );
@@ -136,13 +157,6 @@ function host(filename: string, release: ReturnType<typeof threadRoutingRelease>
       ),
     ),
   );
-  const adapters = ProviderAdapterRegistry.layerSingle({
-    instanceId,
-    driver: ProviderDriverKind.make("codex"),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-    openSession: () => Effect.die("Unexpected provider session"),
-  });
   const orchestration = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-routing" },
     adapters,
@@ -190,6 +204,266 @@ const seedProject = Effect.gen(function* () {
       },
     },
   });
+});
+
+const replaceWith = (id: string, text = "/replace Review this patch") =>
+  ({
+    ...send(text),
+    threadId: ThreadId.make(id),
+    commandId: CommandId.make(`${id}:source`),
+    messageId: MessageId.make(`${id}:message`),
+    dispatchMode: { type: "start_immediately" },
+  }) as const satisfies OrchestrationV2Command;
+
+const recoverAtStartup = ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
+  service.reconcile("startup"),
+).pipe(
+  Effect.provide(
+    ProviderRuntimeRecovery.layer.pipe(
+      Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+      Layer.provide(SecureRandom.layerWebCrypto),
+    ),
+  ),
+);
+
+const awaitRun = Effect.fn("ThreadRoutingProof.awaitRun")(function* (
+  id: ThreadId,
+  runId: RunId,
+  status: OrchestrationV2Run["status"],
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  yield* sink.stream({ threadId: id, afterSequence: 0, eventType: "run.updated" }).pipe(
+    Stream.filter(
+      ({ event }) =>
+        event.type === "run.updated" &&
+        event.payload.id === runId &&
+        event.payload.status === status,
+    ),
+    Stream.runHead,
+    Effect.timeout("20 seconds"),
+  );
+});
+
+/** The parent run is a host coordinator: its one owned child is the only execution. */
+const readReplacement = Effect.fn("ThreadRoutingProof.readReplacement")(function* (id: ThreadId) {
+  const api = yield* Orchestrator.OrchestratorV2;
+  const parent = yield* api.getThreadProjection(id);
+  NodeAssert.equal(parent.runs.length, 1);
+  NodeAssert.equal(parent.subagents.length, 1);
+  NodeAssert.deepEqual(parent.providerTurns, []);
+  const run = parent.runs[0]!;
+  const task = parent.subagents[0]!;
+  NodeAssert.ok(task.childThreadId);
+  const child = yield* api.getThreadProjection(task.childThreadId);
+  NodeAssert.equal(child.runs.length, 1);
+  const childRun = child.runs[0]!;
+  NodeAssert.deepEqual(task.policyOwnership, {
+    pluginId: routingPluginId,
+    domainId: routingDomain.localId,
+    kindLocalId: reviewPolicy.localId,
+    kindContractVersion: "1",
+    bindingRevision: 1,
+    key: "review",
+  });
+  NodeAssert.deepEqual(run.routingCoordinator, {
+    owner: task.policyOwnership,
+    taskId: task.id,
+    childThreadId: task.childThreadId,
+    childRunId: childRun.id,
+  });
+  NodeAssert.equal(childRun.policyWork?.key, "initial");
+  NodeAssert.equal(childRun.policyWork?.parentRunId, run.id);
+  return { parent, run, child, childRun, childThreadId: task.childThreadId };
+});
+
+const checkReplacement = Effect.fn("ThreadRoutingProof.checkReplacement")(function* (
+  filename: string,
+  entry: string,
+) {
+  const live = yield* Clock.Clock;
+  let skipped = 0;
+  // Timers stay real. Only the durable hold on a start whose plugin is missing is skipped.
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe() + skipped,
+    currentTimeMillis: Effect.sync(() => live.currentTimeMillisUnsafe() + skipped),
+    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe() + BigInt(skipped) * 1_000_000n,
+    currentTimeNanos: Effect.sync(
+      () => live.currentTimeNanosUnsafe() + BigInt(skipped) * 1_000_000n,
+    ),
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (duration) => live.sleep(duration),
+  };
+  const passHold = Effect.sync(() => {
+    skipped += 31_000;
+  });
+  const starts: Array<{ readonly threadId: ThreadId; readonly runId: RunId }> = [];
+  const provider = yield* makeControlledProvider(instanceId, {
+    beforeStart: ({ threadId, runId }) =>
+      Effect.sync(() => {
+        starts.push({ threadId, runId });
+      }),
+  });
+  const replaced = replaceWith("replaced");
+  const stopped = replaceWith("replaced-then-stopped");
+  const domainOf = (id: ThreadId) => ({ ...identity, scope: { ...scope, threadId: id } });
+  const assertRoutedOnce = Effect.fnUntraced(function* (id: ThreadId, runId: RunId) {
+    const domains = yield* DomainStore.DomainStore;
+    NodeAssert.deepEqual((yield* domains.inspect(domainOf(id)))?.state, { reviews: 1 });
+    NodeAssert.deepEqual(
+      (yield* domains.readCommitted(domainOf(id))).map(({ event }) => event.payload),
+      [{ runId, releaseId: "thread-routing-v1" }],
+    );
+  });
+  const inHost = <A, E, R>(
+    release: ReturnType<typeof threadRoutingRelease>,
+    use: Effect.Effect<A, E, R>,
+  ) =>
+    use.pipe(
+      Effect.provide(host(filename, release, provider.layer)),
+      Effect.provideService(Clock.Clock, clock),
+      Effect.scoped,
+    );
+
+  const accepted = yield* inHost(
+    threadRoutingRelease(entry),
+    Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const domains = yield* DomainStore.DomainStore;
+      yield* seedProject;
+      const { initialMessage, ...thread } = create;
+      const atomic = yield* api
+        .dispatch({ ...create, initialMessage: { ...initialMessage, text: replaced.text } })
+        .pipe(Effect.flip);
+      NodeAssert.equal(atomic._tag, "ThreadPolicyRefusal");
+      NodeAssert.equal(atomic.reason, "invalid-decision");
+      NodeAssert.equal(yield* projections.findThread(threadId), null);
+      for (const { threadId: id } of [replaced, stopped])
+        yield* api.dispatch({ ...thread, threadId: id, commandId: CommandId.make(`${id}:create`) });
+
+      const unkeyed = yield* api
+        .dispatch({
+          ...replaceWith(replaced.threadId, "/replace-unkeyed Review this patch"),
+          commandId: CommandId.make("unkeyed"),
+        })
+        .pipe(Effect.flip);
+      NodeAssert.equal(unkeyed._tag, "ThreadPolicyRefusal");
+      NodeAssert.equal(unkeyed.reason, "invalid-decision");
+      const untouched = yield* api.getThreadProjection(replaced.threadId);
+      NodeAssert.deepEqual([untouched.runs, untouched.messages, untouched.subagents], [[], [], []]);
+      NodeAssert.equal(yield* domains.inspect(domainOf(replaced.threadId)), null);
+
+      const { sequence } = yield* api.dispatch(replaced);
+      yield* api.dispatch(stopped);
+      for (const { threadId: id, commandId, messageId, text } of [replaced, stopped]) {
+        const owned = yield* readReplacement(id);
+        NodeAssert.equal(owned.run.status, "running");
+        NodeAssert.equal(owned.run.userMessageId, messageId);
+        NodeAssert.equal(owned.childRun.status, "starting");
+        NodeAssert.deepEqual(
+          owned.parent.messages.map(({ text }) => text),
+          [text],
+        );
+        NodeAssert.equal(owned.child.messages[0]?.text, "Review this request: Review this patch");
+        NodeAssert.deepEqual(
+          (yield* outbox.listByCommandId(commandId))
+            .filter(({ request }) => request.type === "provider-turn.start")
+            .map((effect) => effect.threadId),
+          [owned.childThreadId],
+          "a replaced message queues no start for its own thread",
+        );
+        yield* assertRoutedOnce(id, owned.run.id);
+      }
+      const owned = yield* readReplacement(replaced.threadId);
+      return {
+        sequence,
+        runId: owned.run.id,
+        start: { threadId: owned.childThreadId, runId: owned.childRun.id },
+      };
+    }),
+  );
+
+  yield* inHost(
+    threadRoutingRelease(new URL("missing/mf-manifest.json", entry).href),
+    Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* recoverAtStartup;
+      const replay = yield* api.dispatch(replaced);
+      NodeAssert.equal(replay.replayed, true);
+      NodeAssert.equal(replay.sequence, accepted.sequence);
+      const blocked = yield* api
+        .dispatch({ ...send("/replace Review it again"), threadId: replaced.threadId })
+        .pipe(Effect.flip);
+      NodeAssert.equal(blocked._tag, "ThreadPolicyRefusal");
+      NodeAssert.equal(blocked.reason, "unavailable");
+      yield* worker.drain();
+      NodeAssert.deepEqual(starts, [], "an owned child waits for its plugin");
+
+      const stop = {
+        type: "thread.stop",
+        threadId: stopped.threadId,
+        commandId: CommandId.make("stop-replacement"),
+      } as const;
+      yield* api.dispatch(stop);
+      NodeAssert.equal((yield* api.dispatch(stop)).replayed, true);
+      yield* worker.drain();
+      const cancelled = yield* readReplacement(stopped.threadId);
+      NodeAssert.equal(cancelled.run.status, "interrupted");
+      NodeAssert.ok(["cancelled", "interrupted"].includes(cancelled.childRun.status));
+      const held = yield* readReplacement(replaced.threadId);
+      NodeAssert.equal(held.run.status, "running");
+      NodeAssert.equal(held.childRun.status, "starting");
+    }),
+  );
+
+  yield* inHost(
+    threadRoutingRelease(entry, 2),
+    Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* recoverAtStartup;
+      NodeAssert.equal((yield* api.dispatch(replaced)).replayed, true);
+      yield* passHold;
+      yield* worker.drain();
+      yield* awaitRun(accepted.start.threadId, accepted.start.runId, "running");
+      NodeAssert.deepEqual(starts, [accepted.start]);
+      yield* provider.finish(accepted.start.runId, "completed");
+      yield* awaitRun(replaced.threadId, accepted.runId, "completed");
+      yield* worker.drain();
+    }),
+  );
+
+  yield* inHost(
+    threadRoutingRelease(entry, 2),
+    Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* recoverAtStartup;
+      NodeAssert.equal((yield* api.dispatch(replaced)).replayed, true);
+      NodeAssert.equal((yield* api.dispatch(stopped)).replayed, true);
+      yield* passHold;
+      yield* worker.drain();
+      NodeAssert.deepEqual(starts, [accepted.start], "no reopen starts a second execution");
+      const settled = yield* readReplacement(replaced.threadId);
+      NodeAssert.equal(settled.run.status, "completed");
+      NodeAssert.equal(settled.childRun.status, "completed");
+      NodeAssert.equal(settled.parent.subagents[0]?.status, "completed");
+      NodeAssert.deepEqual(
+        settled.parent.contextTransfers
+          .filter(({ type }) => type === "subagent_result")
+          .map((transfer) => [transfer.sourceThreadId, transfer.targetRunId]),
+        [[settled.childThreadId, settled.run.id]],
+      );
+      yield* assertRoutedOnce(replaced.threadId, settled.run.id);
+      const cancelled = yield* readReplacement(stopped.threadId);
+      NodeAssert.equal(cancelled.run.status, "interrupted");
+      NodeAssert.ok(["cancelled", "interrupted"].includes(cancelled.childRun.status));
+      yield* assertRoutedOnce(stopped.threadId, cancelled.run.id);
+    }),
+  );
 });
 
 export const checkThreadRoutingRuntime = Effect.gen(function* () {
@@ -321,8 +595,10 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
     NodeAssert.deepEqual((yield* domains.inspect(identity))?.state, { reviews: 2 });
   }).pipe(Effect.provide(host(filename, threadRoutingRelease(entry, 2))), Effect.scoped);
 
+  yield* checkReplacement(path.join(root, "replacement.sqlite"), entry);
+
   yield* Console.log(
-    "Thread routing passed. SQLite retained both starts and replayed the accepted command. Stop captured the child, and the new release handled the next request. Provider workers stayed off.",
+    "Thread routing passed. SQLite retained both starts and replayed the accepted command. Stop captured the child, and the new release handled the next request. A replaced message waited for its missing plugin, then ran one child once on a scripted provider. Stop kept the other from starting.",
   );
 });
 

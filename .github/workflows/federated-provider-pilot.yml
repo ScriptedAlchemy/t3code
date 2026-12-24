@@ -837,7 +837,7 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke \
+              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --preview-origin-rules \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \

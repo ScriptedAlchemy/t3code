@@ -221,6 +221,7 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
     path.join(root, "scripts/feature-types/index.ts"),
     path.join(stage, "scripts/feature-types/index.ts"),
   );
+  yield* fs.copy(path.join(root, "scripts/t3-api/types"), path.join(stage, "scripts/t3-api/types"));
   yield* fs.writeFileString(
     path.join(stage, "feature-sdk.json"),
     yield* encodeDescriptor({

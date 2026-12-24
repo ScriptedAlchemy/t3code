@@ -356,6 +356,48 @@ describe("feature composer replacement startup", () => {
     }
   });
 
+  it.each([
+    ["the installed footer", {}, "example/layout/compact"],
+    [
+      "a custom build's footer first",
+      { selectedReplacement: "example/built/compact" },
+      "example/built/compact",
+    ],
+  ])("uses %s", async (_, override, expected) => {
+    const built: UiPluginRelease = {
+      ...ui,
+      pluginId: "example/built",
+      contributions: [
+        { localId: "compact", kind: "replacement", order: 0, slots: ["controls", "toolbar"] },
+      ],
+    };
+    const entry = `/federation/installed/${"a".repeat(64)}/web/mf-manifest.json`;
+    const loaded = await initializeInstalledFeatures(
+      { ...select(built), ...override },
+      projectBrowserFeatures({
+        ...select({
+          ...layout,
+          artifacts: { ...layout.artifacts, web: { ...layout.artifacts.web, entry } },
+        }),
+        selectedReplacement: "example/layout/compact",
+      }),
+      async (release) => ({
+        uiPlugin: {
+          ...layoutModule.uiPlugin,
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          hostApiVersion: release.hostApiVersion,
+        },
+      }),
+    );
+    try {
+      expect(getUiComposition().getSnapshot().replacement?.id).toBe(expected);
+      expect(getUiComposition().getSnapshot().diagnostics).toEqual([]);
+    } finally {
+      loaded.dispose();
+    }
+  });
+
   it("boots with the built-in layout when no enabled plugin declares the replacement", async () => {
     const loader = rs.fn(async () => layoutModule);
     const loaded = await initializeFederatedFeaturePlugins(

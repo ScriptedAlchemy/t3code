@@ -1191,6 +1191,74 @@ describe("shared feature preview sessions", () => {
     }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
+  it.effect("a disconnected viewer cannot cancel a capture still needed by an agent", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const completed: string[] = [];
+      const f = yield* start(({ purpose }) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(release);
+          completed.push(purpose);
+          return captured;
+        }),
+      );
+      const viewer = yield* Effect.forkChild(f.registry.frame(f.input, reader));
+      yield* Deferred.await(entered);
+      const agent = yield* Effect.forkChild(f.bound.observe(f.handle));
+      yield* Fiber.interrupt(viewer);
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(agent)).observation.purpose).toBe("agent");
+      expect(completed).toEqual(["viewer", "agent"]);
+    }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
+  it.effect("revalidates project membership for media and metadata", () => {
+    let currentThread: OrchestrationV2AppThread | null = thread;
+    let readAvailable = true;
+    return Effect.gen(function* () {
+      const f = yield* start();
+      yield* f.bound.observe(f.handle);
+      readAvailable = false;
+      expect((yield* Effect.flip(snapshot(f.registry))).code).toBe("internal");
+      readAvailable = true;
+      expect((yield* snapshot(f.registry)).sessions).toHaveLength(1);
+      currentThread = { ...thread, projectId: ProjectId.make("moved") };
+      expect((yield* Effect.flip(f.registry.frame(f.input, reader))).code).toBe("invalid-scope");
+      expect((yield* snapshot(f.registry)).sessions).toEqual([]);
+      currentThread = null;
+      expect((yield* Effect.flip(f.bound.observe(f.handle))).code).toBe("invalid-scope");
+    }).pipe(
+      Effect.provide(
+        layer(
+          () => currentThread,
+          undefined,
+          () => readAvailable,
+        ),
+      ),
+      Effect.scoped,
+    );
+  });
+
+  it.effect("bounds a stalled adapter capture and allows a later retry", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      let stalled = true;
+      const f = yield* start(() =>
+        stalled
+          ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.succeed(captured),
+      );
+      const pending = yield* Effect.forkChild(Effect.flip(f.registry.frame(f.input, reader)));
+      yield* Deferred.await(entered);
+      yield* TestClock.adjust(10_000);
+      expect((yield* Fiber.join(pending)).code).toBe("capture");
+      stalled = false;
+      expect((yield* f.registry.frame(f.input, reader)).bytes).toEqual(png);
+    }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
   it.effect(
     "rejects oversized, mislabeled and dimension-mismatched images without publishing them",
     () =>

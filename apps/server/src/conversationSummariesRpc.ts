@@ -82,6 +82,18 @@ const upgradeRequired = (projectId: ProjectId) =>
     ),
   });
 
+// A plan error's cause can quote plugin output, so clients get only the fixed message. Older
+// clients ignore `planner`; the cause is where they can still find the explanation.
+const withoutPluginOutput = (error: ConversationSummaryError) =>
+  error.planner === undefined
+    ? error
+    : new ConversationSummaryError({
+        reason: error.reason,
+        projectId: error.projectId,
+        planner: error.planner,
+        cause: new Error(error.message),
+      });
+
 /** WS compatibility only: domain callers and MCP keep the complete current source contract. */
 export function conversationSummariesRpcHandlers(
   summaries: Pick<
@@ -117,14 +129,16 @@ export function conversationSummariesRpcHandlers(
     ),
     [WS_METHODS.conversationSummariesExpand]: Effect.fn("ConversationSummariesRpc.expand")(
       function* ({ sourceFormat, ...input }: SourceFormatInput<ConversationSummaryExpandInput>) {
-        const result = yield* summaries.expand(
-          sourceFormat !== undefined
-            ? input
-            : {
-                ...input,
-                maxChars: input.maxChars ?? CONVERSATION_SUMMARY_MAX_EXPANSION_CHARS,
-              },
-        );
+        const result = yield* summaries
+          .expand(
+            sourceFormat !== undefined
+              ? input
+              : {
+                  ...input,
+                  maxChars: input.maxChars ?? CONVERSATION_SUMMARY_MAX_EXPANSION_CHARS,
+                },
+          )
+          .pipe(Effect.mapError(withoutPluginOutput));
         if (
           sourceFormat === undefined
             ? !legacyExpansion(input, result)

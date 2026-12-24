@@ -16,7 +16,8 @@ A plugin runs with full access to that machine. Install plugins only from publis
    nothing starts it again, so the reminder tells you what to do on that machine instead. If the
    plugin's page then asks you to reload, select **Reload**.
 3. Open the plugin and add any options it needs, such as a server and its key. These apply without
-   another restart. Choosing a plugin's message editor does need one.
+   another restart. Choosing a plugin's message editor or composer footer
+   does need one.
 
 If the plugin connects provider accounts, select **Connect an account** on its page. T3 Code opens
 that account in **Settings → Providers**, at the setting to change.

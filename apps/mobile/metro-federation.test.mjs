@@ -1,10 +1,12 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 
-import { describe, expect, it } from "@rstest/core";
+import { afterAll, beforeAll, describe, expect, it } from "@rstest/core";
 
 const require = NodeModule.createRequire(import.meta.url);
 const { withExpoFederation } = require("./metro-federation.cjs");
@@ -146,4 +148,125 @@ describe("native Hermes federation compatibility", () => {
       }
     },
   );
+});
+
+const runtimeCoreLoader = NodePath.join(
+  NodePath.dirname(
+    NodeModule.createRequire(require.resolve("@module-federation/runtime")).resolve(
+      "@module-federation/runtime-core",
+    ),
+  ),
+  "utils/load.cjs",
+);
+const runtimeVersionKey = "EXPO_PUBLIC_T3CODE_NATIVE_RUNTIME_VERSION";
+const releaseEntry = "https://plugins.example/native/mf-manifest.json";
+
+describe("selected host bundle command", () => {
+  let directory;
+  beforeAll(() => {
+    directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-federation-cli-"));
+    // Stands in for Metro: emits the loader and inlines the public environment, after the
+    // adapter's own environment reset.
+    NodeFS.writeFileSync(
+      NodePath.join(directory, "metro.cjs"),
+      `const fs = require("node:fs");
+const Module = require("node:module");
+const load = Module._load;
+Module._load = function (request, ...rest) {
+  if (request !== "@module-federation/metro/commands") return load.call(this, request, ...rest);
+  return {
+    async bundleFederatedHost(_argv, { root }, { bundleOutput }) {
+      require(${JSON.stringify(NodePath.join(federationDist, "commands/utils/expo.js"))}).loadExpoEnv(root, false);
+      const inlined = process.env.TEST_INLINED.split(",").map((key) => process.env[key] ?? null);
+      fs.writeFileSync(
+        bundleOutput,
+        fs.readFileSync(process.env.TEST_LOADER, "utf8") +
+          "\\nglobalThis.inlined = " + JSON.stringify(inlined) + ";",
+      );
+    },
+  };
+};
+`,
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(directory, "transformed.cjs"),
+      transformSync(NodeFS.readFileSync(runtimeCoreLoader, "utf8"), {
+        filename: runtimeCoreLoader,
+        configFile: false,
+        babelrc: false,
+        plugins: [plugin],
+      }).code,
+    );
+  });
+  afterAll(() => NodeFS.rmSync(directory, { recursive: true, force: true }));
+
+  const bundleHost = (name, { loader, policy = "fingerprint", inlined }) => {
+    const bundle = NodePath.join(directory, `${name}.jsbundle`);
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        "--require",
+        NodePath.join(directory, "metro.cjs"),
+        NodePath.join(projectRoot, "scripts/federation-cli.cjs"),
+        "bundle-mf-host",
+        "--platform",
+        "ios",
+        "--dev",
+        "false",
+        "--bundle-output",
+        bundle,
+        "--check-bytecode",
+      ],
+      {
+        cwd: projectRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          EXPO_NO_DOTENV: "1",
+          MOBILE_VERSION_POLICY: policy,
+          EXPO_UPDATES_FINGERPRINT_OVERRIDE: "host-fingerprint",
+          [runtimeVersionKey]: "inherited-version",
+          EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS: JSON.stringify({
+            format: 1,
+            plugins: [
+              {
+                enabled: true,
+                release: { pluginId: "example/notes", artifact: { entry: releaseEntry } },
+              },
+            ],
+          }),
+          TEST_LOADER: loader ?? NodePath.join(directory, "transformed.cjs"),
+          TEST_INLINED: (inlined ?? [runtimeVersionKey, "EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS"]).join(
+            ",",
+          ),
+        },
+      },
+    );
+    return { ...result, code: NodeFS.readFileSync(bundle, "utf8") };
+  };
+
+  it("compiles the transformed runtime loader and embeds the host's own runtime version", () => {
+    const fingerprint = bundleHost("fingerprint", {});
+    expect(fingerprint.status, fingerprint.stderr).toBe(0);
+    expect(fingerprint.stdout).toContain("compiled to Hermes bytecode");
+    expect(fingerprint.code).toContain('inlined = ["host-fingerprint",');
+
+    const appVersion = bundleHost("app-version", { policy: "appVersion" });
+    expect(appVersion.status, appVersion.stderr).toBe(0);
+    expect(appVersion.code).toContain("inlined = [null,");
+  });
+
+  it("refuses a host Hermes cannot parse or one missing its version or selection", () => {
+    const untransformed = bundleHost("untransformed", { loader: runtimeCoreLoader });
+    expect(untransformed.status).toBe(1);
+    expect(untransformed.stderr).toMatch(/error: Invalid expression encountered\s+else import\(/);
+
+    const unstamped = bundleHost("unstamped", { inlined: ["EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS"] });
+    expect(unstamped.status).toBe(1);
+    expect(unstamped.stderr).toContain("missing its embedded runtime version host-fingerprint");
+
+    const unselected = bundleHost("unselected", { inlined: [runtimeVersionKey] });
+    expect(unselected.status).toBe(1);
+    expect(unselected.stderr).toContain("missing the selected release example/notes");
+  });
 });

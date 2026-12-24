@@ -72,6 +72,7 @@ const reactTests = [
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/features/usage/useResetCredit.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
+  "src/federation/NativePluginScreen.test.tsx",
   "src/federation/nativeFixture.test.tsx",
 ];
 

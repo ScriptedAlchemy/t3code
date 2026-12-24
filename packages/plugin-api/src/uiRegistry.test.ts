@@ -4,6 +4,7 @@ import { describe, expect, it } from "@rstest/core";
 import { projectBrowserFeatures } from "./browserSelection.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 import { createComposerController, type ComposerIntent, type UiPlugin } from "./ui.ts";
+import { selectSidebarCollection } from "./uiCollections.ts";
 import { createComposerUiRegistry } from "./uiRegistry.ts";
 import type { BrowserUiPluginRelease, UiPluginRelease, UiPluginSelection } from "./uiRelease.ts";
 
@@ -209,6 +210,74 @@ describe("composer UI composition registry", () => {
     ]);
     registry.dispose();
   });
+
+  it.each([
+    ["first", false],
+    ["last", false],
+    ["first", true],
+    ["last", true],
+  ] as const)(
+    "gives sidebar order to the first planned policy when its plugin loads %s (owner fails: %s)",
+    (position, ownerFails) => {
+      const policy = (pluginId: string, order: number): BrowserUiPluginRelease => ({
+        ...release({ pluginId }),
+        contributions: [
+          {
+            localId: "rows",
+            kind: "sidebar.collection",
+            fields: ["visibility", "order"],
+            order,
+          },
+        ],
+      });
+      const owner = policy("example/z-owner", 0);
+      const other = policy("example/a-other", 1);
+      const load = position === "first" ? [owner, other] : [other, owner];
+      const registry = createComposerUiRegistry({
+        format: 1,
+        plugins: load.map((entry) => ({ enabled: true, release: entry })),
+      });
+      for (const entry of load)
+        registry.register(
+          entry,
+          moduleFor(entry, {
+            contributions: [
+              {
+                localId: "rows",
+                kind: "sidebar.collection",
+                select: () => {
+                  if (entry === other)
+                    return { hiddenKeys: ["routed", "worker"], orderedKeys: ["old", "new"] };
+                  if (ownerFails) throw new Error("unavailable");
+                  return { hiddenKeys: ["archived"], orderedKeys: ["new", "old"] };
+                },
+              },
+            ],
+          }),
+        );
+      const result = selectSidebarCollection(
+        {
+          threads: ["routed", "worker", "archived", "old", "new"].map((key) => ({
+            key,
+            environmentId: "environment",
+            projectId: "project",
+            threadId: key,
+            title: key,
+            parentThreadId: null,
+            policy: { pluginId: "fixture", localId: key === "worker" ? "worker" : "chat" },
+          })),
+          protectedKeys: ["routed"],
+          hasUnloadedSettledThreads: false,
+        },
+        registry.getSnapshot().sidebarCollections,
+      );
+      expect(result.orderedKeys).toEqual(ownerFails ? [] : ["new", "old"]);
+      expect([...result.hiddenKeys].sort()).toEqual(
+        ownerFails ? ["worker"] : ["archived", "worker"],
+      );
+      expect(result.failedPolicies).toEqual(ownerFails ? ["example/z-owner/rows"] : []);
+    },
+  );
 
   it("keeps an enabled contribution usable when its ordering dependency is disabled", () => {
     const first = release({

@@ -340,6 +340,8 @@ Every launch opens a copied historical thread database, confirms the seeded thre
 
 Screenshots of the saved account and the available Add flow, plus JSON asset, settings, and server-trace evidence, are uploaded as `federated-provider-packaged-linux`. The smoke modes are `--federated-grok`, `--federated-grok --grok-server-unavailable`, `--federated-provider-fixture`, and `--federated-provider-fixture --provider-release-mismatch`. The smoke helper owns the fixture artifact server on port `3102`; keep the Grok server on port `3101` running separately.
 
+The Grok launch that runs `--feature-transaction-smoke` also takes `--preview-origin-rules`. It adds a `browser.navigation.deny` rule at launch, so the renderer's build-time selection does not contain it and the desktop process must enforce it. Two loopback origins that differ only by port serve the pages. The allowed one must load, redirect and open a popup. Direct navigation, a redirect and a popup to the denied one must all fail without a request reaching it. The evidence is `preview-origin-rules.json`.
+
 Build the fixture before running these checks against a stock package. The packaged CLI installs fixture v2 locally in the first check and adds a publisher URL in the second. Each launch uses a new temporary home. The remote check verifies live web requests, desktop script policy and the Plugins page. CI uploads the evidence as `federated-provider-stock-linux`.
 
 ```sh
@@ -412,7 +414,9 @@ In read-only workspace previews, `file.preview` supplies a checkout-relative `pa
 
 The feature installer also accepts one browser-only release. The [PR Lens instructions](https://scriptedalchemy.github.io/t3-plugins/) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
 
-Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. Use the build-time UI selection to choose a footer replacement.
+Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. To use an installed footer replacement, run `t3 plugins feature footer t3/composer-layout/compact`, or turn it on from the plugin's page in **Settings → Plugins**, then restart and reload. `t3 plugins feature footer default` restores the built-in footer. The editor is a separate choice, and a custom build's explicit `selectedReplacement` takes precedence.
+
+Before downgrading to a host without footer selection, run `t3 plugins feature footer default` on the newer host. Older hosts reject the saved footer field even when its plugin is disabled. Resetting the footer keeps the selected editor.
 
 ### Choose an installed editor
 
@@ -763,9 +767,11 @@ vp run --filter @t3tools/plugin-thread-context build:thread-routing
 node apps/server/scripts/check-thread-routing-runtime.ts
 ```
 
-The review policy uses `after-message-plan` to add a `related-work.create` intent. Its domain declares no public commands. The host commits both start requests with the domain event and receipts. The child uses built-in chat. The check leaves provider and continuation workers off.
+The review policy uses `after-message-plan` to add a `related-work.create` intent. Its domain declares no public commands. The host commits both start requests with the domain event and receipts. The child uses built-in chat. This part leaves provider and continuation workers off.
 
-Expect an unavailable-plugin warning when the check reopens the database without the remote. The accepted command still replays and Stop remains available. The host skips routing for a stale follow-up. The next release records a new review. Look for `Thread routing passed` at the end.
+Expect an unavailable-plugin warning when the check reopens the database without the remote. The accepted command still replays and Stop remains available. The host skips routing for a stale follow-up. The next release records a new review.
+
+A second database checks replacement, where one owned child runs the message instead of its own thread. The child waits while the plugin is missing, and Stop still cancels it. When the plugin returns, a scripted provider sees exactly one start, and another reopen adds none. The check moves its own clock past the 30-second wait. Look for `Thread routing passed` at the end.
 
 ### Check a thread continuation after restart
 
@@ -836,7 +842,7 @@ The packaged Linux job builds with both `--transaction` and `--scoring`. Its tra
 
 #### Keep records for a project
 
-A format 23 or later release can declare `projectStorage` collections. The host stores their records per plugin and project, so every thread in the project reads the same ones. They remain in the host database when the plugin is disabled. Deleting the project blocks access without erasing them.
+A format 23 or later release can declare `projectStorage` collections. The host stores their records per plugin and project, so every thread in the project reads the same ones. Disabling a plugin keeps its records. Deleting a project blocks access immediately and schedules removal of its collections, records and commit history, even for disabled or uninstalled plugins.
 
 Every write names the collection revision it read, and a stale revision is refused. A command returns its writes in `projectWrites`. They commit with its state and receipt, or not at all. A task can also write through `FeatureProjectStorageWriter` while it holds its lease. That write commits before the task finishes, so a retry must reuse the same mutation ID and changes. The example's `settled` collection uses a task and `notes` uses a command.
 
@@ -1079,6 +1085,8 @@ vp run bundle:federation --platform ios \
   --bundle-output ../../artifacts/native-host/main.jsbundle \
   --assets-dest ../../artifacts/native-host/assets
 ```
+
+The command then compiles the bundle with the Hermes compiler React Native ships and fails if the bundle does not compile or lacks the selected releases or its stamped runtime version. Native builds skip this check because they compile the bundle themselves.
 
 `expo export` rejects a selected build because the pinned adapter disables federation there. The Metro adapter is pinned to a Module Federation Core preview until a release supports Metro 0.87; keep the Metro peer pins aligned with Expo.
 

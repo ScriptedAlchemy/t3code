@@ -269,7 +269,7 @@ export const InstalledFeatureSelection = Schema.Struct({
 });
 export type InstalledFeatureSelection = typeof InstalledFeatureSelection.Type;
 export type ActiveFeatureSelection = InstalledFeatureSelection &
-  Pick<UiPluginSelection, "selectedEditor">;
+  Pick<UiPluginSelection, "selectedEditor" | "selectedReplacement">;
 export type InstalledFeatureRelease = InstalledFeatureSelection["plugins"][number]["release"];
 
 const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);

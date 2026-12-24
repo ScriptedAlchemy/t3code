@@ -65,6 +65,9 @@ function loadFeatures(
   // feature contribution kinds into the merged browser selection.
   const selection = decodeBrowserUiPluginSelection({
     ...(features.selectedEditor === undefined ? {} : { selectedEditor: features.selectedEditor }),
+    ...(features.selectedReplacement === undefined
+      ? {}
+      : { selectedReplacement: features.selectedReplacement }),
     ...ui,
     plugins: [...ui.plugins, ...features.plugins],
   });

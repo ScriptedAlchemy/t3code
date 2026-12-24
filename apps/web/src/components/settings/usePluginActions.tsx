@@ -249,6 +249,9 @@ export function usePluginActions(
     const editor = current
       .flatMap((plugin) => plugin.composerEditors ?? [])
       .find((item) => item.selected)?.id;
+    const footer = current
+      .flatMap((plugin) => plugin.composerFooters ?? [])
+      .find((item) => item.selected)?.id;
     const describe = (release?: { releaseId: string; enabled: boolean }) =>
       release
         ? [release.releaseId, release.enabled ? gt`Enabled` : gt`Disabled`].join(" · ")
@@ -288,6 +291,12 @@ export function usePluginActions(
               <li>
                 <div className="font-medium text-foreground">{gt`Composer`}</div>
                 {editor ?? gt`Default`} → {target.selectedEditor ?? gt`Default`}
+              </li>
+            ) : null}
+            {footer !== target.selectedReplacement ? (
+              <li>
+                <div className="font-medium text-foreground">{gt`Composer footer`}</div>
+                {footer ?? gt`Default`} → {target.selectedReplacement ?? gt`Default`}
               </li>
             ) : null}
           </ul>

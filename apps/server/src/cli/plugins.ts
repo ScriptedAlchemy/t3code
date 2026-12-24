@@ -165,6 +165,7 @@ function formatFeatureStatus(status: FeatureStatus | undefined) {
   return [
     ...(singlePlugin ? [`Feature lock ${singlePlugin.lockSha256}`] : []),
     ...(status.selectedEditor ? [`Composer editor ${status.selectedEditor}`] : []),
+    ...(status.selectedReplacement ? [`Composer footer ${status.selectedReplacement}`] : []),
     status.canRollback ? "Previous feature selection saved." : "No previous feature selection.",
     ...status.plugins.map(({ enabled, release, lockSha256 }) => {
       const unavailable = status.unavailable.find(({ pluginId }) => pluginId === release.pluginId);
@@ -386,6 +387,20 @@ const featureEditor = Command.make("editor", {
   ),
 );
 
+const featureFooter = Command.make("footer", {
+  id: Argument.String("contribution-id").pipe(
+    Argument.withDescription("Installed footer ID (plugin-id/local-id) or default."),
+  ),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Select an installed composer footer or restore the default. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ id, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.selectFooter(id === "default" ? undefined : id)),
+  ),
+);
+
 const featureRollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Restore the previous feature selection. Restart T3 Code to apply."),
   Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.rollback())),
@@ -405,6 +420,7 @@ const feature = Command.make("feature").pipe(
     featureDisable,
     featureUninstall,
     featureEditor,
+    featureFooter,
     featureRollback,
   ]),
 );
