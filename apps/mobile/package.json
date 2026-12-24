@@ -50,7 +50,7 @@
     "generate:highlights": "node scripts/generate-highlights.mts",
     "generate:nitro": "cd modules/t3-highlights && nitrogen",
     "eas-build-on-success": "node scripts/upload-sourcemaps.mts build",
-    "test": "rs test run --project unit --project react"
+    "test": "rs test run --project mobile --project mobile-react"
   },
   "dependencies": {
     "@babel/runtime": "7.29.7",

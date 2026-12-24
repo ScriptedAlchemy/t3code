@@ -15,7 +15,7 @@ define.test({
   projects: [
     defineInlineProject({
       ...shared,
-      name: "unit",
+      name: "desktop",
       // `require("electron")` downloads a missing binary, so concurrent workers race to extract it
       // into the same dist/. Only this project installs it: Rstest runs each project's globalSetup.
       globalSetup: ["./scripts/ensure-electron-runtime.mjs"],
@@ -36,7 +36,7 @@ define.test({
     }),
     defineInlineProject({
       ...shared,
-      name: "dom",
+      name: "desktop-dom",
       include: domTests,
       // Guest preloads run in the page; these tests drive them against a DOM.
       testEnvironment: "jsdom",

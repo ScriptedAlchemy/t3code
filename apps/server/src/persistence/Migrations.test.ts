@@ -1500,10 +1500,28 @@ it.effect("registers every migration file", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+declare global {
+  interface ImportMeta {
+    /** Rspack's folder import. A computed `import()` would load second copies outside the bundle. */
+    webpackContext(
+      directory: string,
+      options: { readonly regExp: RegExp },
+    ): (file: string) => { readonly default: unknown };
+  }
+}
+
 it.effect.each([
-  ["core", "Migrations", migrationManifest],
-  ["federation", "FederationMigrations", federationManifest],
-] as const)("runs each %s migration from its own file", ([ledger, folder, manifest]) =>
+  [
+    "core",
+    import.meta.webpackContext("./Migrations", { regExp: /\/\d+_\w+\.ts$/ }),
+    migrationManifest,
+  ],
+  [
+    "federation",
+    import.meta.webpackContext("./FederationMigrations", { regExp: /\/\d+_\w+\.ts$/ }),
+    federationManifest,
+  ],
+] as const)("runs each %s migration from its own file", ([ledger, load, manifest]) =>
   Effect.gen(function* () {
     const programs = yield* Effect.promise(() => import("./MigrationPrograms.ts"));
     assert.deepStrictEqual(
@@ -1511,8 +1529,8 @@ it.effect.each([
       manifest.map(([id]) => id),
     );
     for (const [id, name] of manifest) {
-      const file = `./${folder}/${String(id).padStart(3, "0")}_${name}.ts`;
-      const { default: expected } = yield* Effect.promise(() => import(file));
+      const file = `./${String(id).padStart(3, "0")}_${name}.ts`;
+      const { default: expected } = load(file);
       assert.strictEqual(programs[ledger].get(id), expected, file);
     }
   }),

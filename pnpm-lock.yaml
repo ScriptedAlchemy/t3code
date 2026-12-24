@@ -1994,9 +1994,6 @@ importers:
       effect-rstest:
         specifier: 'catalog:'
         version: 1.0.0(@rstest/core@1.0.0-rc.1(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(jsdom@30.1.0(@noble/hashes@1.8.0)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      vite-plus:
-        specifier: 1.9.0
-        version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
 
   oxlint-plugin-t3code:
     dependencies:
@@ -2016,9 +2013,6 @@ importers:
       effect-rstest:
         specifier: 'catalog:'
         version: 1.0.0(@rstest/core@1.0.0-rc.1(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(jsdom@30.1.0(@noble/hashes@1.8.0)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
-      vite-plus:
-        specifier: 1.9.0
-        version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
 
   packages/audio-cpp:
     devDependencies:

@@ -130,7 +130,7 @@ define.test({
   projects: [
     defineInlineProject({
       ...sharedTest,
-      name: "unit",
+      name: "mobile",
       include: ["**/*.test.{ts,tsx,mjs}"],
       exclude: ["**/node_modules/**", ...reactTests],
       setupFiles: [nativeSetup, "../../packages/shared/src/testing/longTempDir.ts", ...runnerSetup],
@@ -141,7 +141,7 @@ define.test({
     }),
     defineInlineProject({
       ...sharedTest,
-      name: "react",
+      name: "mobile-react",
       include: reactTests,
       setupFiles: [nativeSetup, ...runnerSetup],
       // Native components mock React Native and render through react-dom in these tests.

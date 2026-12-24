@@ -12,7 +12,6 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@rstest/core": "catalog:",
-    "effect-rstest": "catalog:",
-    "vite-plus": "catalog:"
+    "effect-rstest": "catalog:"
   }
 }
