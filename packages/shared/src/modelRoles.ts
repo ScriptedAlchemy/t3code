@@ -150,11 +150,20 @@ export function modelExclusion(
   });
 }
 
-function providerProblem(provider: ServerProvider): ModelRoleSeatProblem {
-  if (!provider.enabled) return "provider-off";
-  if (!provider.installed) return "provider-not-installed";
-  if (provider.auth.status === "unauthenticated") return "provider-signed-out";
-  return "provider-failing";
+/** The one thing to fix first. A provider that is off also reports what follows from being off. */
+function providerProblem(provider: ServerProvider): {
+  readonly problem: ModelRoleSeatProblem;
+  readonly reason: string;
+} {
+  if (!provider.enabled) return { problem: "provider-off", reason: "Its provider is turned off." };
+  if (!provider.installed)
+    return { problem: "provider-not-installed", reason: "Its provider is not installed." };
+  if (provider.auth.status === "unauthenticated")
+    return { problem: "provider-signed-out", reason: "Its provider is signed out." };
+  return {
+    problem: "provider-failing",
+    reason: provider.message ?? provider.unavailableReason ?? "Its provider is not working.",
+  };
 }
 
 /** What the plugin's roles can run on right now, across every provider the user has. */
@@ -207,23 +216,19 @@ function resolveChosen(
   const wanted = `${chosen.instanceId}/${chosen.model}`;
   const provider = providers.find(({ instanceId }) => instanceId === chosen.instanceId);
   const model = provider?.models.find(({ slug }) => slug === chosen.model);
-  const constraints = provider
-    ? providerConstraints(provider, capableInstanceIds.has(provider.instanceId))
-    : ["Its provider is gone."];
-  const problem: ModelRoleSeatProblem =
+  const blocked =
     provider === undefined
-      ? "provider-missing"
-      : constraints.length > 0
+      ? { problem: "provider-missing" as const, reason: "Its provider is gone." }
+      : providerConstraints(provider, capableInstanceIds.has(provider.instanceId)).length > 0
         ? providerProblem(provider)
         : model === undefined
-          ? "model-missing"
-          : "options-changed";
-  let reason =
-    constraints.length > 0
-      ? constraints.join(" ")
-      : model === undefined
-        ? "Its provider no longer offers this model."
-        : undefined;
+          ? {
+              problem: "model-missing" as const,
+              reason: "Its provider no longer offers this model.",
+            }
+          : undefined;
+  const problem = blocked?.problem ?? "options-changed";
+  let reason = blocked?.reason;
   if (reason === undefined && provider !== undefined && model !== undefined) {
     const exclusion = exclusionOf({ provider, model });
     // The user ruled this model out, so another provider's copy is no substitute.

@@ -87,13 +87,26 @@ describe("model roles", () => {
       { kind: "model", selection: { instanceId: "a", model: "opus" } },
     ];
     const live = environment(
-      [provider("a", ["opus"]), provider("off", ["sonnet"], { enabled: false })],
+      [
+        provider("a", ["opus"]),
+        provider("off", ["sonnet"], {
+          enabled: false,
+          availability: "unavailable",
+          unavailableReason: "Driver failed to create instance.",
+          auth: { status: "unauthenticated" },
+        }),
+      ],
       {
         settings: saved(seats),
       },
     );
     const [pool] = resolveModelRoles([role("pool", [{ kind: "inherit" }])], live);
     expect(pool?.seats.map(({ kind }) => kind)).toEqual(["unavailable", "unavailable", "model"]);
+    // Being off is the one thing to fix; the rest only follows from it.
+    expect(pool?.seats[1]).toMatchObject({
+      reason: "Its provider is turned off.",
+      problem: "provider-off",
+    });
     const picked = pickModelRoleSeat(pool!, undefined);
     expect(picked).toMatchObject({ type: "picked", seat: 3 });
     expect(JSON.stringify(picked)).toContain("a/gone");
