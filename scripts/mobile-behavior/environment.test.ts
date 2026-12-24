@@ -1,8 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Loses a real fs.watch event to exercise the readiness recheck.
+// oxlint-disable effecttsgo/node-builtin-import -- the TCP readiness regression binds an ephemeral listener.
 import * as Deferred from "effect/Deferred";
 import { ChildProcessSpawner } from "effect/process";
-import type * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
+import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
@@ -11,7 +10,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { rs } from "@rstest/core";
 
 import { waitForServerReady } from "./environment.ts";
 
@@ -79,7 +77,19 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
             throw new Error("Expected a TCP listener.");
           const state = yield* fixture(address.port);
           let ready = false;
-          const waiting = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
+          const watchers: NodeFS.FSWatcher[] = [];
+          const watch: typeof NodeFS.watch = (directory, listener) => {
+            if (typeof listener !== "function") throw new Error("Expected a readiness listener.");
+            const watcher = NodeFS.watch(directory, listener);
+            watchers.push(watcher);
+            return watcher;
+          };
+          const waiting = yield* waitForServerReady(
+            state.child,
+            state.baseDir,
+            state.port,
+            watch,
+          ).pipe(
             Effect.tap(() => Effect.sync(() => (ready = true))),
             Effect.forkScoped({ startImmediately: true }),
           );
@@ -95,6 +105,9 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
           );
           expect(ready).toBe(false);
           yield* state.publish();
+          // macOS can coalesce the rename. Exercise the listener while the fallback clock is frozen.
+          expect(watchers).toHaveLength(1);
+          watchers[0]!.emit("change", "rename", "server-runtime.json");
           yield* Fiber.join(waiting);
           expect(ready).toBe(true);
         }),
@@ -104,25 +117,13 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
   it.effect("rechecks the owned record after a lost rename event", () =>
     Effect.gen(function* () {
       const state = yield* fixture();
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const fs: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
-          const { watch } = fs;
-          const spy = rs
-            .spyOn(fs, "watch")
-            .mockImplementation((...args) => watch(...args).removeAllListeners("change"));
-          NodeModule.syncBuiltinESMExports();
-          return spy;
-        }),
-        (spy) =>
-          Effect.sync(() => {
-            spy.mockRestore();
-            NodeModule.syncBuiltinESMExports();
-          }),
-      );
-      const waiting = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
+      const waiting = yield* waitForServerReady(
+        state.child,
+        state.baseDir,
+        state.port,
+        (directory) => NodeFS.watch(directory),
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("75 seconds");
       yield* state.publish();
       expect(waiting.pollUnsafe()).toBeUndefined();
       yield* TestClock.adjust("1 second");

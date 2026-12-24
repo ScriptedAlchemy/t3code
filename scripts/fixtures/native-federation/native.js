@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 import { createElement, useEffect, useState } from "react";
 import { Pressable, Text, View, useColorScheme } from "react-native";
 
+import { notesService } from "./notesService";
+
 const readThreadContext = {
   localId: "thread-context",
   version: "1",
@@ -54,6 +56,7 @@ function Notes({ parameters, serverRead }) {
   const page = useNativePage();
   const foreground = useColorScheme() === "dark" ? "#f5f5f5" : "#1a1a1a";
   const [label, setLabel] = useState("");
+  const [scopedNote, setScopedNote] = useState("");
   const [serverContext, setServerContext] = useState("");
   useEffect(() => {
     let mounted = true;
@@ -71,6 +74,19 @@ function Notes({ parameters, serverRead }) {
       <Text style={{ color: foreground }}>
         {page.scope.threadId ?? "Open this page from a thread to insert context."}
       </Text>
+      {process.env.EXPO_PUBLIC_T3_NATIVE_FIXTURE_SCOPED === "1" && !serverRead ? (
+        <>
+          <NoteButton
+            title="Read scoped note"
+            disabled={!page.scope.threadId}
+            onPress={async () => {
+              const result = await page.service("note", notesService, "Scoped native note");
+              if (result.ok) setScopedNote(result.value);
+            }}
+          />
+          {scopedNote ? <Text style={{ color: foreground }}>{scopedNote}</Text> : null}
+        </>
+      ) : null}
       {serverRead ? (
         <>
           <NoteButton

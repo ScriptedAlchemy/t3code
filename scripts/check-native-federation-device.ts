@@ -155,10 +155,15 @@ function installedAndroidRuntime(serial: string, out: string, evidence: string) 
   return runtimeVersion;
 }
 
-/** Both artifacts are built independently; the host selection always pins v1. */
-function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform) {
-  const root = NodePath.join(out, release);
-  const log = NodeFS.openSync(NodePath.join(out, `remote-${release}.log`), "w");
+/** Build each remote independently. The installed host selection always pins v1. */
+function buildRemote(
+  out: string,
+  release: "v1" | "v2",
+  platform: NativePlatform,
+  target: "pages" | "services" = "pages",
+) {
+  const root = NodePath.join(out, target === "services" ? "services" : release);
+  const log = NodeFS.openSync(NodePath.join(out, `remote-${target}-${release}.log`), "w");
   try {
     NodeChildProcess.execFileSync(
       process.execPath,
@@ -187,6 +192,8 @@ function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform
           EXPO_NO_DOTENV: "1",
           EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS: "",
           EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID: release,
+          T3_NATIVE_FIXTURE_TARGET: target,
+          EXPO_PUBLIC_T3_NATIVE_FIXTURE_SCOPED: "1",
           // The selection pins example/native-notes, not the server-read Thread Context pairing.
           EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ: "",
         },
@@ -199,7 +206,8 @@ function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform
   }
   const platformRoot = NodePath.join(root, platform);
   const code = NodeFS.readFileSync(NodePath.join(platformRoot, "exposed/native.bundle"), "utf8");
-  NodeAssert.ok(code.includes(NESTED), "The independent fixture must contain its nested chunk.");
+  if (target === "pages")
+    NodeAssert.ok(code.includes(NESTED), "The independent fixture must contain its nested chunk.");
   // The fixture's releaseId expression varies in shape; the inlined plain release literal does not.
   const releases = new Set(Array.from(code.matchAll(/(["'`])(v\d+)\1/g), (match) => match[2]));
   NodeAssert.deepEqual(
@@ -216,6 +224,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
 ) {
   const available = buildRemote(out, "v1", platform);
   const mismatched = buildRemote(out, "v2", platform);
+  const services = buildRemote(out, "v1", platform, "services");
   const journal = NodePath.join(out, "evidence/remote-requests.jsonl");
   const manifestFile = NodePath.join(out, "expo-manifest.json");
   const log = NodeFS.openSync(NodePath.join(out, "remote-server.log"), "w");
@@ -232,6 +241,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
           mismatched,
           journal,
           manifestFile,
+          services,
         ],
         { cwd: REPO_ROOT, stdio: ["ignore", log, log, "ipc"] },
       );
@@ -413,6 +423,7 @@ const main = Command.make(
         remote.entry,
         runtimeVersion,
         flags.platform,
+        "--services",
       ]);
       NodeFS.writeFileSync(NodePath.join(evidence, "selection.json"), selection);
       const deviceConfig = NodePath.join(out, "agent-device.json");
@@ -711,6 +722,18 @@ const main = Command.make(
       yield* composerPage("Federated notes", "notes", "NativePluginPage");
       yield* waitText(device, NESTED);
       assertRoute(yield* nativeReceipt(device), target);
+      yield* waitRemoteButton("Read scoped note", true);
+      yield* pressRemote("Read scoped note");
+      yield* waitText(device, `Scoped native note for ${longThread}`);
+      NodeAssert.ok(
+        remote
+          .requests()
+          .some(
+            (request) => request.path === "/services/mf-manifest.json" && request.status === 200,
+          ),
+        "The native page must load its separate service provider.",
+      );
+      yield* capture("native-scoped-service");
       let retained = yield* insertTokens("page", fromSheet.text);
       yield* nativeBack;
       yield* device.waitFor(
@@ -1000,6 +1023,7 @@ const main = Command.make(
               "settings",
               "nested-remote",
               "composer-page-and-sheet",
+              "native-scoped-service",
               "native-back",
               "scoped-text-and-file-tokens",
               "composer-sheet-text-and-file-tokens",

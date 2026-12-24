@@ -193,6 +193,7 @@
       "entry": [
         "index.js!",
         "native.js!",
+        "services.js!",
         "label.js",
         "metro.config.js",
         "babel.config.js",

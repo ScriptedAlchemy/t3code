@@ -92,11 +92,14 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
   child: Pick<ChildProcessSpawner.ChildProcessHandle, "pid" | "exitStatus" | "isRunning">,
   baseDir: string,
   port: number,
+  watch: typeof NodeFS.watch = NodeFS.watch,
 ) => {
   const directory = NodePath.join(baseDir, "userdata");
   const statePath = NodePath.join(directory, "server-runtime.json");
   const logPath = NodePath.join(baseDir, "server.log");
   const origin = `http://127.0.0.1:${port}`;
+  // Cold iOS runners can still be initializing providers a minute after spawn.
+  const startupTimeout = "120 seconds";
   const published = Effect.gen(function* () {
     const ready = yield* Deferred.make<void, EnvironmentError>();
     const finish = (result: Effect.Effect<void, EnvironmentError>) =>
@@ -120,7 +123,7 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
     yield* Effect.acquireRelease(
       Effect.try({
         try: () =>
-          NodeFS.watch(directory, (_event, filename) => {
+          watch(directory, (_event, filename) => {
             if (filename === null || filename === "server-runtime.json") check();
           }).once("error", (cause) => fail(`Watching server readiness failed: ${cause.message}.`)),
         catch: (cause) =>
@@ -160,10 +163,12 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
           }),
     ),
     Effect.timeoutOrElse({
-      duration: "60 seconds",
+      duration: startupTimeout,
       orElse: () =>
         Effect.fail(
-          new EnvironmentError({ message: `The server never became ready. See ${logPath}.` }),
+          new EnvironmentError({
+            message: `Server ${child.pid} at ${origin} did not publish ${statePath} within ${startupTimeout}. See ${logPath}.`,
+          }),
         ),
     }),
   );
