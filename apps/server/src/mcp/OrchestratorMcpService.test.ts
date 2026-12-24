@@ -23,12 +23,14 @@ import {
   type OrchestratorMcpCapabilitiesResult,
   type Project,
   OrchestratorMcpTarget,
+  OrchestrationV2DomainEventJson,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  OrchestrationV2SubagentJson,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
   type ScheduledTask,
@@ -317,6 +319,28 @@ const subagentUpdatedEvent = (
     occurredAt: EPOCH,
     payload,
   },
+});
+
+const decodeSubagentRow = Schema.decodeUnknownSync(
+  Schema.fromJsonString(OrchestrationV2SubagentJson),
+);
+const decodeDomainEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
+
+it("decodes stored subagent rows and events from before model roles", () => {
+  const task = makeSubagent({
+    id: NodeId.make("node:old-task"),
+    threadId: ThreadId.make("thread:old-parent"),
+  });
+  const timestamp = "2026-10-18T00:00:00.000Z";
+  const row = { ...task, updatedAt: timestamp };
+  assert.notProperty(decodeSubagentRow(JSON.stringify(row)), "modelRole");
+  const event = decodeDomainEvent({
+    ...subagentUpdatedEvent(1, task).event,
+    occurredAt: timestamp,
+    payload: row,
+  });
+  assert.equal(event.type, "subagent.updated");
+  assert.notProperty(event.payload, "modelRole");
 });
 
 const runCreatedEvent = (

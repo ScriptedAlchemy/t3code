@@ -46,6 +46,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
+  OrchestrationV2TaskModelRole,
   OrchestrationV2TurnItemStatus,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
@@ -193,11 +194,7 @@ export const OrchestratorMcpModelRole = Schema.Struct({
 export type OrchestratorMcpModelRole = typeof OrchestratorMcpModelRole.Type;
 
 /** Which seat of a role a task got. The note says when T3 could not use the wanted model. */
-export const OrchestratorMcpTaskModelRole = Schema.Struct({
-  id: TrimmedNonEmptyString,
-  seat: Schema.Int,
-  note: Schema.optional(Schema.String),
-});
+export const OrchestratorMcpTaskModelRole = OrchestrationV2TaskModelRole;
 export type OrchestratorMcpTaskModelRole = typeof OrchestratorMcpTaskModelRole.Type;
 
 export const OrchestratorMcpTaskRole = Schema.Literals([

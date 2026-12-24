@@ -12,6 +12,7 @@ import {
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadReadResult,
+  pluginModelRoleId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -49,6 +50,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as PstackFeatureHost from "../pstack/PstackFeatureHost.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -67,6 +69,8 @@ const parentThreadId = ThreadId.make("thread:mcp-orchestrator-parent");
 const projectId = ProjectId.make("project:mcp-orchestrator");
 const codexInstanceId = ProviderInstanceId.make("codex");
 const codexModel = "gpt-5.4";
+const pluginId = "acme/review";
+const reviewRoleId = pluginModelRoleId(pluginId, "architects");
 const parentPrompt = "Keep this parent turn active while orchestration tools are tested.";
 const delegatedPrompt = "Inspect the delegated API boundary and return the result.";
 const delegatedResult = "Delegated API boundary inspected.";
@@ -145,7 +149,7 @@ const client = McpSchema.McpServerClient.of({
 });
 
 describe("orchestrator MCP toolkit", () => {
-  it.live("reports long child results", () =>
+  it.live("replays a role-backed task after the role changes and reports long child results", () =>
     Effect.gen(function* () {
       const result = longFollowupResult;
       const cwd = yield* checkpointWorkspace("delegated-task-status");
@@ -232,6 +236,40 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(layerAdapterRegistry),
         Layer.provide(layerProviderRegistry),
+        Layer.provide(
+          Layer.succeed(PstackFeatureHost.PstackFeatureHost, {
+            current: () => ({
+              environmentId,
+              anyProject: Effect.succeed(projectId),
+              firstProject: Stream.empty,
+              runtime: {
+                catalog: [
+                  {
+                    pluginId,
+                    releaseId: "test",
+                    hostApiVersion: "test",
+                    available: true,
+                    operations: [],
+                    modelRoles: [
+                      {
+                        localId: "architects",
+                        title: "Architects",
+                        kind: "panel",
+                        defaults: [
+                          { kind: "model", model: codexModel },
+                          { kind: "model", model: "missing-model" },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+                catalogChanges: Stream.empty,
+                invoke: () => Effect.die("No feature operations in this test"),
+              },
+            }),
+            bind: () => Effect.void,
+          }),
+        ),
         Layer.provideMerge(layerSupport),
       );
 
@@ -305,20 +343,57 @@ describe("orchestrator MCP toolkit", () => {
             );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
-        const delegatedCall = yield* invoke("delegate_task", {
+        const request = {
           task: delegatedPrompt,
-          target: {
-            providerInstanceId: codexInstanceId,
-            model: codexModel,
-          },
+          target: { role: reviewRoleId, seat: 2 },
           mode: "async",
           clientRequestId: "delegate-codex-replay-1",
-        });
+        };
+        const delegatedCall = yield* invoke("delegate_task", request);
         expect(delegatedCall).not.toHaveProperty("isError", true);
         const delegatedStart = yield* decodeDelegateTaskResult(
           delegatedCall.structuredContent,
         ).pipe(Effect.orDie);
         expect(delegatedStart.childRunId).not.toBeNull();
+        expect(delegatedStart.modelRole).toEqual({
+          id: reviewRoleId,
+          seat: 2,
+          note: expect.stringContaining("Used the parent's model."),
+        });
+        const invalidUpdate = yield* invoke("t3_model_roles_update", {
+          roles: {
+            [reviewRoleId]: [
+              {
+                providerInstanceId: codexInstanceId,
+                model: codexModel,
+                options: { unknown: true },
+              },
+            ],
+          },
+        });
+        expect(invalidUpdate.isError).toBe(true);
+        expect(invalidUpdate.content[0]).toMatchObject({
+          text: expect.stringContaining("Unknown option unknown"),
+        });
+
+        const updatedRole = yield* invoke("t3_model_roles_update", {
+          roles: { [reviewRoleId]: [{ providerInstanceId: codexInstanceId, model: codexModel }] },
+          preferences: { [pluginId]: "Use the review model." },
+        });
+        expect(updatedRole.structuredContent).toMatchObject({
+          modelRoles: [
+            {
+              id: reviewRoleId,
+              chosenByUser: true,
+              seats: [{ providerInstanceId: codexInstanceId, model: codexModel }],
+            },
+          ],
+        });
+        const retry = yield* invoke("delegate_task", request);
+        expect(retry.structuredContent).toMatchObject({
+          taskId: delegatedStart.taskId,
+          modelRole: delegatedStart.modelRole,
+        });
         yield* orchestrator
           .streamStoredEventsFrom({
             threadId: parentThreadId,
@@ -356,6 +431,7 @@ describe("orchestrator MCP toolkit", () => {
           latestTerminalStatus: "completed",
           latestTerminalSummary: null,
           latestTerminalResultContextTransferId: null,
+          modelRole: delegatedStart.modelRole,
         });
         expect(delegated.resultContextTransferId).not.toBeNull();
 
@@ -737,6 +813,9 @@ describe("orchestrator MCP toolkit", () => {
         const capabilities = yield* invoke("orchestrator_capabilities", {}).pipe(
           Effect.withTracer(tracer),
         );
+        expect(capabilities.structuredContent).toMatchObject({
+          modelRolePreferences: { [pluginId]: "Use the review model." },
+        });
         expect(capabilities.isError).not.toBe(true);
         expect(messageReads).toHaveLength(messageReadsBeforeCapabilities);
         // The caller check reads only the thread row, never its history.
