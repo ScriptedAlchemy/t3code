@@ -3358,10 +3358,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (Result.isFailure(ownedAdmission)) {
         const { reason } = ownedAdmission.failure;
         // Busy work waits for its parent, whose start or end reaches it again.
+        if (reason === "busy") yield* markRequestWait(storedQueuedRun, true);
         if (reason === "unavailable" || reason === "busy") return;
         yield* cancelUnstartedPolicyRun(projection, storedQueuedRun, ownedAdmission.failure);
         return true;
       }
+      storedQueuedRun = yield* markRequestWait(storedQueuedRun, false);
       const ownerResolution =
         ownedAdmission.success === undefined
           ? undefined
@@ -18242,6 +18244,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : admission;
   });
 
+  /** Tells clients why queued owned work does not start: its request has not started yet. */
+  const markRequestWait = Effect.fn("Orchestrator.markRequestWait")(function* (
+    run: OrchestrationV2Run,
+    waiting: boolean,
+  ) {
+    if (run.status !== "queued" || (run.queueWaitReason === "request-queued") === waiting)
+      return run;
+    const { queueWaitReason: _queueWaitReason, ...rest } = run;
+    const next: OrchestrationV2Run = waiting
+      ? { ...rest, queueWaitReason: "request-queued" }
+      : rest;
+    yield* writeSystemEvents([
+      {
+        type: "run.updated",
+        threadId: run.threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: next,
+      },
+    ]);
+    return next;
+  });
+
   const policyWorkNotRunNotice = (
     run: OrchestrationV2Run,
     end: PolicyWorkEnd | undefined,
@@ -18337,6 +18363,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     options.decidedContinuationOf,
                   );
                   if (Result.isSuccess(admission)) {
+                    yield* markRequestWait(run, false);
                     // This skips held runs: a hold is the user's to release.
                     if (run.status === "queued") yield* startNextQueuedRun(threadId);
                     return;
