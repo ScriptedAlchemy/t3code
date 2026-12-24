@@ -9,6 +9,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { FeatureProjectWorkerError } from "@t3tools/plugin-api/feature-project-workers";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
@@ -27,7 +28,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
-import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
+import { ProjectWorkersError, type QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 import {
   makeProjectWorkerQueries,
   makeProjectWorktreeQueries,
@@ -148,6 +149,7 @@ const fixture = Effect.gen(function* () {
   assert.match(tracked.id, /^[a-f0-9]{64}\.[a-f0-9]{64}$/u);
 
   const zeroThreadProject = Option.getOrThrow(yield* projects.get(zeroThreadProjectId));
+  const onWorkerReply = vi.fn<(tooLarge: boolean) => void>();
   const makeProjectQueries = (
     query: QueryProjectWorker,
     verifyProject: Effect.Effect<ProjectStore.ProjectRow, FeatureServiceError> = Effect.succeed(
@@ -156,6 +158,7 @@ const fixture = Effect.gen(function* () {
     withholdOthers = false,
   ) =>
     makeProjectWorkerQueries({
+      onWorkerReply,
       withholdOthers,
       query,
       project: zeroThreadProject,
@@ -241,12 +244,14 @@ const fixture = Effect.gen(function* () {
     replaceTrackedCheckout: fs
       .rename(trackedRoot, path.join(tmp, "retired-tracked"))
       .pipe(Effect.andThen(initRepository(trackedRoot)), Effect.orDie),
+    onWorkerReply,
     makeQuery: (
       query: QueryProjectWorker,
       worktreePath = thread.worktreePath,
       verifyScope: Effect.Effect<void, PluginOperationError> = Effect.void,
     ) =>
       makeThreadWorkerQuery({
+        onWorkerReply,
         query,
         scope,
         workspaceRoot,
@@ -659,5 +664,34 @@ it.live("says a project's or thread's own folder is unproven, and nothing more",
     yield* recordForeignTask(worktreeRoot);
     assertUnavailable(yield* Effect.flip(linked(workerId, resourceId, request)));
     expect(worker).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("reports a worker output limit only while the original checkout is still admitted", () =>
+  Effect.gen(function* () {
+    const { makeQuery, makeProjectQueries, replaceZeroThreadRoot, repositoryId, onWorkerReply } =
+      yield* fixture;
+    const oversized = Effect.fail(
+      new ProjectWorkersError({
+        reason: "unavailable",
+        cause: new FeatureResourceError({ code: "output-limit" }),
+      }),
+    );
+    const thread = makeQuery(() => oversized);
+    const project = makeProjectQueries(() => oversized);
+    const threadError = yield* Effect.flip(thread(workerId, resourceId, request, repositoryId));
+    const projectError = yield* Effect.flip(
+      project.queryProjectRoot(workerId, resourceId, request),
+    );
+    for (const error of [threadError, projectError]) {
+      expect(error.reason).toBe("unavailable");
+      expect(error).not.toHaveProperty("cause");
+    }
+    const replaced = makeProjectQueries(() =>
+      replaceZeroThreadRoot.pipe(Effect.andThen(oversized)),
+    );
+    const stale = yield* Effect.flip(replaced.queryProjectRoot(workerId, resourceId, request));
+    assertServiceUnavailable(stale);
+    expect(onWorkerReply.mock.calls).toEqual([[true], [true]]);
   }).pipe(Effect.provide(testLayer)),
 );

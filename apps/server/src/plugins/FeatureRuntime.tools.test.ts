@@ -15,6 +15,7 @@ import {
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
@@ -67,6 +68,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { ProjectWorkersError } from "./FeatureProjectWorkers.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { stableId } from "./canonicalIdentity.ts";
@@ -320,7 +322,7 @@ const setup = Effect.fn("test.featureTools")(function* () {
     repositoryReads: 0,
     duringRepositoryRead: Effect.void as Effect.Effect<void>,
     during: Effect.void as Effect.Effect<void>,
-    duringWorker: Effect.void as Effect.Effect<void>,
+    duringWorker: Effect.void as Effect.Effect<void, ProjectWorkersError>,
     afterScopeRead: Effect.void as Effect.Effect<void>,
   };
   const afterScopeRead = <A, E>(read: Effect.Effect<A, E>) =>
@@ -540,6 +542,23 @@ describe("feature tool dispatch", () => {
           code: "unavailable",
         });
       }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("keeps the output limit when a plugin translates a worker error", () =>
+    Effect.gen(function* () {
+      const { runtime, request, state } = yield* setup();
+      const call = request("local", "worker");
+      for (const code of ["output-limit", "process"] as const) {
+        state.duringWorker = Effect.fail(
+          new ProjectWorkersError({
+            reason: "unavailable",
+            cause: new FeatureResourceError({ code }),
+          }),
+        );
+        const error = yield* Effect.flip(runtime.invokeTool(call, files));
+        expect(error.resultTooLarge === true).toBe(code === "output-limit");
+      }
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
   it.effect("lists and queries a scoped repository only on explicit, authorized reads", () =>
