@@ -149,6 +149,7 @@ export interface EnvironmentOptions {
   readonly prepareWorkspace?: (
     workspace: string,
   ) => Effect.Effect<void, { readonly message: string }>;
+  readonly projectTitle?: string;
   readonly serverEnv?: Readonly<Record<string, string>>;
 }
 
@@ -261,7 +262,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     );
     return projectId;
   });
-  const projectId = yield* createProject("acme-app", workspace);
+  const projectId = yield* createProject(input.projectTitle ?? "acme-app", workspace);
   const ticket = yield* http
     .execute(HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`))
     .pipe(
@@ -442,6 +443,8 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       ),
     origin,
     environmentId,
+    client,
+    projectId,
     archive: (threadId: ThreadId) =>
       command.pipe(
         Effect.flatMap((commandId) =>

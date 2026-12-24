@@ -28,6 +28,7 @@ export default defineConfig({
           "./feature": "./src/server.ts",
           "./feature-v2": "./src/server-v2.ts",
           "./feature-state-v1": "./src/server-state-v1.ts",
+          "./project-worker-search": "./src/projectSearchServer.ts",
         },
         dts: false,
         shared: threadContextProducerShares(featureNodeShareKeys),
