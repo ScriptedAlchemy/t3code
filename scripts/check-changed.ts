@@ -341,6 +341,9 @@ export const fileReaderTests = (files: ReadonlyArray<string>) => [
   ...(files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : []),
+  ...(files.some((file) => file.startsWith("apps/server/src/orchestration-v2/wakeDelivery."))
+    ? ["scripts/tla.test.ts"]
+    : []),
   ...(files.some((file) => file.startsWith("tla/")) ? ["scripts/tla.test.ts"] : []),
 ];
 

@@ -30,6 +30,7 @@ const EXTRA_OWNERS = [
   [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
   // scripts/tla.test.ts checks the repository's models.
   [/^tla\//, ["@t3tools/scripts"]],
+  [/^apps\/server\/src\/orchestration-v2\/wakeDelivery\./, ["@t3tools/scripts"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.

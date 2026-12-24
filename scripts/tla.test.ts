@@ -310,8 +310,8 @@ const guards = [
   },
 ];
 
-async function verify(fileName: string, source: string) {
-  const compiled = await compile({ source, fileName, files: new Map() });
+async function verify(fileName: string, source: string, files = new Map<string, string>()) {
+  const compiled = await compile({ source, fileName, files });
   return check({
     ...compiled,
     workers: 1,
@@ -347,6 +347,37 @@ it.effect("this repository's models all pass, and each fails once a guarded rule
           off.join(),
         ).toEqual(steps);
       }
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a replaced session is released after its last wake", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* path.fromFileUrl(
+      new URL("../apps/server/src/orchestration-v2/", import.meta.url),
+    );
+    const model = yield* fs.readFileString(path.join(root, "wakeDelivery.tla.ts"));
+    const rules = yield* fs.readFileString(path.join(root, "wakeDelivery.ts"));
+    const run = (source: string) =>
+      Effect.promise(() =>
+        verify("wakeDelivery.tla.ts", model, new Map([["wakeDelivery.ts", source]])),
+      );
+    const result = yield* run(rules);
+    expect(result.status).toBe("success");
+    expect(result.distinctStates).toBeGreaterThan(50);
+    for (const removed of [
+      'delivery === "text" || ',
+      "run.endedUnstarted || ",
+      " || run.session !== source",
+    ]) {
+      expect(rules).toContain(removed);
+      const { violation } = yield* run(rules.replace(removed, ""));
+      expect(violation?.name, removed).toBe("sourceIsReleased");
+      expect(violation?.trace.map((step) => step.action)).toEqual(
+        expect.arrayContaining(["finishWork", "dispatchWake", "endRun"]),
+      );
     }
   }).pipe(Effect.provide(NodeServices.layer)),
 );
