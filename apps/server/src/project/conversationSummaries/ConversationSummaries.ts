@@ -66,6 +66,7 @@ import * as ProjectKnowledge from "../knowledge/ProjectKnowledge.ts";
 import { deliveredKnowledgeForHistory } from "../knowledge/composer.ts";
 import {
   type ConversationSummaryPlanError,
+  isConversationSummaryPlanError,
   type GenerationPlan,
   selectedConversationSummaryPlanner,
 } from "./conversationSummaryPlanner.ts";
@@ -307,15 +308,20 @@ const make = Effect.gen(function* () {
       ? sql``
       : sql`AND (position, summary_id) > (${after.position}, ${after.summary_id})`;
 
-  const storageError = (projectId: ProjectId) => (cause: unknown) =>
+  const toSummaryError = (projectId: ProjectId) => (cause: unknown) =>
     isConversationSummaryError(cause)
       ? cause
-      : new ConversationSummaryError({ reason: "storage", projectId, cause });
+      : new ConversationSummaryError({
+          reason: "storage",
+          projectId,
+          ...(isConversationSummaryPlanError(cause) ? { planner: cause.reason } : {}),
+          cause,
+        });
 
   const requireProject = Effect.fn("ConversationSummaries.requireProject")(function* (
     projectId: ProjectId,
   ) {
-    const project = yield* projects.get(projectId).pipe(Effect.mapError(storageError(projectId)));
+    const project = yield* projects.get(projectId).pipe(Effect.mapError(toSummaryError(projectId)));
     if (Option.isNone(project) || project.value.deletedAt !== null)
       return yield* new ConversationSummaryError({ reason: "missing_project", projectId });
     return project.value;
@@ -386,14 +392,14 @@ const make = Effect.gen(function* () {
       FROM conversation_summaries
       WHERE project_id = ${input.projectId} AND thread_id = ${input.threadId}
         AND summary_id = ${input.summaryId}
-    `.pipe(Effect.mapError(storageError(input.projectId)));
+    `.pipe(Effect.mapError(toSummaryError(input.projectId)));
     if (rows[0] === undefined)
       return yield* new ConversationSummaryError({
         reason: "missing_summary",
         projectId: input.projectId,
       });
     const summary = yield* decodeSummary(rows[0].payload_json).pipe(
-      Effect.mapError(storageError(input.projectId)),
+      Effect.mapError(toSummaryError(input.projectId)),
     );
     return { summary, revision: rows[0].revision };
   });
@@ -820,7 +826,7 @@ const make = Effect.gen(function* () {
         nextCursor: matching.length > limit ? (page.at(-1)?.summary.id ?? null) : null,
       };
     },
-    (effect, input) => effect.pipe(Effect.mapError(storageError(input.projectId))),
+    (effect, input) => effect.pipe(Effect.mapError(toSummaryError(input.projectId))),
   );
 
   const search: ConversationSummaries["Service"]["search"] = Effect.fn(
@@ -1013,7 +1019,7 @@ const make = Effect.gen(function* () {
             : null,
       };
     },
-    (effect, input) => effect.pipe(Effect.mapError(storageError(input.projectId))),
+    (effect, input) => effect.pipe(Effect.mapError(toSummaryError(input.projectId))),
   );
 
   const describe: ConversationSummaries["Service"]["describe"] = Effect.fn(
@@ -1023,7 +1029,7 @@ const make = Effect.gen(function* () {
       yield* requireProject(input.projectId);
       return yield* read(yield* findSummary(input));
     },
-    (effect, input) => effect.pipe(Effect.mapError(storageError(input.projectId))),
+    (effect, input) => effect.pipe(Effect.mapError(toSummaryError(input.projectId))),
   );
 
   const expand: ConversationSummaries["Service"]["expand"] = Effect.fn(
@@ -1117,7 +1123,7 @@ const make = Effect.gen(function* () {
         nextTextOffset,
       };
     },
-    (effect, input) => effect.pipe(Effect.mapError(storageError(input.projectId))),
+    (effect, input) => effect.pipe(Effect.mapError(toSummaryError(input.projectId))),
   );
 
   const recordPass = Effect.fn("ConversationSummaries.recordPass")(function* (

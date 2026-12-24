@@ -71,10 +71,11 @@ function gate() {
 const ask = <A, E, R>(
   results: unknown[],
   request: Effect.Effect<A, E, R | FeatureServiceInvocation>,
+  scope: Partial<typeof ids> = {},
 ) =>
   request.pipe(
     Effect.provideService(FeatureServiceInvocation, {
-      scope: { type: "thread", ...ids },
+      scope: { type: "thread", ...ids, ...scope },
       principal: { sessionId: "test" },
       pluginId: "asking",
       consumerPluginId: "asking",
@@ -656,6 +657,38 @@ describe("client service startup", () => {
       expect(results).toMatchObject([{ failure: { reason } }]);
     },
   );
+
+  it("refuses a call whose scope is not its owner's before the provider sees it", async () => {
+    const results: unknown[] = [];
+    const ran: string[] = [];
+    const request = Effect.flatMap(FeatureServices, (services) =>
+      services.resolve("provider", tokenOf("provider")),
+    ).pipe(
+      Effect.flatMap((binding) =>
+        binding.status === "bound" ? binding.invoke("hi") : Effect.succeed("absent"),
+      ),
+    );
+    const scopes = [
+      { threadId: ThreadId.make("other-thread") },
+      { projectId: ProjectId.make("other-project") },
+      { environmentId: EnvironmentId.make("other-environment") },
+      {},
+    ];
+    compose({
+      provider: {
+        decoding: Effect.sync(() => ran.push("decode")),
+        reply: Effect.sync(() => ran.push("handle")),
+      },
+      asking: {
+        requires: "provider",
+        start: Effect.forEach(scopes, (scope) => ask(results, request, scope), { discard: true }),
+      },
+    });
+    await advance();
+    const refused = { failure: { reason: "unavailable" } };
+    expect(results).toMatchObject([refused, refused, refused, { success: "provider:hi" }]);
+    expect(ran).toEqual(["decode", "handle"]);
+  });
 
   it("refuses an answer from another plugin that was withdrawn while it was decoded", async () => {
     const decoding = gate();

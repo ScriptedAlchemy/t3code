@@ -36,6 +36,7 @@ export const LocalFeatureInstallPointer = Schema.Union([
     enabled: Schema.Boolean,
     entries: Schema.optionalKey(Schema.Never),
     selectedEditor: Schema.optionalKey(Schema.Never),
+    selectedReplacement: Schema.optionalKey(Schema.Never),
   }),
 ]);
 export type LocalFeatureInstallPointer = typeof LocalFeatureInstallPointer.Type;
@@ -49,6 +50,7 @@ export const FeatureInstallPointer = Schema.Union([
     enabled: Schema.optionalKey(Schema.Never),
     entries: Schema.NonEmptyArray(LocalFeatureInstallPointer).check(Schema.isMaxLength(128)),
     selectedEditor: Schema.optionalKey(TrimmedNonEmptyString),
+    selectedReplacement: Schema.optionalKey(TrimmedNonEmptyString),
   }),
 ]);
 export type FeatureInstallPointer = typeof FeatureInstallPointer.Type;

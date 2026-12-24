@@ -214,6 +214,7 @@ it.effect("a saved memory plugin can withhold curation without seeing the fact t
     Effect.provide(makeLayer(() => Effect.die("A withheld fact cannot trigger generation"))),
     Effect.provideService(FeaturePlanners.FeaturePlanners, {
       publish: () => Effect.void,
+      bind: () => Effect.die("Unexpected service binding"),
       invoke: (request) =>
         Effect.sync(() => {
           requests.push(request);
@@ -288,6 +289,7 @@ it.effect("counts shared curation evidence against each citation's own run", () 
     ),
     Effect.provideService(FeaturePlanners.FeaturePlanners, {
       publish: () => Effect.void,
+      bind: () => Effect.die("Unexpected service binding"),
       invoke: ({ input }) =>
         Effect.sync(() => {
           requests.push(input);

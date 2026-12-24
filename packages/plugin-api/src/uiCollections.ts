@@ -58,13 +58,15 @@ const EMPTY_RESULT: SidebarCollectionResult = Object.freeze({
 
 /**
  * Runs policies in contribution order. A policy that throws, answers asynchronously, or names a
- * field or row it did not declare is skipped; the others still apply.
+ * field or row it did not declare is skipped; the others still apply. Filters combine, but only the
+ * first policy declaring `order` orders rows. If it fails, rows keep the host order.
  */
 export function selectSidebarCollection(
   input: SidebarCollectionInput,
   policies: ReadonlyArray<SidebarCollectionPolicy>,
 ): SidebarCollectionResult {
   if (policies.length === 0) return EMPTY_RESULT;
+  const orderOwner = policies.find((policy) => policy.fields.includes("order"));
   const keys = new Set(input.threads.map(({ key }) => key));
   const protectedKeys = new Set(input.protectedKeys);
   const hiddenKeys = new Set<string>();
@@ -101,7 +103,8 @@ export function selectSidebarCollection(
       for (const key of patch.hiddenKeys ?? []) {
         if (!protectedKeys.has(key)) hiddenKeys.add(key);
       }
-      if (patch.orderedKeys !== undefined) orderedKeys = Object.freeze([...patch.orderedKeys]);
+      if (patch.orderedKeys !== undefined && policy === orderOwner)
+        orderedKeys = Object.freeze([...patch.orderedKeys]);
     } catch {
       failedPolicies.push(policy.id);
     }

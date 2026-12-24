@@ -240,7 +240,7 @@ const setup = Effect.fn("FeatureProjectWorkersLifecycleTest.setup")(function* (
     }: Partial<
       Pick<
         ProjectWorkers.ProjectWorkersRegistration,
-        "projectFolder" | "resourceRoot" | "projectStorage" | "services"
+        "releaseId" | "projectFolder" | "resourceRoot" | "projectStorage" | "services"
       >
     > & {
       readonly loggers?: ReadonlySet<Logger.Logger<unknown, unknown>>;
@@ -354,8 +354,45 @@ for await (const line of createInterface({ input: process.stdin })) {
 }
 `;
 
+/**
+ * Keeps saving an index that only its own format can read, recreating the directory if it is gone.
+ * A stubborn one also ignores SIGTERM, so only a forced kill ends its writes.
+ */
+const indexingWorker = (release: string, format: number, stubborn: boolean) => `
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { createInterface } from "node:readline";
+if (${stubborn}) process.on("SIGTERM", () => {});
+let directory;
+let restored = null;
+const save = () => {
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, "index.tmp"), JSON.stringify({ format: ${format}, release: "${release}" }));
+  fs.renameSync(path.join(directory, "index.tmp"), path.join(directory, "index.json"));
+};
+for await (const line of createInterface({ input: process.stdin })) {
+  const frame = JSON.parse(line);
+  if (directory === undefined) {
+    directory = frame.cache.directory;
+    const index = path.join(directory, "index.json");
+    if (fs.existsSync(index)) restored = JSON.parse(fs.readFileSync(index, "utf8"));
+    if (restored && restored.format !== ${format}) throw new Error("Unreadable index format");
+    save();
+    setInterval(save, 5);
+    continue;
+  }
+  process.stdout.write(JSON.stringify({ id: frame.id, value: { pid: process.pid, restored } }) + "\\n");
+}
+`;
+const decodeIndexing = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    pid: Schema.Int.check(Schema.isGreaterThan(0)),
+    restored: Schema.NullOr(Schema.Struct({ format: Schema.Int, release: Schema.String })),
+  }),
+);
+
 const nodeWorkerDeclaration = Effect.fn("FeatureProjectWorkersLifecycleTest.nodeWorker")(
-  function* () {
+  function* ({ releaseId = identity.releaseId, version = 1, script = hangingWorker } = {}) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const digest = yield* Digest.Digest;
@@ -364,16 +401,16 @@ const nodeWorkerDeclaration = Effect.fn("FeatureProjectWorkersLifecycleTest.node
     );
     const releaseDirectory = path.join(
       resourceRoot,
-      featureResourceDirectory(identity.pluginId, identity.releaseId),
+      featureResourceDirectory(identity.pluginId, releaseId),
     );
     yield* fs.makeDirectory(releaseDirectory, { recursive: true });
-    yield* fs.writeFileString(path.join(releaseDirectory, "hang.mjs"), hangingWorker);
-    const bytes = new TextEncoder().encode(hangingWorker);
+    yield* fs.writeFileString(path.join(releaseDirectory, "hang.mjs"), script);
+    const bytes = new TextEncoder().encode(script);
     const platform = yield* HostProcess.Platform;
     const architecture = yield* HostProcess.Architecture;
     const declaration: FeatureProjectWorkerDeclaration = {
       localId: "project",
-      version: 1,
+      version,
       resources: [
         {
           localId: "engine",
@@ -977,6 +1014,118 @@ it.live("a failed attempt's service call ends before its replacement starts", ()
     const late = Exit.findErrorOption(yield* Effect.exit(invokeLate));
     assert.deepInclude(Option.getOrUndefined(late), { reason: "unavailable" });
     assert.deepEqual(calls, ["wait"]);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("a release reuses the worker cache only for the same worker version and folder", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { tmp, register } = yield* setup();
+    const scope = yield* Effect.scope;
+    const projectStorage = (yield* Storage.FeatureProjectStorageStore).bind({
+      pluginId: identity.pluginId,
+      environmentId,
+      isCurrent: () => true,
+      collections: [
+        {
+          declaration: {
+            localId: "sync",
+            schemaVersion: 1,
+            minimumReaderVersion: 1,
+            migrations: [],
+          },
+          schema: Checkpoint,
+          migrations: [],
+        },
+      ],
+    });
+    const activate = Effect.fn("FeatureProjectWorkersLifecycleTest.activate")(function* (
+      releaseId: string,
+      version: number,
+      stubborn = false,
+    ) {
+      const { declaration, resourceRoot } = yield* nodeWorkerDeclaration({
+        releaseId,
+        version,
+        script: indexingWorker(releaseId, version, stubborn),
+      });
+      const observe = Effect.gen(function* () {
+        const { cache } = yield* FeatureProjectWorker;
+        const writer = yield* FeatureProjectStorageWriter;
+        const context = yield* Effect.context<FeatureServiceInvocation>();
+        const save = (mutationId: string, expectedRevision: number) =>
+          writer
+            .commit("sync", {
+              mutationId,
+              expectedRevision,
+              changes: [{ type: "put", key: "checkpoint", value: { cursor: releaseId } }],
+            })
+            .pipe(Effect.provide(context));
+        return { cache, save };
+      });
+      const started = yield* Deferred.make<Effect.Success<typeof observe>>();
+      const registration = yield* Scope.fork(scope, "sequential");
+      const query = yield* register(
+        [
+          {
+            declaration,
+            run: observe.pipe(
+              Effect.tap((ports) => Deferred.succeed(started, ports)),
+              Effect.andThen(Effect.never),
+            ),
+          },
+        ],
+        registration,
+        { releaseId, resourceRoot, projectStorage },
+      );
+      const ports = yield* Deferred.await(started);
+      const ask = query(projectId, null, "project", "engine", null);
+      const { pid, restored } = yield* ask.pipe(Effect.flatMap(decodeIndexing));
+      const revisions = yield* fs.readDirectory(path.dirname(ports.cache.directory));
+      assert.deepEqual(revisions, [ports.cache.revision], "only this worker's cache remains");
+      const retire = Scope.close(registration, Exit.void).pipe(
+        Effect.andThen(Effect.sync(() => assert.throws(() => process.kill(pid, 0), /ESRCH/))),
+      );
+      return { ...ports, ask, restored, retire };
+    });
+
+    const first = yield* activate("one", 1);
+    assert.isNull(first.restored);
+    yield* first.retire;
+
+    const patched = yield* activate("two", 1, true);
+    assert.deepEqual(patched.restored, { format: 1, release: "one" });
+    assert.strictEqual(patched.cache.directory, first.cache.directory);
+    yield* patched.save("two", 0);
+    yield* patched.retire;
+
+    const upgraded = yield* activate("three", 2);
+    assert.isNull(upgraded.restored);
+    yield* upgraded.save("three", 1);
+    const lateSave = yield* patched.save("late", 2).pipe(Effect.flip);
+    assert.strictEqual(lateSave.reason, "unavailable");
+    assert.strictEqual((yield* patched.ask.pipe(Effect.flip)).reason, "unavailable");
+    yield* upgraded.retire;
+
+    // Back to a release that cannot read the newer index. Its own was removed, so it rebuilds.
+    const rolledBack = yield* activate("two", 1);
+    assert.isNull(rolledBack.restored);
+    assert.strictEqual(rolledBack.cache.directory, first.cache.directory);
+    assert.deepEqual(yield* rolledBack.save("rolled-back", 2), { revision: 3, replayed: false });
+    yield* rolledBack.retire;
+
+    const moved = path.join(tmp, "moved");
+    yield* repository(moved);
+    yield* publish({
+      ...eventBase(projectId, "moved-offline", later),
+      type: "project.meta-updated",
+      payload: { projectId, workspaceRoot: moved, updatedAt: later },
+    });
+    const relocated = yield* activate("two", 1);
+    assert.isNull(relocated.restored);
+    assert.notStrictEqual(relocated.cache.revision, rolledBack.cache.revision);
+    yield* relocated.retire;
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 

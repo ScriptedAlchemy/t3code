@@ -553,6 +553,7 @@ function InstalledPluginOptions(
   );
   const { enabled } = plugin.installed;
   const editors = plugin.composerEditors ?? [];
+  const footers = plugin.composerFooters ?? [];
   const intelligence = plugin.intelligence ?? [];
   const { serverConfig, environmentId } = environment;
   const usesModels =
@@ -562,6 +563,7 @@ function InstalledPluginOptions(
     usesModels ||
     plugin.hasSettings ||
     editors.length > 0 ||
+    footers.length > 0 ||
     intelligence.length > 0 ||
     plugin.pluginId === PEEKABOO_PLUGIN_ID;
   return (
@@ -636,7 +638,7 @@ function InstalledPluginOptions(
           })}
         </SettingsSection>
       ) : null}
-      {editors.length > 0 ? (
+      {editors.length > 0 || footers.length > 0 ? (
         <SettingsSection
           id="plugin-composer-editor"
           title={gt`Composer`}
@@ -659,6 +661,28 @@ function InstalledPluginOptions(
                   aria-label={gt`Use this plugin's editor`}
                   onCheckedChange={(next) =>
                     void actions.run({ action: "setComposerEditor", id: next ? id : null })
+                  }
+                />
+              }
+            />
+          ))}
+          {footers.map(({ id, selected }) => (
+            <SettingsRow
+              key={id}
+              title={gt`Use this plugin's footer`}
+              description={
+                footers.length > 1
+                  ? gt`${{ footer: id.slice(id.lastIndexOf("/") + 1) }} replaces the built-in composer footer.`
+                  : gt`Replaces the built-in composer footer.`
+              }
+              control={
+                <Switch
+                  checked={selected}
+                  disabled={disabled || !enabled}
+                  readOnly={busy}
+                  aria-label={gt`Use this plugin's footer`}
+                  onCheckedChange={(next) =>
+                    void actions.run({ action: "setComposerFooter", id: next ? id : null })
                   }
                 />
               }

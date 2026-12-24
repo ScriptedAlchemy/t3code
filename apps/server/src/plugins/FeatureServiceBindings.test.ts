@@ -4,7 +4,9 @@ import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-
 import {
   defineFeatureService,
   FeatureServiceInvocation,
+  FeatureServices,
   implementFeatureService,
+  resolveFeatureService,
 } from "@t3tools/plugin-api/feature-services";
 import * as FeaturePlanners from "./FeaturePlanners.ts";
 import * as Effect from "effect/Effect";
@@ -124,6 +126,7 @@ const prepare = Effect.fn("test.prepareService")(function* (planner = false) {
   return {
     scope,
     activations,
+    services,
     invoke,
     refusal: (key: string) => invoke(key).pipe(Effect.asVoid, Effect.flip),
   };
@@ -148,6 +151,25 @@ describe("Node feature services", () => {
       expect(reported).toMatchObject({ reason: "provider-error", encodedError: "private failure" });
       yield* Scope.close(scope, Exit.void);
       expect((yield* refusal("read")).reason).toBe("unavailable");
+    }).pipe(Effect.scoped),
+  );
+  it.effect("refuses provider output that the consumer's own codec cannot decode", () =>
+    Effect.gen(function* () {
+      const { services } = yield* prepare();
+      const read = Effect.fn("test.readAs")(function* <Output>(
+        output: Schema.Codec<Output, unknown>,
+      ) {
+        const binding = yield* resolveFeatureService(
+          "read",
+          defineFeatureService({ ...token, input: Schema.String, output, error: Schema.String }),
+        ).pipe(Effect.provideService(FeatureServices, services));
+        if (binding.status !== "bound") return yield* Effect.die("Missing declared service");
+        return yield* binding.invoke("read").pipe(invokeAsConsumer);
+      });
+      expect(yield* read(Schema.String)).toBe("private result");
+      expect(yield* Effect.flip(read(Schema.Struct({ text: Schema.String })))).toMatchObject({
+        reason: "invalid-output",
+      });
     }).pipe(Effect.scoped),
   );
   it.effect.each(["revoke", "revoke-error"])("withholds %s after cleanup revokes access", (key) =>
@@ -176,6 +198,19 @@ it.effect(
           yield* planners.publish({ environmentId, activations });
           expect(yield* invoke("read")).toBe("private result");
           expect((yield* refusal("error")).reason).toBe("provider-error");
+          const target = { id: "t3/project-memory-search", projectId } as const;
+          const bind = (yield* FeaturePlanners.selectedBinding(provider))!;
+          expect(yield* bind(target)).toBeUndefined();
+          const active = activations.get(provider)!;
+          const { definition, handle } = active.services.get("lookup")!;
+          activations.set("example/newer", {
+            ...active,
+            services: new Map([
+              ["search", { definition: { ...definition, id: target.id, version: "2" }, handle }],
+            ]),
+          });
+          const newer = (yield* FeaturePlanners.selectedBinding("example/newer"))!;
+          expect((yield* Effect.flip(newer(target))).reason).toBe("incompatible");
         }),
       );
       expect((yield* refusal("read")).reason).toBe("unavailable");

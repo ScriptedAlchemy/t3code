@@ -14,6 +14,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
 import { rs } from "@rstest/core";
 import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   EnvironmentId,
   OrchestrationV2AppThread,
   ProjectId,
@@ -41,6 +43,7 @@ import * as ServerConfig from "../../config.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
+import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsDriver from "../../vcs/VcsDriver.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
@@ -51,6 +54,7 @@ import { indexRootFor, linkCheckoutSources } from "./codeIndexLayout.ts";
 import * as CodeIndexLocks from "./codeIndexLocks.ts";
 import { rankListing } from "./codeIntelligenceWorker.ts";
 import * as FileHistory from "./FileHistory.ts";
+import { selectedThreadCodeReader } from "./threadCodeReader.ts";
 
 const notARepository = new VcsProcessExitError({
   operation: "test",
@@ -1291,27 +1295,92 @@ it.effect("keeps plugin queries on the selected thread checkout and drafts on th
   ),
 );
 
-it.effect("never builds a second index or accepts the wrong checkout with project routing", () =>
-  withFixture(({ root }) =>
-    Effect.gen(function* () {
-      const service = yield* checkoutService(root, () => []).pipe(
-        Effect.provideService(HostProcess.Environment, {
-          T3CODE_PROJECT_CODE_PLUGIN: "example/code",
-        }),
-      );
-      assert.deepEqual(yield* service.refresh(), { _tag: "Unchanged" });
-      yield* service.refreshForActiveAgent();
-      yield* service.ensureProjectIndexed();
-      yield* service.subscribe().pipe(Effect.asVoid);
-      const input = { projectId, query: { operation: "status" } } as const;
-      assert.deepInclude(yield* Effect.flip(service.query(input)), { reason: "worker-failed" });
-      assert.deepInclude(
-        yield* Effect.flip(service.query(input, () => Effect.succeed({ checkoutPath: "/wrong" }))),
-        { reason: "invalid-result" },
-      );
-      assert.isFalse(NodeFS.existsSync(service.indexRoot(root)));
-    }),
-  ),
+it.effect.each([
+  { cache: "warm", environment: {}, installed: { code: "example/code" } },
+  { cache: "cold", environment: { T3CODE_PROJECT_CODE_PLUGIN: "example/code" }, installed: {} },
+] as const)(
+  "never indexes or answers locally beside a project plugin after a restart with a $cache cache",
+  ({ cache, environment, installed }) =>
+    withFixture(({ root, worktree }) =>
+      Effect.gen(function* () {
+        const options = {
+          config: yield* checkoutConfig(),
+          repository: true,
+          worktree: { threadId: worktreeThreadId, path: worktree },
+        };
+        const listed = () => ["src/defs.ts"];
+        const start = checkoutService(root, listed, options).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        if (cache === "warm") {
+          const seeded = yield* Effect.scoped(Effect.flatMap(start, ({ refresh }) => refresh()));
+          assert.deepEqual(seeded, { _tag: "Published", generation: 1 });
+        }
+
+        const select = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(HostProcess.Environment, environment),
+            Effect.provideService(IntelligencePlugins.AtStartup, installed),
+          );
+        const service = yield* select(checkoutService(root, listed, options));
+        const reader = yield* select(selectedThreadCodeReader);
+        assert.isTrue(reader?.includeProject);
+        const unavailable = reader!.bind(EnvironmentId.make("environment:code-intelligence"), {
+          sessionId: "session",
+          scopes: [AuthFilesystemReadScope, AuthOrchestrationReadScope],
+        });
+
+        for (const [target, checkoutPath] of [
+          [undefined, root],
+          [worktreeThreadId, worktree],
+        ] as const) {
+          const events = yield* service.subscribe(target);
+          const watching = yield* Stream.runHead(events).pipe(Effect.forkScoped);
+          yield* editDefinition(checkoutPath, "edited");
+          yield* service.ensureProjectIndexed();
+          yield* service.refreshForActiveAgent(target);
+          yield* service.refreshIfIndexed(checkoutPath);
+          assert.deepEqual(yield* service.refresh(target), { _tag: "Unchanged" });
+
+          const input = {
+            projectId,
+            ...(target && { threadId: target }),
+            query: { operation: "symbols", name: "greet" },
+          } as const;
+          assert.deepInclude(yield* Effect.flip(service.query(input, unavailable)), {
+            _tag: "ThreadCodePluginFailed",
+            failure: "not-installed",
+          });
+          assert.deepInclude(yield* Effect.flip(service.query(input)), {
+            _tag: "CodeIntelligenceInspectionFailed",
+            reason: "worker-failed",
+          });
+          assert.deepInclude(
+            yield* Effect.flip(
+              service.query(input, () => Effect.succeed({ checkoutPath: "/wrong" })),
+            ),
+            { reason: "invalid-result" },
+          );
+          assert.isUndefined(watching.pollUnsafe());
+        }
+
+        // Without the plugin, the next generation is this server's to build. A build the selected
+        // service had started would hold the lock or have published it already.
+        const unselected = yield* start;
+        assert.deepInclude(
+          (yield* unselected.run({ operation: "freshness" })).index,
+          cache === "warm" ? { state: "stale", generation: 1 } : { state: "unindexed" },
+        );
+        assert.deepEqual(yield* unselected.refresh(), {
+          _tag: "Published",
+          generation: cache === "warm" ? 2 : 1,
+        });
+        assert.deepEqual(yield* unselected.refresh(worktreeThreadId), {
+          _tag: "Published",
+          generation: 1,
+        });
+      }),
+    ),
 );
 
 it.effect("does not start a built-in index for an unbound plugin thread query or watch", () =>

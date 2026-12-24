@@ -12,15 +12,18 @@ import type * as Scope from "effect/Scope";
 
 import { bindFeatureServices, type ServiceProvider } from "./FeatureServiceBindings.ts";
 
-type Plan = {
-  readonly projectId: ProjectId;
-  readonly input: unknown;
-} & (
-  | { readonly id: "t3/project-memory-plan" | "t3/conversation-summary-retrieval" }
+type Target = { readonly projectId: ProjectId } & (
+  | {
+      readonly id:
+        | "t3/project-memory-plan"
+        | "t3/project-memory-search"
+        | "t3/conversation-summary-retrieval";
+    }
   | { readonly id: "t3/conversation-summary-plan"; readonly threadId: ThreadId }
 );
-
-type Request = Plan & { readonly pluginId: string };
+type Plan = Target & { readonly input: unknown };
+type Selected = { readonly pluginId: string };
+type Invoke = (input: unknown) => Effect.Effect<unknown, FeatureServiceError>;
 
 interface Published {
   readonly environmentId: EnvironmentId;
@@ -31,7 +34,14 @@ export class FeaturePlanners extends Context.Service<
   FeaturePlanners,
   {
     readonly publish: (features: Published) => Effect.Effect<void, never, Scope.Scope>;
-    readonly invoke: (request: Request) => Effect.Effect<unknown, FeatureServiceError>;
+    readonly invoke: (request: Plan & Selected) => Effect.Effect<unknown, FeatureServiceError>;
+    /**
+     * Pins one activation for a request that needs several calls. Undefined means the running
+     * release does not declare the service.
+     */
+    readonly bind: (
+      target: Target & Selected,
+    ) => Effect.Effect<Invoke | undefined, FeatureServiceError>;
   }
 >()("t3/plugins/FeaturePlanners") {}
 
@@ -50,7 +60,7 @@ export const layer = Layer.sync(FeaturePlanners, () => {
       }),
     );
   });
-  const invoke = Effect.fn("FeaturePlanners.invoke")(function* (request: Request) {
+  const bind = Effect.fn("FeaturePlanners.bind")(function* (request: Target & Selected) {
     const active = published;
     if (!active) return yield* unavailable();
     const { environmentId, activations } = active;
@@ -62,6 +72,8 @@ export const layer = Layer.sync(FeaturePlanners, () => {
         ? { type: "thread" as const, environmentId, projectId, threadId: request.threadId }
         : { type: "project" as const, environmentId, projectId };
     const token = { id, version: "1", scope: scope.type, target: "node" as const };
+    if (![...provider.services.values()].some(({ definition }) => definition.id === id))
+      return undefined;
     const matches = [...provider.services].filter(
       ([, service]) => featureServiceKey(service.definition) === featureServiceKey(token),
     );
@@ -85,18 +97,24 @@ export const layer = Layer.sync(FeaturePlanners, () => {
     });
     const service = yield* bindings.resolve(localId, token);
     if (service.status !== "bound") return yield* unavailable();
-    return yield* service.invoke(request.input).pipe(
-      Effect.provideService(FeatureServiceInvocation, {
-        scope,
-        pluginId: consumer,
-        consumerPluginId: consumer,
-        principal: { sessionId: consumer },
-      }),
-      Effect.scoped,
-      Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.fail(unavailable()) }),
-    );
+    return (input: unknown) =>
+      service.invoke(input).pipe(
+        Effect.provideService(FeatureServiceInvocation, {
+          scope,
+          pluginId: consumer,
+          consumerPluginId: consumer,
+          principal: { sessionId: consumer },
+        }),
+        Effect.scoped,
+        Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.fail(unavailable()) }),
+      );
   });
-  return FeaturePlanners.of({ publish, invoke });
+  const invoke = Effect.fn("FeaturePlanners.invoke")(function* (request: Plan & Selected) {
+    const call = yield* bind(request);
+    if (!call) return yield* new FeatureServiceError({ reason: "incompatible" });
+    return yield* call(request.input);
+  });
+  return FeaturePlanners.of({ publish, invoke, bind });
 });
 
 export const selected = Effect.fn("FeaturePlanners.selected")(function* (
@@ -108,5 +126,17 @@ export const selected = Effect.fn("FeaturePlanners.selected")(function* (
   return (input: Plan) =>
     Option.isSome(service)
       ? service.value.invoke({ ...input, pluginId: id })
+      : Effect.fail(unavailable());
+});
+
+export const selectedBinding = Effect.fn("FeaturePlanners.selectedBinding")(function* (
+  pluginId: string | undefined,
+) {
+  const id = pluginId?.trim();
+  if (!id) return undefined;
+  const service = yield* Effect.serviceOption(FeaturePlanners);
+  return (target: Target) =>
+    Option.isSome(service)
+      ? service.value.bind({ ...target, pluginId: id })
       : Effect.fail(unavailable());
 });

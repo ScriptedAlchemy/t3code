@@ -122,15 +122,23 @@ function peekabooState(selection: Verified | undefined) {
     : "ready";
 }
 
-/** The chosen editor, also while its plugin is off and the built-in editor is used. */
-const savedEditor = ({ pointer }: Pick<Verified, "pointer">) =>
-  pointer.format === 2 ? pointer.selectedEditor : undefined;
+interface ComposerChoices {
+  readonly selectedEditor?: string | undefined;
+  readonly selectedReplacement?: string | undefined;
+}
+
+/** The chosen editor and footer, also while their plugin is off and the built-in ones are used. */
+const savedComposer = ({ pointer }: Pick<Verified, "pointer">): ComposerChoices =>
+  pointer.format === 2
+    ? { selectedEditor: pointer.selectedEditor, selectedReplacement: pointer.selectedReplacement }
+    : {};
 
 const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
   lockSha256: verified.entries.length === 1 ? verified.entries[0]!.lockSha256 : undefined,
   selectedEditor: verified.installation.selection.selectedEditor,
-  savedEditor: savedEditor(verified),
+  selectedReplacement: verified.installation.selection.selectedReplacement,
+  savedComposer: savedComposer(verified),
   plugins: Arr.zipWith(
     verified.installation.selection.plugins,
     verified.entries,
@@ -179,14 +187,16 @@ export function companionProblem(companion: CompanionStatus): string | undefined
 
 function selectionPointer(
   entries: ReadonlyArray<LocalFeatureInstallPointer>,
-  selectedEditor?: string,
+  { selectedEditor, selectedReplacement }: ComposerChoices,
 ): FeatureInstallPointer {
   const first = entries[0]!;
-  if (entries.length === 1 && selectedEditor === undefined) return first;
+  if (entries.length === 1 && selectedEditor === undefined && selectedReplacement === undefined)
+    return first;
   return {
     format: 2,
     entries: [first, ...entries.slice(1)],
     ...(selectedEditor === undefined ? {} : { selectedEditor }),
+    ...(selectedReplacement === undefined ? {} : { selectedReplacement }),
   };
 }
 
@@ -201,12 +211,12 @@ function withFeature(
   if (index === -1) {
     entries.push(entry);
   } else if (plugins[index]!.enabled && entries[index]!.lockSha256 === entry.lockSha256) {
-    // Repairing the same pin must retain a saved editor hidden by a damaged artifact.
+    // Repairing the same pin must retain a composer choice hidden by a damaged artifact.
     return current.pointer;
   } else {
     entries[index] = entry;
   }
-  return selectionPointer(entries, savedEditor(current));
+  return selectionPointer(entries, savedComposer(current));
 }
 
 export class FeaturePluginInstaller extends Context.Service<
@@ -262,6 +272,9 @@ export class FeaturePluginInstaller extends Context.Service<
       >,
     ) => Effect.Effect<void, ProviderInstallationError>;
     readonly selectEditor: (
+      id: string | undefined,
+    ) => Effect.Effect<Status, ProviderInstallationError>;
+    readonly selectFooter: (
       id: string | undefined,
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
@@ -667,7 +680,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         : yield* inspect(pointer);
     yield* requireActivatable(installed, current, changed);
     if (!unchanged) {
-      const selected = selectionPointer(installed.entries, savedEditor(installed));
+      const selected = selectionPointer(installed.entries, savedComposer(installed));
       yield* select(installed, selected, previous, before, { changesSource });
     }
     return yield* report(installed, previous !== undefined);
@@ -896,7 +909,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           if (enabled) yield* requireActivatable(current, current, pluginId);
           return yield* report(current, activation.previous !== undefined);
         }
-        const changed = yield* inspect(selectionPointer(entries, savedEditor(current)));
+        const changed = yield* inspect(selectionPointer(entries, savedComposer(current)));
         if (enabled) yield* requireActivatable(changed, current, pluginId);
         yield* select(changed, changed.pointer, current.pointer, current);
         return yield* report(changed, true);
@@ -950,9 +963,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             return false;
           });
           if (kept.length === 0) return undefined;
-          const editor = savedEditor(selection);
-          const owner = editor?.slice(0, editor.lastIndexOf("/"));
-          return selectionPointer(kept, owner === pluginId ? undefined : editor);
+          const keep = (id: string | undefined) =>
+            id?.slice(0, id.lastIndexOf("/")) === pluginId ? undefined : id;
+          const { selectedEditor, selectedReplacement } = savedComposer(selection);
+          return selectionPointer(kept, {
+            selectedEditor: keep(selectedEditor),
+            selectedReplacement: keep(selectedReplacement),
+          });
         };
         const active = without(current);
         const restorable = previous && without(previous);
@@ -1031,11 +1048,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
-  const selectEditor = Effect.fn("FeaturePluginInstaller.selectEditor")(function* (
+  const selectComposer = Effect.fn("FeaturePluginInstaller.selectComposer")(function* (
+    part: keyof ComposerChoices,
     id: string | undefined,
   ) {
+    const name = part === "selectedEditor" ? "editor" : "footer";
     return yield* exclusive(
-      "select editor for",
+      `select ${name} for`,
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root);
         if (!activation) {
@@ -1044,14 +1063,14 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           });
         }
         const current = yield* inspect(activation.active);
-        const selected = savedEditor(current);
-        if (selected === id && current.installation.selection.selectedEditor === id) {
+        const saved = savedComposer(current);
+        if (saved[part] === id && current.installation.selection[part] === id) {
           return yield* report(current, activation.previous !== undefined);
         }
-        const updated = yield* inspect(selectionPointer(current.entries, id));
-        if (updated.installation.selection.selectedEditor !== id) {
+        const updated = yield* inspect(selectionPointer(current.entries, { ...saved, [part]: id }));
+        if (updated.installation.selection[part] !== id) {
           return yield* new ProviderInstallationError({
-            problem: "Enable this plugin before you use its editor.",
+            problem: `Enable this plugin before you use its ${name}.`,
           });
         }
         yield* activate(updated.pointer, current.pointer);
@@ -1169,7 +1188,12 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       uninstall({ pluginId }),
     ),
     selectIntelligence,
-    selectEditor,
+    selectEditor: Effect.fn("FeaturePluginInstaller.selectEditor")((id) =>
+      selectComposer("selectedEditor", id),
+    ),
+    selectFooter: Effect.fn("FeaturePluginInstaller.selectFooter")((id) =>
+      selectComposer("selectedReplacement", id),
+    ),
     rollback: Effect.fn("FeaturePluginInstaller.rollbackSelection")(() => rollback(undefined)),
     manageCompanions,
   });

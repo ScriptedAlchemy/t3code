@@ -45,6 +45,11 @@ import {
 } from "./provider-plugin-smoke-selection.ts";
 
 import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
+import {
+  checkPreviewOriginRules,
+  denyPreviewOrigin,
+  servePreviewOrigins,
+} from "./lib/previewOriginSmoke.ts";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
 // does for every upgrading user. It holds one project and two threads, nothing else.
@@ -81,12 +86,13 @@ const { values } = NodeUtil.parseArgs({
     "feature-scoring-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
+    "preview-origin-rules": { type: "boolean", default: false },
   },
 });
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--rosetta] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--rosetta] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke [--preview-origin-rules] | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
       "--isolated gives the app a mock keychain and a temporary home. This is the default on macOS and outside CI. A test build using the login keychain can block on a macOS password prompt. --no-isolated tests the real keychain. The installed and remote provider fixtures are always isolated.",
   );
 const installedFixture = values["installed-provider-fixture"];
@@ -113,6 +119,10 @@ if (
   throw new Error(
     "--feature-transaction-smoke requires --composer-plugins and --feature-plugins with matching pilot releases.",
   );
+}
+const checksPreviewOrigins = values["preview-origin-rules"];
+if (checksPreviewOrigins && !checksTransaction) {
+  throw new Error("--preview-origin-rules requires --feature-transaction-smoke.");
 }
 // Both flows settle a domain task, and the transaction trace expects exactly one.
 if (checksTransaction && checksScoring) {
@@ -222,6 +232,7 @@ let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
+let previewOrigins: Awaited<ReturnType<typeof servePreviewOrigins>> | undefined;
 const rendererErrors: string[] = [];
 const scoringScope = checksScoring ? await Effect.runPromise(Scope.make()) : undefined;
 const isolatedHome =
@@ -252,7 +263,8 @@ try {
       }),
     );
   }
-  const featureSelection = checksFeature
+  if (checksPreviewOrigins) previewOrigins = await servePreviewOrigins();
+  const pilotFeatures = checksFeature
     ? featurePluginSmokeSelection(
         values["feature-server-unavailable"]
           ? "http://127.0.0.1:3103/missing.json"
@@ -264,6 +276,10 @@ try {
         },
       )
     : undefined;
+  const featureSelection =
+    pilotFeatures && previewOrigins
+      ? denyPreviewOrigin(pilotFeatures, transactionIdentity.pluginId, previewOrigins.denied)
+      : pilotFeatures;
   let scoringSeed: FeatureScoringSmokeSeed | undefined;
   if (scoringModel) {
     const scoring = featureSelection?.plugins.find(
@@ -424,6 +440,7 @@ try {
     step = "opening the thread";
     await thread.click({ timeout: threadTimeout });
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: threadTimeout });
+    const threadUrl = page.url();
 
     if (indexPin) {
       step = "running the packaged index helper";
@@ -1139,6 +1156,18 @@ ${scoringSeed.resultText}
       console.log(
         `Packaged ${providerName} check passed: real browser artifacts and saved account verified; ${expectedAvailable ? "matching release usable in Settings" : "unavailable release safely retained"}.`,
       );
+
+      if (previewOrigins) {
+        step = "enforcing the selected origin rule in the packaged preview";
+        await page.goto(threadUrl, { timeout: STEP_TIMEOUT_MS });
+        // Settings keeps its open dialog across a hash change.
+        await page.reload({ waitUntil: "domcontentloaded", timeout: STEP_TIMEOUT_MS });
+        await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+        await checkPreviewOriginRules(page, previewOrigins, artifactsDir, STEP_TIMEOUT_MS);
+        console.log(
+          "Packaged preview origin check passed: the allowed origin loaded; direct, redirect and popup navigation to the denied origin were blocked.",
+        );
+      }
     }
   } catch (error) {
     console.error(`Renderer URL: ${page.url()}`);
@@ -1188,5 +1217,6 @@ ${scoringSeed.resultText}
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();
+  await previewOrigins?.close();
   if (scoringScope) await Effect.runPromise(Scope.close(scoringScope, Exit.void));
 }

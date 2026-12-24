@@ -250,6 +250,11 @@ export class ConversationSummaryError extends Schema.TaggedError<ConversationSum
   {
     reason: Schema.Literals(["storage", "missing_project", "missing_summary", "invalid_cursor"]),
     projectId: ProjectId,
+    /**
+     * Set when the selected summary plugin failed. `reason` stays "storage" because older clients
+     * cannot decode a new reason; they ignore this field.
+     */
+    planner: Schema.optionalKey(Schema.Literals(["unavailable", "invalid-output"])),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
@@ -262,7 +267,14 @@ export class ConversationSummaryError extends Schema.TaggedError<ConversationSum
       case "invalid_cursor":
         return "The cursor or offset does not belong to this listing.";
       case "storage":
-        return "Conversation summaries could not be read.";
+        switch (this.planner) {
+          case "unavailable":
+            return "The selected conversation summary plugin is unavailable. Check that it is enabled, running and up to date, then try again.";
+          case "invalid-output":
+            return "The selected conversation summary plugin returned an invalid result. Update the plugin or choose another planner.";
+          default:
+            return "Conversation summaries could not be read.";
+        }
     }
   }
 }

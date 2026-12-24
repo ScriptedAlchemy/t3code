@@ -9,8 +9,10 @@ name: Federated Linux arm64 SEA release proof
 # ProviderPlugins.loadRelease and FixtureDriver.create.
 #
 # Manual dispatch can instead verify the cli-linux-arm64 artifact from a
-# successful release.yml run in this repository. Leave the run ID empty to
-# build the selected revision.
+# successful release.yml or fork-release.yml run in this repository. A fork
+# release must also carry the attestation its publish job signed on main, so
+# packaging-only fork runs are rejected. Leave the run ID empty to build the
+# selected revision.
 
 on:
   # Apply the run-ci label to test the current commit. Later pushes need it removed and applied again.
@@ -55,7 +57,7 @@ on:
   workflow_dispatch:
     inputs:
       release_run:
-        description: Successful release.yml run ID containing cli-linux-arm64. Leave empty to build the selected revision.
+        description: Successful release.yml or published fork-release.yml run ID containing cli-linux-arm64. Leave empty to build the selected revision.
         required: false
         type: string
         default: ""
@@ -136,16 +138,29 @@ jobs:
             exit 1
           fi
           meta="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"
-          if ! jq -e --arg repo "$GITHUB_REPOSITORY" --argjson id "$run_id" \
-            '.id == $id and .repository.full_name == $repo and .path == ".github/workflows/release.yml" and .status == "completed" and .conclusion == "success"' \
+          workflow_path="$(jq -r '.path // "unknown"' <<< "$meta")"
+          case "$GITHUB_REPOSITORY:$workflow_path" in
+            *:.github/workflows/release.yml) release_workflow=release.yml ;;
+            pingdotgg/t3code:*) release_workflow="" ;;
+            *:.github/workflows/fork-release.yml) release_workflow=fork-release.yml ;;
+            *) release_workflow="" ;;
+          esac
+          if [[ -z "$release_workflow" ]] || ! jq -e --arg repo "$GITHUB_REPOSITORY" --argjson id "$run_id" \
+            '.id == $id and .repository.full_name == $repo and .head_repository.full_name == $repo and .status == "completed" and .conclusion == "success"' \
             <<< "$meta" >/dev/null; then
-            echo "::error::Run $run_id is not a successful release.yml run in $GITHUB_REPOSITORY (path=$(jq -r '.path // "unknown"' <<< "$meta"), conclusion=$(jq -r '.conclusion // "unknown"' <<< "$meta"))." >&2
+            echo "::error::Run $run_id is not a successful release run in $GITHUB_REPOSITORY (path=$workflow_path, conclusion=$(jq -r '.conclusion // "unknown"' <<< "$meta"))." >&2
+            exit 1
+          fi
+          if [[ "$release_workflow" == fork-release.yml ]] && ! jq -e \
+            '.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch")' <<< "$meta" >/dev/null; then
+            echo "::error::Fork release run $run_id did not run from main." >&2
             exit 1
           fi
           run_url="$(jq -r '.html_url // empty' <<< "$meta")"
           trigger_sha="$(jq -r '.head_sha // empty' <<< "$meta")"
           artifacts="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100")"
-          selected="$(jq -c '[.[].artifacts[] | select(.name == "cli-linux-arm64")] | first // empty' <<< "$artifacts")"
+          # A rerun can leave an older artifact with the same name; releases use the newest.
+          selected="$(jq -c '[.[].artifacts[] | select(.name == "cli-linux-arm64")] | max_by(.id) // empty' <<< "$artifacts")"
           if [[ -z "$selected" ]]; then
             echo "::error::Release run $run_id ($run_url) has no cli-linux-arm64 artifact." >&2
             exit 1
@@ -157,8 +172,15 @@ jobs:
             exit 1
           fi
           artifact_id="$(jq -r '.id' <<< "$selected")"
-          artifact_digest="$(jq -c '.digest // null' <<< "$selected")"
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -n cli-linux-arm64 -D "$RUNNER_TEMP/archive"
+          artifact_digest="$(jq -r '.digest // empty' <<< "$selected")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/cli-linux-arm64.zip"
+          downloaded_digest="sha256:$(sha256sum "$RUNNER_TEMP/cli-linux-arm64.zip" | cut -d' ' -f1)"
+          if [[ "$downloaded_digest" != "$artifact_digest" ]]; then
+            echo "::error::The downloaded cli-linux-arm64 artifact is $downloaded_digest, but GitHub recorded ${artifact_digest:-no digest}." >&2
+            exit 1
+          fi
+          unzip -q "$RUNNER_TEMP/cli-linux-arm64.zip" -d "$RUNNER_TEMP/archive"
+          rm "$RUNNER_TEMP/cli-linux-arm64.zip"
           shopt -s nullglob
           archives=("$RUNNER_TEMP"/archive/*.tar.gz)
           if [[ ${#archives[@]} -ne 1 ]]; then
@@ -172,25 +194,62 @@ jobs:
           fi
           archive_version="${BASH_REMATCH[1]}"
           archive_sha256="$(sha256sum "${archives[0]}" | cut -d' ' -f1)"
+          attested_run=""
+          head_note="trigger commit only; manual stable releases build the published nightly commit resolved by \`release.yml\`, so this is run provenance, not the built source"
+          if [[ "$release_workflow" == fork-release.yml ]]; then
+            if ! attestations="$(gh attestation verify "${archives[0]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/fork-release.yml" \
+              --source-ref refs/heads/main \
+              --source-digest "$trigger_sha" \
+              --deny-self-hosted-runners \
+              --format json)"; then
+              echo "::error::$archive_name has no valid fork-release.yml attestation for main at $trigger_sha. Packaging-only runs are not attested." >&2
+              exit 1
+            fi
+            # The certificate names the signing run, so another run of the same commit cannot vouch for this one.
+            attested_run="$(jq -r --arg prefix "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/" \
+              '[.[].verificationResult.signature.certificate.runInvocationURI | select(startswith($prefix))] | first // empty' \
+              <<< "$attestations")"
+            if [[ -z "$attested_run" ]]; then
+              echo "::error::$archive_name was attested by a different run than $run_id." >&2
+              exit 1
+            fi
+            head_note="built source, confirmed by the attestation from \`$attested_run\`"
+          fi
+          # Check the target before any later step executes the binary.
+          mkdir -p "$RUNNER_TEMP/release-exe"
+          tar -xzf "${archives[0]}" -C "$RUNNER_TEMP/release-exe" "${archive_name%.tar.gz}/t3"
+          exe_type="$(file -b "$RUNNER_TEMP/release-exe/${archive_name%.tar.gz}/t3")"
+          rm -r "$RUNNER_TEMP/release-exe"
+          if [[ ! "$exe_type" =~ ^ELF\ 64-bit.*aarch64 ]]; then
+            echo "::error::$archive_name does not contain a Linux arm64 executable: $exe_type" >&2
+            exit 1
+          fi
           echo "FEDERATED_SEA_VERSION=$archive_version" >> "$GITHUB_ENV"
           jq -n \
             --arg repository "$GITHUB_REPOSITORY" \
+            --arg workflow "$release_workflow" \
+            --arg attested_run "$attested_run" \
             --arg run_id "$run_id" \
             --arg run_url "$run_url" \
             --arg trigger_sha "$trigger_sha" \
             --arg artifact_name "cli-linux-arm64" \
             --arg artifact_id "$artifact_id" \
             --argjson artifact_size "$size" \
-            --argjson artifact_digest "$artifact_digest" \
+            --arg artifact_digest "$artifact_digest" \
             --arg archive "$archive_name" \
             --arg archive_sha256 "$archive_sha256" \
             --arg version "$archive_version" \
             '{
               source: "release-run",
               repository: $repository,
+              release_workflow: $workflow,
               release_run_id: $run_id,
               release_run_url: $run_url,
-              release_run_head_sha_trigger_only: $trigger_sha,
+              attested_run_url: (if $attested_run == "" then null else $attested_run end),
+              release_run_head_sha: $trigger_sha,
+              release_run_head_sha_is_built_source: ($attested_run != ""),
               artifact_name: $artifact_name,
               artifact_id: $artifact_id,
               artifact_size_bytes: $artifact_size,
@@ -201,9 +260,9 @@ jobs:
             }' > "$RUNNER_TEMP/federated-sea-evidence/source.json"
           {
             echo "### Replayed CLI archive"
-            echo "- Source: \`release.yml\` run [\`$run_id\`]($run_url) (conclusion: success)"
+            echo "- Source: \`$release_workflow\` run [\`$run_id\`]($run_url) (conclusion: success)"
             echo "- Artifact: \`cli-linux-arm64\` (id \`$artifact_id\`, \`$size\` bytes, \`$archive_name\` sha256 \`$archive_sha256\`)"
-            echo "- Release run head SHA: \`$trigger_sha\` (trigger commit only; manual stable releases build the published nightly commit resolved by \`release.yml\`, so this is run provenance, not the built source)"
+            echo "- Release run head SHA: \`$trigger_sha\` ($head_note)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up the pinned toolchain and dependencies

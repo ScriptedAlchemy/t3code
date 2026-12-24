@@ -35,6 +35,9 @@ export const reviewPlugin = (releaseId: string): ServerFeaturePlugin => ({
         const { runId, nodeId, status } = input.parent;
         const delegate =
           nodeId !== null && status === "starting" && input.source?.createdBy === "user";
+        const [, unkeyed, replacement] =
+          /^\/replace(-unkeyed)? (.+)$/su.exec(input.command.text) ?? [];
+        const request = replacement ?? input.command.text;
         const reviews = decodeState(input.snapshot.state).reviews + (delegate ? 1 : 0);
         const plan: FeatureDomainPlan = {
           state: { reviews },
@@ -44,15 +47,15 @@ export const reviewPlugin = (releaseId: string): ServerFeaturePlugin => ({
                 {
                   type: "related-work.create",
                   key: "review",
-                  initialExecutionKey: "initial",
-                  task: `Review this request: ${input.command.text.slice(0, 16_000)}`.trim(),
+                  ...(unkeyed === undefined ? { initialExecutionKey: "initial" } : {}),
+                  task: `Review this request: ${request.slice(0, 16_000)}`.trim(),
                 },
               ]
             : [],
           jobs: [],
           result: { reviews },
         };
-        return { type: "augment", plan };
+        return { type: replacement === undefined ? "augment" : "replace", plan };
       },
     },
   ],

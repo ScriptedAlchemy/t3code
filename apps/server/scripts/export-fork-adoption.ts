@@ -22,6 +22,8 @@ import * as NodeSqlite from "node:sqlite";
 const fork = "9f2b4fa64bfb7222973145fb1f636056766c34d0";
 const rehearsal = "f43faaadad01125a4b1466add2f7025c2d688ef9";
 const nightly407 = "831d177bb14e742d355c10727a2d9efe43c54286";
+const nightly431 = "3f551820a0e6bf1a2b34ab8f96241fccff5fa32b";
+const nightly441 = "54831c7a768c46c92e1764487b6fb6be0c63f62f";
 const agentRequests = "c21c66557f50829c4da1bfc79f03c32a365c880f";
 const mainDec23 = "f5756dadd589deab5ee6422b9b7ecea91de496c6";
 
@@ -34,7 +36,18 @@ const federated = {
     "f646aed0ef8d70ed53f803afeb080b0c519d604b642b6be49696a77652488673",
   ],
 };
+// Federation migration 158 adds the thread policy stop exceptions table.
+const stopExceptions = {
+  ledger: federated.ledger,
+  federation: "ed73fd4c50e9a67d69939a735b4109752a930d80467f10d446d9fdfd8b46532b",
+  schemas: [
+    "3531788d5bfb29738a6dc24f86556f3a0a2ae9e8fd839e56485ab4c889162334",
+    "f9bdfd9928eda45cf3b5b404be91eeaf2eeae3ba4984a381f77aca507d6e3585",
+  ],
+};
 const forks = {
+  [nightly441]: stopExceptions,
+  [nightly431]: federated,
   [nightly407]: federated,
   [mainDec23]: federated,
   [agentRequests]: federated,
@@ -51,7 +64,15 @@ const id = Schema.String.check(Schema.isPattern(/^[^\s\p{Cc}]{1,256}$/u));
 const inputSchema = Schema.Struct({
   database: Schema.NonEmptyString,
   output: Schema.String.check(Schema.isEndingWith(".json")),
-  sourceCommit: Schema.Literals([fork, rehearsal, nightly407, mainDec23, agentRequests]),
+  sourceCommit: Schema.Literals([
+    fork,
+    rehearsal,
+    nightly407,
+    nightly431,
+    nightly441,
+    mainDec23,
+    agentRequests,
+  ]),
   project: id,
   sourceEnvironment: id,
   targetEnvironment: id,

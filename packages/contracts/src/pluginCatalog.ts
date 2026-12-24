@@ -99,6 +99,10 @@ export const PluginCatalogEntry = Schema.Struct({
   composerEditors: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, selected: Schema.Boolean })),
   ),
+  /** Composer footers this plugin provides, by the ID that `setComposerFooter` takes. */
+  composerFooters: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, selected: Schema.Boolean })),
+  ),
   /** The installed plugin comes from a new source. It does not run until `allowAccounts` answers this. */
   accountRequest: Schema.optionalKey(
     Schema.Struct({
@@ -180,6 +184,11 @@ export const PluginChangeInput = Schema.Union([
     action: Schema.Literal("setComposerEditor"),
     id: Schema.NullOr(TrimmedNonEmptyString),
   }),
+  /** Null restores the built-in footer. */
+  Schema.Struct({
+    action: Schema.Literal("setComposerFooter"),
+    id: Schema.NullOr(TrimmedNonEmptyString),
+  }),
   Schema.Struct({ action: Schema.Literal("previewRegistry"), url: RegistryUrl }),
   Schema.Struct({ action: Schema.Literal("addRegistry"), url: RegistryUrl }),
   Schema.Struct({ action: Schema.Literal("removeRegistry"), id: PluginRegistryId }),
@@ -216,6 +225,7 @@ export const PluginChangeResult = Schema.Struct({
         }),
       ),
       selectedEditor: Schema.optionalKey(Schema.String),
+      selectedReplacement: Schema.optionalKey(Schema.String),
     }),
   ),
 });
