@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture reads the bundled pack synchronously.
-import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
@@ -14,12 +12,6 @@ import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { decodeFeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import { implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import { pstackHash, pstackPackEntries } from "@t3tools/pstack";
-import {
-  PSTACK_PROVIDER_OPERATION,
-  PstackProviderRequest,
-  PstackProviderResponse,
-} from "@t3tools/pstack/provider";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -29,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -38,7 +31,15 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { compileFeatureOperations, makeFeatureInvoker } from "../plugins/FeatureRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as PstackFeatureHost from "./PstackFeatureHost.ts";
 import * as PstackPack from "./PstackPack.ts";
+import {
+  PSTACK_PROVIDER_OPERATION,
+  PstackProviderRequest,
+  PstackProviderResponse,
+  pstackHash,
+} from "./providerContract.ts";
 import { claudeProvider, dependencies } from "./PstackPack.testkit.ts";
 
 const environmentId = EnvironmentId.make("environment:pstack-provider");
@@ -73,9 +74,26 @@ const release = decodeFeaturePluginSelection({
     },
   ],
 }).plugins[0]!.release;
-const entries = pstackPackEntries(
-  new URL("../../../../packages/pstack", import.meta.url).pathname,
-).map((entry) => ({ ...entry, bytes: new Uint8Array(NodeFS.readFileSync(entry.sourcePath)) }));
+const entries = Object.entries({
+  "roles.json": JSON.stringify({
+    schemaVersion: 1,
+    roles: [
+      { label: "architect runners", kind: "panel", defaults: [{ kind: "inherit" }] },
+      {
+        label: "feature, refactoring",
+        kind: "pool",
+        defaults: [{ kind: "model", model: "claude-opus-5-5" }],
+      },
+    ],
+  }),
+  "skills/architect/SKILL.md": "---\nname: architect\n---\nDesign.\n",
+  // Larger than one reply, so the pack arrives in several chunks.
+  "skills/statechart/scripts/statechart": `#!/bin/sh\n${"# padding\n".repeat(8_000)}`,
+}).map(([packPath, text]) => ({
+  packPath,
+  executable: packPath.endsWith("/statechart"),
+  bytes: new TextEncoder().encode(text),
+}));
 const content = { hash: pstackHash(entries) };
 const packBytes = Buffer.concat(entries.map((entry) => entry.bytes));
 const servePack = (hash: string, chunkBytes = 36 * 1024) =>
@@ -97,7 +115,11 @@ const servePack = (hash: string, chunkBytes = 36 * 1024) =>
           }),
   );
 
-const layerRecords = Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe(
+const layerRecords = Layer.mergeAll(
+  ProjectStore.layer,
+  ProjectionStore.layer,
+  OrchestrationEventStore.layer,
+).pipe(
   Layer.provide(NodeCrypto.layerDigest),
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provideMerge(
@@ -162,10 +184,11 @@ const makeProvider = Effect.fn("makeProvider")(function* (
     operations: [...release.operations],
   };
   const catalog: ServerFeaturePlugin[] = [entry];
-  const runtime: PstackPack.PstackFeatureBinding["runtime"] = {
+  const runtime: PstackFeatureHost.PstackFeatureBinding["runtime"] = {
     get catalog() {
       return catalog;
     },
+    catalogChanges: Stream.succeed(catalog),
     invoke: (input, principal) => {
       calls.push(input);
       return beforeRead(input).pipe(
@@ -190,11 +213,10 @@ const makeLayers = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.deriveServerPaths(root, undefined);
   return {
     stateDir,
-    missingBundle: PstackPack.layerFromSource(root).pipe(Layer.provide(providers)),
-    provider: PstackPack.layerFromProvider(release.pluginId).pipe(Layer.provide(providers)),
-    bundled: PstackPack.layerFromSource(
-      new URL("../../../../packages/pstack", import.meta.url).pathname,
-    ).pipe(Layer.provide(providers)),
+    provider: PstackPack.layer.pipe(
+      Layer.provideMerge(PstackFeatureHost.layer),
+      Layer.provide(providers),
+    ),
   };
 });
 
@@ -252,30 +274,10 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       }).pipe(Effect.provide(layers.provider));
       assert.isTrue(restarted?.some((skill) => skill.name === "pstack:architect"));
       assert.equal(provider.calls.length, calls);
-
-      const markerPath = path.join(packDir, ".t3-pstack-provider");
-      assert.equal(
-        yield* fs.readFileString(markerPath),
-        `${release.pluginId} ${release.releaseId}`,
-      );
-      const missingBundle = yield* Effect.gen(function* () {
-        return yield* (yield* PstackPack.PstackPack).catalog;
-      }).pipe(Effect.provide(layers.missingBundle));
-      assert.isUndefined(missingBundle);
-
-      // The bundled pack has the same hash and must still replace the release marker.
-      const bundled = yield* Effect.gen(function* () {
-        return (yield* (yield* PstackPack.PstackPack).expandComposer(architect, {
-          createdBy: "user",
-        })).text;
-      }).pipe(Effect.provide(layers.bundled));
-      assert.include(bundled, `<pstack>: ${packDir}\n`);
-      assert.isFalse(yield* fs.exists(markerPath));
-      assert.match(bundled, /- architect runners[^\n]*"claude-fable-5-2"/);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("never falls back to the bundled pack when the provider cannot answer", () =>
+  it.effect("offers nothing and says why when the provider cannot answer", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const layers = yield* makeLayers;
@@ -285,13 +287,13 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
         assert.equal(yield* pack.catalog, undefined);
         assert.include(
           (yield* pack.expandComposer(architect, { createdBy: "user" })).text,
-          "pstack is unavailable: The pstack provider 't3/pstack' is not installed.",
+          "pstack is unavailable: The pstack plugin is still starting.",
         );
         yield* provider.bind;
         provider.catalog[0] = { ...provider.entry, available: false };
         assert.equal(yield* pack.catalog, undefined);
         const expanded = (yield* pack.expandComposer(architect, { createdBy: "user" })).text;
-        assert.include(expanded, "is installed but not running");
+        assert.include(expanded, "The pstack plugin is off. Enable pstack in Settings → Plugins");
         assert.notInclude(expanded, "<t3_pstack>");
         assert.equal(provider.calls.length, 0);
       }).pipe(Effect.provide(layers.provider));
@@ -309,7 +311,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
         }).pipe(Effect.provide(layers.provider));
         assert.include(
           expanded.text,
-          "pstack is unavailable: The pstack provider 't3/pstack' supplied an invalid pack.",
+          "pstack is unavailable: The pstack plugin supplied an invalid pack.",
         );
         assert.isFalse(yield* fs.exists(packDir));
         if (operation === tinyChunks) assert.lengthOf(rejected.calls, 2);
@@ -339,7 +341,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
         Effect.timeout("3 seconds"),
         TestClock.withLive,
       );
-      assert.include(result.text, "did not supply its pack in time");
+      assert.include(result.text, "did not supply its skills in time");
       assert.lengthOf(slow.calls, 3);
       assert.deepEqual(yield* fs.readDirectory(path.dirname(packDir)), []);
     }).pipe(Effect.scoped),

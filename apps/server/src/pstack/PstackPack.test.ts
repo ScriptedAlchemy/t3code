@@ -1,5 +1,3 @@
-import { resolvePstackSourceRoot } from "../config.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
@@ -7,89 +5,65 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as PlatformError from "effect/PlatformError";
-import { pstackContentHash, PSTACK_LAYOUT_VERSION } from "@t3tools/pstack";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as PstackPack from "./PstackPack.ts";
+import { PSTACK_LAYOUT_VERSION } from "./providerContract.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { claudeProvider, makeFixture } from "./PstackPack.testkit.ts";
 
 it.layer(NodeServices.layer)("PstackPack", (it) => {
-  it.effect("resolves the development source beside the monorepo packages", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      assert.equal(
-        yield* resolvePstackSourceRoot(),
-        path.resolve(import.meta.dirname, "../../../../packages/pstack"),
-      );
-    }).pipe(Effect.provideService(HostProcess.Environment, {})),
-  );
-
-  it.effect("prefers unpacked pstack resources over the bundled source", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const fixture = yield* makeFixture();
-      assert.equal(
-        yield* resolvePstackSourceRoot().pipe(
-          Effect.provideService(HostProcess.Environment, {
-            T3CODE_PSTACK_SOURCE_ROOT: fixture.sourceRoot,
-          }),
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            exists: () => Effect.succeed(true),
-          }),
-        ),
-        fixture.sourceRoot,
-      );
-    }),
-  );
-
-  it.effect("falls back to bundled content when an override contains only legacy metadata", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const bundled = path.resolve(import.meta.dirname, "../pstack");
-      assert.equal(
-        yield* resolvePstackSourceRoot().pipe(
-          Effect.provideService(HostProcess.Environment, {
-            T3CODE_PSTACK_SOURCE_ROOT: "/legacy/pstack",
-          }),
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            exists: (file) =>
-              Effect.succeed(
-                file === "/legacy/pstack/UPSTREAM.json" ||
-                  file === path.join(bundled, "pack.json") ||
-                  file === path.join(bundled, "content"),
-              ),
-          }),
-        ),
-        bundled,
-      );
-    }),
-  );
-
-  it.effect("materializes a published pack without gitignore metadata and preserves bun.lock", () =>
+  it.effect("never serves a built-in pack left on disk, and installing replaces it", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
       const fs = yield* FileSystem.FileSystem;
-      yield* fs.remove(`${fixture.sourceRoot}/content/.gitignore`);
+      const packDir = `${fixture.stateDir}/pstack/pack-v${PSTACK_LAYOUT_VERSION}`;
+      const modelsPath = `${fixture.stateDir}/pstack/models.md`;
+      const choices = "# budget: large\narchitect runners: auto, inherit-parent\n";
+      const input = {
+        text: "$pstack:architect",
+        records: [],
+        projectId: ProjectId.make("pack-test"),
+      };
+      // The same bytes, as a T3 version with pstack built in left them: a hash and no plugin release.
+      for (const [name, text] of fixture.plugin.files) {
+        yield* fs.makeDirectory(`${packDir}/${name}`.replace(/\/[^/]+$/, ""), { recursive: true });
+        yield* fs.writeFileString(`${packDir}/${name}`, text);
+      }
+      yield* fs.writeFileString(`${packDir}/.t3-pstack-hash`, fixture.plugin.hash());
+      yield* fs.writeFileString(modelsPath, choices);
+      const installed = fixture.plugin.entry!;
+      const { generation: _generation, ...stopped } = { ...installed, available: false };
+      const startup = { phase: "load", canRetry: false } as const;
       yield* Effect.gen(function* () {
-        const catalog = yield* (yield* PstackPack.PstackPack).catalog;
-        assert.lengthOf(catalog!, 2);
-        const packDir = `${fixture.stateDir}/pstack/pack-v${PSTACK_LAYOUT_VERSION}`;
-        assert.isFalse(yield* fs.exists(`${packDir}/.gitignore`));
-        assert.isFalse(yield* fs.exists(`${packDir}/docs/harness/t3-code.md`));
-        assert.equal(
-          yield* fs.readFileString(`${packDir}/skills/poteto-mode/scripts/bun.lock`),
-          "lockfile\n",
-        );
-        assert.equal(
-          yield* fs.readFileString(`${packDir}/.t3-pstack-hash`),
-          pstackContentHash(fixture.sourceRoot),
+        const pack = yield* PstackPack.PstackPack;
+        for (const [entry, advice] of [
+          [undefined, "Install pstack in Settings → Plugins"],
+          [stopped, "Enable pstack in Settings → Plugins"],
+          [{ ...stopped, startup: { ...startup, status: "starting" } }, "still starting"],
+          [{ ...stopped, startup: { ...startup, status: "failed" } }, "did not start"],
+        ] as const) {
+          fixture.plugin.entry = entry;
+          assert.isUndefined(yield* pack.catalog);
+          const { text } = yield* pack.expandComposer(input, { createdBy: "user" });
+          assert.include(text, "$pstack:architect\n\npstack is unavailable: ");
+          assert.include(text, advice);
+          // Merely naming pstack asks for nothing.
+          const mention = { ...input, text: "fix the pstack docs" };
+          assert.strictEqual(yield* pack.expandComposer(mention, { createdBy: "user" }), mention);
+        }
+        fixture.plugin.entry = installed;
+        assert.lengthOf((yield* pack.catalog)!, 2);
+        assert.include(
+          (yield* pack.expandComposer(input, { createdBy: "user" })).text,
+          "[1] inherit [2] inherit",
         );
       }).pipe(Effect.provide(fixture.layer));
+      assert.equal(
+        yield* fs.readFileString(`${packDir}/.t3-pstack-provider`),
+        `${installed.pluginId} ${installed.releaseId}`,
+      );
+      assert.equal(yield* fs.readFileString(modelsPath), choices);
     }),
   );
 
@@ -165,10 +139,8 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         assert.equal(first, second);
         yield* fs.makeDirectory(`${first}/docs/harness`, { recursive: true });
         yield* fs.writeFileString(`${first}/docs/harness/t3-code.md`, "Legacy adapter");
-        yield* fs.writeFileString(
-          `${fixture.sourceRoot}/content/scripts/helper.sh`,
-          "Changed helper",
-        );
+        fixture.plugin.files.set("scripts/helper.sh", "Changed helper");
+        fixture.plugin.release("pstack-2");
         const changed = yield* Effect.gen(function* () {
           yield* (yield* PstackPack.PstackPack).catalog;
           return `${fixture.stateDir}/pstack/pack-v${PSTACK_LAYOUT_VERSION}`;
@@ -178,42 +150,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         assert.equal(yield* fs.readFileString(`${changed}/scripts/helper.sh`), "Changed helper");
         assert.isFalse(yield* fs.exists(`${changed}/docs/harness/t3-code.md`));
       }),
-  );
-  it.effect("materializes archive-backed bytes with manifest executable flags", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture();
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.chmod(`${fixture.sourceRoot}/content/scripts/helper.sh`, 0o644);
-      yield* Effect.gen(function* () {
-        const catalog = yield* (yield* PstackPack.PstackPack).catalog;
-        assert.lengthOf(catalog!, 2);
-        const helper = `${fixture.stateDir}/pstack/pack-v${PSTACK_LAYOUT_VERSION}/scripts/helper.sh`;
-        assert.equal(Number((yield* fs.stat(helper)).mode) & 0o111, 0o111);
-        assert.equal(yield* fs.readFileString(helper), "#!/bin/sh\nexit 0\n");
-      }).pipe(
-        Effect.provide(fixture.layer),
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.FileSystem.of({
-            ...fs,
-            copyFile: () => Effect.die("Archive sources require read/write"),
-          }),
-        ),
-      );
-    }),
-  );
-  it.effect("reuses the source hash after the first successful read", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture();
-      const fs = yield* FileSystem.FileSystem;
-      yield* Effect.gen(function* () {
-        const pack = yield* PstackPack.PstackPack;
-        const first = yield* pack.catalog;
-        yield* fs.remove(`${fixture.sourceRoot}/pack.json`);
-        assert.deepEqual(yield* pack.catalog, first);
-        assert.lengthOf((yield* pack.catalog)!, 2);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
   );
   it.effect("concurrent catalog reads materialize once", () =>
     Effect.gen(function* () {
@@ -260,35 +196,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         ),
       );
     }),
-  );
-  it.effect.each(["published", "verified"] as const)(
-    "serves a foreign valid pack after its own stamp was %s without replacing helper state",
-    (mode) =>
-      Effect.gen(function* () {
-        const fixture = yield* makeFixture();
-        const fs = yield* FileSystem.FileSystem;
-        const packDir = `${fixture.stateDir}/pstack/pack-v${PSTACK_LAYOUT_VERSION}`;
-        if (mode === "verified") {
-          yield* Effect.gen(function* () {
-            yield* (yield* PstackPack.PstackPack).catalog;
-          }).pipe(Effect.provide(Layer.fresh(fixture.layer)));
-        }
-        yield* Effect.gen(function* () {
-          const pack = yield* PstackPack.PstackPack;
-          yield* pack.catalog;
-          yield* fs.writeFileString(`${packDir}/.t3-pstack-hash`, "f".repeat(16));
-          yield* fs.writeFileString(
-            `${packDir}/skills/architect/SKILL.md`,
-            "---\ndescription: Foreign version.\n---\n",
-          );
-          yield* fs.writeFileString(`${packDir}/helper-state`, "installed");
-          for (const catalog of [yield* pack.catalog, yield* pack.catalog]) {
-            assert.equal(catalog?.[0]?.description, "Foreign version.");
-          }
-          assert.equal(yield* fs.readFileString(`${packDir}/.t3-pstack-hash`), "f".repeat(16));
-          assert.equal(yield* fs.readFileString(`${packDir}/helper-state`), "installed");
-        }).pipe(Effect.provide(fixture.layer));
-      }),
   );
   it.effect(
     "catalog uses native roles independently of setup Markdown; disabling hides catalog and expansion",
@@ -361,7 +268,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
       const fs = yield* FileSystem.FileSystem;
-      yield* fs.remove(fixture.sourceRoot, { recursive: true });
+      fixture.plugin.failing = true;
       yield* Effect.gen(function* () {
         yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
           pstackEnabled: false,
@@ -377,13 +284,11 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
   it.effect("an enabled catalog failure is nonfatal and can recover on the next read", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
-      const fs = yield* FileSystem.FileSystem;
-      const manifest = yield* fs.readFileString(`${fixture.sourceRoot}/pack.json`);
-      yield* fs.remove(`${fixture.sourceRoot}/pack.json`);
+      fixture.plugin.failing = true;
       yield* Effect.gen(function* () {
         const pack = yield* PstackPack.PstackPack;
         assert.equal(yield* pack.catalog, undefined);
-        yield* fs.writeFileString(`${fixture.sourceRoot}/pack.json`, manifest);
+        fixture.plugin.failing = false;
         assert.lengthOf((yield* pack.catalog)!, 2);
       }).pipe(Effect.provide(fixture.layer));
     }),
@@ -542,10 +447,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
       assert.equal(publishers, 2);
       assert.deepEqual(results[0], results[1]);
       assert.lengthOf(results[0]!, 2);
-      assert.equal(
-        yield* fs.readFileString(`${packDir}/.t3-pstack-hash`),
-        pstackContentHash(fixture.sourceRoot),
-      );
+      assert.equal(yield* fs.readFileString(`${packDir}/.t3-pstack-hash`), fixture.plugin.hash());
       assert.deepEqual(yield* fs.readDirectory(`${fixture.stateDir}/pstack`), [
         `pack-v${PSTACK_LAYOUT_VERSION}`,
       ]);
@@ -599,7 +501,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
     }),
   );
   it.effect.each(["retire", "publish"] as const)(
-    "failed replacement restores and serves the previous pack, then retries (%s)",
+    "a failed update restores the previous pack on disk, then retries (%s)",
     (failure) =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture();
@@ -610,15 +512,12 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         assert.lengthOf((yield* read.pipe(Effect.provide(fixture.layer)))!, 2);
         const packDir = `${fixture.stateDir}/pstack/pack-v${PSTACK_LAYOUT_VERSION}`;
         const oldStamp = yield* fs.readFileString(`${packDir}/.t3-pstack-hash`);
-        yield* fs.writeFileString(
-          `${fixture.sourceRoot}/content/scripts/helper.sh`,
-          "Next version",
-        );
+        fixture.plugin.files.set("scripts/helper.sh", "Next version");
+        fixture.plugin.release("pstack-2");
         let blocked = true;
         const result = yield* Effect.gen(function* () {
           const pack = yield* PstackPack.PstackPack;
-          const stale = yield* pack.catalog;
-          assert.lengthOf(stale!, 2);
+          assert.isUndefined(yield* pack.catalog);
           assert.equal(yield* fs.readFileString(`${packDir}/.t3-pstack-hash`), oldStamp);
           assert.equal(
             yield* fs.readFileString(`${packDir}/scripts/helper.sh`),
@@ -652,10 +551,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
           ),
         );
         assert.lengthOf(result!, 2);
-        assert.equal(
-          yield* fs.readFileString(`${packDir}/.t3-pstack-hash`),
-          pstackContentHash(fixture.sourceRoot),
-        );
+        assert.equal(yield* fs.readFileString(`${packDir}/.t3-pstack-hash`), fixture.plugin.hash());
         assert.equal(yield* fs.readFileString(`${packDir}/scripts/helper.sh`), "Next version");
         assert.deepEqual(yield* fs.readDirectory(`${fixture.stateDir}/pstack`), [
           `pack-v${PSTACK_LAYOUT_VERSION}`,

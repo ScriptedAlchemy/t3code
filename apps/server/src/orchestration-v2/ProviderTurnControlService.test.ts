@@ -409,7 +409,7 @@ it.effect.each([
       `${fixture.stateDir}/pstack/models.md`,
       "architect runners: claudeAgent/claude-opus-5-5 effort=xhigh fastMode=false",
     );
-    if (mode === "pack-failure") yield* fs.remove(fixture.sourceRoot, { recursive: true });
+    if (mode === "pack-failure") fixture.plugin.failing = true;
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("pstack-steer");
     const providerSessionId = ProviderSessionId.make("pstack-steer-session");
@@ -639,7 +639,7 @@ it.effect.each([
       assert.include(received[0]!, "<t3_pstack>");
       assert.notInclude(received[0]!, "$pstack:architect");
     } else if (locates) {
-      assert.include(received[0]!, "pstack is built into T3 Code.");
+      assert.include(received[0]!, "T3 Code's pstack plugin supplies pstack.");
       assert.notInclude(received[0]!, "Resolved roles");
     } else {
       assert.notInclude(received[0]!, "<t3_pstack>");

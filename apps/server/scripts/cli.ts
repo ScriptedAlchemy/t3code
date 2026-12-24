@@ -13,7 +13,6 @@ import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts
 import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
 import { stageProjectMemory } from "../../../scripts/lib/project-memory-build.ts";
-import { stagePstackPack } from "../../../scripts/lib/pstack-build.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
@@ -94,12 +93,6 @@ const buildCmd = Command.make(
         repoRoot,
         outputDir: path.join(serverDir, "dist/project-memory"),
       });
-
-      yield* stagePstackPack({
-        sourceRoot: path.join(repoRoot, "packages/pstack"),
-        outputDir: path.join(serverDir, "dist/pstack"),
-      });
-      yield* Effect.log("[cli] Bundled pstack into dist/pstack");
 
       const webDist = path.join(repoRoot, "apps/web/dist");
       const clientTarget = path.join(serverDir, "dist/client");

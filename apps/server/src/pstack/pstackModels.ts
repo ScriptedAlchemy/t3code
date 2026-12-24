@@ -7,12 +7,12 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
-import type { PstackDefaultSeat, PstackRoleDefinition } from "@t3tools/pstack";
 import {
   providerConstraints,
   invalidOptionSelections,
   isCapabilityModelVisible,
 } from "../provider/orchestrationTargets.ts";
+import type { PstackDefaultSeat, PstackRoleDefinition } from "./roles.ts";
 
 interface Entry {
   readonly providerInstanceId: string;
@@ -305,7 +305,7 @@ export function resolveRoles(input: {
 export function formatPstackLocator(packDir: string): string {
   return [
     "<t3_pstack>",
-    `pstack is built into T3 Code. <pstack>: ${packDir}`,
+    `T3 Code's pstack plugin supplies pstack. <pstack>: ${packDir}`,
     "Read <pstack>/skills/<name>/SKILL.md for a pstack skill; its principles are the principle-* skills. Running a workflow with T3's model roles needs $pstack:<skill>.",
     "</t3_pstack>",
   ].join("\n");

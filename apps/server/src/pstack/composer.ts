@@ -3,12 +3,12 @@ import {
   type OrchestrationV2ConversationMessage,
   parseGoalCommand,
 } from "@t3tools/contracts";
-import { PSTACK_SKILL_PREFIX } from "@t3tools/pstack";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { PSTACK_SKILL_PREFIX } from "./providerContract.ts";
 
 type ComposerMessage = Pick<
   OrchestrationV2ConversationMessage,

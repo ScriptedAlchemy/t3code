@@ -3,10 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./pstack": {
-      "types": "./src/pstack.ts",
-      "import": "./src/pstack.ts"
-    },
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {

@@ -176,6 +176,7 @@ import {
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import { codexPstackPluginOverrideArgs } from "../../pstack/nativePlugins.ts";
+import { replacesNativePstack } from "../../pstack/PstackFeatureHost.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -2239,7 +2240,7 @@ export const openCodexAppServerClient: (
     function* (codexHome: string | undefined) {
       if (Option.isNone(serverSettings) || Option.isNone(fileSystem)) return [];
       const settings = yield* serverSettings.value.getSettings;
-      if (!settings.pstackEnabled) return [];
+      if (!settings.pstackEnabled || !(yield* replacesNativePstack)) return [];
       const home = codexHome ?? `${yield* HostProcess.HomeDirectory}/.codex`;
       return codexPstackPluginOverrideArgs(
         yield* fileSystem.value.readFileString(`${home}/config.toml`),

@@ -1229,9 +1229,6 @@ importers:
       '@t3tools/provider-pi':
         specifier: workspace:*
         version: link:../../packages/provider-pi
-      '@t3tools/pstack':
-        specifier: workspace:*
-        version: link:../../packages/pstack
       '@t3tools/source-control-azure-devops':
         specifier: workspace:*
         version: link:../../packages/source-control-azure-devops
@@ -2625,19 +2622,6 @@ importers:
         specifier: 'catalog:'
         version: 1.0.0(@rstest/core@1.0.0-rc.1(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(jsdom@30.1.0(@noble/hashes@1.8.0)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
 
-  packages/pstack:
-    dependencies:
-      effect:
-        specifier: 4.2.0
-        version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
-    devDependencies:
-      '@rstest/core':
-        specifier: 'catalog:'
-        version: 1.0.0-rc.1(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(jsdom@30.1.0(@noble/hashes@1.8.0))
-      '@types/node':
-        specifier: 24.12.4
-        version: 24.12.4
-
   packages/secret-provider-core:
     dependencies:
       '@t3tools/contracts':
@@ -3253,9 +3237,6 @@ importers:
       '@t3tools/provider-testing':
         specifier: workspace:*
         version: link:../packages/provider-testing
-      '@t3tools/pstack':
-        specifier: workspace:*
-        version: link:../packages/pstack
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../packages/shared

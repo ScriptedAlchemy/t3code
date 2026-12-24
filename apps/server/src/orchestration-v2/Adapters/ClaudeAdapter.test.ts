@@ -107,6 +107,8 @@ import {
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { PstackFeatureHost, type PstackFeatureBinding } from "../../pstack/PstackFeatureHost.ts";
+import { PSTACK_PLUGIN_ID } from "../../pstack/providerContract.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
@@ -1204,11 +1206,17 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             },
           }),
         );
-        for (const pstackEnabled of [false, true]) {
+        // T3 replaces the native install only while its own plugin runs.
+        for (const [settingOn, available] of [
+          [false, true],
+          [true, false],
+          [true, true],
+        ] as const) {
+          const pstackEnabled = settingOn && available;
           const opened = yield* Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeClaudeHarness({
-                threadId: ThreadId.make(`thread-claude-pstack-${pstackEnabled}`),
+                threadId: ThreadId.make(`thread-claude-pstack-${settingOn}-${available}`),
                 settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath, launchArgs },
                 runtimePolicy: { cwd },
               });
@@ -1220,7 +1228,16 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
               yield* h.startTurn("Hello");
               return h.claude.latestOptions()!;
             }),
-          ).pipe(Effect.provide(ServerSettings.layerTest({ pstackEnabled })));
+          ).pipe(
+            Effect.provideService(PstackFeatureHost, {
+              current: () =>
+                ({
+                  runtime: { catalog: [{ pluginId: PSTACK_PLUGIN_ID, available }] },
+                }) as unknown as PstackFeatureBinding,
+              bind: () => Effect.void,
+            }),
+            Effect.provide(ServerSettings.layerTest({ pstackEnabled: settingOn })),
+          );
           assert.deepInclude(opened.settings, {
             skillOverrides: { lint: "off", "grill-me": "off" },
             showThinkingSummaries: true,

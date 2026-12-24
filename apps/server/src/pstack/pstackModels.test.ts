@@ -8,7 +8,6 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import type { PstackRoleDefinition } from "@t3tools/pstack";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts";
 import {
   formatPstackBlock,
@@ -16,6 +15,7 @@ import {
   parseModelsFile,
   resolveRoles,
 } from "./pstackModels.ts";
+import type { PstackRoleDefinition } from "./roles.ts";
 
 const effort = (id: string): ProviderOptionDescriptor => ({
   id,

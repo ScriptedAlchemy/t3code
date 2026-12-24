@@ -224,6 +224,7 @@ import {
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import { claudePstackPluginOverrides } from "../../pstack/nativePlugins.ts";
+import { replacesNativePstack } from "../../pstack/PstackFeatureHost.ts";
 import {
   claudeAliasOverrideEnv,
   compileClaudeModelSelection,
@@ -15500,8 +15501,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 Effect.orElseSucceed(() => true),
               )
             : true;
-          // T3's pstack pack replaces a native install; two copies register conflicting skills.
+          // T3's pstack plugin replaces a native install; two copies register conflicting skills.
           const pstackPluginOverrides =
+            (yield* replacesNativePstack) &&
             Option.isSome(serverSettings) &&
             (yield* serverSettings.value.getSettings.pipe(
               Effect.map((settings) => settings.pstackEnabled),

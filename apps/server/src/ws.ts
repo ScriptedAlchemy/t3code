@@ -455,6 +455,11 @@ interface FeaturePluginsUpdated {
   readonly distributionDefaultAvailable: boolean | undefined;
 }
 
+interface PstackSkillsUpdated {
+  readonly type: "pstackSkillsUpdated";
+  readonly pstackSkills: ClientServerConfig["pstackSkills"];
+}
+
 interface ProviderPluginsUpdated {
   readonly type: "providerPluginsUpdated";
 }
@@ -486,6 +491,7 @@ const withLateConfigDiscovery = <E, R>(
         readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
         readonly pstackSkills: ClientServerConfig["pstackSkills"];
       }
+    | PstackSkillsUpdated
     | FeaturePluginsUpdated
     | ProviderPluginsUpdated,
     E,
@@ -512,6 +518,7 @@ const withLateConfigDiscovery = <E, R>(
             readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
             readonly pstackSkills: ClientServerConfig["pstackSkills"];
           }
+        | PstackSkillsUpdated
         | FeaturePluginsUpdated
         | ProviderPluginsUpdated
         | {
@@ -604,6 +611,16 @@ const withLateConfigDiscovery = <E, R>(
               ...rest,
               settings: event.settings,
               issues: withSettingsIssues(current.issues, event.issues),
+              ...(event.pstackSkills === undefined ? {} : { pstackSkills: event.pstackSkills }),
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "pstackSkillsUpdated": {
+            // An unchanged pack answers with the same array.
+            const { pstackSkills, ...rest } = current;
+            if (event.pstackSkills === pstackSkills) return [current, []];
+            const next = {
+              ...rest,
               ...(event.pstackSkills === undefined ? {} : { pstackSkills: event.pstackSkills }),
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
@@ -3107,6 +3124,13 @@ export const layerServerConfigWsRpc = (options: {
                 ),
               );
 
+              const pstackSkillUpdates = pstack.catalogUpdates.pipe(
+                Stream.map((pstackSkills) => ({
+                  type: "pstackSkillsUpdated" as const,
+                  pstackSkills,
+                })),
+              );
+
               const featurePluginUpdates = currentSession.scopes.includes(
                 AuthOrchestrationReadScope,
               )
@@ -3131,7 +3155,10 @@ export const layerServerConfigWsRpc = (options: {
               const liveUpdates = Stream.merge(
                 Stream.merge(
                   keybindingsUpdates,
-                  Stream.merge(featurePluginUpdates, providerPluginUpdates),
+                  Stream.merge(
+                    featurePluginUpdates,
+                    Stream.merge(pstackSkillUpdates, providerPluginUpdates),
+                  ),
                 ),
                 Stream.merge(
                   providerStatuses,

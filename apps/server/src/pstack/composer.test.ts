@@ -16,7 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as ServerSettings from "../serverSettings.ts";
 import { planClaudeSkillDispatch } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import * as PstackPack from "./PstackPack.ts";
-import { makeFixture } from "./PstackPack.testkit.ts";
+import { claudeProvider, makeFixture } from "./PstackPack.testkit.ts";
 
 const expandPstackComposer = Effect.fn("PstackComposerTest.expand")(function* (
   input: Parameters<PstackPack.PstackPack["Service"]["expandComposer"]>[0],
@@ -28,7 +28,7 @@ const expandPstackComposer = Effect.fn("PstackComposerTest.expand")(function* (
 
 it.layer(NodeServices.layer)("pstack composer", (it) => {
   it.effect(
-    "consumes bundled records before native projection while leaving native skills intact",
+    "consumes pstack records before native projection while leaving native skills intact",
     () =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture();
@@ -144,7 +144,7 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
         };
         if (failure === "models")
           yield* fs.makeDirectory(`${fixture.stateDir}/pstack/models.md`, { recursive: true });
-        else yield* fs.remove(fixture.sourceRoot, { recursive: true });
+        else fixture.plugin.failing = true;
         const result = yield* expandPstackComposer(input, { createdBy: "user" }).pipe(
           Effect.provide(fixture.layer),
         );
@@ -153,6 +153,23 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
         assert.deepEqual(result.records, input.records);
         assert.lengthOf(result.text.slice(input.text.length).trim().split("\n"), 1);
       }),
+  );
+  it.effect("leaves a harness's own pstack skill alone while the plugin is not running", () =>
+    Effect.gen(function* () {
+      const skill = { name: "pstack:architect", path: "/native/SKILL.md", enabled: true };
+      const fixture = yield* makeFixture([{ ...claudeProvider, skills: [skill] }]);
+      fixture.plugin.entry = undefined;
+      const input = {
+        projectId: ProjectId.make("composer-test"),
+        parentModelSelection: { instanceId: claudeProvider.instanceId, model: "claude-opus-5-5" },
+        text: "$pstack:architect build",
+        records: [],
+      };
+      const result = yield* expandPstackComposer(input, { createdBy: "user" }).pipe(
+        Effect.provide(fixture.layer),
+      );
+      assert.strictEqual(result, input);
+    }),
   );
   it.effect("settings failures preserve the original input with an unavailable note", () =>
     Effect.gen(function* () {

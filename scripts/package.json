@@ -20,7 +20,6 @@
     "@t3tools/provider-cursor": "workspace:*",
     "@t3tools/provider-fixture": "workspace:*",
     "@t3tools/provider-testing": "workspace:*",
-    "@t3tools/pstack": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
     "agent-device": "0.22.0",

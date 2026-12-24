@@ -24,9 +24,6 @@ import {
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
-  DESKTOP_EXTRA_RESOURCES,
-  stageDesktopServerDist,
-  prunePackagedPstackTestFixtures,
   packWindowsServerAsar,
   pruneOnnxBindings,
   finalizeDesktopBuildArtifacts,
@@ -56,9 +53,7 @@ import {
   ReleasePackageManifestError,
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
-import { stagePstackPack } from "./lib/pstack-build.ts";
 import { LocalMacSigningInputError } from "./lib/local-mac-signing.ts";
-import { pstackPackEntries } from "@t3tools/pstack";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -331,80 +326,6 @@ const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture"
 );
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
-  it.effect.each(["mac", "linux", "win"] as const)(
-    "stages pstack at the extraResources source on %s",
-    (platform) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pstack-stage-" });
-        const serverDistDir = path.join(root, "dist");
-        const stageAppDir = path.join(root, "app");
-        const files = [
-          "pack.json",
-          "content/.gitignore",
-          "content/roles.json",
-          "content/skills/poteto-mode/scripts/bun.lock",
-        ];
-        const testFixture = "content/skills/statechart/scripts/test/corpus/Counter/chart.mmd";
-        const testFixturePath = path.join(serverDistDir, "pstack", testFixture);
-        yield* fs.makeDirectory(path.dirname(testFixturePath), { recursive: true });
-        yield* fs.writeFileString(testFixturePath, "test-only fixture");
-        for (const file of files) {
-          const source = path.join(serverDistDir, "pstack", file);
-          yield* fs.makeDirectory(path.dirname(source), { recursive: true });
-          yield* fs.writeFileString(source, file);
-        }
-        yield* fs.writeFileString(path.join(serverDistDir, "bin.mjs"), "server");
-        yield* stageDesktopServerDist({ platform, serverDistDir, stageAppDir });
-        const packagedFixture = path.join(stageAppDir, "apps/server/dist/pstack", testFixture);
-        assert.isFalse(yield* fs.exists(packagedFixture));
-        assert.isTrue(yield* fs.exists(testFixturePath));
-        for (const file of files) {
-          assert.equal(
-            yield* fs.readFileString(path.join(stageAppDir, "apps/server/dist/pstack", file)),
-            file,
-          );
-        }
-        assert.equal(
-          yield* fs.exists(path.join(stageAppDir, "apps/server/dist/bin.mjs")),
-          platform !== "win",
-        );
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect.each(["mac", "linux", "win"] as const)(
-    "ships pstack outside asar without filtering runtime lockfiles on %s",
-    (platform) =>
-      Effect.gen(function* () {
-        const config = yield* createBuildConfig(
-          platform,
-          "dir",
-          "1.2.3",
-          false,
-          false,
-          undefined,
-          undefined,
-        );
-        const resource = { from: "apps/server/dist/pstack", to: "pstack" };
-        assert.deepInclude(DESKTOP_EXTRA_RESOURCES, resource);
-        assert.deepInclude(config.extraResources as unknown[], resource);
-        for (const file of ["pack.json", "content/skills/poteto-mode/scripts/bun.lock"]) {
-          const packagedPath = `${resource.from}/${file}`;
-          assert.isTrue(
-            DESKTOP_FILE_EXCLUSIONS.some((glob) =>
-              NodePath.matchesGlob(packagedPath, glob.slice(1)),
-            ),
-          );
-          assert.isTrue(
-            WINDOWS_SERVER_ASAR_IGNORE_GLOBS.some((glob) =>
-              NodePath.matchesGlob(packagedPath, glob),
-            ),
-          );
-        }
-      }),
-  );
-
   it.effect(
     "builds web, server and desktop with the resolved version, restores changed manifests and preserves edits to matching ones",
     () =>
@@ -978,23 +899,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("allows bundled platform packages and pstack within the Windows payload budget", () =>
+  it.effect("allows bundled platform packages within the Windows payload budget", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-      const packagedPstackDir = path.join(fixture.packagedAppDir, "resources/pstack");
-      yield* stagePstackPack({
-        sourceRoot: path.join(import.meta.dirname, "../packages/pstack"),
-        outputDir: packagedPstackDir,
-      });
-      yield* prunePackagedPstackTestFixtures(packagedPstackDir);
-      const scriptsDir = path.join(packagedPstackDir, "content/skills/statechart/scripts");
-      assert.isFalse(yield* fs.exists(path.join(scriptsDir, "test")));
-      assert.isTrue(yield* fs.exists(path.join(scriptsDir, "statechart.ts")));
-      for (const { sourcePath } of pstackPackEntries(packagedPstackDir)) {
-        assert.isTrue(yield* fs.exists(sourcePath), sourcePath);
-      }
       yield* stageSelfContainedPlatformPackages(
         path.join(import.meta.dirname, "../apps/server/node_modules"),
         path.join(fixture.packagedAppDir, "resources/node_modules"),
