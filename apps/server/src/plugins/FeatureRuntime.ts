@@ -179,6 +179,7 @@ class FeatureActivationError extends Schema.TaggedError<FeatureActivationError>(
 const isFeatureActivationError = Schema.is(FeatureActivationError);
 const isProjectWorkersError = Schema.is(ProjectWorkers.ProjectWorkersError);
 const isResourceError = Schema.is(FeatureResourceError);
+const isUnavailable = Schema.is(Schema.Struct({ reason: Schema.Literal("unavailable") }));
 
 /** Only host-owned codes. A plugin's own error can carry private details. */
 function unavailableReason(cause: Cause.Cause<unknown>): string {
@@ -1428,17 +1429,26 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
     // A thread scope never reaches a project handler, and a project scope never names a thread.
     if (operation.scope !== (requestScope.type === "project" ? "project" : "thread"))
       return yield* failure("invalid-scope");
+    let workerReplyTooLarge = false;
+    const onWorkerReply = (tooLarge: boolean) => {
+      workerReplyTooLarge = tooLarge;
+    };
     const mapHandlerError =
       (verify: Effect.Effect<void, PluginOperationError>) => (error: FeatureHandlerError) =>
         // A worker's output cap is at most the operation limit, so the caller's advice is the same.
-        isResourceError(error.cause) && error.cause.code === "output-limit"
-          ? Effect.fail(
-              new PluginOperationError({
-                requestId,
-                code: "internal",
-                retryable: false,
-                resultTooLarge: true,
-              }),
+        (workerReplyTooLarge && isUnavailable(error.cause)) ||
+        (isResourceError(error.cause) && error.cause.code === "output-limit")
+          ? verify.pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new PluginOperationError({
+                    requestId,
+                    code: "internal",
+                    retryable: false,
+                    resultTooLarge: true,
+                  }),
+                ),
+              ),
             )
           : isFeatureDomainReadError(error.cause)
             ? Effect.fail(failure(error.cause.reason))
@@ -1543,6 +1553,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         principal.scopes.includes(AuthFilesystemReadScope)
           ? {
               query: activation.queryWorker,
+              onWorkerReply,
               project,
               verifyProject: verifyProject.pipe(
                 Effect.filterOrFail(
@@ -1746,6 +1757,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           authority?.admission.admitted
             ? makeThreadWorkerQuery({
                 query: activation.queryWorker,
+                onWorkerReply,
                 scope: threadScope,
                 projectFolder: activation.projectFolder === true,
                 workspaceRoot: project.workspaceRoot,

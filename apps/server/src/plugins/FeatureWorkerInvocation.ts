@@ -4,23 +4,29 @@ import type {
   PluginOperationScope,
 } from "@t3tools/contracts";
 import { FeatureProjectWorkerError } from "@t3tools/plugin-api/feature-project-workers";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
   FeatureServiceError,
   type FeatureServiceInvocation,
 } from "@t3tools/plugin-api/feature-services";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import type * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import type * as ProjectRepositories from "./FeatureProjectRepositories.ts";
-import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
+import type { ProjectWorkersError, QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 
 type Json = typeof PluginOperationJson.Type;
 
-export interface ThreadWorkerQueryInput {
+interface WorkerDiagnostics {
+  readonly onWorkerReply?: (tooLarge: boolean) => void;
+}
+
+export interface ThreadWorkerQueryInput extends WorkerDiagnostics {
   readonly query: QueryProjectWorker;
   readonly scope: PluginOperationScope;
   readonly projectFolder?: boolean;
@@ -31,6 +37,15 @@ export interface ThreadWorkerQueryInput {
   readonly checkouts: CheckoutIdentity.FeatureCheckoutIdentity["Service"];
   readonly repositories: ProjectRepositories.FeatureProjectRepositories["Service"];
 }
+
+// Report only the size diagnostic, after the same checkout checks as a successful
+// reply. A plugin can translate the public error before it reaches the host.
+const isResourceError = Schema.is(FeatureResourceError);
+const deliver = (input: WorkerDiagnostics, result: Result.Result<Json, ProjectWorkersError>) => {
+  const cause = Result.isFailure(result) ? result.failure.cause : undefined;
+  input.onWorkerReply?.(isResourceError(cause) && cause.code === "output-limit");
+  return Effect.fromResult(result);
+};
 
 const unavailable = () => new FeatureProjectWorkerError({ reason: "unavailable" });
 /** A folder of the caller's own that failed its check. Only the first read of it may say so. */
@@ -68,17 +83,13 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
                 .pipe(Effect.flatMap((owned) => (owned ? refused : Effect.fail(unavailable())))),
             ),
           );
-        const result = yield* query(
-          scope.projectId,
-          input.worktreePath,
-          workerId,
-          resourceId,
-          value,
+        const result = yield* Effect.result(
+          query(scope.projectId, input.worktreePath, workerId, resourceId, value),
         );
         yield* checkouts.verify(checkout);
         if (grant) yield* grant.verify;
         yield* admitted;
-        return result;
+        return yield* deliver(input, result);
       }
       // Without a well-formed id the host would list every repository, which selects none.
       if (typeof repositoryId !== "string") return yield* unavailable();
@@ -94,25 +105,20 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
       );
       const [repository] = yield* select.pipe(Effect.catchIf(isUnproven, () => refused));
       if (repository === undefined) return yield* unavailable();
-      const result = yield* query(
-        scope.projectId,
-        input.worktreePath,
-        workerId,
-        resourceId,
-        value,
-        repository.root,
+      const result = yield* Effect.result(
+        query(scope.projectId, input.worktreePath, workerId, resourceId, value, repository.root),
       );
       const [after] = yield* select;
       yield* admitted;
       if (after?.root !== repository.root) return yield* unavailable();
-      return result;
+      return yield* deliver(input, result);
     },
     Effect.mapError((error) =>
       error._tag === "FeatureProjectWorkerError" ? error : unavailable(),
     ),
   );
 
-export interface ProjectWorkerQueryInput {
+export interface ProjectWorkerQueryInput extends WorkerDiagnostics {
   readonly query: QueryProjectWorker;
   /** The project row this invocation admitted. */
   readonly project: ProjectStore.ProjectRow;
@@ -179,11 +185,13 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
     const checkout = yield* checkouts
       .capture(project.workspaceRoot)
       .pipe(Effect.catchIf(isUnproven, () => refused));
-    const result = yield* query(project.projectId, null, workerId, resourceId, value);
+    const result = yield* Effect.result(
+      query(project.projectId, null, workerId, resourceId, value),
+    );
     yield* checkouts.verify(checkout);
     if (grant) yield* grant.verify;
     yield* verifyProject;
-    return result;
+    return yield* deliver(input, result);
   }, sealed);
   const readProjectRepositories = readRepositories().pipe(
     Effect.map((listed) =>
@@ -211,17 +219,12 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
         Effect.catchIf(isUnproven, () => refused),
       );
       if (repository === undefined) return yield* serviceUnavailable();
-      const result = yield* query(
-        project.projectId,
-        null,
-        workerId,
-        resourceId,
-        value,
-        repository.root,
+      const result = yield* Effect.result(
+        query(project.projectId, null, workerId, resourceId, value, repository.root),
       );
       const [after] = yield* readRepositories(repositoryId);
       if (after?.root !== repository.root) return yield* serviceUnavailable();
-      return result;
+      return yield* deliver(input, result);
     },
     sealed,
   );
@@ -303,17 +306,12 @@ export const makeProjectWorktreeQueries = (
       if (typeof worktreeId !== "string") return yield* serviceUnavailable();
       const [worktree] = (yield* readWorktrees(worktreeId)).worktrees;
       if (worktree === undefined) return yield* serviceUnavailable();
-      const result = yield* query(
-        project.projectId,
-        null,
-        workerId,
-        resourceId,
-        value,
-        worktree.root,
+      const result = yield* Effect.result(
+        query(project.projectId, null, workerId, resourceId, value, worktree.root),
       );
       const [after] = (yield* readWorktrees(worktreeId)).worktrees;
       if (after?.root !== worktree.root) return yield* serviceUnavailable();
-      return result;
+      return yield* deliver(input, result);
     },
     Effect.mapError(serviceUnavailable),
   );
