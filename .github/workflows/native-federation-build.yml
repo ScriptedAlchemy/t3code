@@ -77,7 +77,6 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 185
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       APP_VARIANT: development
       CI: "1"
       EXPO_NO_DOTENV: "1"
@@ -85,6 +84,15 @@ jobs:
       T3_NATIVE_CLIENT_CACHE: "off"
       T3_NATIVE_CLIENT_VERBOSE: "1"
     steps:
+      - name: Verify the runner's selected Xcode and simulator SDK
+        id: xcode
+        run: |
+          set -eo pipefail
+          xcrun --find xcodebuild
+          xcrun --sdk iphonesimulator --show-sdk-version
+          build=$(xcodebuild -version | awk '/^Build version / {print $3}')
+          test -n "$build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Native simulator builds need the tracked t3-terminal vendor archives.
@@ -114,8 +122,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/t3code/native-clients/artifacts/ios
-          key: native-federation-ios-xcode27-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: native-federation-ios-xcode27-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+          key: native-federation-ios-${{ steps.xcode.outputs.build }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: native-federation-ios-${{ steps.xcode.outputs.build }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - name: Build the unsigned iOS dev client before booting the simulator
         timeout-minutes: 45
         run: |

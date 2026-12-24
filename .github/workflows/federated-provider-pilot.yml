@@ -527,7 +527,7 @@ jobs:
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web
         timeout-minutes: 5
-        run: vp exec rs test run -c test/composer-ui.rstack.config.ts
+        run: vp exec rs test run -c test/composer-ui.rstack.config.ts --pool.maxWorkers=1
 
       - name: Use the host hooks from emitted plugins and a nested remote
         working-directory: apps/web
