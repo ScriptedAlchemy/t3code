@@ -1,19 +1,23 @@
 name: Deploy relay preview
 
-# Labeling a same-repository PR `relay:preview` deploys Alchemy stage `pr-<n>`.
+# Labeling a same-repository PR `relay:preview` deploys Alchemy stage `pr-<n>`
+# once. Removing the label tears the stage down; adding it again deploys the
+# PR's current commit.
 # This job runs the PR's own code with account credentials, so it waits for an
 # approval in the `relay-preview` environment on every run. Teardown is in
 # relay-preview-cleanup.yml and never runs PR code.
 on:
   pull_request:
-    types: [labeled, synchronize, reopened]
+    types: [labeled]
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: relay-preview-${{ github.event.pull_request.number }}
+  # Any other label gets its own group: a newer run replaces the group's pending
+  # one, which would drop a queued deploy or teardown.
+  group: relay-preview-${{ github.event.label.name != 'relay:preview' && format('skip-{0}', github.run_id) || github.event.pull_request.number }}
   cancel-in-progress: false
 
 jobs:
@@ -21,7 +25,7 @@ jobs:
     name: Deploy relay preview
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, 'relay:preview')
+      github.event.label.name == 'relay:preview'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:

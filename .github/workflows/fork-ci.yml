@@ -1,7 +1,10 @@
 name: Fork CI
 
 on:
+  # Pull requests run only when someone adds the run-ci label. Remove and add it
+  # again to test a newer commit.
   pull_request:
+    types: [labeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -9,14 +12,15 @@ on:
 permissions:
   contents: read
 
+# An unrelated label gets its own group, so it cannot cancel or replace a real run.
 concurrency:
-  group: fork-ci-${{ github.event.pull_request.number || github.ref }}
+  group: fork-ci-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Changes
-    if: github.repository != 'pingdotgg/t3code'
+    if: github.repository != 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -232,7 +236,8 @@ jobs:
     name: Server tests ${{ matrix.shard }}
     needs: [changes]
     if: >-
-      !cancelled() && needs.changes.outputs.test_server != 'false'
+      !cancelled() && needs.changes.outputs.test_server != 'false' &&
+      (github.event_name != 'pull_request' || github.event.label.name == 'run-ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -290,7 +295,7 @@ jobs:
     name: Mobile native checks
     needs: changes
     if: needs.changes.outputs.mobile_native != 'false'
-    runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest' }}
+    runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -323,8 +328,10 @@ jobs:
         run: node scripts/mobile-native-static-check.ts
 
   check:
-    name: Fork Check
-    if: ${{ !cancelled() && github.repository != 'pingdotgg/t3code' }}
+    # A skipped job satisfies a required check, so an ignored label reports another name.
+    name: ${{ (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') && 'Fork Check' || 'Fork Check (label ignored)' }}
+    # `always()` so a cancelled run fails this check instead of skipping it.
+    if: ${{ always() && github.repository != 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') }}
     needs: [changes, checks, desktop_launch, clients, web, server, rust, mobile_native]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
