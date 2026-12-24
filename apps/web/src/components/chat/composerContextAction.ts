@@ -5,8 +5,8 @@ import {
   ComposerContextId,
   ComposerContextRecord,
   PluginContextPrepared,
+  PluginContextRecord,
   type OrchestrationMessageContext,
-  type PluginContextRecord,
   type PluginContextSource,
   type PluginOperationScope,
 } from "@t3tools/contracts";
@@ -23,6 +23,7 @@ import { AsyncResult } from "effect/reactivity";
 import { createHostFeatureClient } from "~/federation/featureClient";
 import { createFeatureClientLifetime } from "~/federation/featureClientLifetime";
 import { getUiComposition } from "~/federation/uiComposition";
+import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject, readThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
@@ -39,6 +40,7 @@ const decodePrepared = Schema.decodeUnknownSync(PluginContextPrepared, {
   onExcessProperty: "error",
 });
 const isContextRecord = Schema.is(ComposerContextRecord);
+const isPluginContextRecord = Schema.is(PluginContextRecord);
 const unavailable = () => new Error("Composer context unavailable.");
 // An unsent draft must not retain a disconnected transport or a disposed plugin registry.
 const liveOwners = new WeakMap<
@@ -204,18 +206,41 @@ export function bindComposerContext(scope: PluginOperationScope, entry: Register
       return { label, reference };
     });
   }
-  async function select(choice: Choice, signal: AbortSignal) {
-    const prepared = await run(signal, async (invoke, signal) => {
+  const prepare = (choice: Choice, signal: AbortSignal) =>
+    run(signal, async (invoke, signal) => {
       codec.decode(choice.reference);
       const value = await codec.prepare(choice.reference, { scope: boundScope, invoke, signal });
       return decodePrepared({ text: value.text, sources: value.sources, releaseId });
     });
+  async function select(choice: Choice, signal: AbortSignal) {
+    const prepared = await prepare(choice, signal);
     const draft = { ...pin, ...choice, command: prepared.text, source: prepared.sources[0] };
     if (prepared.sources.length !== 1 || !isComposerContextDraft(draft)) throw unavailable();
     liveOwners.set(draft, registration);
     return draft;
   }
-  return { pin, current, search, select };
+  /** The same choice as part of a longer message. Its preview only shows; a send reads it again. */
+  async function selectInline(choice: Choice, signal: AbortSignal): Promise<PluginContextRecord> {
+    const prepared = await prepare(choice, signal);
+    const record = {
+      version: 1,
+      kind: "plugin",
+      contextId: ComposerContextId.make(randomUUID()),
+      label: choice.label.trim(),
+      pluginId: pin.pluginId,
+      codecId: pin.codecId.slice(pin.pluginId.length + 1),
+      schemaVersion: pin.schemaVersion,
+      required: true,
+      scope: boundScope,
+      scopePolicy: "block",
+      sources: prepared.sources,
+      payload: choice.reference,
+      prepared,
+    };
+    if (!isPluginContextRecord(record)) throw unavailable();
+    return record;
+  }
+  return { pin, current, search, select, selectInline };
 }
 
 export function resolveComposerContext(scope: PluginOperationScope, draft: ComposerContextDraft) {
@@ -435,8 +460,7 @@ export async function reattachInlineComposerContexts(
       sources.some((source, index) => source.sourceId !== record.sources[index]?.sourceId)
     )
       throw unavailable();
-    const { prepared: _preview, ...unprepared } = record;
-    return { ...unprepared, sources };
+    return { ...record, sources, prepared: fresh.prepared };
   });
   const text = reads.flatMap(({ fresh }) => fresh?.prepared.text ?? []).join("\n\n");
   return { records: reattached, text, current };

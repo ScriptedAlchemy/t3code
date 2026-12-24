@@ -48,6 +48,32 @@ import {
 } from "~/components/chat/composerContextAction";
 import { pressKeys } from "./browserActions";
 
+/** Accepts attachment uploads, but only once `finish` is called. */
+function holdAttachmentUploads() {
+  const started = Promise.withResolvers<XMLHttpRequest>();
+  const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
+    Effect.succeed({ attachmentId: "context-upload", relativeUrl: "/upload", expiresAt: 0 }),
+  );
+  const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({ relativeUrl: "/context-upload", expiresAt: 0 }),
+  );
+  const status = rs.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
+  const send = rs.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+    this: XMLHttpRequest,
+  ) {
+    started.resolve(this);
+  });
+  return {
+    finish: async () => (await started.promise).dispatchEvent(new ProgressEvent("load")),
+    [Symbol.dispose]() {
+      send.mockRestore();
+      status.mockRestore();
+      mint[Symbol.dispose]();
+      verify[Symbol.dispose]();
+    },
+  };
+}
+
 it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send", async (mode) => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory(mode, 1);
@@ -126,10 +152,9 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot owns this router.
-    router: false,
-  });
+  // AppRoot owns this router.
+  let app = await render(<AppRoot router={router} />, { router: false });
+  await using _app = { [Symbol.asyncDispose]: () => app[Symbol.asyncDispose]() };
   await expect.element(page.getByText(`Answer 0 for ${mode}.`)).toBeVisible();
   const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
   const original = AsyncResult.getOrElse(appAtomRegistry.get(session), () => null);
@@ -146,7 +171,7 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
     await pressKeys("{Enter}");
   };
   if (mode !== "standalone") {
-    const record: PluginContextRecord = {
+    let record: PluginContextRecord = {
       version: 1,
       kind: "plugin",
       contextId: ComposerContextId.make("inline"),
@@ -161,17 +186,52 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
       payload: "private-key",
     };
     const reference = formatComposerContextReference(record);
-    const prompt = mode === "mixed" ? `Compare ${reference} with the current code` : reference;
+    let prompt = reference;
     const key = composerTargetKey(target);
-    await act(() => {
-      useComposerDraftStore.getState().setPrompt(target, prompt);
-      useComposerDraftStore.setState((state) => ({
-        draftsByThreadKey: {
-          ...state.draftsByThreadKey,
-          [key]: { ...state.draftsByThreadKey[key]!, extensionContexts: [record] },
-        },
-      }));
-    });
+    const held = () => useComposerDraftStore.getState().getComposerDraft(target);
+    if (mode === "mixed") {
+      await act(() => useComposerDraftStore.getState().setPrompt(target, "Compare the code with"));
+      await page.getByRole("button", { name: "Attach citation" }).click();
+      await page.getByRole("searchbox", { name: "Attach citation" }).fill("invoice");
+      await page.getByRole("button", { name: "Search", exact: true }).click();
+      await page.getByRole("button", { name: "Decision 7", exact: true }).click();
+      await rs.waitFor(() => expect(held()?.extensionContexts).toHaveLength(1));
+      const created = held()!;
+      expect(created.extensionContext).toBeUndefined();
+      expect(created.extensionContexts![0]).toMatchObject({
+        ...record,
+        contextId: expect.any(String),
+      });
+      record = created.extensionContexts![0]!;
+      prompt = created.prompt;
+      expect(prompt).toContain("Compare the code with");
+      expect(prompt).toContain(formatComposerContextReference(record));
+
+      window.dispatchEvent(new Event("beforeunload"));
+      const stored = { ...localStorage };
+      await app[Symbol.asyncDispose]();
+      localStorage.clear();
+      for (const [name, value] of Object.entries(stored)) localStorage.setItem(name, value);
+      await useComposerDraftStore.persist.rehydrate();
+      app = await render(<AppRoot router={router} />, { router: false });
+      await expect.element(page.getByText(`Answer 0 for ${mode}.`)).toBeVisible();
+      await setSession(owner);
+      expect(held()).toMatchObject({ prompt, extensionContexts: [record] });
+      await expect
+        .element(page.getByRole("button", { name: "Decision 7. Show details" }))
+        .toBeVisible();
+      requests.length = 0;
+    } else {
+      await act(() => {
+        useComposerDraftStore.getState().setPrompt(target, prompt);
+        useComposerDraftStore.setState((state) => ({
+          draftsByThreadKey: {
+            ...state.draftsByThreadKey,
+            [key]: { ...state.draftsByThreadKey[key]!, extensionContexts: [record] },
+          },
+        }));
+      });
+    }
     const prepare = (change: Partial<PluginContextRecord> = {}, text = prompt) =>
       prepareInlineComposerContexts(
         scope,
@@ -208,43 +268,70 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
     revision = "r2";
     await send();
     await expect.element(page.getByText(/This context is no longer available/)).toBeVisible();
-    expect(useComposerDraftStore.getState().getComposerDraft(target)).toMatchObject({
-      prompt,
-      extensionContexts: [record],
-    });
+    await rs.waitFor(() => expect(held()).toMatchObject({ prompt, extensionContexts: [record] }));
     expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
     await page.getByRole("button", { name: "Attach again" }).click();
     const sources = [{ sourceId: "decisions/7", sourceRevision: "r2" }];
     await rs.waitFor(() =>
-      expect(useComposerDraftStore.getState().getComposerDraft(target)).toMatchObject({
+      expect(held()).toMatchObject({
         prompt,
-        extensionContexts: [{ ...record, sources }],
+        extensionContexts: [{ contextId: record.contextId, sources }],
       }),
     );
     await expect.element(page.getByText("recall 7")).toBeVisible();
     expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
-    await send();
+    using uploads = holdAttachmentUploads();
+    if (mode === "mixed") {
+      const file = new File(["shot"], "shot.png", { type: "image/png" });
+      await act(() => {
+        useComposerDraftStore.getState().addImages(target, [
+          {
+            type: "image",
+            id: "context-image",
+            name: file.name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            file,
+            previewUrl: URL.createObjectURL(file),
+          },
+        ]);
+      });
+      prompt = held()!.prompt;
+      requests.length = 0;
+      await send();
+      await rs.waitFor(() => expect(held()?.prompt ?? "").toBe(""));
+      expect(requests).toEqual([]);
+      await uploads.finish();
+    } else {
+      await send();
+    }
     await rs.waitFor(() =>
       expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(true),
     );
     const sent = dispatchedCommands().find((c) => c.type === "message.dispatch");
+    // The server refuses this mode while the thread is busy, so the context cannot wait there.
+    expect(sent?.dispatchMode).toEqual({ type: "start_immediately" });
+    expect(sent?.deliveryIntent).toBeUndefined();
     expect(sent).toMatchObject({
-      text: prompt,
+      text: prompt.trim(),
       context: {
-        records: [
-          {
+        records: expect.arrayContaining([
+          expect.objectContaining({
             kind: "plugin",
             contextId: record.contextId,
-            payload: {
+            payload: expect.objectContaining({
               scope,
               generation: "active",
               prepared: { releaseId: "v1", text: "recall 7", sources },
-            },
-          },
-        ],
+            }),
+          }),
+        ]),
       },
     });
     expect(JSON.stringify(sent)).not.toContain("private-key");
+    await page.getByRole("button", { name: "Decision 7. Show details" }).click();
+    await expect.element(page.getByText("recall 7", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("decisions/7 · r2", { exact: true })).toBeVisible();
     return;
   }
   const draft = () => useComposerDraftStore.getState().getComposerDraft(target)?.extensionContext;

@@ -1,5 +1,6 @@
 import { ProjectKnowledgeContextChip } from "./projectKnowledge/ProjectKnowledgeContextChip";
-import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
+import { PluginContextChip } from "./PluginContextChip";
+import type { PluginContextRecord, ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
@@ -101,6 +102,7 @@ export type ComposerDraftContextRecord =
     }
   | { kind: "thread"; record: ThreadContextRecord }
   | { kind: "project-knowledge"; record: ProjectKnowledgeContextRecord }
+  | { kind: "plugin"; record: PluginContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord };
 
 export {
@@ -130,6 +132,7 @@ export function composerContextRecordsFromDraft(input: {
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
+  pluginContexts?: ReadonlyArray<PluginContextRecord> | undefined;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
@@ -201,6 +204,8 @@ export function composerContextRecordsFromDraft(input: {
   }
   for (const record of input.knowledgeContexts ?? [])
     records.set(record.contextId, { kind: "project-knowledge", record });
+  for (const record of input.pluginContexts ?? [])
+    records.set(record.contextId, { kind: "plugin", record });
   for (const record of input.threadContexts ?? []) {
     records.set(record.contextId, { kind: "thread", record });
   }
@@ -722,7 +727,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
         ),
     },
   ],
-  fallback: (_kind, _entry, context) => <UnresolvedContextChip label={context.label} />,
+  fallback: (_kind, entry, context) =>
+    entry?.kind === "plugin" ? (
+      <PluginContextChip
+        label={context.label}
+        prepared={entry.record.prepared}
+        sources={entry.record.sources}
+      />
+    ) : (
+      <UnresolvedContextChip label={context.label} />
+    ),
 });
 
 export function ComposerContextReferenceChip(props: {

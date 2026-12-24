@@ -907,6 +907,8 @@ interface ComposerDraftStoreState {
   /** Remembers that a held approval message was put back in this draft. */
   addRestoredMessage: (threadRef: ComposerThreadTarget, restored: RestoredHeldMessage) => void;
   setExtensionContext: (target: ScopedThreadRef, context: ComposerContextDraft | null) => boolean;
+  /** Adds an inline record and its reference, at the caret when the composer is open. */
+  addExtensionContext: (target: ScopedThreadRef, record: PluginContextRecord) => boolean;
   /** Swaps every inline record at once. Refuses if the draft no longer holds the ones that were read. */
   replaceExtensionContexts: (
     target: ScopedThreadRef,
@@ -3870,6 +3872,33 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             draftsByThreadKey[key] = next;
           }
           set({ draftsByThreadKey });
+          return true;
+        },
+        addExtensionContext: (target, record) => {
+          const key = resolveComposerDraftKey(get(), target);
+          const before = key ? get().draftsByThreadKey[key] : undefined;
+          if (
+            !key ||
+            before?.extensionContext ||
+            (before?.extensionContexts?.length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS
+          )
+            return false;
+          const placedAtCaret = contextInsertionHandlers.get(key)?.([record]) ?? false;
+          set((state) => {
+            const existing = state.draftsByThreadKey[key] ?? createEmptyThreadDraft();
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [key]: {
+                  ...existing,
+                  prompt: placedAtCaret
+                    ? existing.prompt
+                    : ensureInlineContextReferences(existing.prompt, [record]),
+                  extensionContexts: [...(existing.extensionContexts ?? []), record],
+                },
+              },
+            };
+          });
           return true;
         },
         replaceExtensionContexts: (target, previous, next) => {

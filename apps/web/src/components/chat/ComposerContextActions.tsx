@@ -12,7 +12,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { BookOpenIcon, SearchIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { useUiComposition } from "~/federation/uiComposition";
 import { useProject, useThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
@@ -66,11 +66,21 @@ function ContextPicker({
         return;
       }
       if (choice) {
-        const draft = await owner.select(choice, signal);
+        const target = scopeThreadRef(scope.environmentId, scope.threadId);
+        // An action prepares a whole request, which can stand alone only in an empty draft.
+        const isInline = composerDraftHasUserContent(
+          useComposerDraftStore.getState().getComposerDraft(target),
+        );
+        const added = isInline
+          ? { inline: await owner.selectInline(choice, signal) }
+          : { draft: await owner.select(choice, signal) };
         if (signal.aborted) return;
+        const store = useComposerDraftStore.getState();
         if (
           !owner.current() ||
-          !useComposerDraftStore.getState().setExtensionContext(scope, draft)
+          !("inline" in added
+            ? store.addExtensionContext(target, added.inline)
+            : store.setExtensionContext(scope, added.draft))
         ) {
           setStatus("failed");
           return;

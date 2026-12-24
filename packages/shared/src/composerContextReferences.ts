@@ -8,6 +8,7 @@ import {
   type ElementContextDetails,
   type EnvironmentId,
   type KnownComposerContextRecord,
+  type PluginContextPrepared,
   PluginContextReceiptPayload,
   type PluginContextScope,
   type ScopedThreadRef,
@@ -513,13 +514,27 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
 
 const isPreparedReceipt = Schema.is(PluginContextReceiptPayload);
 
-/** A draft record's payload and saved preview are never provider input; only a send receipt is. */
-function preparedPluginText(record: ComposerContextRecord): string | null {
-  if ("pluginId" in record || !("payload" in record)) return null;
+/** What a sent message told the agent. A draft's payload and saved preview never count as sent. */
+export function sentPluginContext(
+  record: ComposerContextRecord | undefined,
+): PluginContextPrepared | null {
+  if (record?.kind !== "plugin" || "pluginId" in record || !("payload" in record)) return null;
   const { payload } = record;
-  if (!isPreparedReceipt(payload)) return null;
-  const { text, sources } = payload.prepared;
-  return JSON.stringify({ text, sources });
+  return isPreparedReceipt(payload) ? payload.prepared : null;
+}
+
+/** Whether a message carries plugin context that was read for a turn starting right away. */
+export function carriesPluginReceipt(
+  context: { readonly records: ReadonlyArray<ComposerContextRecord> } | undefined,
+): boolean {
+  return (
+    context?.records.some((record) => record.kind === "plugin" && !("pluginId" in record)) ?? false
+  );
+}
+
+function preparedPluginText(record: ComposerContextRecord): string | null {
+  const prepared = sentPluginContext(record);
+  return prepared && JSON.stringify({ text: prepared.text, sources: prepared.sources });
 }
 
 function formatEnvelopeEntry(

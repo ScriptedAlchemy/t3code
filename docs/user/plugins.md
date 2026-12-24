@@ -21,6 +21,16 @@ A plugin runs with full access to that machine. Install plugins only from publis
 If the plugin connects provider accounts, select **Connect an account** on its page. T3 Code opens
 that account in **Settings → Providers**, at the setting to change.
 
+## Attach context from a plugin
+
+Some plugins add a search button to the composer on web and desktop. In an empty draft, your pick
+becomes a request of its own. In a draft that already has text or files, it becomes a chip you can
+write around. Select the chip to see its text and sources.
+
+T3 Code reads the context again when you send, so it can't wait in the queue or for an approval. If
+its source changed, the message returns to the composer. Select **Attach again** to accept the
+current version.
+
 ## Change a plugin
 
 Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also

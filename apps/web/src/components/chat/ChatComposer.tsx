@@ -1181,6 +1181,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     knowledgeContexts: composerDraft.knowledgeContexts ?? [],
+    pluginContexts: inlinePluginContexts,
     environmentContexts: composerEnvironmentContexts,
     images: composerImages,
     files: composerFiles,
@@ -2787,7 +2788,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !showPlanFollowUpPrompt &&
       !isSendBusy &&
       !voiceInputActive &&
-      !composerDraftHasUserContent(composerDraft) &&
+      !extensionContext &&
       !messageHasPreparingImages &&
       pendingUserInputs.length === 0 &&
       pendingApprovals.length === 0 ? (

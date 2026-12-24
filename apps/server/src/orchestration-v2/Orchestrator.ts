@@ -144,6 +144,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import {
+  carriesPluginReceipt,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
@@ -9903,6 +9904,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
+    // The client read this context for a turn that starts now, and no client is there to read it
+    // again when a queued run starts. Refusing returns the message to its composer.
+    if (shouldQueue && sentByUserFromClient && carriesPluginReceipt(command.context)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "Plugin context cannot wait in the queue. Send the message again once the current work ends.",
+      });
+    }
     const heldRunsToRelease =
       sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
@@ -21331,6 +21342,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (plan.domainPlan?.approval !== undefined) {
       const domainPlan = plan.domainPlan;
       const approval = plan.domainPlan.approval;
+      // An approval can take days, and it would deliver the context as it was read before.
+      if (command.type === "message.dispatch" && carriesPluginReceipt(command.context))
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Plugin context cannot wait for approval. Remove it, then send the message again.",
+        });
       if (
         approvalStore === undefined ||
         routingPin === undefined ||

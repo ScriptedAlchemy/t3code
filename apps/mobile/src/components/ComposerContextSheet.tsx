@@ -5,6 +5,7 @@ import { Button } from "./ui/Button";
 import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
 import { SourceFileSurface } from "../features/files/SourceFileSurface";
+import { sentPluginContext } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type {
   ComposerContextRecord,
@@ -291,6 +292,7 @@ export function ComposerContextSheet(props: {
       sourceControlClients.get(undefined)
     ).changeRequest,
   );
+  const plugin = sentPluginContext(record);
   const terminal = record?.kind === "terminal" && !("payload" in record) ? record : null;
   return (
     <Sheet title={terminal?.terminalLabel ?? props.label} onClose={props.onClose}>
@@ -312,7 +314,19 @@ export function ComposerContextSheet(props: {
             </T>
           </Text>
         ) : null}
-        {!record ? (
+        {plugin ? (
+          <View className="gap-3">
+            <ContextField label={props.label} value={plugin.text} />
+            {plugin.sources.map((source) => (
+              <ContextField
+                key={JSON.stringify([source.sourceId, source.sourceRevision])}
+                label={source.sourceId}
+                value={source.sourceRevision}
+                code
+              />
+            ))}
+          </View>
+        ) : !record ? (
           <Text className="text-foreground">
             <T>
               Context unavailable. The reference was copied without its payload. Copy it again from

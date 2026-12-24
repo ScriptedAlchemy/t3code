@@ -704,7 +704,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const inlineContexts = draftAtSend?.extensionContexts?.length
       ? draftAtSend.extensionContexts
       : undefined;
-    // Plugin context is read for this thread right before dispatch, so a send that would wait,
+    // Plugin context is read for this thread right before dispatch, so a send that would queue,
     // move or fan out cannot carry it.
     const refusesPluginContext =
       !isServerThread ||
@@ -1506,54 +1506,33 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const prepareWorktree = baseBranchForWorktree !== null;
-    let preparedContext:
-      | {
-          readonly standalone?: Awaited<ReturnType<typeof prepareComposerContext>>;
-          readonly inline?: Awaited<ReturnType<typeof prepareInlineComposerContexts>>["records"];
-          readonly current: () => boolean;
-        }
+    let preparedContext: Awaited<ReturnType<typeof prepareComposerContext>> | undefined;
+    let inlineReceipts:
+      | Awaited<ReturnType<typeof prepareInlineComposerContexts>>["records"]
       | undefined;
-    if (extension || inlineContexts) {
-      if (
-        prepareWorktree ||
+    const pluginScope = { environmentId, projectId: activeProject.id, threadId: threadIdForSend };
+    if (
+      (extension || inlineContexts) &&
+      (prepareWorktree ||
         compactBeforeSend ||
         !isCurrentRouteThread() ||
         pendingApprovalsRef.current.length ||
-        !activeProject ||
-        activeProject.id !== activeThread.projectId
-      ) {
-        setThreadError(threadIdForSend, unavailableContext());
-        return;
-      }
-      const scope = { environmentId, projectId: activeProject.id, threadId: threadIdForSend };
+        activeProject.id !== activeThread.projectId)
+    ) {
+      setThreadError(threadIdForSend, unavailableContext());
+      return;
+    }
+    if (extension) {
       const controller = new AbortController();
-      // Uploads for a mixed draft can finish meanwhile, which changes the draft but not its content.
-      const draftBeforeContext = useComposerDraftStore
-        .getState()
-        .getComposerDraft(composerDraftTarget);
-      const contextDraftChanged = () => {
-        const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-        return extension
-          ? draft !== draftAtSend
-          : composerDraftContentChanged(draftBeforeContext, draft);
-      };
+      const contextDraftChanged = () =>
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) !== draftAtSend;
       const stop = useComposerDraftStore.subscribe(() => {
         if (contextDraftChanged()) controller.abort();
       });
       sendInFlightRef.current = true;
-      const prepared = await settlePromise(async () => {
-        if (extension) {
-          const standalone = await prepareComposerContext(scope, extension, controller.signal);
-          return { standalone, current: standalone.current };
-        }
-        const { records, current } = await prepareInlineComposerContexts(
-          scope,
-          messageTextForSend,
-          inlineContexts ?? [],
-          controller.signal,
-        );
-        return { inline: records, current };
-      });
+      const prepared = await settlePromise(() =>
+        prepareComposerContext(pluginScope, extension, controller.signal),
+      );
       stop();
       sendInFlightRef.current = false;
       if (
@@ -1619,7 +1598,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
-      preparedContext?.standalone?.context ??
+      preparedContext?.context ??
       buildMessageContext({
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
@@ -1627,7 +1606,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         knowledgeContexts: sendCtx.knowledgeContexts,
         environmentContexts: composerEnvironmentContextsSnapshot,
-        pluginContexts: preparedContext?.inline,
+        pluginContexts: inlineReceipts,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
@@ -1654,7 +1633,7 @@ export function useComposerSend(input: ComposerSendInput) {
       effort: ctxSelectedPromptEffort,
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
-    if (preparedContext?.standalone && preparedContext.standalone.command !== outgoingMessageText) {
+    if (preparedContext && preparedContext.command !== outgoingMessageText) {
       setThreadError(threadIdForSend, unavailableContext());
       return;
     }
@@ -1813,8 +1792,8 @@ export function useComposerSend(input: ComposerSendInput) {
           )
         : [];
     if (
-      preparedContext &&
-      (!preparedContext.current() ||
+      (preparedContext || inlineContexts) &&
+      (preparedContext?.current() === false ||
         !isCurrentRouteThread() ||
         approvalsToDecline.length ||
         approvalFeedbackTarget)
@@ -2106,6 +2085,34 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure === null && turnAttachmentsResult._tag === "Failure") {
       failure = turnAttachmentsResult;
     }
+    // Uploads can take minutes, so inline context is read last, right before the turn starts.
+    if (failure === null && inlineContexts) {
+      const receipts = await settlePromise(async () => {
+        const { records, current } = await prepareInlineComposerContexts(
+          pluginScope,
+          messageTextForSend,
+          inlineContexts,
+          new AbortController().signal,
+        ).catch(() => {
+          throw new Error(unavailableContext());
+        });
+        if (!current() || !isCurrentRouteThread()) throw new Error(unavailableContext());
+        return records;
+      });
+      if (receipts._tag === "Failure") {
+        failure = receipts;
+      } else {
+        inlineReceipts = receipts.value;
+        const context = buildOutgoingMessageContext(
+          composerAttachmentsSnapshot.map((attachment) => attachment.id),
+        );
+        setOptimisticUserMessages((existing) =>
+          existing.map((message) =>
+            message.id === messageIdForSend && context ? { ...message, context } : message,
+          ),
+        );
+      }
+    }
 
     // Snapshot the next thread now; starting a turn can move this thread in the list.
     const advanceToNextThread =
@@ -2217,7 +2224,11 @@ export function useComposerSend(input: ComposerSendInput) {
             titleSeed: title,
             runtimeMode,
             interactionMode: sendInteractionMode,
-            dispatchMode: turnDispatchMode,
+            // Plugin context was read for now: the server refuses to queue it, and a lost
+            // connection returns it to the composer instead of sending it again later.
+            ...(extension || inlineContexts
+              ? { dispatchMode: "start" as const, resendAfterSocketLoss: false }
+              : { dispatchMode: turnDispatchMode }),
             ...(freshArm === undefined ? {} : { freshContext: true }),
             ...(bootstrap ? { bootstrap } : {}),
             createdAt: messageCreatedAt,
