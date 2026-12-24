@@ -2,7 +2,7 @@
 import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import { SERVER_EXIT_CODE_PORT_IN_USE } from "@t3tools/contracts";
-import { isWildcardHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -84,7 +84,7 @@ const answerOn = (held: NodeNet.Server, server: NodeHttp.Server) => {
 /**
  * macOS and Windows let 127.0.0.1 and 0.0.0.0 share a port, and the first gets the local requests.
  * Holding both while binding makes two apps compete for the port. Run the result once the server
- * listens: one on 0.0.0.0 keeps 127.0.0.1, where pages send tokens and any program could listen.
+ * listens: a network server keeps 127.0.0.1, where pages send tokens and any program could listen.
  */
 export const holdOtherAddress = Effect.fn("desktopPort.holdOtherAddress")(function* (
   host: string | undefined,
@@ -92,12 +92,19 @@ export const holdOtherAddress = Effect.fn("desktopPort.holdOtherAddress")(functi
   desktop: boolean,
 ) {
   const bound = host || "0.0.0.0";
-  if (!desktop && !isWildcardHost(bound)) return () => Effect.void;
-  const other = isWildcardHost(bound) ? "127.0.0.1" : "0.0.0.0";
+  const loopback = isLocalLoopbackHost(bound);
+  if (!desktop && loopback) return () => Effect.void;
+  const other = loopback ? "0.0.0.0" : "127.0.0.1";
   // Where the system refuses such pairs, the held address would block the server itself.
-  if (!(yield* canSharePort(bound, other))) return () => Effect.void;
+  if (!(yield* canSharePort(bound, other))) {
+    if (!loopback && (yield* (yield* NetService.NetService).hasListenerOnHost(port, other))) {
+      return yield* new PortInUseError({ port, host: other });
+    }
+    return () => Effect.void;
+  }
   const scope = yield* Scope.fork(yield* Scope.Scope);
   const held = yield* listen(other, port).pipe(Scope.provide(scope));
+  if (!loopback && !held) return yield* new PortInUseError({ port, host: other });
   return (server: NodeHttp.Server) =>
     held !== undefined && other === "127.0.0.1"
       ? Effect.sync(() => answerOn(held, server))

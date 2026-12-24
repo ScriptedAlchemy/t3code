@@ -1,13 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Checks which real listener answers.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { holdOtherAddress, refuseAnsweredPort } from "./desktopPort.ts";
+import { PortInUseError, holdOtherAddress, refuseAnsweredPort } from "./desktopPort.ts";
 
 const listen = (host: string, port: number) =>
   Effect.acquireRelease(
@@ -44,15 +45,23 @@ it.live.each([
   ).pipe(Effect.provide(NetService.layer)),
 );
 
-it.live.each([false, true])("a network listener keeps 127.0.0.1 (desktop=%s)", (desktop) =>
+const networkAddress = Object.values(NodeOS.networkInterfaces())
+  .flat()
+  .find((entry) => entry?.family === "IPv4" && !entry.internal)?.address;
+
+it.live.each([
+  { host: "0.0.0.0", desktop: false },
+  { host: "0.0.0.0", desktop: true },
+  ...(networkAddress ? [{ host: networkAddress, desktop: false }] : []),
+])("a listener on $host keeps 127.0.0.1 (desktop=$desktop)", ({ host, desktop }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const free = yield* listen("0.0.0.0", 0).pipe(
         Effect.map((server) => (server.address() as NodeNet.AddressInfo).port),
         Effect.scoped,
       );
-      const settle = yield* holdOtherAddress("0.0.0.0", free, desktop);
-      const server = yield* listen("0.0.0.0", free);
+      const settle = yield* holdOtherAddress(host, free, desktop);
+      const server = yield* listen(host, free);
       yield* settle(server);
       assert.isTrue(Exit.isFailure(yield* Effect.exit(listen("127.0.0.1", free))));
 
@@ -81,6 +90,9 @@ it.live.each([false, true])("a network listener keeps 127.0.0.1 (desktop=%s)", (
       response.end();
       yield* Deferred.await(closing);
       yield* listen("127.0.0.1", free);
+      const refusal = yield* Effect.flip(holdOtherAddress(host, free, desktop));
+      assert.instanceOf(refusal, PortInUseError);
+      assert.include(refusal.message, "127.0.0.1");
     }),
   ).pipe(Effect.provide(NetService.layer)),
 );
