@@ -596,10 +596,12 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       return "The plugin answered draft and saved thread queries and planned memory and summaries after restart.";
     }
     case "unreadable": {
-      const refused = yield* catalog.list().pipe(Effect.flip);
-      yield* check(phase, "the catalog names the unreadable file", () =>
-        NodeAssert.match(refused.problem, /intelligence\.json/),
-      );
+      const listed = yield* catalog.list();
+      yield* check(phase, "the catalog offers recovery without inventing choices", () => {
+        NodeAssert.match(listed.intelligenceProblem?.message ?? "", /intelligence\.json/);
+        NodeAssert.equal(listed.intelligenceProblem?.canReset, true);
+        NodeAssert.deepStrictEqual(intelligenceOf(listed), {});
+      });
       const observed = yield* withRuntime(
         Effect.gen(function* () {
           const code = yield* CodeIntelligence.CodeIntelligence;
@@ -612,13 +614,17 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
         }),
       );
       yield* check(phase, "queries fail closed instead of using the built-in index", () => {
-        NodeAssert.deepStrictEqual(
-          [observed.failed._tag, "plugin" in observed.failed && observed.failed.plugin?.id],
-          ["analysis-failed", "(unreadable)"],
-          JSON.stringify(observed.failed),
-        );
+        NodeAssert.equal(observed.failed._tag, "analysis-failed");
+        NodeAssert.match(observed.failed.settingsProblem ?? "", /intelligence\.json/);
+        NodeAssert.equal(observed.failed.plugin, undefined);
         NodeAssert.equal(observed.builtInIndex, false);
         NodeAssert.equal(observed.planned?._tag, "FeatureServiceError", String(observed.planned));
+      });
+      const recovered = yield* catalog.change({ action: "resetInvalidIntelligence" });
+      yield* check(phase, "reset restores defaults on restart", () => {
+        NodeAssert.equal(recovered.intelligenceProblem, undefined);
+        NodeAssert.equal(recovered.restartRequired, true);
+        NodeAssert.deepStrictEqual(intelligenceOf(recovered), selection({}));
       });
       yield* fs.copyFile(keptChoices, choicesFile);
       const changed = yield* choose("code", false);

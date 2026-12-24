@@ -233,7 +233,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     intelligence: canonicalizeJson(
       (yield* IntelligencePlugins.AtStartup) ??
         Result.getOrUndefined(saved.intelligence) ??
-        unknownSelection,
+        IntelligencePlugins.unavailableChoices,
     ),
     companions: canonicalizeJson(saved.companions),
   };
@@ -265,8 +265,9 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       heldAtStart.symmetricDifference(new Set(requests.map(({ pluginId }) => pluginId))).size > 0 ||
       (!overridden.feature &&
         (selectionKey(now.feature) !== loaded.feature ||
-          canonicalizeJson(Result.getOrUndefined(now.intelligence) ?? unknownSelection) !==
-            loaded.intelligence ||
+          canonicalizeJson(
+            Result.getOrUndefined(now.intelligence) ?? IntelligencePlugins.unavailableChoices,
+          ) !== loaded.intelligence ||
           canonicalizeJson(now.companions) !== loaded.companions ||
           (running.companionDisabled?.() === true &&
             plugins.some(({ pluginId, enabled }) => pluginId === PEEKABOO_PLUGIN_ID && enabled))))
@@ -408,12 +409,18 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     ]);
     const choices = IntelligencePlugins.resolve(
       environment,
-      overridden.feature ? {} : yield* Effect.fromResult(now.intelligence),
+      Result.getOrUndefined(now.intelligence),
     );
+    const problem =
+      !overridden.feature && Result.isFailure(now.intelligence)
+        ? now.intelligence.failure
+        : undefined;
+    const canReset = problem !== undefined && IntelligencePlugins.canReset(problem);
     const intelligence = (plugin: Installed) => {
       if (plugin.kind !== "feature") return {};
       const options = PluginIntelligenceCapability.literals.flatMap((capability) => {
         const { pluginId, overridden } = choices[capability];
+        if (problem && !overridden) return [];
         const selected =
           pluginId === plugin.pluginId && (capability !== "code" || choices.code.includeProject);
         return selected || plugin.capabilities?.includes(capability)
@@ -540,6 +547,16 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             })),
         ),
       ],
+      ...(problem
+        ? {
+            intelligenceProblem: {
+              canReset,
+              message: canReset
+                ? "T3 Code cannot read intelligence.json. Reset saves a backup and restores the default code, memory and summary choices after restart."
+                : "T3 Code cannot read intelligence.json. Check the file and its permissions on the server, then refresh the list.",
+            },
+          }
+        : {}),
       restartRequired: checkRestart(installed.plugins, requests, now),
       canRollback: installed.canRollback,
       overridden,
@@ -798,6 +815,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ? providers.rollback()
           : features.manageCompanions({ action: "rollback" }, revoke);
         return;
+      case "resetInvalidIntelligence":
       case "setIntelligencePlugin":
         yield* requireEditable("feature");
         yield* features.selectIntelligence(input);

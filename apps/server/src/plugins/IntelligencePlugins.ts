@@ -5,6 +5,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -14,6 +15,9 @@ type Choices = typeof Choices.Type;
 const file = Schema.fromJsonString(Schema.Struct({ format: Schema.Literal(1), choices: Choices }));
 const decode = Schema.decodeUnknownEffect(file);
 const encode = Schema.encodeEffect(file);
+
+export const unreadable = "(unreadable)";
+export const unavailableChoices = { code: unreadable, memory: unreadable, summaries: unreadable };
 
 export class AtStartup extends Context.Reference<Choices | undefined>(
   "t3/plugins/IntelligencePlugins.AtStartup",
@@ -52,11 +56,44 @@ export const write = Effect.fn("IntelligencePlugins.write")(
   ),
 );
 
+export const canReset = (error: ProviderInstallationError) => Schema.isSchemaError(error.cause);
+
+// Recheck under the activation lock. A stale request must never reset repaired choices.
+export const resetInvalid = Effect.fn("IntelligencePlugins.resetInvalid")(function* (root: string) {
+  const result = yield* Effect.result(read(root));
+  if (result._tag === "Success") {
+    return yield* new ProviderInstallationError({
+      problem: "The project intelligence settings have changed. Refresh the list and try again.",
+    });
+  }
+  if (!canReset(result.failure)) return yield* result.failure;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeTempDirectory({ directory: root, prefix: "intelligence-backup-" }).pipe(
+    Effect.flatMap((backup) =>
+      fs.rename(path.join(root, "intelligence.json"), path.join(backup, "intelligence.json")),
+    ),
+    Effect.mapError(
+      (cause) =>
+        new ProviderInstallationError({
+          problem: "Cannot back up intelligence.json. The settings have not been reset.",
+          cause,
+        }),
+    ),
+  );
+});
+
 export const forget = Effect.fn("IntelligencePlugins.forget")(function* (
   root: string,
   changed: ReadonlySet<string>,
 ) {
-  const saved = yield* read(root);
+  const result = yield* Effect.result(read(root));
+  if (result._tag === "Failure") {
+    // Invalid content cannot select a plugin. A temporary I/O failure could hide a valid choice.
+    if (canReset(result.failure)) return;
+    return yield* result.failure;
+  }
+  const saved = result.success;
   const kept = Object.entries(saved).filter(([, pluginId]) => !changed.has(pluginId));
   if (kept.length !== Object.keys(saved).length) yield* write(root, Object.fromEntries(kept));
 });

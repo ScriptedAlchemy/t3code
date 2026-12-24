@@ -148,6 +148,7 @@ function PluginDetails(props: ScopedProps) {
     return (
       <>
         <PluginNotices
+          actions={actions}
           catalog={catalog}
           canChange={api.canChange}
           environmentId={environmentId}
@@ -190,6 +191,7 @@ function PluginDetails(props: ScopedProps) {
   return (
     <>
       <PluginNotices
+        actions={actions}
         catalog={catalog}
         canChange={api.canChange}
         environmentId={environmentId}
