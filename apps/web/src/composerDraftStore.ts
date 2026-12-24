@@ -413,6 +413,13 @@ function clearStaleFileUploadMetadata(
   return changed ? { ...draft, files } : draft;
 }
 
+function removePluginReferences(prompt: string, removed: ReadonlySet<string>): string {
+  if (removed.size === 0) return prompt;
+  return replaceComposerContextReferences(prompt, (ref) =>
+    ref.kind === "plugin" && removed.has(ref.contextId) ? "" : ref.source,
+  );
+}
+
 export function transitionPluginDraft(
   draft: ComposerThreadDraftState,
   target: PluginContextScope,
@@ -434,9 +441,7 @@ export function transitionPluginDraft(
   return {
     ...draft,
     extensionContexts,
-    prompt: replaceComposerContextReferences(draft.prompt, (ref) =>
-      ref.kind === "plugin" && removed.has(ref.contextId) ? "" : ref.source,
-    ),
+    prompt: removePluginReferences(draft.prompt, removed),
   };
 }
 
@@ -1303,6 +1308,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.previewAnnotations.length === 0 &&
     draft.reviewComments.length === 0 &&
     !draft.extensionContext &&
+    (draft.extensionContexts?.length ?? 0) === 0 &&
     (draft.knowledgeContexts?.length ?? 0) === 0 &&
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
@@ -2487,7 +2493,16 @@ function normalizePersistedDraftsByThreadId(
               scope.projectId === null ||
               scope.projectId === owner.projectId))),
     );
-    const promptCandidate = typeof draftCandidate.prompt === "string" ? draftCandidate.prompt : "";
+    // Keep a missing-record blocker for disallowed moves, but retire removed links entirely.
+    const pluginReferences = legacyPlugins.filter(
+      (record) => record.scopePolicy !== "remove" || extensionContexts.includes(record),
+    );
+    const removedPlugins = new Set(legacyPlugins.map((record) => record.contextId));
+    for (const record of pluginReferences) removedPlugins.delete(record.contextId);
+    const promptCandidate = removePluginReferences(
+      typeof draftCandidate.prompt === "string" ? draftCandidate.prompt : "",
+      removedPlugins,
+    );
     const attachments = Array.isArray(draftCandidate.attachments)
       ? draftCandidate.attachments.flatMap((entry) => {
           const normalized = normalizePersistedAttachment(entry);
@@ -2580,7 +2595,7 @@ function normalizePersistedDraftsByThreadId(
       migrateLegacyTerminalContextPlaceholders(migratedPrompt, terminalContexts),
       [
         ...terminalContexts.map((context) => terminalContextReference({ ...context, text: "" })),
-        ...legacyPlugins,
+        ...pluginReferences,
       ],
     );
     const legacyDraftCandidate = draftValue as LegacyPersistedComposerThreadDraftState;
@@ -2638,6 +2653,7 @@ function normalizePersistedDraftsByThreadId(
       previewAnnotations.length === 0 &&
       reviewComments.length === 0 &&
       !extensionContext &&
+      extensionContexts.length === 0 &&
       knowledgeContexts.length === 0 &&
       threadContexts.length === 0 &&
       environmentContexts.length === 0 &&
@@ -2807,6 +2823,7 @@ export function partializeComposerDraftStoreState(
       draft.previewAnnotations.length === 0 &&
       draft.reviewComments.length === 0 &&
       !draft.extensionContext &&
+      (draft.extensionContexts?.length ?? 0) === 0 &&
       (draft.knowledgeContexts?.length ?? 0) === 0 &&
       draft.threadContexts.length === 0 &&
       draft.environmentContexts.length === 0 &&

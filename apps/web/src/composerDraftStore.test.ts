@@ -1041,13 +1041,28 @@ describe("composerDraftStore project draft thread mapping", () => {
         {
           ...saved,
           draftsByThreadKey: {
-            [draftId]: { prompt: "", attachments: [], extensionContexts: [record] },
+            [draftId]: {
+              prompt: "Review [Private](t3-context://v1/plugin/private)",
+              attachments: [],
+              extensionContexts: [
+                record,
+                ...["private", "unlinked"].map((contextId) => ({
+                  ...record,
+                  contextId,
+                  scope: { ...otherProjectRef, threadId },
+                  scopePolicy: "remove",
+                })),
+              ],
+            },
           },
         },
         useComposerDraftStore.getInitialState(),
       );
       useComposerDraftStore.setState(hydrated);
       const before = store.getComposerDraft(draftId);
+      expect(before?.prompt).toContain("Review");
+      expect(before?.prompt).not.toContain("plugin/private");
+      expect(before?.prompt).not.toContain("plugin/unlinked");
       expect(before?.prompt).toContain("t3-context://v1/plugin/build");
       expect(before?.extensionContexts).toEqual([record]);
       expect(before?.extensionContext).toBeUndefined();
@@ -1060,7 +1075,7 @@ describe("composerDraftStore project draft thread mapping", () => {
       }
       expect(store.getDraftSession(draftId)?.projectId).toBe(otherProjectId);
       if (scopePolicy === "remove") {
-        expect(after?.prompt ?? "").toBe("");
+        expect(after?.prompt.trim()).toBe("Review");
         expect(after?.extensionContexts ?? []).toEqual([]);
       } else {
         expect(after?.extensionContexts?.[0]?.payload).toEqual(record.payload);
