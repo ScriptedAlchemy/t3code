@@ -1941,26 +1941,30 @@ const make = Effect.gen(function* () {
     return pick;
   });
 
-  const refreshRoleProviders = Effect.fn("OrchestratorMcpService.refreshRoleProviders")(function* (
+  /**
+   * Rechecks only the provider the user chose for this seat. A seat that stays unavailable costs
+   * one probe per task, not one for every provider. Automatic seats already follow the live list.
+   */
+  const refreshRoleProvider = Effect.fn("OrchestratorMcpService.refreshRoleProvider")(function* (
+    roleId: string,
+    seat: number | undefined,
     projectId: ProjectId,
     cwd: string | undefined,
+    providers: ReadonlyArray<ServerProvider>,
   ) {
-    const providers = yield* providerRegistry.refresh();
-    if (cwd === undefined) return providers;
     const settings = yield* loadRoleSettings;
-    const [first, ...rest] = providers.filter(
-      (provider) =>
-        provider.enabled &&
-        provider.installed &&
-        resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId),
-    );
-    if (first === undefined) return providers;
-    // One fresh scan drops the other cached workspace snapshots before they rescan.
-    yield* scanWorkspace(first.instanceId, cwd, true);
-    yield* Effect.forEach(rest, (provider) => scanWorkspace(provider.instanceId, cwd), {
-      concurrency: 4,
-      discard: true,
-    });
+    const chosen = Object.hasOwn(settings.pluginModelRoles, roleId)
+      ? settings.pluginModelRoles[roleId]?.[(seat ?? 1) - 1]
+      : undefined;
+    if (chosen?.kind !== "model") return undefined;
+    const { instanceId } = chosen.selection;
+    if (
+      !providers.some((provider) => provider.instanceId === instanceId && provider.enabled) ||
+      !resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)
+    )
+      return undefined;
+    yield* providerRegistry.refreshInstance(instanceId);
+    if (cwd !== undefined) yield* scanWorkspace(instanceId, cwd, true);
     return yield* loadProviders;
   });
 
@@ -1984,14 +1988,17 @@ const make = Effect.gen(function* () {
       pick.note !== undefined ||
       (pick.target.kind === "model" && pick.target.note !== undefined)
     ) {
-      providers = yield* refreshRoleProviders(projectId, cwd);
-      pick = yield* pickRoleTarget(
-        roleId,
-        seat,
-        projectId,
-        parentSelection,
-        withWorkspaceModels(providers, cwd),
-      );
+      const refreshed = yield* refreshRoleProvider(roleId, seat, projectId, cwd, providers);
+      if (refreshed !== undefined) {
+        providers = refreshed;
+        pick = yield* pickRoleTarget(
+          roleId,
+          seat,
+          projectId,
+          parentSelection,
+          withWorkspaceModels(providers, cwd),
+        );
+      }
     }
     const seatNote = pick.target.kind === "model" ? pick.target.note : undefined;
     const note = [pick.note, seatNote === pick.note ? undefined : seatNote]

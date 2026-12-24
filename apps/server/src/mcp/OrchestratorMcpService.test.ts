@@ -2965,7 +2965,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
-  it.effect("rechecks a missing role model against the caller's workspace", () =>
+  it.effect("rechecks the model the user chose for a role against the caller's workspace", () =>
     Effect.gen(function* () {
       const model = "workspace-review-model";
       const role = "acme/review/architect";
@@ -2996,7 +2996,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   localId: "architect",
                   title: "Architect",
                   kind: "pool",
-                  defaults: [{ kind: "model", model }],
+                  defaults: [{ kind: "auto" }],
                 },
               ],
             },
@@ -3013,6 +3013,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const layerService = layerOrchestratorMcp({
         providers: [provider],
         adapterInstanceIds: [codexInstanceId],
+        settings: { pluginModelRoles: { [role]: [{ kind: "model", selection: modelSelection }] } },
         wrapProviderRegistry: (real) =>
           ProviderRegistry.ProviderRegistry.of({
             ...real,
