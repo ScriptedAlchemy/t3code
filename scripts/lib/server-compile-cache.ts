@@ -58,7 +58,7 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
         typeof entry?.module !== "string" ||
         typeof entry?.file !== "string" ||
         !/^[a-f0-9]{8}$/.test(entry.file) ||
-        !/^(app|server)\.asar\/(apps\/server\/dist\/[^/\\]+\.mjs|node_modules\/undici\/[\w/-]+\.js)$/.test(
+        !/^(app|server)\.asar\/(apps\/server\/dist\/[^/\\]+\.mjs|node_modules\/(?:undici|node-pty|ffi-rs|@ff-labs\/fff-node)\/[\w/-]+\.js)$/.test(
           entry.module,
         )
       )
@@ -186,17 +186,32 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
     // Importing the CLI and server alone skips the launcher, serve command and first-run migrations.
     const startupChunk =
       /^(binMain|outboundHttp|consoleStdin|serverCommand|MigrationPrograms)-.+\.mjs$/;
+    // The Mac desktop loads provider adapters and their shared SDKs on first launch.
+    const macStartupChunk = /^(CodexAdapter|providerShares|sdk|client|dist)-.+\.mjs$/;
     for (const file of files) {
-      if (file === "bin.mjs" || startupChunk.test(file)) {
+      if (
+        file === "bin.mjs" ||
+        startupChunk.test(file) ||
+        (process.platform === "darwin" && macStartupChunk.test(file))
+      ) {
         await import(NodeURL.pathToFileURL(NodePath.join(dist, file)).href);
       }
     }
     const require = NodeModule.createRequire(NodePath.join(dist, server));
-    require("undici");
+    const packages =
+      process.platform === "darwin"
+        ? ["undici", "node-pty", "ffi-rs", "@ff-labs/fff-node"]
+        : ["undici"];
+    for (const name of packages) require(name);
     const root = NodePath.join(resources, archive);
     for (const file of Object.keys(require.cache)) {
       const module = NodePath.relative(root, file);
-      if (module.startsWith("node_modules/undici/")) modules.push(module);
+      // Only JavaScript wrappers have bytecode. Leave native bindings in place.
+      if (
+        module.endsWith(".js") &&
+        packages.some((name) => module.startsWith(`node_modules/${name}/`))
+      )
+        modules.push(module);
     }
   }
   NodeModule.flushCompileCache();
