@@ -495,6 +495,21 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         ["a modified file", "file", "Artifact file size or SHA-256 differs from inventory."],
         ["an undeclared file", "extra", "Artifact contains an undeclared entry."],
         [
+          "a duplicate file",
+          "node/remoteEntry.js",
+          "Invalid feature inventory or worker resources.",
+        ],
+        [
+          "a case-only alias",
+          "node/RemoteEntry.js",
+          "Invalid feature inventory or worker resources.",
+        ],
+        [
+          "a file used as a directory",
+          "node/remoteEntry.js/child",
+          "Invalid feature inventory or worker resources.",
+        ],
+        [
           "a worker resource with the wrong mode",
           "mode",
           "Invalid feature inventory or worker resources.",
@@ -524,6 +539,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const candidate = yield* writeCompanion(bad, {
             releaseId: "companion-v2",
             nativeWorker: fault === "mode",
+            ...(fault.startsWith("node/") && { conflictingPath: fault }),
             ...(fault === "resource-target" && { resourceTarget: "resources/other-release" }),
           });
           if (fault === "inventory") {

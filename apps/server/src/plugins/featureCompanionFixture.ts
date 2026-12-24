@@ -33,6 +33,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly hosted?: boolean;
     readonly incompatible?: boolean;
     readonly invalidExpansion?: boolean;
+    readonly conflictingPath?: string;
     readonly nodeOnly?: boolean;
     readonly resourceTarget?: string;
     readonly providedServices?: FeaturePluginRelease["providedServices"];
@@ -72,6 +73,13 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   for (const [file, bytes] of contents) {
     const mode = options.executableWorker && file.endsWith("/engine.mjs") ? 0o555 : 0o444;
     files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode });
+  }
+  // Hash the conflicting inventory without asking the host filesystem to create the conflict.
+  if (options.conflictingPath) {
+    files.push({
+      ...files.find((file) => file.path === "node/remoteEntry.js")!,
+      path: options.conflictingPath,
+    });
   }
   const inventoryBytes = encoder.encode(
     canonicalizeJson({
