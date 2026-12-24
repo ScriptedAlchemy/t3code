@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 
 import { type DraftId, useComposerDraftStore } from "../src/composerDraftStore";
 
+const decodePluginContext = Schema.decodeSync(PluginContextRecord);
+
 /** Gives a draft an inline plugin chip that refuses to leave `scope`. */
 export function attachBlockedPluginContext(
   draftId: DraftId,
@@ -11,7 +13,7 @@ export function attachBlockedPluginContext(
 ) {
   const store = useComposerDraftStore.getState();
   store.setPrompt(draftId, "Review [Build](t3-context://v1/plugin/build)");
-  const record = Schema.decodeUnknownSync(PluginContextRecord)({
+  const record = decodePluginContext({
     version: 1,
     kind: "plugin",
     contextId: "build",

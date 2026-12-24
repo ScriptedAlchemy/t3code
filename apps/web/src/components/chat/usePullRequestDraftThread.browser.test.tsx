@@ -4,24 +4,17 @@ import { deriveLogicalProjectKeyFromSettings } from "@t3tools/client-runtime/sta
 import { EnvironmentId, PluginContextRecord, ProjectId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-
-const navigate = rs.hoisted(() => rs.fn(async (_request: unknown) => {}));
-
-rs.mock("gt-react", () => ({ ...actualGtReact, useMessages: () => actualGtReact.mSource }));
-rs.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
-rs.mock("../../hooks/useStableCallback", () => ({ useStableCallback: (fn: unknown) => fn }));
-rs.mock("./ChatOverlayHosts", () => ({ openPullRequestThreadDialog: () => {} }));
-
-import * as actualGtReact from "gt-react" with { rstest: "importActual" };
+import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { usePullRequestDraftThread } from "./usePullRequestDraftThread";
+
+const decodePluginContext = Schema.decodeSync(PluginContextRecord);
 
 it.each(["block", "retain"] as const)(
   "puts a prepared worktree only on a draft that can change project: %s",
   async (scopePolicy) => {
-    navigate.mockClear();
+    const previous = useComposerDraftStore.getState();
+    using _restore = { [Symbol.dispose]: () => useComposerDraftStore.setState(previous, true) };
     const environmentId = EnvironmentId.make("environment-a");
     const oldProjectRef = { environmentId, projectId: ProjectId.make("project-a") };
     const project: EnvironmentProject = {
@@ -49,7 +42,7 @@ it.each(["block", "retain"] as const)(
       envMode: "worktree",
     });
     store.setPrompt(draftId, "Review [Build](t3-context://v1/plugin/build)");
-    const record = Schema.decodeUnknownSync(PluginContextRecord)({
+    const record = decodePluginContext({
       version: 1,
       kind: "plugin",
       contextId: "build",
@@ -73,26 +66,28 @@ it.each(["block", "retain"] as const)(
     const draftBefore = store.getComposerDraft(draftId);
 
     let prepared: ReturnType<typeof usePullRequestDraftThread> | undefined;
-    renderToStaticMarkup(
-      createElement(function Probe() {
-        prepared = usePullRequestDraftThread({
-          routeKind: "draft",
-          draftId,
-          settings: DEFAULT_UNIFIED_SETTINGS,
-          projectGroupingSettings,
-          activeProject: project,
-          activeThreadKey: draftId,
-          isServerThread: false,
-          canCheckoutPullRequestIntoThread: true,
-        });
-        return null;
+    function Probe() {
+      prepared = usePullRequestDraftThread({
+        routeKind: "draft",
+        draftId,
+        settings: DEFAULT_UNIFIED_SETTINGS,
+        projectGroupingSettings,
+        activeProject: project,
+        activeThreadKey: draftId,
+        isServerThread: false,
+        canCheckoutPullRequestIntoThread: true,
+      });
+      return null;
+    }
+    const initial = `/draft/${draftId}`;
+    await using screen = await render(<Probe />, { router: initial });
+    await act(() =>
+      prepared!.handlePreparedPullRequestThreadStable({
+        branch: "pr-branch",
+        worktreePath: "/project-b/pr-worktree",
+        pullRequestUrl: "https://github.com/example/build/pull/1",
       }),
     );
-    await prepared!.handlePreparedPullRequestThreadStable({
-      branch: "pr-branch",
-      worktreePath: "/project-b/pr-worktree",
-      pullRequestUrl: "https://github.com/example/build/pull/1",
-    });
 
     const opened = store.getDraftSessionByLogicalProjectKey(logicalProjectKey);
     expect(opened).toMatchObject({
@@ -102,15 +97,14 @@ it.each(["block", "retain"] as const)(
     });
     if (scopePolicy === "retain") {
       expect(opened?.draftId).toBe(draftId);
-      expect(navigate).not.toHaveBeenCalled();
+      expect(screen.router?.state.location.pathname).toBe(initial);
       return;
     }
     expect(opened?.draftId).not.toBe(draftId);
     expect(store.getDraftSession(draftId)).toBe(sessionBefore);
     expect(store.getComposerDraft(draftId)).toBe(draftBefore);
-    expect(navigate).toHaveBeenCalledExactlyOnceWith({
-      to: "/draft/$draftId",
-      params: { draftId: opened?.draftId },
-    });
+    await rs.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe(`/draft/${opened?.draftId}`),
+    );
   },
 );
