@@ -69,7 +69,7 @@ import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeaturePreviews from "../src/plugins/FeaturePreviews.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import { serveInstalledNode } from "../src/plugins/installedNodeArtifacts.ts";
-import { peekabooSelection } from "../src/plugins/Peekaboo.ts";
+import { PEEKABOO_ACCESS_FILE, peekabooSelection } from "../src/plugins/Peekaboo.ts";
 import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
@@ -863,6 +863,10 @@ const check = Effect.gen(function* () {
     const companions = { installer, access, previews };
     const granted = access.current();
     NodeAssert.ok(granted);
+    // Enabling a release can clear the file directly without invoking the test access service.
+    const accessFile = path.join(root, PEEKABOO_ACCESS_FILE);
+    const savedGrant = JSON.stringify(granted);
+    yield* fs.writeFileString(accessFile, savedGrant);
     // Roll back with every v2 source gone. Only the copy saved by the upgrade is left.
     yield* fs.remove(previous, { recursive: true });
     yield* fs.remove(staging, { recursive: true });
@@ -878,6 +882,8 @@ const check = Effect.gen(function* () {
       saved(yield* PeekabooAccess.manageCompanions({ action: "rollback" }, companions)),
       companion("peekaboo-v2", priorPin),
     );
+    NodeAssert.equal(access.current(), granted);
+    NodeAssert.equal(yield* fs.readFileString(accessFile), savedGrant);
     const rolledBack = yield* readFeatureInstallation(root);
     NodeAssert.equal(peekabooSelection(rolledBack), "installed");
     NodeAssert.deepEqual(rolledBack?.selection, prior?.selection);
@@ -894,7 +900,9 @@ const check = Effect.gen(function* () {
     const restored = yield* readFeatureInstallation(root);
     NodeAssert.deepEqual(restored?.selection, installed.selection);
     NodeAssert.deepEqual(restored?.nodeFiles, installed.nodeFiles);
-    // Both releases come from the same source, so the user's access stays.
+    // Neither install has a registry record, so there is no recorded publisher change.
+    NodeAssert.equal(yield* fs.readFileString(accessFile), savedGrant);
+    yield* fs.remove(accessFile);
     NodeAssert.equal(access.current(), granted);
     yield* PeekabooAccess.manageCompanions(
       { action: "disable", pluginId: "t3/peekaboo" },
