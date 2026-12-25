@@ -426,8 +426,8 @@ export const layer = Layer.effect(
               }),
             ),
         }),
+        // Cancelling the turn never reaches this handler, so an interrupt here is the plugin's own.
         Effect.catchCause((cause) => {
-          if (Cause.hasInterrupts(cause)) return Effect.interrupt;
           const error = Cause.findErrorOption(cause);
           return Effect.fail(
             Option.isSome(error) && isPreparationError(error.value)
@@ -954,7 +954,6 @@ export const layer = Layer.effect(
         Effect.forEach(summarizers(), (entry) =>
           summarizeWith(entry, input).pipe(
             Effect.catchCause((cause) => {
-              if (Cause.hasInterrupts(cause)) return Effect.interrupt;
               const { pluginId } = entry;
               const error = Option.getOrUndefined(Cause.findErrorOption(cause));
               return Effect.logWarning("Handing off without a plugin's summary", {
