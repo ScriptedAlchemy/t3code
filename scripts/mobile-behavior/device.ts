@@ -471,10 +471,18 @@ export const pressIosMenuItem = Effect.fn("device.pressIosMenuItem")(function* (
 export const pressIosNavigationBack = Effect.fn("device.pressIosNavigationBack")(function* (
   device: Pick<Device, "nodes" | "press">,
 ) {
-  const buttons = (yield* device.nodes).filter(
+  // UIKit may label Back with the previous screen's title (for example, "Chats").
+  const nodes = yield* device.nodes;
+  const bars = new Set(
+    nodes
+      .filter((node) => node.type === "NavigationBar" || node.kind === "navigation-bar")
+      .map((node) => node.index),
+  );
+  const buttons = nodes.filter(
     (node) =>
       node.identifier === "BackButton" &&
-      node.label === "Back" &&
+      node.parentIndex !== undefined &&
+      bars.has(node.parentIndex) &&
       (node.type === "Button" || node.kind === "button") &&
       node.enabled === true &&
       node.hittable === true &&

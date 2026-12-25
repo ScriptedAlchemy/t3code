@@ -389,6 +389,7 @@ const iosBackFixture = (transform: (nodes: AxNode[]) => AxNode[] = (nodes) => no
   const nodes = transform([
     {
       ref: "e15",
+      parentIndex: 3,
       identifier: "BackButton",
       label: "Back",
       type: "Button",
@@ -410,7 +411,7 @@ const iosBackFixture = (transform: (nodes: AxNode[]) => AxNode[] = (nodes) => no
   return {
     state,
     selectors,
-    nodes: Effect.succeed(nodes),
+    nodes: Effect.succeed([{ index: 3, type: "NavigationBar" }, ...nodes]),
     press,
     // The pinned driver reports this successful pop as unknown when both screens' Back chrome
     // is identical. Retrying this action would pop the destination Thread as well.
@@ -438,7 +439,19 @@ it.effect("presses iOS Back once when the destination preserves the same Back bu
   }),
 );
 
+it.effect("presses the native Back button labelled with the previous screen title", () =>
+  Effect.gen(function* () {
+    const device = iosBackFixture((nodes) => nodes.map((node) => ({ ...node, label: "Chats" })));
+    yield* pressIosNavigationBack(device);
+    expect(device.selectors).toEqual(["@e15"]);
+  }),
+);
+
 it.effect.each([
+  {
+    name: "a BackButton outside the navigation bar",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, parentIndex: 7 })),
+  },
   {
     name: "a disabled Back button",
     transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, enabled: false })),
