@@ -129,7 +129,10 @@ const QueueTool = Tool.make("t3_queue", {
   success: Schema.Union([
     Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
     queueEntry,
-    OrchestrationV2DispatchCommandResult,
+    Schema.Struct({
+      ...OrchestrationV2DispatchCommandResult.fields,
+      note: Schema.optional(Schema.String),
+    }),
   ]),
 }).annotate(Tool.Destructive, true);
 

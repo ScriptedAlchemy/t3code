@@ -5,6 +5,7 @@ import type { SourceControlProviderKind } from "@t3tools/contracts";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 export class PullRequestProviderRegistry extends Context.Service<
   PullRequestProviderRegistry,
@@ -28,7 +29,7 @@ export function fromProviders(
 export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   return PullRequestProviderRegistry.of({
-    get: Effect.fn("PullRequestProviderRegistry.get")((kind) =>
+    get: Effect.fn("PullRequestProviderRegistry.get", { attributes: routineSpan })((kind) =>
       drivers.get(kind).pipe(Effect.map((instance) => instance?.pullRequests ?? null)),
     ),
     loaded: () => drivers.loaded().flatMap((instance) => instance.pullRequests ?? []),

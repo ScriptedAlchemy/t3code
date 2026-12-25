@@ -43,6 +43,8 @@ export const Outcome = Schema.Struct({
     }),
   ),
   interruptStatus: Schema.optional(OrchestratorMcpThreadInterruptResult.fields.status),
+  /** The interrupt left the run queued, for the person who wrote its message. */
+  held: Schema.optional(Schema.Boolean),
   cancelStatus: Schema.optional(OrchestratorMcpTaskCancelResult.fields.status),
   threads: Schema.optional(Schema.Array(Target)),
 });
@@ -197,6 +199,19 @@ export const recordCommand = Effect.fn("AgentRequest.recordCommand")(function* (
       break;
     case "t3_thread_interrupt":
       if (["thread.stop", "run.interrupt", "queued-run.cancel"].includes(commandType)) {
+        const held =
+          commandType === "queued-run.cancel"
+            ? own.find((event) => event.type === "run.updated" && event.payload.status === "queued")
+            : undefined;
+        if (held?.runId !== undefined) {
+          yield* request.commit({
+            threadId,
+            runId: held.runId,
+            interruptStatus: "no_active_run",
+            held: true,
+          });
+          break;
+        }
         const stopped = own.find(
           (event) =>
             (event.type === "run.updated" &&

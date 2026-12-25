@@ -295,14 +295,17 @@ export const Thread = {
 
   interrupt: (
     threadId: ThreadId,
-    options: { readonly holdQueue?: boolean } = {},
+    options: { readonly holdQueue?: boolean; readonly queued?: number | RunId } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "run.interrupt",
     threadId,
     build: Effect.fn("Story.Thread.interrupt")(function* (ctx, tid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
       const runId = yield* orFail(
-        activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
+        options.queued === undefined
+          ? activeRunId(projection)
+          : queuedRunId(projection, options.queued),
         `Thread.interrupt: ${tid} has no run to interrupt`,
       );
       return {

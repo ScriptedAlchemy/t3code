@@ -30,11 +30,12 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ToolSearch from "../../../orchestration-v2/ToolSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
+import { HELD_FOR_PERSON_NOTE } from "../../../orchestration-v2/queuedMessageAuthor.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
@@ -536,12 +537,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               targetRunId,
             }));
           }
-          default:
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-run.cancel",
-              runId,
-            }));
+          default: {
+            const { threads, projection } = yield* readThread(input.threadId);
+            const result = yield* threads
+              .dispatch({
+                type: "queued-run.cancel",
+                commandId: yield* newCommandId(),
+                threadId: projection.thread.id,
+                runId,
+                byAgent: true,
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            return {
+              sequence: result.sequence,
+              ...(ThreadManagement.keptQueued(result, runId) ? { note: HELD_FOR_PERSON_NOTE } : {}),
+            };
+          }
         }
       }),
     ),

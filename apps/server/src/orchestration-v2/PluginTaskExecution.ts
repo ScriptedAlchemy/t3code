@@ -50,6 +50,7 @@ const unavailableEvidence = (): FeatureEvidence["Service"] => {
     readCheckoutIdentity: fail,
     query: fail,
     readRecord: fail,
+    readRecords: fail,
     readChanges: fail,
     readLinkedPullRequest: fail,
   });

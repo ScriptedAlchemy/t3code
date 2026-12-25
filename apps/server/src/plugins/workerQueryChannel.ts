@@ -52,7 +52,7 @@ export const makeWorkerQueryChannel = ({
   owner,
   start,
   limitFor,
-  idleTimeout = "2 minutes",
+  idleTimeout = "15 minutes",
 }: {
   readonly owner: Scope.Scope;
   readonly start: (

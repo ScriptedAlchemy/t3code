@@ -2039,6 +2039,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                 readWorkspace: boundEvidence.readWorkspace,
                 query: boundEvidence.query,
                 readRecord: boundEvidence.readRecord,
+                ...(boundEvidence.readRecords && { readRecords: boundEvidence.readRecords }),
                 readChanges: boundEvidence.readChanges,
               }
             : readWorkspaceWithRepositories === undefined

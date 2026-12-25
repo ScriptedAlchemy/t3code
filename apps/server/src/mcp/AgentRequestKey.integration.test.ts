@@ -451,6 +451,52 @@ describe("an agent's request key", () => {
       }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect.each(["t3_thread_interrupt", "t3_queue"])(
+    "%s holds a person's queued message for them and cancels an agent's",
+    (tool) =>
+      Effect.gen(function* () {
+        const { orchestrator, threadId, call, userSend, state } = yield* setup();
+        yield* userSend("Working");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("persons"),
+          threadId,
+          messageId: MessageId.make("persons"),
+          text: "Mine",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* call("t3_thread_send", { message: "Agent's", mode: "queue" });
+        const [, persons, agents] = (yield* state).runs;
+        const cancel = (runId: string, clientRequestId: string) =>
+          tool === "t3_queue"
+            ? call(tool, {
+                threadId,
+                action: "cancel",
+                queuedRunId: runId,
+                clientRequestId: undefined,
+              })
+            : call(tool, { runId, clientRequestId });
+        const held = yield* cancel(persons!.id, "held");
+        accepted(held);
+        assert.match(String(held.value.note), /^Held, not cancelled/, held.text);
+        // A repeat reports the same, also for a run that is already held.
+        assert.equal((yield* cancel(persons!.id, "held")).value.note, held.value.note);
+        const cancelled = yield* cancel(agents!.id, "cancelled");
+        accepted(cancelled);
+        assert.isUndefined(cancelled.value.note);
+        assert.deepEqual(
+          (yield* state).runs.slice(1).map((run) => [run.status, run.queueHeld === true]),
+          [
+            ["queued", true],
+            ["cancelled", false],
+          ],
+        );
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("a repeated stop never calls a run started since inactive", () =>
     Effect.gen(function* () {
       const { call, userSend, state } = yield* setup();

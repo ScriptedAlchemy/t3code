@@ -2597,6 +2597,98 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect("interrupts a queued run that starts while its interrupt is being handled", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-interrupt-queued-race");
+      const projectId = ProjectId.make("runtime-interrupt-queued-race-project");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        title: "Interrupt race",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      for (const name of ["first", "raced", "later"]) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:${name}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${name}`),
+          text: name,
+          attachments: [],
+          dispatchMode: { type: name === "first" ? "start_immediately" : "queue_after_active" },
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`${threadId}:stop`),
+        threadId,
+      });
+      yield* effectWorker.drain();
+      const statuses = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
+      assert.deepEqual(yield* statuses, ["interrupted", "queued", "queued"]);
+      const raced = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+
+      const read = orchestrator.getThreadRecords;
+      const readSpy = rs.spyOn(orchestrator, "getThreadRecords");
+      yield* Effect.addFinalizer(() => Effect.sync(() => readSpy.mockRestore()));
+      // The interrupt decides on what it read here, before the run starts.
+      readSpy.mockImplementationOnce((...args) =>
+        read(...args).pipe(
+          Effect.tap(() =>
+            orchestrator
+              .dispatch({
+                type: "queue.resume",
+                commandId: CommandId.make(`${threadId}:resume`),
+                threadId,
+              })
+              .pipe(
+                Effect.andThen(statuses),
+                Effect.tap((now) =>
+                  Effect.sync(() => assert.deepEqual(now, ["interrupted", "starting", "queued"])),
+                ),
+                Effect.orDie,
+              ),
+          ),
+        ),
+      );
+      const cancelSpy = rs.spyOn(outbox, "signalCancellations");
+      yield* Effect.addFinalizer(() => Effect.sync(() => cancelSpy.mockRestore()));
+      const result = yield* threadManagement.interruptThread({
+        projectId,
+        commandId: CommandId.make(`${threadId}:interrupt`),
+        threadId,
+        runId: raced.id,
+      });
+
+      assert.equal(result.type, "interrupt_requested");
+      assert.deepEqual((yield* statuses).slice(0, 2), ["interrupted", "interrupted"]);
+      const cancelled = yield* Effect.forEach(
+        cancelSpy.mock.calls.flatMap(([effectIds]) => effectIds),
+        (effectId) => outbox.get(effectId).pipe(Effect.map(Option.getOrThrow)),
+      );
+      assert.deepInclude(
+        cancelled.map(({ request, status }) => ({ request, status })),
+        { request: { type: "provider-turn.start", runId: raced.id }, status: "cancelled" },
+      );
+    }),
+  );
+
   it.effect("starts the Send now message once its predecessor's checkpoint capture settles", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
