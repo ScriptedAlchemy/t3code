@@ -13,7 +13,7 @@ import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type {
   FeatureAvailability,
   FeatureCommandResult,
-  FeatureScope,
+  FeatureReadScope,
 } from "@t3tools/plugin-api/feature-client";
 import type { FeatureDomainCommandDefinition } from "@t3tools/plugin-api/feature-domain";
 import * as Cause from "effect/Cause";
@@ -55,10 +55,11 @@ export function resolveFeatureCommand(
   config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
   identity: FeaturePluginIdentity,
   domainId: string,
-  command: { readonly localId: string; readonly version: string },
-  scope: FeatureScope,
+  command: { readonly localId: string; readonly version: string; readonly scope?: "project" },
+  scope: FeatureReadScope,
 ): Resolution {
-  if (!isScope(scope)) return { available: false, code: "invalid-scope" };
+  if (!isScope(scope) || (scope.type === "project") !== (command.scope === "project"))
+    return { available: false, code: "invalid-scope" };
   if (config === null) return { available: false, code: "unavailable" };
   if (config.environment.environmentId !== scope.environmentId)
     return { available: false, code: "invalid-scope" };
@@ -79,7 +80,7 @@ export function resolveFeatureCommand(
 }
 
 interface RequestOptions {
-  readonly scope: FeatureScope;
+  readonly scope: FeatureReadScope;
   readonly commandId: string;
   readonly requestId: string;
   readonly expectedRevision?: number;

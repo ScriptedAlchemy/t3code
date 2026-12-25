@@ -137,6 +137,11 @@ export function createHostFeatureClient(
     "threadId" in scope &&
     scope.threadId === threadId &&
     (!("type" in scope) || scope.type === undefined || scope.type === "thread");
+  // A panel may reach its containing project without sending its thread to a project handler.
+  const owns = (scope: FeatureReadScope) =>
+    "type" in scope && scope.type === "project" && !("threadId" in scope)
+      ? ownsProject(scope)
+      : ownsThread(scope);
   const environmentId = EnvironmentId.make(owner.environmentId);
   const runPolicyRequest = async <Value,>(
     operation: Effect.Effect<
@@ -212,10 +217,7 @@ export function createHostFeatureClient(
     ...[identity, operation, scope]: Parameters<FeatureClient["availability"]>
   ): ReturnType<typeof resolveFeatureOperation> => {
     if (!lifetime.isActive()) return { available: false, code: "unavailable" };
-    // A panel may read its containing project without sending its thread to a project handler.
-    const projectRead = "type" in scope && scope.type === "project" && !("threadId" in scope);
-    if (!(projectRead ? ownsProject(scope) : ownsThread(scope)))
-      return { available: false, code: "invalid-scope" };
+    if (!owns(scope)) return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
     if (!canRead || (operation.requiresCheckout && !canReadFiles))
       return { available: false, code: "forbidden" };
@@ -267,7 +269,9 @@ export function createHostFeatureClient(
     ...[identity, domainId, definition, scope]: Parameters<FeatureClient["commandAvailability"]>
   ): ReturnType<typeof resolveFeatureCommand> => {
     if (!lifetime.isActive() || session === null) return { available: false, code: "unavailable" };
-    if (!ownsThread(scope)) return { available: false, code: "invalid-scope" };
+    const inProject = "type" in scope && scope.type === "project";
+    if (!owns(scope) || inProject !== (definition.scope === "project"))
+      return { available: false, code: "invalid-scope" };
     if (!canOperate) return { available: false, code: "forbidden" };
     return resolveFeatureCommand(config, identity, domainId, definition, scope);
   };

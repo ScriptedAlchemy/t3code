@@ -266,6 +266,7 @@ it.effect.each([
           releaseId: "v1",
           hostApiVersion: "1",
           generation: "one",
+          scope: "thread",
           name: "code",
           version: "1",
           declaration: {

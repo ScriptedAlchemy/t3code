@@ -5,6 +5,7 @@ import {
   PLUGIN_SUBSCRIPTION_MAX_EVENTS,
   PluginOperationJson,
   PluginOperationScope,
+  PluginReadScope,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -61,6 +62,8 @@ export type DomainIdentity = typeof DomainIdentity.Type;
 
 export const DomainReceipt = Schema.Struct({
   ...DomainIdentity.fields,
+  /** A project command's receipt names no thread. */
+  scope: PluginReadScope,
   commandId: Schema.String,
   sessionId: Schema.optionalKey(Schema.String),
   callerVersion: Schema.optionalKey(Schema.Literal(2)),
@@ -68,7 +71,7 @@ export const DomainReceipt = Schema.Struct({
   commandVersion: Schema.String,
   fingerprint: Schema.String,
   value: PluginOperationJson,
-  revision: Schema.Int.check(Schema.isGreaterThan(0)),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   coreSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   erased: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -102,7 +105,8 @@ export interface CommandScopeFence {
   readonly projectUpdatedAt: string;
   readonly projectArchivedAt: string | null;
   readonly projectSequence: number;
-  readonly threadCreatedAt: string;
+  /** The thread fields are null, or 0, for a project command. */
+  readonly threadCreatedAt: string | null;
   readonly threadArchivedAt: string | null;
   readonly threadRevision: number;
   readonly branch: string | null;
@@ -131,7 +135,8 @@ export interface DerivedStateReset {
   readonly initialState: FeatureStateJson;
 }
 
-export interface DomainWrite extends DomainIdentity {
+export interface DomainWrite extends Omit<DomainIdentity, "scope"> {
+  readonly scope: PluginReadScope;
   readonly resets?: ReadonlyArray<DerivedStateReset>;
   readonly commandId: string;
   readonly sessionId?: string;
@@ -206,7 +211,7 @@ export class DomainStore extends Context.Service<
       threadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<ReadonlyArray<CoreRevision>, DomainError>;
     readonly readCommandScopeFence: (
-      scope: PluginOperationScope,
+      scope: PluginReadScope,
       mode?: "active" | "include-archived",
     ) => Effect.Effect<CommandScopeFence, DomainError>;
     readonly bumpCoreRevisions: (
@@ -260,7 +265,7 @@ function freezeMigrationJson(value: FeatureStateJson): FeatureStateJson {
   }
   return value;
 }
-const sameScope = (left: DomainIdentity["scope"], right: DomainIdentity["scope"]) =>
+const sameScope = (left: PluginReadScope, right: PluginReadScope) =>
   left.environmentId === right.environmentId &&
   left.projectId === right.projectId &&
   left.threadId === right.threadId;
@@ -276,6 +281,9 @@ const receiptDigest = (receipt: DomainReceipt) =>
   receipt.fingerprint.startsWith(fingerprintPrefix)
     ? receipt.fingerprint
     : digestCommandIdentity(receipt);
+/** The aggregate a write changes. A project command has none. */
+const aggregateOf = (write: DomainWrite): DomainIdentity | undefined =>
+  write.scope.type === "project" ? undefined : { ...write, scope: write.scope };
 function digestCommandIdentity(identity: CommandReceiptIdentity): string {
   const { pluginId, domainId, scope, commandId, commandName, commandVersion, fingerprint } =
     identity;
@@ -473,21 +481,29 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       "DomainStore.readCommandScopeFence",
     )(
       function* (scope, mode = "active") {
+        const project = scope.type === "project";
         // Project events are independent of the thread revision and can share a timestamp.
         const [fence] = yield* sql<CommandScopeFence>`
         SELECT project.workspace_root AS "projectRoot", project.created_at AS "projectCreatedAt",
           project.updated_at AS "projectUpdatedAt", project.archived_at AS "projectArchivedAt",
-          thread.archived_at AS "threadArchivedAt",
+          ${project ? sql`NULL` : sql`thread.archived_at`} AS "threadArchivedAt",
           COALESCE((SELECT MAX(sequence) FROM orchestration_events
             WHERE aggregate_kind = 'project' AND stream_id = project.project_id), 0) AS "projectSequence",
-          thread.created_at AS "threadCreatedAt", COALESCE(core.revision, 0) AS "threadRevision",
+          ${
+            project
+              ? sql`NULL AS "threadCreatedAt", 0 AS "threadRevision", NULL AS branch,
+          NULL AS "worktreePath"
+        FROM projection_projects AS project
+        WHERE project.project_id = ${scope.projectId}`
+              : sql`thread.created_at AS "threadCreatedAt", COALESCE(core.revision, 0) AS "threadRevision",
           json_extract(thread.payload_json, '$.branch') AS branch,
           json_extract(thread.payload_json, '$.worktreePath') AS "worktreePath"
         FROM projection_projects AS project
         JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
         LEFT JOIN plugin_domain_core_revisions AS core ON core.thread_id = thread.thread_id
         WHERE project.project_id = ${scope.projectId} AND thread.thread_id = ${scope.threadId}
-          AND project.deleted_at IS NULL AND thread.deleted_at IS NULL
+          AND thread.deleted_at IS NULL`
+          } AND project.deleted_at IS NULL
       `;
         // Maintenance tasks can run on archived scopes. An archive transition during
         // execution must still invalidate their read set.
@@ -534,7 +550,11 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           notify({
             pluginId: write.pluginId,
             domainId: reset.domainId,
-            scope: { ...write.scope, threadId: ThreadId.make(row.thread_id) },
+            scope: {
+              environmentId: write.scope.environmentId,
+              projectId: write.scope.projectId,
+              threadId: ThreadId.make(row.thread_id),
+            },
           }),
         );
       }
@@ -894,7 +914,9 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           if (previous !== null) return previous;
           // Source invalidation cancels a job. Check it before a coincident
           // scope change can send the same obsolete job back for retry.
-          yield* service.assertTaskSources(write, write.sources ?? []);
+          const aggregate = aggregateOf(write);
+          if (aggregate !== undefined)
+            yield* service.assertTaskSources(aggregate, write.sources ?? []);
           // Compare under the commit lock. An unrelated reply can advance the task's own
           // revision again between model delivery and settlement.
           if (write.commandScopeFence !== undefined) {
@@ -906,7 +928,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
               return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
             }
           }
-          const current = yield* inspect(write);
+          const current = aggregate === undefined ? null : yield* inspect(aggregate);
           if (current !== null && current.stateVersion !== write.stateVersion) {
             return yield* new DomainError({ operation: "commit", reason: "incompatible" });
           }
@@ -947,22 +969,23 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       ),
       persist: Effect.fn("DomainStore.persist")(
         function* (write, coreSequence) {
-          const revision = write.expectedRevision + 1;
+          const aggregate = aggregateOf(write);
+          const revision = aggregate === undefined ? 0 : write.expectedRevision + 1;
           for (const reset of write.resets ?? []) yield* resetDerivedState(write, reset);
           for (const intent of write.plan.intents) {
-            if (intent.type === "relation.put") {
+            if (intent.type === "relation.put" && aggregate !== undefined) {
               yield* sql`
                 INSERT INTO plugin_domain_relations
                   (plugin_id, domain_id, thread_id, local_id, target_thread_id, status)
-                VALUES (${write.pluginId}, ${write.domainId}, ${write.scope.threadId},
+                VALUES (${write.pluginId}, ${write.domainId}, ${aggregate.scope.threadId},
                   ${intent.localId}, ${intent.targetThreadId}, 'active')
                 ON CONFLICT (plugin_id, domain_id, thread_id, local_id) DO UPDATE SET
                   target_thread_id = excluded.target_thread_id, status = 'active'
               `;
-            } else if (intent.type === "relation.remove") {
+            } else if (intent.type === "relation.remove" && aggregate !== undefined) {
               yield* sql`
                 DELETE FROM plugin_domain_relations WHERE plugin_id = ${write.pluginId}
-                  AND domain_id = ${write.domainId} AND thread_id = ${write.scope.threadId}
+                  AND domain_id = ${write.domainId} AND thread_id = ${aggregate.scope.threadId}
                   AND local_id = ${intent.localId}
               `;
             } else if (intent.type === "receipt.erase") {
@@ -1004,43 +1027,45 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
               }
             }
           }
-          const snapshot: FeatureDomainSnapshot = {
-            pluginId: write.pluginId,
-            domainId: write.domainId,
-            scope: write.scope,
-            stateVersion: write.stateVersion,
-            revision,
-            state: write.plan.state,
-            relations: [],
-          };
-          yield* sql`
-            INSERT INTO plugin_domain_aggregates
-              (plugin_id, domain_id, thread_id, state_version, revision, snapshot_json)
-            VALUES (${write.pluginId}, ${write.domainId}, ${write.scope.threadId},
-              ${write.stateVersion}, ${revision}, ${encodeSnapshot(snapshot)})
-            ON CONFLICT (plugin_id, domain_id, thread_id) DO UPDATE SET
-              revision = excluded.revision, snapshot_json = excluded.snapshot_json
-          `;
-          for (const [index, event] of write.plan.events.entries()) {
-            const eventId = write.eventIds[index]!;
-            const observation: DomainObservation = {
+          if (aggregate !== undefined) {
+            const snapshot: FeatureDomainSnapshot = {
               pluginId: write.pluginId,
               domainId: write.domainId,
-              scope: write.scope,
-              cursor: 0,
-              eventId,
-              commandId: write.commandId,
+              scope: aggregate.scope,
+              stateVersion: write.stateVersion,
               revision,
-              coreSequence,
-              occurredAt: write.logicalTime,
-              event,
+              state: write.plan.state,
+              relations: [],
             };
             yield* sql`
-              INSERT INTO plugin_domain_events
-                (plugin_id, domain_id, thread_id, event_id, observation_json)
-              VALUES (${write.pluginId}, ${write.domainId}, ${write.scope.threadId},
-                ${eventId}, ${encodeObservation(observation)})
+              INSERT INTO plugin_domain_aggregates
+                (plugin_id, domain_id, thread_id, state_version, revision, snapshot_json)
+              VALUES (${write.pluginId}, ${write.domainId}, ${aggregate.scope.threadId},
+                ${write.stateVersion}, ${revision}, ${encodeSnapshot(snapshot)})
+              ON CONFLICT (plugin_id, domain_id, thread_id) DO UPDATE SET
+                revision = excluded.revision, snapshot_json = excluded.snapshot_json
             `;
+            for (const [index, event] of write.plan.events.entries()) {
+              const eventId = write.eventIds[index]!;
+              const observation: DomainObservation = {
+                pluginId: write.pluginId,
+                domainId: write.domainId,
+                scope: aggregate.scope,
+                cursor: 0,
+                eventId,
+                commandId: write.commandId,
+                revision,
+                coreSequence,
+                occurredAt: write.logicalTime,
+                event,
+              };
+              yield* sql`
+                INSERT INTO plugin_domain_events
+                  (plugin_id, domain_id, thread_id, event_id, observation_json)
+                VALUES (${write.pluginId}, ${write.domainId}, ${aggregate.scope.threadId},
+                  ${eventId}, ${encodeObservation(observation)})
+              `;
+            }
           }
           const committed: DomainReceipt = {
             pluginId: write.pluginId,
@@ -1060,7 +1085,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             INSERT INTO plugin_domain_commands (plugin_id, domain_id, command_id, receipt_json)
             VALUES (${write.pluginId}, ${write.domainId}, ${write.commandId}, ${encodeReceipt(committed)})
           `;
-          yield* sql.afterCommit(notify(write));
+          if (aggregate !== undefined) yield* sql.afterCommit(notify(aggregate));
           return committed;
         },
         Effect.mapError(storageError("persist")),
@@ -1068,6 +1093,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       cancelOwnedWork: Effect.fn("DomainStore.cancelOwnedWork")(
         function* (write, completingTaskId) {
           const ids: string[] = [];
+          if (write.scope.type === "project") return ids;
           for (const intent of write.plan.intents) {
             if (intent.type !== "work.cancel") continue;
             const rows = yield* sql<{ effect_id: string }>`

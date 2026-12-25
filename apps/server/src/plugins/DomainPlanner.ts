@@ -2,6 +2,9 @@ import {
   CommandId,
   EventId,
   PluginOperationJson,
+  type PluginOperationScope,
+  type PluginProjectScope,
+  type PluginReadScope,
   TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2AppThread,
@@ -9,6 +12,7 @@ import {
 import {
   FeatureDomainPlan,
   FeatureDomainSnapshot,
+  FeatureProjectPlan,
   type FeatureDomainImplementation,
   type FeatureTaskClaim,
 } from "@t3tools/plugin-api/feature-domain";
@@ -42,6 +46,7 @@ const snapshotCodec = Schema.fromJsonString(FeatureDomainSnapshot);
 const encodeSnapshot = Schema.encodeSync(snapshotCodec);
 const decodeSnapshot = Schema.decodeSync(snapshotCodec);
 const decodeUnknownPlan = Schema.decodeUnknownSync(FeatureDomainPlan);
+const decodeUnknownProjectPlan = Schema.decodeUnknownSync(FeatureProjectPlan);
 const inputCodec = Schema.fromJsonString(PluginOperationJson);
 const encodeInput = Schema.encodeSync(inputCodec);
 const decodeInput = Schema.decodeSync(inputCodec);
@@ -81,6 +86,12 @@ export function copyPlan(input: unknown): FeatureDomainPlan {
   return plan;
 }
 
+export function copyProjectPlan(input: unknown): FeatureProjectPlan {
+  const plan = structuredClone(decodeUnknownProjectPlan(input));
+  freezeValue(plan);
+  return plan;
+}
+
 export function copyCommandInput(
   input: typeof PluginOperationJson.Type,
 ): typeof PluginOperationJson.Type {
@@ -95,8 +106,9 @@ export function freezeDecodedInput<Input>(input: Input): Input {
   return input;
 }
 
-export interface CompiledDomainPlan {
-  readonly write: DomainStore.DomainWrite;
+/** A thread's plan unless the scope says otherwise. */
+export interface CompiledDomainPlan<Scope extends PluginReadScope = PluginOperationScope> {
+  readonly write: DomainStore.DomainWrite & { readonly scope: Scope };
   readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   readonly isCurrent: () => boolean;
@@ -125,24 +137,15 @@ export interface DomainPlanInput {
   readonly allowRelatedWorkControls?: boolean;
 }
 
-export function compile(input: DomainPlanInput): CompiledDomainPlan {
-  const { plan, registration, snapshot } = input;
-  if (
-    plan.intents.some((intent) =>
-      intent.type === "related-work.create"
-        ? input.allowRelatedWork !== true
-        : intent.type.startsWith("related-work.") && input.allowRelatedWorkControls !== true,
-    )
-  ) {
-    throw new Error("Related work requires a host thread-policy planner.");
-  }
-  const writes = plan.projectWrites ?? [];
-  if (
-    writes.length > 0 &&
-    (registration.projectStorage === undefined ||
-      (input.sessionId === undefined && input.taskClaim === undefined))
-  )
-    throw new Error("Project collection writes require a host command or task commit boundary.");
+/** Checks each erasure against the writes it belongs to and finds the derived states to reset. */
+function compileErasures(
+  input: Pick<DomainPlanInput, "lookupDomain" | "registration" | "sessionId" | "taskClaim"> & {
+    readonly plan: Pick<FeatureDomainPlan, "intents">;
+    readonly domainId: string;
+  },
+  writes: NonNullable<FeatureDomainPlan["projectWrites"]> | ReadonlyArray<never>,
+) {
+  const { plan, registration, domainId } = input;
   const resets: DomainStore.DerivedStateReset[] = [];
   const targets: DomainRegistry.PinnedDomainRegistration[] = [];
   for (const intent of plan.intents) {
@@ -159,7 +162,7 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
         !target ||
         target.generation !== registration.generation ||
         target.releaseId !== registration.releaseId ||
-        intent.domainId === snapshot.domainId ||
+        intent.domainId === domainId ||
         source?.collectionId !== intent.collectionId ||
         !plan.intents.some(
           (entry) =>
@@ -195,6 +198,28 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
     )
       throw new Error("Receipt erasure requires a write to an already committed revision.");
   }
+  return { resets, targets };
+}
+
+export function compile(input: DomainPlanInput): CompiledDomainPlan {
+  const { plan, registration, snapshot } = input;
+  if (
+    plan.intents.some((intent) =>
+      intent.type === "related-work.create"
+        ? input.allowRelatedWork !== true
+        : intent.type.startsWith("related-work.") && input.allowRelatedWorkControls !== true,
+    )
+  ) {
+    throw new Error("Related work requires a host thread-policy planner.");
+  }
+  const writes = plan.projectWrites ?? [];
+  if (
+    writes.length > 0 &&
+    (registration.projectStorage === undefined ||
+      (input.sessionId === undefined && input.taskClaim === undefined))
+  )
+    throw new Error("Project collection writes require a host command or task commit boundary.");
+  const { resets, targets } = compileErasures({ ...input, domainId: snapshot.domainId }, writes);
   const projectWrites =
     writes.length === 0
       ? undefined
@@ -346,5 +371,64 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
     isCurrent: () => registration.isCurrent() && targets.every((target) => target.isCurrent()),
     ...(input.taskClaim === undefined ? {} : { taskClaim: input.taskClaim }),
     ...(projectWrites === undefined ? {} : { projectWrites }),
+  };
+}
+
+export interface ProjectPlanInput extends Pick<
+  DomainPlanInput,
+  | "lookupDomain"
+  | "registration"
+  | "commandId"
+  | "commandName"
+  | "commandVersion"
+  | "fingerprint"
+  | "logicalTime"
+> {
+  readonly scope: PluginProjectScope;
+  readonly sessionId: string;
+  readonly projectStorageRevisions: ReadonlyArray<DomainStore.ProjectStorageRevision>;
+  readonly commandScopeFence: DomainStore.CommandScopeFence;
+  readonly plan: FeatureProjectPlan;
+}
+
+/** A project command commits its writes, erasures and receipt. It has no thread, state or jobs. */
+export function compileProject(input: ProjectPlanInput): CompiledDomainPlan<PluginProjectScope> {
+  const { registration, scope, sessionId, commandId } = input;
+  const { result, projectWrites: writes = [], intents = [] } = input.plan;
+  if (writes.length > 0 && registration.projectStorage === undefined)
+    throw new Error("Project collection writes require declared project collections.");
+  const domainId = registration.domain.declaration.localId;
+  const { resets, targets } = compileErasures({ ...input, plan: { intents }, domainId }, writes);
+  return {
+    write: {
+      pluginId: registration.pluginId,
+      domainId,
+      scope,
+      commandId,
+      sessionId,
+      commandName: input.commandName,
+      commandVersion: input.commandVersion,
+      fingerprint: input.fingerprint,
+      stateVersion: registration.domain.declaration.stateVersion,
+      expectedRevision: 0,
+      ...(resets.length > 0 && { resets }),
+      coreRevisions: [],
+      projectStorageRevisions: input.projectStorageRevisions,
+      commandScopeFence: input.commandScopeFence,
+      logicalTime: input.logicalTime,
+      eventIds: [],
+      plan: { state: null, events: [], jobs: [], intents, result },
+    },
+    events: [],
+    effects: [],
+    isCurrent: () => registration.isCurrent() && targets.every((target) => target.isCurrent()),
+    ...(writes.length > 0 && {
+      projectWrites: registration.projectStorage!.compileWrites(writes, {
+        scope,
+        commandId,
+        source: { type: "command", sessionId, domainId },
+        isCurrent: registration.isCurrent,
+      }),
+    }),
   };
 }

@@ -269,7 +269,7 @@
         "src/threadRoutingServer*.ts!",
         "src/threadContinuationServer.ts!",
         "src/threadPolicyControls.tsx!",
-        "src/context{Notes,Policy}Server.ts!",
+        "src/{contextNotes,contextPolicy,projectMemory}Server.ts!",
         "resources/index.mjs!",
         "resources/project-worker.mjs!",
         "resources/project-search-worker.mjs!",
@@ -290,7 +290,7 @@
         "src/threadRoutingServer*.ts": ["exports"],
         "src/threadContinuationServer.ts": ["exports"],
         "src/threadPolicyControls.tsx": ["exports"],
-        "src/context{Notes,Policy}Server.ts": ["exports"],
+        "src/{contextNotes,contextPolicy,projectMemory}Server.ts": ["exports"],
       },
     },
     "examples/provider-fixture": {

@@ -148,7 +148,7 @@ describe("format 29 feature declarations", () => {
     expect(decode(withTool(linked))).toEqual(selection(withTool(linked)));
     expect(() =>
       decode(withTool(linked, [{ ...release.operations[0]!, scope: "project" }])),
-    ).toThrow("unavailable operation");
+    ).toThrow("cannot read previews, descendants or linked");
     expect(() => decode(withTool({ ...linked, linkedEnvironments: false }))).toThrow();
     expect(() => decode(withTool({ ...linked, resultMedia: "preview-observation" }))).toThrow();
     const command = {
@@ -661,7 +661,12 @@ describe("paired feature release admission", () => {
       projectWorkers: [indexWorker],
     };
     expect(decode(projectReads).plugins[0]?.release.evidence).toEqual(projectReads.evidence);
-    for (const name of ["openPullRequests", "projectWorktrees", "projectFolder"]) {
+    for (const name of [
+      "openPullRequests",
+      "projectWorktrees",
+      "projectFolder",
+      "projectThreads",
+    ]) {
       expect(() =>
         decode({
           ...canonical,
@@ -676,7 +681,7 @@ describe("paired feature release admission", () => {
         "project worker",
       );
     }
-    // Linked callers arrive only through tools, so a tool must not reach a project operation.
+    // A linked caller was granted threads, so its tools must not reach a project operation.
     expect(() =>
       decode({
         ...projectReads,
@@ -692,7 +697,7 @@ describe("paired feature release admission", () => {
           },
         ],
       }),
-    ).toThrow("unavailable operation");
+    ).toThrow("cannot read previews, descendants or linked");
     // How an older host refuses a capability it does not know.
     expect(() =>
       decode({ ...execution, evidence: { version: "3", laterCapability: true } }),

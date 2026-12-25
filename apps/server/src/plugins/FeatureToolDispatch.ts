@@ -39,6 +39,8 @@ export interface FeatureToolBinding extends FeaturePluginIdentity {
   readonly name: string;
   readonly generation: string;
   readonly declaration: FeatureToolDeclaration;
+  /** The scope its operation or command declares. */
+  readonly scope: "thread" | "project";
   readonly version: string;
   readonly input: Schema.Codec<unknown, unknown>;
   readonly output: Schema.Codec<unknown, unknown>;
@@ -56,19 +58,18 @@ export type FeaturePeerAccess =
 export interface FeatureToolInput {
   readonly requireProjectRoot?: boolean;
   readonly peer?: FeaturePeerAccess;
+  /** Required by a project tool. For a thread tool, the project the thread must be in. */
   readonly projectId?: PluginOperationScope["projectId"];
   readonly name: string;
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  /** Required by a thread tool, and refused by a project tool. */
+  readonly threadId?: ThreadId;
   readonly requestId: string;
   readonly input: unknown;
   readonly deadlineMs?: number;
 }
 
-interface FeatureCommandToolInput extends Omit<
-  FeatureToolInput,
-  "peer" | "projectId" | "deadlineMs"
-> {
+interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer" | "deadlineMs"> {
   readonly commandId: CommandId;
   readonly expectedRevision?: number;
 }
@@ -128,8 +129,7 @@ export function compileFeatureTools(
                 command.localId === declaration.commandId &&
                 command.version === declaration.commandVersion,
             );
-    if (!definition || ("scope" in definition && definition.scope !== "thread"))
-      throw new Error("A feature tool has no matching thread implementation.");
+    if (!definition) throw new Error("A feature tool has no matching implementation.");
     if (
       "requiresCheckout" in definition &&
       definition.requiresCheckout &&
@@ -146,6 +146,7 @@ export function compileFeatureTools(
         generation,
         name,
         declaration: Object.freeze({ ...declaration }),
+        scope: definition.scope ?? "thread",
         version: definition.version,
         input: definition.input,
         output: definition.output,
@@ -197,17 +198,27 @@ export function makeToolDispatch(
         return yield* failure("unavailable");
       if (!isRequestId(input.requestId)) return yield* failure("invalid-input");
       const sessionId = principal.sessionId;
-      const thread = yield* threads
-        .findThread(input.threadId)
-        .pipe(Effect.mapError(() => failure("internal")));
-      if (
-        !thread ||
-        thread.id !== input.threadId ||
-        thread.deletedAt !== null ||
-        (input.projectId !== undefined && input.projectId !== thread.projectId) ||
-        (input.peer?.mode === "outgoing" && input.peer.projectId !== thread.projectId)
-      )
-        return yield* failure("invalid-scope");
+      const { threadId, projectId, peer } = input;
+      const resolveScope = Effect.gen(function* () {
+        if (tool.scope === "project")
+          return projectId === undefined || threadId !== undefined || peer !== undefined
+            ? yield* failure("invalid-scope")
+            : { type: "project" as const, environmentId, projectId };
+        if (threadId === undefined) return yield* failure("invalid-scope");
+        const thread = yield* threads
+          .findThread(threadId)
+          .pipe(Effect.mapError(() => failure("internal")));
+        if (
+          !thread ||
+          thread.id !== threadId ||
+          thread.deletedAt !== null ||
+          (projectId !== undefined && projectId !== thread.projectId) ||
+          (peer?.mode === "outgoing" && peer.projectId !== thread.projectId)
+        )
+          return yield* failure("invalid-scope");
+        return { environmentId, projectId: thread.projectId, threadId: thread.id };
+      });
+      const scope = yield* resolveScope;
       const value = yield* decodeJson(input.input).pipe(
         Effect.mapError(() => failure("invalid-input")),
       );
@@ -220,7 +231,7 @@ export function makeToolDispatch(
         operationId: tool.declaration.operationId,
         operationVersion: tool.version,
         requestId,
-        scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
+        scope,
         input: value,
         ...(input.deadlineMs !== undefined && { deadlineMs: input.deadlineMs }),
       };
@@ -283,7 +294,8 @@ export function makeToolDispatch(
       callerThreadId === undefined
         ? principal
         : { ...principal, sessionId: `thread:${callerThreadId}` };
-    const resolve = Effect.gen(function* () {
+    const resolveThread = Effect.gen(function* () {
+      if (input.threadId === undefined) return yield* failure("invalid-scope");
       const thread = yield* threads
         .findThread(input.threadId)
         .pipe(Effect.mapError(() => failure("internal")));
@@ -292,11 +304,20 @@ export function makeToolDispatch(
         thread.id !== input.threadId ||
         thread.deletedAt !== null ||
         thread.archivedAt !== null ||
+        (input.projectId !== undefined && input.projectId !== thread.projectId) ||
         (input.requireProjectRoot && thread.worktreePath !== null)
       )
         return yield* failure("invalid-scope");
+      return thread;
+    });
+    const resolve = Effect.gen(function* () {
+      if (tool.scope === "project" && input.threadId !== undefined)
+        return yield* failure("invalid-scope");
+      const thread = tool.scope === "project" ? undefined : yield* resolveThread;
+      const projectId = thread?.projectId ?? input.projectId;
+      if (projectId === undefined) return yield* failure("invalid-scope");
       const project = yield* projects
-        .get(thread.projectId)
+        .get(projectId)
         .pipe(Effect.mapError(() => failure("internal")));
       if (
         Option.isNone(project) ||
@@ -322,7 +343,10 @@ export function makeToolDispatch(
       commandVersion: tool.declaration.commandVersion,
       requestId,
       commandId: CommandId.make(stableId(...callerKey, tool.name, effects, commandId)),
-      scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
+      scope:
+        thread === undefined
+          ? { type: "project", environmentId, projectId: project.projectId }
+          : { environmentId, projectId: thread.projectId, threadId: thread.id },
       input: input.input,
       ...(input.expectedRevision === undefined ? {} : { expectedRevision: input.expectedRevision }),
     }).pipe(Effect.mapError(() => failure("invalid-input")));
@@ -339,7 +363,8 @@ export function makeToolDispatch(
     );
     const latest = yield* resolve;
     if (
-      !sameAdmittedThread(latest.thread, thread) ||
+      (thread !== undefined &&
+        (latest.thread === undefined || !sameAdmittedThread(latest.thread, thread))) ||
       latest.project.createdAt !== project.createdAt ||
       latest.project.workspaceRoot !== project.workspaceRoot
     )

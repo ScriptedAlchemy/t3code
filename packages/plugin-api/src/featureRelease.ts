@@ -529,6 +529,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     if (!release.projectWorkers?.length)
       throw new Error("Project folder evidence requires a project worker for its repositories.");
   }
+  if (release.evidence?.projectThreads && release.evidence.version !== "3")
+    throw new Error("Project thread evidence requires version 3.");
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.evidence?.version === "2" && release.format < 28)
@@ -633,12 +635,18 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       if (ids.has(tool.localId)) throw new Error("A feature tool is declared more than once.");
       if (tool.access === "read") {
         const operation = release.operations.find((entry) => entry.localId === tool.operationId);
-        if (
-          operation === undefined ||
-          operation.scope !== "thread" ||
-          operation.access !== tool.access
-        )
+        if (operation === undefined || operation.access !== tool.access)
           throw new Error("A feature tool declares an unavailable operation.");
+        if (
+          operation.scope === "project" &&
+          (release.format < 29 ||
+            tool.resultMedia !== undefined ||
+            tool.descendantRead !== undefined ||
+            tool.linkedEnvironments !== undefined)
+        )
+          throw new Error(
+            "A project tool requires format 29 and cannot read previews, descendants or linked environments.",
+          );
       } else {
         if (release.format < 24)
           throw new Error("Feature command tools require manifest format 24 or later.");
@@ -657,6 +665,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   const ids = new Set<string>();
   for (const domain of release.domains ?? []) {
     validateFeatureDomainDeclaration(domain);
+    if (release.format < 29 && domain.commands.some((command) => command.scope === "project"))
+      throw new Error("Project commands require manifest format 29 or later.");
     if (release.format < 20 && domain.migrations !== undefined)
       throw new Error("Mutable domain migrations require manifest format 20 or later.");
     if (

@@ -79,6 +79,10 @@
       "types": "./src/projectWorkerServer.ts",
       "import": "./src/projectWorkerServer.ts"
     },
+    "./project-memory-metadata": {
+      "types": "./src/projectMemoryMetadata.ts",
+      "import": "./src/projectMemoryMetadata.ts"
+    },
     "./project-reads-metadata": {
       "types": "./src/projectReadsMetadata.ts",
       "import": "./src/projectReadsMetadata.ts"
@@ -129,7 +133,7 @@
     "build:thread-routing": "rslib build --config rslib.thread-routing-node.config.ts",
     "build:thread-continuation": "rslib build --config rslib.thread-continuation-node.config.ts",
     "build:thread-policy-web": "rslib build --config rslib.thread-policy-web.config.ts",
-    "build:context": "rslib build --config rslib.context-notes.config.ts && rslib build --config rslib.context-policy.config.ts",
+    "build:context": "rslib build --config rslib.context-notes.config.ts && rslib build --config rslib.context-policy.config.ts && rslib build --config rslib.context-memory.config.ts",
     "build:index": "rslib build --config rslib.index-node.config.ts && rslib build --config rslib.index-web.config.ts && node scripts/build-index-companion.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },

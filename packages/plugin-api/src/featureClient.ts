@@ -65,7 +65,7 @@ export interface FeatureInvocationOptions<Scope extends FeatureReadScope = Featu
   readonly deadlineMs?: number;
 }
 
-export interface FeatureCommandOptions extends FeatureInvocationOptions<FeatureScope> {
+export interface FeatureCommandOptions extends FeatureInvocationOptions<FeatureReadScope> {
   /**
    * Reuse this ID and input to recover an uncertain response. A new ID is a new mutation.
    * T3 reserves `feature-` followed by 64 lowercase hex digits for its own IDs and refuses it here.
@@ -181,8 +181,11 @@ export interface FeatureClient {
   readonly commandAvailability: (
     identity: FeaturePluginIdentity,
     domainId: string,
-    command: Pick<FeatureDomainCommandDefinition<unknown, unknown, unknown>, "localId" | "version">,
-    scope: FeatureScope,
+    command: Pick<
+      FeatureDomainCommandDefinition<unknown, unknown, unknown>,
+      "localId" | "version" | "scope"
+    >,
+    scope: FeatureReadScope,
   ) => FeatureAvailability;
   readonly command: <Input, Output, Error>(
     identity: FeaturePluginIdentity,
