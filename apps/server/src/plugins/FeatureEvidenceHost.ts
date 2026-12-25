@@ -13,6 +13,7 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
+  FEATURE_EVIDENCE_RECORDS_MAX_CHARACTERS,
   FeatureCheckoutIdentity,
   FeatureEvidence,
   FeatureEvidenceChanges,
@@ -23,6 +24,8 @@ import {
   FeatureEvidenceQuery,
   FeatureEvidenceRecord,
   FeatureEvidenceRecordQuery,
+  FeatureEvidenceRecords,
+  FeatureEvidenceRecordsQuery,
   FeatureEvidenceWorkspace,
   FeatureLinkedPullRequest,
   FeatureLinkedPullRequestQuery,
@@ -127,6 +130,10 @@ const decodeCursor = Schema.decodeUnknownEffect(Cursor);
 const encodeCursor = Schema.encodeEffect(Cursor);
 const decodeQuery = Schema.decodeUnknownEffect(FeatureEvidenceQuery);
 const decodeRecordQuery = Schema.decodeUnknownEffect(FeatureEvidenceRecordQuery);
+const decodeRecordsQuery = Schema.decodeUnknownEffect(FeatureEvidenceRecordsQuery);
+const encodeRecordIds = Schema.encodeEffect(
+  Schema.fromJsonString(FeatureEvidenceRecordsQuery.fields.ids),
+);
 const decodeChangesQuery = Schema.decodeUnknownEffect(FeatureEvidenceChangesQuery);
 const decodeScope = Schema.decodeUnknownEffect(PluginOperationScope);
 const decodeWorkspace = Schema.decodeEffect(FeatureEvidenceWorkspace);
@@ -144,6 +151,7 @@ const decodeMessageTimestamp = Schema.decodeUnknownOption(
   OrchestrationV2ConversationMessageJson.fields.createdAt,
 );
 const decodeRecord = Schema.decodeEffect(FeatureEvidenceRecord);
+const decodeRecords = Schema.decodeEffect(FeatureEvidenceRecords);
 const decodeChanges = Schema.decodeEffect(FeatureEvidenceChanges);
 const decodeLinkedPullRequestQuery = Schema.decodeUnknownEffect(FeatureLinkedPullRequestQuery);
 const unknownRevision = { _tag: "unknown" } as const;
@@ -214,6 +222,7 @@ export const unavailableEvidence = (reason: "undeclared" | "unavailable") => {
     readCheckoutIdentity: fail,
     query: fail,
     readRecord: fail,
+    readRecords: fail,
     readChanges: fail,
     readLinkedPullRequest: fail,
   });
@@ -414,6 +423,47 @@ const make = Effect.gen(function* () {
     return rows[0] ?? null;
   });
 
+  const readEvidenceRecordBatch = Effect.fn("FeatureEvidenceHost.readEvidenceRecordBatch")(
+    function* (input: {
+      readonly kind: FeatureEvidenceKind;
+      readonly threadId: ThreadId;
+      readonly ids: ReadonlyArray<string>;
+      readonly includeRecordRevision: boolean;
+    }) {
+      const table = evidenceTable(input.kind);
+      const maximum = FEATURE_EVIDENCE_RECORDS_MAX_CHARACTERS;
+      const ids = yield* encodeRecordIds(input.ids);
+      // Choose what fits before transferring from SQLite: a historical tool result may be megabytes.
+      return yield* sql<{
+        id: string;
+        characters: number;
+        json: string | null;
+        recordRevision?: string;
+      }>`
+        WITH requested AS MATERIALIZED (
+          SELECT key AS position, value AS id FROM json_each(${ids})
+        ), sized AS MATERIALIZED (
+          SELECT requested.position, requested.id, length(payload_json) AS characters
+          FROM requested CROSS JOIN ${sql(table.table)} AS record
+            ON record.${sql(table.id)} = requested.id
+          WHERE ${evidenceOwner(input.kind, input.threadId)}
+        ), filled AS (
+          SELECT position, id, characters,
+            SUM(CASE WHEN characters <= ${maximum} THEN characters ELSE 0 END)
+              OVER (ORDER BY position ROWS UNBOUNDED PRECEDING) AS total
+          FROM sized
+        )
+        SELECT filled.id, filled.characters,
+          CASE WHEN filled.characters <= ${maximum} AND filled.total <= ${maximum}
+            THEN record.payload_json END AS json
+          ${input.includeRecordRevision ? sql`, record.evidence_revision AS "recordRevision"` : sql``}
+        FROM filled CROSS JOIN ${sql(table.table)} AS record
+          ON record.${sql(table.id)} = filled.id
+        ORDER BY filled.position
+      `;
+    },
+  );
+
   const readMessageMetadata = Effect.fn("FeatureEvidenceHost.readMessageMetadata")(
     function* (input: {
       readonly threadId: ThreadId;
@@ -600,6 +650,10 @@ const make = Effect.gen(function* () {
     };
     const readEvidence = (kind: FeatureEvidenceKind) =>
       kind === "thread" ? readWorkspaceRecord : read;
+    const requireRecordKind = (kind: FeatureEvidenceKind) =>
+      (kind === "thread" && version === "1") || (executionKinds.has(kind) && version !== "3")
+        ? Effect.fail(new FeatureEvidenceError({ reason: "undeclared" }))
+        : Effect.void;
 
     return FeatureEvidence.of({
       readWorkspace: readWorkspaceRecord(true, (snapshot) =>
@@ -943,11 +997,7 @@ const make = Effect.gen(function* () {
       }),
       readRecord: Effect.fn("FeatureEvidence.readRecord")(function* (input) {
         const query = yield* decodeRecordQuery(input).pipe(asInvalidEvidence("invalid-input"));
-        if (
-          (query.kind === "thread" && version === "1") ||
-          (executionKinds.has(query.kind) && version !== "3")
-        )
-          return yield* new FeatureEvidenceError({ reason: "undeclared" });
+        yield* requireRecordKind(query.kind);
         return yield* readEvidence(query.kind)(false, (snapshot) =>
           Effect.gen(function* () {
             if (query.revision !== snapshot.revision)
@@ -972,6 +1022,42 @@ const make = Effect.gen(function* () {
               characters: record.characters,
               nextOffset: more ? nextOffset : null,
               completeness: more ? "more" : "complete",
+            });
+          }),
+        );
+      }),
+      readRecords: Effect.fn("FeatureEvidence.readRecords")(function* (input) {
+        const query = yield* decodeRecordsQuery(input).pipe(asInvalidEvidence("invalid-input"));
+        yield* requireRecordKind(query.kind);
+        const ids = [...new Set(query.ids)];
+        return yield* readEvidence(query.kind)(false, (snapshot) =>
+          Effect.gen(function* () {
+            if (query.revision !== snapshot.revision)
+              return yield* new FeatureEvidenceError({ reason: "stale" });
+            const rows = yield* readEvidenceRecordBatch({
+              kind: query.kind,
+              ids,
+              threadId: scope.threadId,
+              includeRecordRevision: version === "3" && query.kind === "turn-item",
+            });
+            const found = new Map(rows.map((row) => [row.id, row]));
+            const omittedReason = (id: string) => {
+              const row = found.get(id);
+              if (row === undefined) return "not-found";
+              if (row.json !== null) return undefined;
+              return row.characters > FEATURE_EVIDENCE_RECORDS_MAX_CHARACTERS
+                ? "too-large"
+                : "budget";
+            };
+            return yield* decodeRecords({
+              revision: snapshot.revision,
+              records: rows.flatMap(({ json, ...row }) =>
+                json === null ? [] : [{ ...row, json }],
+              ),
+              omitted: ids.flatMap((id) => {
+                const reason = omittedReason(id);
+                return reason === undefined ? [] : [{ id, reason }];
+              }),
             });
           }),
         );

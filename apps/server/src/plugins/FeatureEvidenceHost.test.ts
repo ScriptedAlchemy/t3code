@@ -21,7 +21,10 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
-import type { FeatureEvidenceRecord } from "@t3tools/plugin-api/feature-evidence";
+import type {
+  FeatureEvidenceError,
+  FeatureEvidenceRecord,
+} from "@t3tools/plugin-api/feature-evidence";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,7 +38,10 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
-import { FeatureProjectRepositoryError } from "./FeatureProjectRepositories.ts";
+import {
+  FeatureProjectRepositoryError,
+  type WorkspaceAccess,
+} from "./FeatureProjectRepositories.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("evidence-environment"),
@@ -825,6 +831,164 @@ describe("scope-bound canonical feature evidence", () => {
         const closed = yield* Effect.result(evidence.readWorkspace);
         expect(Result.isFailure(closed) && closed.failure.reason).toBe("stale");
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("reads a batch once per id, within one size limit, under the readRecord rules", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const foreign = ThreadId.make("foreign-thread");
+      const itemId = TurnItemId.make("finished-tool");
+      const update = (payload: OrchestrationV2ConversationMessage) => ({
+        id: EventId.make(`updated:${payload.id}`),
+        threadId: payload.threadId,
+        occurredAt: now,
+        type: "message.updated" as const,
+        payload,
+      });
+      const half = "x".repeat(600_000);
+      yield* commit([
+        {
+          id: EventId.make("foreign-created"),
+          threadId: foreign,
+          occurredAt: now,
+          type: "thread.created",
+          payload: thread(foreign),
+        },
+        update(message("message:first", half)),
+        update(message("message:second", half)),
+        update(message("message:small", "small")),
+        update(message("message:huge", half + half)),
+        update(message("message:foreign", "private", foreign)),
+        event("tool", {
+          type: "turn-item.updated",
+          payload: {
+            id: itemId,
+            threadId: scope.threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution",
+            input: "echo fixture",
+            output: "output",
+            exitCode: 0,
+          },
+        }),
+      ]);
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const bind = (version: "1" | "2" | "3", workspaceAccess?: WorkspaceAccess) => {
+        const { readRecords, ...evidence } = host.bind({
+          scope,
+          version,
+          isCurrent: Effect.succeed(true),
+          ...(workspaceAccess && { workspaceAccess }),
+        });
+        return { ...evidence, readRecords: readRecords! };
+      };
+      const evidence = bind("3");
+      const { revision } = yield* evidence.readWorkspace;
+      const query = { kind: "message", revision } as const;
+
+      const mixed = yield* evidence.readRecords({
+        ...query,
+        ids: [
+          "message:huge",
+          "message:foreign",
+          "message:small",
+          "message:first",
+          "message:small",
+          "message:absent",
+          "message:second",
+        ],
+      });
+      expect(mixed.revision).toBe(revision);
+      expect(mixed.records.map(({ id }) => id)).toEqual(["message:small", "message:first"]);
+      expect(mixed.omitted).toEqual([
+        { id: "message:huge", reason: "too-large" },
+        { id: "message:foreign", reason: "not-found" },
+        { id: "message:absent", reason: "not-found" },
+        { id: "message:second", reason: "budget" },
+      ]);
+      const single = yield* evidence.readRecord({
+        ...query,
+        id: "message:small",
+        offset: 0,
+        limit: 8_192,
+      });
+      expect(mixed.records[0]).toEqual({
+        id: "message:small",
+        json: single.json,
+        characters: single.characters,
+      });
+      const next = yield* evidence.readRecords({ ...query, ids: ["message:second"] });
+      expect(next.records.map(({ id }) => id)).toEqual(["message:second"]);
+      expect(next.omitted).toEqual([]);
+
+      const tools = yield* evidence.query({
+        kind: "turn-item",
+        turnItemFilter: "finished-tools",
+        limit: 1,
+      });
+      expect(
+        (yield* evidence.readRecords({ kind: "turn-item", ids: [itemId], revision })).records[0]
+          ?.recordRevision,
+      ).toBe(tools.items[0]?.recordRevision);
+
+      const reason = <A>(read: Effect.Effect<A, FeatureEvidenceError>) =>
+        Effect.map(Effect.flip(read), (error) => error.reason);
+      for (const ids of [[], Array.from({ length: 101 }, (_, index) => `message:${index}`)])
+        expect(yield* reason(evidence.readRecords({ ...query, ids }))).toBe("invalid-input");
+      const live = { kind: "thread", ids: [scope.threadId], revision } as const;
+      expect(yield* reason(bind("1").readRecords(live))).toBe("undeclared");
+      expect(
+        yield* reason(bind("2").readRecords({ kind: "node", ids: ["node:any"], revision })),
+      ).toBe("undeclared");
+
+      const unavailable = new FeatureProjectRepositoryError({ reason: "unavailable" });
+      const refused = bind("3", () => Effect.fail(unavailable));
+      expect(
+        (yield* refused.readRecords({ ...query, ids: ["message:small"] })).records,
+      ).toHaveLength(1);
+      expect(yield* reason(refused.readRecords(live))).toBe("unavailable");
+      const moved = { ...thread(), worktreePath: "/workspace/worktree", archivedAt: now };
+      const services = yield* Effect.context<
+        | SqlClient.SqlClient
+        | OrchestrationEventStore.OrchestrationEventStore
+        | ProjectionStore.ProjectionStoreV2
+      >();
+      const changing = bind("3", () =>
+        Effect.succeed({
+          checkout: undefined,
+          verify: commit([
+            event("moved", { type: "thread.metadata-updated", payload: moved }),
+          ]).pipe(Effect.provideContext(services), Effect.orDie),
+        }),
+      );
+      expect(yield* reason(changing.readRecords(live))).toBe("unavailable");
+
+      const small = { kind: "message", ids: ["message:small"] } as const;
+      expect(yield* reason(evidence.readRecords({ ...small, revision }))).toBe("stale");
+      const archived = yield* evidence.readWorkspace;
+      expect(archived.threadArchived).toBe(true);
+      expect(
+        (yield* evidence.readRecords({ ...small, revision: archived.revision })).records,
+      ).toHaveLength(1);
+      yield* commit([
+        event("deleted", { type: "thread.deleted", payload: { ...moved, deletedAt: now } }),
+      ]);
+      const deleted = yield* evidence.readWorkspace;
+      expect(yield* reason(evidence.readRecords({ ...small, revision: deleted.revision }))).toBe(
+        "invalid-scope",
+      );
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect(

@@ -247,7 +247,15 @@ interface SourceOptions {
   readonly pluginId: string;
   readonly policy?: FeatureContextDeclaration["policy"];
   readonly order?: number;
-  readonly read?: "thread" | "linked-pr" | "none" | "execution" | "changes" | "mixed" | "session";
+  readonly read?:
+    | "thread"
+    | "records"
+    | "linked-pr"
+    | "none"
+    | "execution"
+    | "changes"
+    | "mixed"
+    | "session";
   readonly duringRevalidation?: Effect.Effect<void>;
   readonly pause?: Deferred.Deferred<void>;
   readonly entered?: Deferred.Deferred<void>;
@@ -286,6 +294,12 @@ const registrationFor = (
         Effect.gen(function* () {
           const evidence = yield* FeatureEvidence;
           if (options.read === "thread") yield* evidence.readWorkspace;
+          if (options.read === "records") {
+            // A contributor may reuse a revision it kept, so the batch itself must set the fence.
+            const { revision } = yield* host.bind({ scope, isCurrent: Effect.succeed(true) })
+              .readWorkspace;
+            yield* evidence.readRecords!({ kind: "message", ids: ["message:absent"], revision });
+          }
           if (options.read === "linked-pr" || options.read === "mixed")
             yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
           if (options.read === "execution" || options.read === "mixed")
@@ -827,6 +841,7 @@ describe("final plugin context delivery", () => {
       { read: "execution", version: "3", change: "unrelated-thread", stale: false },
       { read: "thread", change: "unrelated-thread", stale: false },
       { read: "thread", change: "message", stale: true },
+      { read: "records", change: "message", stale: true },
       { read: "thread", change: "foreign-owner", stale: true },
     ];
     for (const policy of ["required", "optional"] as const) {

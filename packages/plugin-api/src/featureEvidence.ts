@@ -153,6 +153,35 @@ export const FeatureEvidenceRecord = Schema.Struct({
 });
 export type FeatureEvidenceRecord = typeof FeatureEvidenceRecord.Type;
 
+/** The most JSON one `readRecords` call returns, in the code points `characters` counts. */
+export const FEATURE_EVIDENCE_RECORDS_MAX_CHARACTERS = 1_048_576;
+export const FeatureEvidenceRecordsQuery = Schema.Struct({
+  kind: FeatureEvidenceKind,
+  ids: Schema.Array(recordId).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  revision,
+});
+export type FeatureEvidenceRecordsQuery = typeof FeatureEvidenceRecordsQuery.Type;
+
+export const FeatureEvidenceRecords = Schema.Struct({
+  revision,
+  records: Schema.Array(
+    Schema.Struct({
+      id: recordId,
+      json: Schema.String,
+      characters: position,
+      /** The matching body revision on version 3 turn items. */
+      recordRevision: Schema.optionalKey(turnItemRecordRevision),
+    }),
+  ).check(Schema.isMaxLength(100)),
+  omitted: Schema.Array(
+    Schema.Struct({
+      id: recordId,
+      reason: Schema.Literals(["not-found", "too-large", "budget"]),
+    }),
+  ).check(Schema.isMaxLength(100)),
+});
+export type FeatureEvidenceRecords = typeof FeatureEvidenceRecords.Type;
+
 export const FeatureEvidenceWorkspace = Schema.Struct({
   scope: PluginOperationScope,
   revision,
@@ -358,6 +387,15 @@ export class FeatureEvidence extends Context.Service<
     readonly readRecord: (
       query: FeatureEvidenceRecordQuery,
     ) => Effect.Effect<FeatureEvidenceRecord, FeatureEvidenceError>;
+    /**
+     * Whole records from one snapshot. Absent on hosts that predate it: fall back to readRecord.
+     * Each distinct id is in records or omitted, both in request order. `budget` means the call
+     * was full, so ask again; the first record that is not `too-large` always fits. Read a
+     * `too-large` record, over 1,048,576 characters, in slices with readRecord.
+     */
+    readonly readRecords?: (
+      query: FeatureEvidenceRecordsQuery,
+    ) => Effect.Effect<FeatureEvidenceRecords, FeatureEvidenceError>;
     /**
      * Durable metadata catch-up through a fixed watermark, including deletion/workspace changes.
      * Version 3 includes coalesced execution-owner invalidations, not a replay of every mutation.
