@@ -23,20 +23,24 @@ import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 // Ending well before that lets it show why the query failed, even on a slow connection.
 const CODE_QUERY_DEADLINE_MS = 18_000;
 
+const TRACEDECAY_PLUGIN = "tracedecay/workspace";
+
+export const installCodePlugin = (pluginId = TRACEDECAY_PLUGIN) =>
+  `Code queries need the '${pluginId}' plugin. Install it on this server, turn on Code search in drafts and threads for it in Settings → Plugins, then restart the server. Until then, search the files directly.`;
+
 /** What to tell an agent or an operator about a plugin that gave no answer. */
 const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailure) => {
   if (pluginId === IntelligencePlugins.unreadable)
     return "T3 Code could not read intelligence.json at startup. Check Settings → Plugins on the server and restart.";
   const plugin = `Code query plugin '${pluginId}'`;
-  const setting =
-    "Check Settings → Plugins or T3CODE_PROJECT_CODE_PLUGIN and T3CODE_THREAD_CODE_PLUGIN on this server.";
+  const setting = "Check Settings → Plugins or T3CODE_PROJECT_CODE_PLUGIN on this server.";
   switch (failure) {
     case "timed-out":
       return `${plugin} did not answer within ${CODE_QUERY_DEADLINE_MS / 1000} seconds. Retry with a narrower query.`;
     case "too-large":
       return `${plugin} found more than fits in one answer (at most ${PLUGIN_OPERATION_MAX_BYTES / 1024} KB). Retry with a lower limit.`;
     case "not-installed":
-      return `${plugin} is not installed. ${setting}`;
+      return installCodePlugin(pluginId);
     case "not-running":
       return `${plugin} is installed but not running. It may be disabled or still starting. ${setting}`;
     case "no-code-query":
@@ -82,10 +86,9 @@ export type ThreadCodeReader = (input: {
 }) => Effect.Effect<unknown, ThreadCodePluginFailed | ThreadCodePermissionDenied>;
 
 const selection = Effect.gen(function* () {
-  const configured = yield* IntelligencePlugins.codePlugin;
-  if (!configured) return undefined;
+  const pluginId = yield* IntelligencePlugins.codePlugin;
   const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime));
-  return { ...configured, runtime };
+  return { pluginId, runtime };
 });
 
 /** Looked up for each read: a slow plugin can finish starting after the reader is made. */
@@ -113,20 +116,15 @@ const findCodeQuery = (
 
 /** Run once at startup. `selectedThreadCodeReader` runs again for every WebSocket session. */
 export const warnUnusableThreadCodePlugin = Effect.gen(function* () {
-  const selected = yield* selection;
-  if (selected === undefined) return;
-  const { problem, startup } = findCodeQuery(selected.pluginId, selected.runtime);
+  const { pluginId, runtime } = yield* selection;
+  if (pluginId === undefined) return;
+  const { problem, startup } = findCodeQuery(pluginId, runtime);
   if (problem === undefined || startup === "starting" || startup === "waiting") return;
-  const target = selected.includeProject ? "drafts and saved threads" : "saved threads";
-  yield* Effect.logWarning(
-    `Code queries for ${target} will fail. ${describePluginFailure(selected.pluginId, problem)}`,
-  );
+  yield* Effect.logWarning(`Code queries will fail. ${describePluginFailure(pluginId, problem)}`);
 });
 
 export const selectedThreadCodeReader = Effect.gen(function* () {
-  const selected = yield* selection;
-  if (selected === undefined) return undefined;
-  const { pluginId } = selected;
+  const { pluginId, runtime: features } = yield* selection;
 
   const bind = (
     environmentId: EnvironmentId,
@@ -134,11 +132,16 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
     isSessionCurrent?: Effect.Effect<boolean>,
   ): ThreadCodeReader => {
     const failed = (checkoutPath: string, failure: ProjectCodePluginFailure) =>
-      new ThreadCodePluginFailed({ pluginId, checkoutPath, failure });
+      new ThreadCodePluginFailed({
+        pluginId: pluginId ?? TRACEDECAY_PLUGIN,
+        checkoutPath,
+        failure,
+      });
     const read = Effect.fn("CodeIntelligence.readThreadCode")(function* (
       input: Parameters<ThreadCodeReader>[0],
     ) {
       const fail = (failure: ProjectCodePluginFailure) => failed(input.checkoutPath, failure);
+      if (pluginId === undefined) return yield* fail("not-installed");
       const authorize = Effect.gen(function* () {
         // A session that has ended holds no scope.
         const held =
@@ -150,7 +153,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
           return yield* new ThreadCodePermissionDenied({ requiredScope });
       });
       yield* authorize;
-      const found = findCodeQuery(pluginId, selected.runtime);
+      const found = findCodeQuery(pluginId, features);
       if (found.problem !== undefined) return yield* fail(found.problem);
       const { runtime, tool } = found;
       const toFailure = (error: PluginOperationError): ProjectCodePluginFailure => {
@@ -161,7 +164,6 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       };
       if (input.threadId === undefined) {
         // A draft has no thread or thread evidence. Only the registered project root is in scope.
-        if (!selected.includeProject) return yield* fail("plugin-error");
         const result = yield* runtime
           .queryProjectRoot(
             tool,
@@ -213,5 +215,5 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
         }),
       );
   };
-  return { bind, includeProject: selected.includeProject };
+  return { pluginId, bind };
 });

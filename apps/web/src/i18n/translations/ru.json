@@ -25774,12 +25774,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "Индексация",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "Этот сервер не сообщает об актуальности индекса.",
   "89c76f4859fe07a7": ["Поколение индекса ", ["generation"], " соответствует рабочей копии."],
   "badcd39a1362e33d": [
@@ -25793,16 +25788,18 @@
   "e0a0874f6d657a14": "Некоторые файлы не проиндексированы или ссылки не разрешены. Часть результатов может отсутствовать.",
   "71ff7d1b68d17886": ["Устарел @", ["commit"]],
   "7a3ecdbd47bd6023": "Устарел",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "one": [["count"], " файл изменился с момента индексации."],
+        "few": [["count"], " файла изменились с момента индексации."],
+        "many": [["count"], " файлов изменились с момента индексации."],
+        "other": [["count"], " файла изменилось с момента индексации."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " Следующий запрос по коду обновит индекс."
   ],
   "85af5a165188d20b": "Другой запрос к коду индексирует эту рабочую копию.",
   "602895fa8be50fe2": "Не проиндексирован",
@@ -25963,10 +25960,10 @@
     ["plugin"],
     " нашёл слишком много результатов для одного ответа. Попробуйте сузить поиск."
   ],
-  "52877b48fe2ae5ff": [
-    "На этом сервере для поиска по коду выбран ",
+  "983ddeb944ea0008": [
+    "Для поиска кода нужен плагин ",
     ["plugin"],
-    ", но он не установлен."
+    ". Установите его на этом сервере, включите для него «Поиск кода в черновиках и ветках» в разделе «Настройки → Плагины» в веб-версии или приложении для компьютера, затем перезапустите сервер."
   ],
   "c07746aecd121e8b": [
     "На этом сервере для поиска по коду выбран ",
@@ -26683,8 +26680,6 @@
   "460f477516fd71e4": "On macOS, check System Settings > Privacy & Security > Local Network and allow T3 Code, then retry. Also check that the host is awake and on the same network.",
   "87e4064c6d79bd4c": "Search Facts, Conversations, and Symbols",
   "2f9b5862cca7b098": "Open Project Memory",
-  "4a852ce125dbf7bd": "Index added projects and worktrees with active agents. Worktree indexes are removed when threads settle. When off, checkouts index only when asked a code question.",
-  "42b750b12f771f91": "Automatic code indexing",
   "1fdf38562bbcf86e": "Показывать предполагаемое следующее сообщение в пустом поле ввода после хода Claude или Codex. Tab вставляет его. Каждое — дополнительный кешированный запрос в рамках вашего плана. Нужен Codex 0.165+. Треды Claude обновятся после перезапуска.",
   "350fa079e97eac51": [
     "Clear model evaluations for ",

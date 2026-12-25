@@ -44,7 +44,6 @@ import {
   stageFixtureDistribution,
 } from "./provider-plugin-smoke-selection.ts";
 
-import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
 import { watchServerQuitCache } from "./lib/server-quit-cache-report.ts";
 import {
   checkPreviewOriginRules,
@@ -370,20 +369,6 @@ try {
     }
   } else if (checksFederation) {
     fixtureArtifacts = await serveFixtureArtifacts(3102);
-  }
-  if (values["server-entry"]) {
-    step = "building and querying the packaged code index";
-    await Effect.runPromise(
-      smokeCodeIntelligenceProcess(
-        executable,
-        ["--no-global-search-paths", "--liftoff-only", NodePath.resolve(values["server-entry"])],
-        // This is the app's first start, so Rosetta translates all of it here.
-        values.rosetta ? 360 : undefined,
-      ),
-    );
-    console.log(
-      "Packaged code index check passed: a fresh generation returned its expected caller.",
-    );
   }
   step = "launching the app";
   const platform = HostProcess.Platform.defaultValue();

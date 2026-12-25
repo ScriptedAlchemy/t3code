@@ -696,7 +696,6 @@ it.effect("advertises legacy code methods according to each connection's permiss
       projectCodeTests: true,
       projectCodeAffected: true,
       projectCodePath: true,
-      projectCodeIndexEvents: true,
     };
     const services = layerServerConfigRpcServices("code-config").pipe(
       Layer.merge(
@@ -741,7 +740,6 @@ it.effect("advertises legacy code methods according to each connection's permiss
       projectCodeTests: false,
       projectCodeAffected: false,
       projectCodePath: false,
-      projectCodeIndexEvents: false,
       projectCodeFileHistory: true,
     });
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),

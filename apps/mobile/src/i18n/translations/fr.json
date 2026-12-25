@@ -7589,10 +7589,10 @@
     ["plugin"],
     " a trouvé trop de résultats pour une seule réponse. Essayez une recherche plus précise."
   ],
-  "52877b48fe2ae5ff": [
-    "Ce serveur est configuré pour rechercher du code avec ",
+  "983ddeb944ea0008": [
+    "La recherche de code nécessite ",
     ["plugin"],
-    ", qui n’est pas installé."
+    ". Installez-le sur ce serveur, activez « Recherche de code dans les brouillons et les fils » dans Paramètres → Plugins sur le web ou l’application de bureau, puis redémarrez le serveur."
   ],
   "c07746aecd121e8b": [
     "Ce serveur est configuré pour rechercher du code avec ",
@@ -14746,12 +14746,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "Indexation",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "Ce serveur n’indique pas la fraîcheur de l’index.",
   "89c76f4859fe07a7": [
     "La génération d’index ",
@@ -14769,16 +14764,16 @@
   "e0a0874f6d657a14": "Certains fichiers ne sont pas indexés ou des références ne sont pas résolues. Des résultats peuvent manquer.",
   "71ff7d1b68d17886": ["Obsolète @", ["commit"]],
   "7a3ecdbd47bd6023": "Obsolète",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "one": [["count"], " fichier a changé depuis l’indexation."],
+        "other": [["count"], " fichiers ont changé depuis l’indexation."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " La prochaine requête de code actualise l’index."
   ],
   "85af5a165188d20b": "Une autre requête de code indexe cette copie de travail.",
   "602895fa8be50fe2": "Non indexé",
@@ -15317,8 +15312,6 @@
   ],
   "1fe03c7ca050f4ff": "Hides details",
   "95b49a7fe24ad207": "Shows paths and how to fix it",
-  "42b750b12f771f91": "Automatic code indexing",
-  "08db2758f8ed6149": "Index a project when you add it, and a worktree while an agent works in it. A worktree's index is removed when its thread settles. While this is off, a checkout only indexes when something asks it a code question.",
   "e1a5cece23a5a9c8": "hide offline environments",
   "76a31c99fcd34015": "legacy",
   "1c0cb0cb37c85a9b": "plan mode",

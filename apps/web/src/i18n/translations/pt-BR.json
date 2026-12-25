@@ -24215,12 +24215,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "Indexando",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "Este servidor não informa se o índice está atualizado.",
   "89c76f4859fe07a7": ["A geração do índice ", ["generation"], " corresponde à cópia de trabalho."],
   "badcd39a1362e33d": [
@@ -24234,16 +24229,16 @@
   "e0a0874f6d657a14": "Alguns arquivos não estão indexados ou há referências não resolvidas. Podem faltar resultados.",
   "71ff7d1b68d17886": ["Desatualizado @", ["commit"]],
   "7a3ecdbd47bd6023": "Desatualizado",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "one": [["count"], " arquivo mudou desde a indexação."],
+        "other": [["count"], " arquivos mudaram desde a indexação."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " A próxima consulta de código atualiza o índice."
   ],
   "85af5a165188d20b": "Outra consulta de código está indexando esta cópia de trabalho.",
   "602895fa8be50fe2": "Não indexado",
@@ -24404,10 +24399,10 @@
     ["plugin"],
     " encontrou resultados demais para uma única resposta. Tente uma busca mais específica."
   ],
-  "52877b48fe2ae5ff": [
-    "Este servidor está configurado para buscar código com ",
+  "983ddeb944ea0008": [
+    "A pesquisa de código precisa do ",
     ["plugin"],
-    ", que não está instalado."
+    ". Instale-o neste servidor, ative “Pesquisa de código em rascunhos e conversas” em Configurações → Plugins na web ou no desktop e reinicie o servidor."
   ],
   "c07746aecd121e8b": [
     "Este servidor está configurado para buscar código com ",
@@ -25120,8 +25115,6 @@
   "460f477516fd71e4": "On macOS, check System Settings > Privacy & Security > Local Network and allow T3 Code, then retry. Also check that the host is awake and on the same network.",
   "87e4064c6d79bd4c": "Search Facts, Conversations, and Symbols",
   "2f9b5862cca7b098": "Open Project Memory",
-  "4a852ce125dbf7bd": "Index added projects and worktrees with active agents. Worktree indexes are removed when threads settle. When off, checkouts index only when asked a code question.",
-  "42b750b12f771f91": "Automatic code indexing",
   "1fdf38562bbcf86e": "Mostra uma próxima mensagem prevista no editor vazio após um turno do Claude ou do Codex. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
   "350fa079e97eac51": [
     "Clear model evaluations for ",

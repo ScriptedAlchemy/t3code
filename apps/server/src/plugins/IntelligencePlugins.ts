@@ -100,7 +100,6 @@ export const forget = Effect.fn("IntelligencePlugins.forget")(function* (
 
 export function resolve(environment: NodeJS.ProcessEnv, saved: Choices = {}) {
   const project = environment.T3CODE_PROJECT_CODE_PLUGIN?.trim();
-  const thread = environment.T3CODE_THREAD_CODE_PLUGIN?.trim();
   const memory = environment.T3CODE_PROJECT_MEMORY_PLUGIN?.trim();
   const summaries = environment.T3CODE_CONVERSATION_SUMMARY_PLUGIN?.trim();
   const legacyMemory =
@@ -109,9 +108,8 @@ export function resolve(environment: NodeJS.ProcessEnv, saved: Choices = {}) {
   const installed = environment.T3CODE_FEATURE_PLUGINS === undefined ? saved : {};
   return {
     code: {
-      pluginId: project || thread || installed.code,
-      overridden: Boolean(project || thread),
-      includeProject: Boolean(project || !thread),
+      pluginId: project || installed.code,
+      overridden: Boolean(project),
     },
     memory: {
       pluginId: memory || (legacyMemory ? undefined : installed.memory),
@@ -125,9 +123,7 @@ export const selected = Effect.gen(function* () {
   return resolve(yield* HostProcess.Environment, yield* AtStartup);
 });
 
-export const codePlugin = Effect.map(selected, ({ code: { pluginId, includeProject } }) =>
-  pluginId ? { pluginId, includeProject } : undefined,
-);
+export const codePlugin = Effect.map(selected, ({ code }) => code.pluginId);
 
 export function supports(
   release: InstalledFeatureRelease,

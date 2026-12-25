@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { projectCodeIndexBadge } from "@t3tools/client-runtime/projectCode";
+import { needsCodePlugin, projectCodeIndexBadge } from "@t3tools/client-runtime/projectCode";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react";
 
@@ -44,7 +44,13 @@ export function CodeIndexBadge(props: {
   if (freshness.data === null && freshness.error === null) return null;
   const badge =
     freshness.data === null
-      ? { label: m(msg("Unavailable")), tone: "muted" as const, detail: freshness.error ?? "" }
+      ? {
+          label: needsCodePlugin(freshness.failure)
+            ? m(msg("Not installed"))
+            : m(msg("Unavailable")),
+          tone: "muted" as const,
+          detail: freshness.error ?? "",
+        }
       : projectCodeIndexBadge(freshness.data.index, m);
   return (
     <Badge

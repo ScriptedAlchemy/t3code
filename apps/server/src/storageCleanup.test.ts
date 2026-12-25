@@ -26,7 +26,6 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
-import * as CodeIntelligence from "./project/knowledge/CodeIntelligence.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -372,18 +371,9 @@ const cleanupFixture = (
     };
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
     const activated = yield* Deferred.make<void>();
-    const indexRemovals: string[] = [];
-    let onIndexRemoval: Effect.Effect<void> = Effect.void;
     const context = yield* Layer.build(
       StorageCleanup.layer.pipe(Layer.provide(WorktreeBranches.layer)),
     ).pipe(
-      Effect.provideService(CodeIntelligence.CodeIntelligence, {
-        removeCheckoutIndex: (checkoutPath: string) =>
-          Effect.gen(function* () {
-            yield* onIndexRemoval;
-            indexRemovals.push(checkoutPath);
-          }),
-      } as unknown as CodeIntelligence.CodeIntelligence["Service"]),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
         ...git,
         execute: (input) =>
@@ -698,10 +688,6 @@ const cleanupFixture = (
       gitInspections: () => gitInspections,
       worktreeListCalls: () => [...worktreeListCalls],
       fullStatusCalls: () => fullStatusCalls,
-      indexRemovals: () => indexRemovals,
-      setOnIndexRemoval: (hook: Effect.Effect<void>) => {
-        onIndexRemoval = hook;
-      },
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
       pullRequestLookups,
@@ -3829,19 +3815,6 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.live("removes a worktree's code index with the worktree, not while keeping it", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const { service, fs, worktree, indexRemovals } = yield* cleanupFixture();
-        yield* fs.writeFileString(`${worktree}/tracked.txt`, "edited\n");
-        expect((yield* service.runNow).entries[0]?.outcome).toBe("kept");
-        expect(indexRemovals()).toEqual([]);
-        yield* fs.writeFileString(`${worktree}/tracked.txt`, "original\n");
-        expect((yield* service.runNow).entries[0]?.outcome).toBe("removed");
-        expect(indexRemovals()).toEqual([worktree]);
-      }),
-    ),
-  );
   it.live("follows a branch the agent switched to and removes the worktree next pass", () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -3936,44 +3909,37 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.live.each(["final status checks", "code index cleanup"] as const)(
-    "keeps a detached worktree when its holding ref goes during %s",
-    (phase) =>
-      runCleanupTest(
-        Effect.gen(function* () {
-          const git = yield* GitVcsDriver.GitVcsDriver;
-          let localChangeChecks = 0;
-          let repo = "";
-          const removeHoldingRef = Effect.suspend(() =>
-            git.execute({ operation: "test", cwd: repo, args: ["tag", "--delete", "keeper"] }),
-          ).pipe(Effect.orDie, Effect.asVoid);
-          const { service, command, worktree, ...fixture } = yield* cleanupFixture().pipe(
-            Effect.provideService(GitVcsDriver.GitVcsDriver, {
-              ...git,
-              execute: (input) =>
-                Effect.gen(function* () {
-                  if (
-                    phase === "final status checks" &&
-                    input.operation === "StorageCleanup.localChanges" &&
-                    ++localChangeChecks === 2
-                  )
-                    yield* removeHoldingRef;
-                  return yield* git.execute(input);
-                }),
-            }),
-          );
-          repo = fixture.repo;
-          if (phase === "code index cleanup") fixture.setOnIndexRemoval(removeHoldingRef);
-          yield* command(worktree, ["switch", "--detach"]);
-          yield* command(worktree, ["commit", "--allow-empty", "-m", "detached work"]);
-          yield* command(worktree, ["tag", "keeper"]);
-          expect((yield* service.runNow).entries[0]).toMatchObject({
-            outcome: "kept",
-            reason: "Worktree history has commits no branch or tag holds",
-          });
-          expect(yield* fixture.fs.exists(worktree)).toBe(true);
-        }),
-      ),
+  it.live("keeps a detached worktree when its holding ref goes during final status checks", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        let localChangeChecks = 0;
+        let repo = "";
+        const removeHoldingRef = Effect.suspend(() =>
+          git.execute({ operation: "test", cwd: repo, args: ["tag", "--delete", "keeper"] }),
+        ).pipe(Effect.orDie, Effect.asVoid);
+        const { service, command, worktree, ...fixture } = yield* cleanupFixture().pipe(
+          Effect.provideService(GitVcsDriver.GitVcsDriver, {
+            ...git,
+            execute: (input) =>
+              Effect.gen(function* () {
+                if (input.operation === "StorageCleanup.localChanges" && ++localChangeChecks === 2)
+                  yield* removeHoldingRef;
+                return yield* git.execute(input);
+              }),
+          }),
+        );
+        repo = fixture.repo;
+        yield* command(worktree, ["switch", "--detach"]);
+        yield* command(worktree, ["commit", "--allow-empty", "-m", "detached work"]);
+        yield* command(worktree, ["tag", "keeper"]);
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Worktree history has commits no branch or tag holds",
+        });
+        expect(yield* fixture.fs.exists(worktree)).toBe(true);
+      }),
+    ),
   );
   it.live("keeps a detached worktree while a Git operation is in progress", () =>
     runCleanupTest(

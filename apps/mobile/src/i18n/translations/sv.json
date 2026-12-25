@@ -7497,10 +7497,10 @@
     ["plugin"],
     " hittade för mycket för ett enda svar. Prova en snävare sökning."
   ],
-  "52877b48fe2ae5ff": [
-    "Den här servern är inställd på att söka i kod med ",
+  "983ddeb944ea0008": [
+    "Kodsökning kräver ",
     ["plugin"],
-    ", som inte är installerat."
+    ". Installera det på den här servern, slå på ”Kodsökning i utkast och trådar” för det i Inställningar → Plugins på webben eller datorn och starta sedan om servern."
   ],
   "c07746aecd121e8b": [
     "Den här servern är inställd på att söka i kod med ",
@@ -14542,12 +14542,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "Indexerar",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "Den här servern rapporterar inte hur aktuellt indexet är.",
   "89c76f4859fe07a7": ["Indexgeneration ", ["generation"], " matchar utcheckningen."],
   "badcd39a1362e33d": [
@@ -14561,16 +14556,16 @@
   "e0a0874f6d657a14": "Vissa filer är inte indexerade eller har olösta referenser. Resultat kan saknas.",
   "71ff7d1b68d17886": ["Inaktuellt @", ["commit"]],
   "7a3ecdbd47bd6023": "Inaktuellt",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "one": [["count"], " fil har ändrats sedan indexeringen."],
+        "other": [["count"], " filer har ändrats sedan indexeringen."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " Nästa kodfråga uppdaterar indexet."
   ],
   "85af5a165188d20b": "En annan kodfråga indexerar den här utcheckningen.",
   "602895fa8be50fe2": "Inte indexerat",
@@ -15109,8 +15104,6 @@
   ],
   "1fe03c7ca050f4ff": "Hides details",
   "95b49a7fe24ad207": "Shows paths and how to fix it",
-  "42b750b12f771f91": "Automatic code indexing",
-  "08db2758f8ed6149": "Index a project when you add it, and a worktree while an agent works in it. A worktree's index is removed when its thread settles. While this is off, a checkout only indexes when something asks it a code question.",
   "e1a5cece23a5a9c8": "hide offline environments",
   "76a31c99fcd34015": "legacy",
   "1c0cb0cb37c85a9b": "plan mode",

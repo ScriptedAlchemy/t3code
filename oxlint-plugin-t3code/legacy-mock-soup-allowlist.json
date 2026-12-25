@@ -218,8 +218,6 @@
   "apps/server/src/project/conversationSummaries/ConversationSummaries.test.ts",
   "apps/server/src/project/externalHistory/ExternalHistory.test.ts",
   "apps/server/src/project/knowledge/AssistedLearning.test.ts",
-  "apps/server/src/project/knowledge/CodeIndexReactor.test.ts",
-  "apps/server/src/project/knowledge/CodeIntelligence.test.ts",
   "apps/server/src/project/knowledge/HolographicMemory.unavailable.test.ts",
   "apps/server/src/project/knowledge/MemoryCuration.test.ts",
   "apps/server/src/project/knowledge/ProjectKnowledge.test.ts",

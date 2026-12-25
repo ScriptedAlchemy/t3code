@@ -73,7 +73,6 @@
         "stories/*.story.ts",
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
-        "src/project/knowledge/codeIntelligenceWorkerThread.ts!",
         "scripts/check-thread-continuation-runtime.ts",
         "scripts/cli.ts",
         "scripts/check-feature-preview-runtime.ts",

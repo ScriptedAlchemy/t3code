@@ -56,7 +56,6 @@ import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
 import * as WorktreeBranches from "./orchestration-v2/WorktreeBranches.ts";
-import * as CodeIntelligence from "./project/knowledge/CodeIntelligence.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
@@ -241,7 +240,7 @@ function heldForLimitRecovery(
 }
 
 /** PR metadata refreshes must not reset the inactivity clock. */
-export function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
+function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
   return Math.max(
     ...[
       thread.createdAt,
@@ -254,7 +253,7 @@ export function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): nu
 }
 
 /** Only a complete subagent or side chat chain within this worktree shares ownership. */
-export function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
+function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
   threads: ReadonlyArray<T>,
 ) {
   if (threads.length === 1) return threads[0];
@@ -282,7 +281,7 @@ export function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | 
   return owner;
 }
 
-export function worktreeSettlementChain(
+function worktreeSettlementChain(
   thread: OrchestrationV2ThreadShell,
   byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
   now: number,
@@ -356,7 +355,6 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const worktreeBranches = yield* WorktreeBranches.WorktreeBranches;
-  const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
   const gitManager = yield* GitManager.GitManager;
   const terminals = yield* TerminalManager.TerminalManager;
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
@@ -1592,7 +1590,6 @@ const make = Effect.gen(function* () {
           phase === "teardown" ? nestedCheckouts : undefined,
         );
         if (measureReason !== null) return { keep: measureReason, force: false, bytes };
-        yield* codeIntelligence.removeCheckoutIndex(checkoutPath);
         const active = yield* activityBlocker;
         if (active !== null) return { keep: active, force: false, bytes };
         const observed = yield* worktreeBranches.observe(checkoutPath);
@@ -2081,7 +2078,6 @@ const make = Effect.gen(function* () {
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
-              yield* codeIntelligence.removeCheckoutIndex(worktreePath);
               const blockedSinceLease = yield* blockedSinceCheck(true);
               if (blockedSinceLease !== null) return keep(blockedSinceLease);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
@@ -2467,8 +2463,6 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const pathReason = yield* worktreePathReason(worktreePath);
             if (pathReason !== null) return keep(pathReason);
-            // Stop builds while their sources still exist, then recheck activity and checkout safety.
-            yield* codeIntelligence.removeCheckoutIndex(worktreePath);
             const blockedBeforeRemoval = yield* blockedSinceCheck(true);
             if (blockedBeforeRemoval !== null) return keep(blockedBeforeRemoval);
             const observed = yield* worktreeBranches.observe(worktreePath);

@@ -1025,7 +1025,6 @@ export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
 export const DESKTOP_FILE_EXCLUSIONS = [
   // Self-contained platform packages ship from extraResources, which keeps their real paths and nested node_modules.
   "!**/node_modules/@cursor/sdk-*/**/*",
-  "!**/node_modules/@colbymchenry/codegraph-*/**/*",
   `!apps/desktop/prod-resources/${PACKAGED_PLUGIN_DEFAULTS_DIR}`,
   `!apps/desktop/prod-resources/${PACKAGED_PLUGIN_DEFAULTS_DIR}/**/*`,
   "!apps/desktop/prod-resources/platform-packages",
@@ -1084,8 +1083,6 @@ export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
 export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
   "**/node_modules/@cursor/sdk-*",
   "**/node_modules/@cursor/sdk-*/**",
-  "**/node_modules/@colbymchenry/codegraph-*",
-  "**/node_modules/@colbymchenry/codegraph-*/**",
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*",
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
   "**/node_modules/.bin",
@@ -1107,7 +1104,7 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-// Codegraph requires its unpacked JS and nested dependencies, alongside native sidecars.
+// Self-contained platform packages ship unpacked, alongside native sidecars.
 export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 1800;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
@@ -1503,7 +1500,6 @@ export function resolveMergedStageDependencies(input: {
 // electron-builder drops nested node_modules from app files, so these bundles ship verbatim as extraResources.
 const SELF_CONTAINED_PLATFORM_PACKAGES = [
   { packageName: "@cursor/sdk", platformPrefix: "sdk-" },
-  { packageName: "@colbymchenry/codegraph", platformPrefix: "codegraph-" },
 ] as const;
 
 /** Lookups from inside the archive fall through to this real resources tree. */

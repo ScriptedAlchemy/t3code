@@ -77,11 +77,8 @@ import { selectedFactSearchScoring } from "../src/project/knowledge/factSearchSc
 import { makeMemoryPlan } from "../src/project/knowledge/recallPlan.ts";
 import * as ProviderDriverCatalog from "../src/provider/ProviderDriverCatalog.ts";
 import { PullRequestService } from "../src/pullRequest/PullRequestService.ts";
-import * as ServerSettings from "../src/serverSettings.ts";
-import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
-import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import { layerProjectCodeRpc } from "../src/ws.ts";
 
@@ -273,13 +270,7 @@ const runtimeLayer = (layout: Layout) => {
     Layer.provideMerge(hostLayer(layout)),
   );
   const code = Layer.mergeAll(CodeIntelligence.layer, FileHistory.layer).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ServerSettings.layerTest(),
-        GitVcsDriver.layerVcs,
-        WorkspaceEntries.layer.pipe(Layer.provideMerge(WorkspacePaths.layer)),
-      ),
-    ),
+    Layer.provide(WorkspacePaths.layer),
   );
   return code.pipe(
     Layer.provideMerge(runtime),
@@ -557,7 +548,6 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
         Effect.gen(function* () {
           const runtime = yield* FeatureRuntime.FeatureRuntime;
           const entry = runtime.catalog.find((row) => row.pluginId === pluginId);
-          const code = yield* CodeIntelligence.CodeIntelligence;
           const draftResult = yield* wsQuery(draft);
           const savedResult = yield* wsQuery(saved);
           const denied = yield* wsQuery(draft, [AuthOrchestrationReadScope]).pipe(Effect.flip);
@@ -569,7 +559,6 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
             savedResult,
             denied,
             decisions,
-            builtInIndex: yield* code.hasCheckoutIndex(layout.repo),
             summaries: yield* summaryPlans,
             scores: yield* searchScores,
           };
@@ -612,7 +601,6 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
         NodeAssert.deepStrictEqual(observed.scores, offersScoring ? [0.5, 0.3, 1.5] : undefined),
       );
       yield* check(phase, "summary generation and retrieval use the installed plugin", () => {
-        NodeAssert.equal(observed.builtInIndex, false);
         NodeAssert.deepStrictEqual(observed.summaries, {
           chunks: [9],
           scores: [1],
@@ -633,20 +621,18 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       });
       const observed = yield* withRuntime(
         Effect.gen(function* () {
-          const code = yield* CodeIntelligence.CodeIntelligence;
           const failed = yield* wsQuery(draft).pipe(Effect.flip);
           const plan = yield* makeMemoryPlan(absentContainer);
           const planned = plan
             ? yield* plan(projectId, curation, () => true).pipe(Effect.flip)
             : undefined;
-          return { failed, planned, builtInIndex: yield* code.hasCheckoutIndex(layout.repo) };
+          return { failed, planned };
         }),
       );
-      yield* check(phase, "queries fail closed instead of using the built-in index", () => {
+      yield* check(phase, "queries fail closed", () => {
         NodeAssert.equal(observed.failed._tag, "analysis-failed");
         NodeAssert.match(observed.failed.settingsProblem ?? "", /intelligence\.json/);
         NodeAssert.equal(observed.failed.plugin, undefined);
-        NodeAssert.equal(observed.builtInIndex, false);
         NodeAssert.equal(observed.planned?._tag, "FeatureServiceError", String(observed.planned));
       });
       const recovered = yield* catalog.change({ action: "resetInvalidIntelligence" });
@@ -677,25 +663,18 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       });
       const observed = yield* withRuntime(
         Effect.gen(function* () {
-          const code = yield* CodeIntelligence.CodeIntelligence;
-          yield* code.refresh(draft);
-          const draftResult = yield* wsQuery(draft);
+          const failed = yield* wsQuery(draft).pipe(Effect.flip);
           const plan = yield* makeMemoryPlan(absentContainer);
           const decisions = plan ? yield* plan(projectId, curation, () => true) : undefined;
-          return {
-            draftResult,
-            decisions,
-            builtInIndex: yield* code.hasCheckoutIndex(layout.repo),
-          };
+          return { failed, decisions };
         }),
       );
-      yield* check(phase, "drafts use the built-in index again", () => {
-        NodeAssert.equal(observed.draftResult.checkoutPath, layout.repo);
-        NodeAssert.deepStrictEqual(observed.draftResult.nodes.map((node) => node.name).toSorted(), [
-          "greet",
-          "separate",
-        ]);
-        NodeAssert.equal(observed.builtInIndex, true);
+      yield* check(phase, "code queries ask for the plugin", () => {
+        NodeAssert.equal(observed.failed._tag, "analysis-failed");
+        NodeAssert.deepStrictEqual(observed.failed.plugin, {
+          id: pluginId,
+          failure: "not-installed",
+        });
       });
       yield* check(phase, "memory planning stays on the plugin", () =>
         NodeAssert.equal(observed.decisions?.length, 2),
@@ -709,7 +688,7 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
           selection({ memory: true, summaries: true }),
         );
       });
-      return "With code switched off, drafts used the built-in index while memory stayed on the plugin. Disabled the plugin.";
+      return "With code switched off, code queries asked for the plugin while memory stayed on the plugin. Disabled the plugin.";
     }
     case "disabled": {
       const listed = yield* catalog.list();
@@ -725,7 +704,6 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       const observed = yield* withRuntime(
         Effect.gen(function* () {
           const runtime = yield* FeatureRuntime.FeatureRuntime;
-          const code = yield* CodeIntelligence.CodeIntelligence;
           const plan = yield* makeMemoryPlan(absentContainer);
           return {
             entry: runtime.catalog.find((row) => row.pluginId === pluginId),
@@ -734,7 +712,7 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
             planned: plan
               ? yield* plan(projectId, curation, () => true).pipe(Effect.flip)
               : undefined,
-            draftResult: yield* code.refresh(draft).pipe(Effect.andThen(wsQuery(draft))),
+            failed: yield* wsQuery(draft).pipe(Effect.flip),
           };
         }),
       );
@@ -743,11 +721,11 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
         NodeAssert.equal(observed.summary.reason, "unavailable");
         NodeAssert.equal(observed.scoring._tag, "FeatureServiceError");
         NodeAssert.equal(observed.planned?._tag, "FeatureServiceError", String(observed.planned));
-        NodeAssert.equal(observed.draftResult.checkoutPath, layout.repo);
+        NodeAssert.equal(observed.failed._tag, "analysis-failed");
       });
       const rolledBack = yield* catalog.change({ action: "rollback", kind: "feature" });
       yield* check(phase, "roll back", () => NodeAssert.equal(rolledBack.restartRequired, true));
-      return "Memory planning failed while the plugin was disabled and drafts stayed built-in. Rolled back the selection.";
+      return "Memory planning failed while the plugin was disabled and code queries failed. Rolled back the selection.";
     }
     case "rolled-back": {
       const listed = yield* catalog.list();
@@ -761,25 +739,20 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       const observed = yield* withRuntime(
         Effect.gen(function* () {
           const runtime = yield* FeatureRuntime.FeatureRuntime;
-          const code = yield* CodeIntelligence.CodeIntelligence;
           const plan = yield* makeMemoryPlan(absentContainer);
           return {
             entry: runtime.catalog.find((row) => row.pluginId === pluginId),
             decisions: plan ? yield* plan(projectId, curation, () => true) : undefined,
-            savedResult: yield* code.refresh(saved).pipe(Effect.andThen(wsQuery(saved))),
+            failed: yield* wsQuery(saved).pipe(Effect.flip),
           };
         }),
       );
       yield* check(phase, "routing after rollback", () => {
         NodeAssert.equal(observed.entry?.available, true);
         NodeAssert.equal(observed.decisions?.length, 2);
-        NodeAssert.equal(observed.savedResult.checkoutPath, layout.worktree);
-        NodeAssert.deepStrictEqual(observed.savedResult.nodes.map((node) => node.name).toSorted(), [
-          "greet",
-          "worktreeOnly",
-        ]);
+        NodeAssert.equal(observed.failed._tag, "analysis-failed");
       });
-      return "Rollback restored plugin memory planning and kept the saved thread on its built-in worktree index.";
+      return "Rollback restored plugin memory planning and left code search switched off.";
     }
   }
 });

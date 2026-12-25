@@ -1,8 +1,6 @@
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as CodeIntelligence from "../../project/knowledge/CodeIntelligence.ts";
-import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
-import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as FileHistory from "../../project/knowledge/FileHistory.ts";
 import { EnvironmentToolkit } from "./environment/tools.ts";
 import { expect, it } from "effect-rstest";
@@ -1265,12 +1263,7 @@ it.effect("replays an attachment send after the client loses the reply", () => {
   );
 });
 const layerProjectCodeToolkit = McpHttpServer.layerProjectCodeToolkit.pipe(
-  Layer.provide(
-    CodeIntelligence.layer.pipe(
-      Layer.provide(WorkspaceEntries.layer),
-      Layer.provide(GitVcsDriver.layerVcs),
-    ),
-  ),
+  Layer.provide(CodeIntelligence.layer),
   Layer.provide(FileHistory.layer),
 );
 

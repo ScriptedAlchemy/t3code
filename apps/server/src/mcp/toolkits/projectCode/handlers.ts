@@ -6,6 +6,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as CodeIntelligence from "../../../project/knowledge/CodeIntelligence.ts";
 import {
+  installCodePlugin,
   selectedThreadCodeReader,
   warnUnusableThreadCodePlugin,
 } from "../../../project/knowledge/threadCodeReader.ts";
@@ -28,18 +29,14 @@ const queryFailure = (
         code: "invalid_request",
         message: "The selected thread does not belong to this project.",
       });
-    case "CodeIntelligencePathOutsideCheckout":
+    case "WorkspacePathOutsideRootError":
       return new OrchestratorMcpFailure({
         code: "invalid_request",
         message: "The selected path is outside the registered project checkout.",
       });
-    case "CodeIntelligenceInspectionFailed":
-      return new OrchestratorMcpFailure({
-        code: "orchestration_error",
-        message: `The code graph query failed for '${error.path}' (${error.reason}).`,
-      });
     case "ThreadCodePermissionDenied":
       return new OrchestratorMcpFailure({ code: "capability_denied", message: error.message });
+    case "CodeIntelligenceInvalidResult":
     case "ThreadCodePluginFailed":
       return new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
     default:
@@ -69,36 +66,39 @@ const handlers = (
           });
         }
         const code = yield* CodeIntelligence.CodeIntelligence;
-        let readThread;
-        if (reader && (input.threadId !== undefined || reader.includeProject)) {
-          if (
-            input.threadId === undefined &&
-            caller !== undefined &&
-            (caller.projectId !== input.projectId || caller.archivedAt !== null)
-          ) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "A thread session can only query its own active project.",
-            });
-          }
-          const sessionId = scope.client?.sessionId ?? scope.thread?.providerSessionId;
-          if (!sessionId || scope.client?.linked) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "A plugin code query requires a directly authenticated caller.",
-            });
-          }
-          readThread = reader.bind(
-            scope.environmentId,
-            {
-              sessionId,
-              scopes: scope.capabilities.has("orchestration")
-                ? [AuthFilesystemReadScope, AuthOrchestrationReadScope]
-                : [AuthFilesystemReadScope],
-            },
-            scope.isSessionCurrent,
-          );
+        if (reader.pluginId === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: installCodePlugin(),
+          });
         }
+        if (
+          input.threadId === undefined &&
+          caller !== undefined &&
+          (caller.projectId !== input.projectId || caller.archivedAt !== null)
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "A thread session can only query its own active project.",
+          });
+        }
+        const sessionId = scope.client?.sessionId ?? scope.thread?.providerSessionId;
+        if (!sessionId || scope.client?.linked) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "A plugin code query requires a directly authenticated caller.",
+          });
+        }
+        const readThread = reader.bind(
+          scope.environmentId,
+          {
+            sessionId,
+            scopes: scope.capabilities.has("orchestration")
+              ? [AuthFilesystemReadScope, AuthOrchestrationReadScope]
+              : [AuthFilesystemReadScope],
+          },
+          scope.isSessionCurrent,
+        );
         const result = yield* code.query(input, readThread).pipe(Effect.mapError(queryFailure));
         // Digests are most of a large answer and agents never compare them. The empty string keeps
         // the result valid for a linked server that decodes it with the full schema.

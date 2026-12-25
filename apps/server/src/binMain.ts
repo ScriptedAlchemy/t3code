@@ -25,10 +25,6 @@ export async function runCliCommand() {
   if (command === "__github-cli") {
     const { runAgentGitHubCli } = await import("./sourceControl/agentGitHubCli.ts");
     await runAgentGitHubCli(process.argv[3]!, process.argv.slice(4));
-  } else if (command === "__code-intelligence") {
-    const { hostCodeIntelligenceWorker } =
-      await import("./project/knowledge/codeIntelligenceProcess.ts");
-    hostCodeIntelligenceWorker();
   } else if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
     removeWorktreeContents(process.argv[3]!);
