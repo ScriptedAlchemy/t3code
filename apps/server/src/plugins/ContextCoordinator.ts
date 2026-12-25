@@ -37,6 +37,7 @@ import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import { hostTracingContext } from "./FeatureServiceBindings.ts";
 import {
+  leaveOnInterrupt,
   ProjectStorageObservation,
   unavailableProjectStorage,
 } from "./FeatureProjectStorageStore.ts";
@@ -211,12 +212,25 @@ export const layer = Layer.effect(
       return Object.freeze(shown ? request : { ...request, text: input.text });
     });
 
+    // Callbacks that ignored their time limit and still run, at most one of each kind per thread.
+    const overdue = new Set<string>();
     const call = Effect.fn("ContextCoordinator.call")(function* <A>(
+      kind: "collect" | "revalidate" | "summarizeHandoff" | "transition",
       entry: Collected | Omit<Collected, "items">,
       request: FeatureContextRequest,
       effect: Effect.Effect<A, ContextCallbackError, FeatureContextServices>,
     ) {
       const { registration, reads, inconsistent } = entry;
+      const { pluginId, generation, declaration } = registration;
+      const callKey = [
+        kind,
+        pluginId,
+        generation,
+        declaration.localId,
+        request.scope.threadId,
+      ].join("\0");
+      if (overdue.has(callKey))
+        return yield* new ContextPreparationError({ reason: "unavailable", pluginId });
       const evidenceVersion = registration.evidenceVersion ?? "1";
       // The first read of a source is the revision the items came from. A later read that disagrees
       // means the contributor combined two states, so its entry is stale rather than re-fenced.
@@ -284,12 +298,11 @@ export const layer = Layer.effect(
               ),
             });
       const { projectWorker } = registration;
-      let callback = effect;
+      let open = true;
       let queryProjectWorker: FeatureContextInvocation["Service"]["queryProjectWorker"];
       if (projectWorker !== undefined && boundEvidence !== undefined) {
         const { query, checkouts } = projectWorker;
         const hostContext = yield* Effect.context<never>();
-        let open = true;
         const unavailable = () => new FeatureContextReadError({ reason: "unavailable" });
         const verifyWorkspace = Effect.gen(function* () {
           if (!open || !registration.isCurrent()) return yield* unavailable();
@@ -335,16 +348,9 @@ export const layer = Layer.effect(
           Effect.updateContext<never, never>(() => hostContext),
           Effect.mapError(unavailable),
         );
-        callback = effect.pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              open = false;
-            }),
-          ),
-        );
       }
       const invocation = registration.invocation(request);
-      return yield* callback.pipe(
+      return yield* effect.pipe(
         Effect.provideService(FeatureContextInvocation, {
           ...invocation,
           ...(queryProjectWorker && { queryProjectWorker }),
@@ -400,10 +406,23 @@ export const layer = Layer.effect(
         Effect.provideService(EvidenceChangeObservation, {
           record: (source) => record({ ...sourceOf(source.scope), revision: source.revision }),
         }),
-        // No plugin scope outlives its callback, so no plugin work can overlap provider I/O.
+        // No plugin scope outlives its callback, so its work cannot overlap provider I/O unless it
+        // refuses to be interrupted.
         Effect.scoped,
         // Keep the caller's host services (including its SQL client) out of plugin callbacks.
         Effect.updateContext<never, never>(hostTracingContext),
+        (work) =>
+          leaveOnInterrupt(work, (fiber) =>
+            Effect.sync(() => {
+              overdue.add(callKey);
+              fiber.addObserver(() => overdue.delete(callKey));
+            }),
+          ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            open = false;
+          }),
+        ),
         Effect.raceFirst(
           Deferred.await(registration.closed).pipe(
             Effect.andThen(
@@ -510,6 +529,7 @@ export const layer = Layer.effect(
                   inconsistent: { value: false },
                 };
                 const items = yield* call(
+                  "collect",
                   state,
                   request,
                   invoke(
@@ -639,6 +659,7 @@ export const layer = Layer.effect(
                   for (const entry of valid) {
                     const { registration } = entry;
                     const result = yield* call(
+                      "revalidate",
                       entry,
                       request,
                       invoke(
@@ -863,6 +884,7 @@ export const layer = Layer.effect(
             });
             if (!(yield* isCurrent())) return undefined;
             const proposal = yield* call(
+              "transition",
               { registration, reads, inconsistent },
               request,
               invoke(
@@ -930,6 +952,7 @@ export const layer = Layer.effect(
         inconsistent: { value: false },
       };
       const summaries = yield* call(
+        "summarizeHandoff",
         state,
         request,
         invoke(
