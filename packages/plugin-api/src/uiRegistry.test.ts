@@ -637,6 +637,43 @@ describe("retained composer controller", () => {
     unsubscribe();
     owner.dispose();
   });
+
+  it("refuses every action that expects a revision other than the current one", () => {
+    const initial = intent().snapshot;
+    const model = { instanceId: "codex", model: "known" };
+    const calls: string[] = [];
+    const accept = (name: string) => () => {
+      calls.push(name);
+      return true;
+    };
+    const owner = createComposerController(initial, {
+      appendText: accept("append"),
+      replaceText: accept("replace"),
+      requestSubmit: accept("submit"),
+      requestInteractionMode: accept("mode"),
+      requestModelSelection: accept("model"),
+    });
+    const { actions } = owner.controller;
+    const run = (options?: { readonly expectedRevision: number }) => [
+      actions.appendText("text", options),
+      actions.replaceText("text", options),
+      actions.requestSubmit(options),
+      actions.requestInteractionMode("plan", options),
+      actions.requestModelSelection(model, options),
+    ];
+    const all = ["append", "replace", "submit", "mode", "model"];
+    const read = { expectedRevision: initial.revision };
+    expect(run(read)).toEqual(all.map(() => true));
+    expect(calls.splice(0)).toEqual(all);
+
+    owner.publish({ ...initial, text: "Newer text", revision: initial.revision + 1 });
+    expect(run(read)).toEqual(all.map(() => false));
+    expect(calls).toEqual([]);
+    expect(run({ expectedRevision: initial.revision + 1 })).toEqual(all.map(() => true));
+    // Without an expected revision an action applies to whatever the draft is now.
+    expect(run()).toEqual(all.map(() => true));
+    owner.dispose();
+  });
 });
 
 describe("feature browser contribution registration", () => {

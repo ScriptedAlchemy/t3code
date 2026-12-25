@@ -168,14 +168,27 @@ export interface ComposerSnapshot {
   readonly availableModels: ReadonlyArray<ComposerAvailableModel>;
 }
 
+export interface ComposerActionOptions {
+  /** Refuses the action unless this is still the current snapshot's `revision`. */
+  readonly expectedRevision?: number;
+}
+
 export interface ComposerActions {
-  readonly appendText: (text: string) => boolean | void;
-  readonly replaceText: (text: string) => boolean | void;
+  /** Older hosts ignore the expectedRevision option. */
+  readonly supportsExpectedRevision?: boolean;
+  readonly appendText: (text: string, options?: ComposerActionOptions) => boolean | void;
+  readonly replaceText: (text: string, options?: ComposerActionOptions) => boolean | void;
   /** Refused until the snapshot shows every mode and model choice already accepted. */
-  readonly requestSubmit: () => boolean | void;
+  readonly requestSubmit: (options?: ComposerActionOptions) => boolean | void;
   /** Both choices are refused while a message waits to send or is being sent. */
-  readonly requestInteractionMode: (mode: ProviderInteractionMode) => boolean | void;
-  readonly requestModelSelection: (choice: ComposerModelChoice) => boolean | void;
+  readonly requestInteractionMode: (
+    mode: ProviderInteractionMode,
+    options?: ComposerActionOptions,
+  ) => boolean | void;
+  readonly requestModelSelection: (
+    choice: ComposerModelChoice,
+    options?: ComposerActionOptions,
+  ) => boolean | void;
 }
 
 export interface ComposerController {
@@ -366,10 +379,15 @@ export interface UiPlugin {
 export function createComposerController(
   initialSnapshot: ComposerSnapshot,
   actions: ComposerActions,
+  committedRevision?: () => number,
 ) {
   let snapshot = Object.freeze({ ...initialSnapshot });
   let active = true;
   const listeners = new Set<() => void>();
+  const isCurrent = (options?: ComposerActionOptions) =>
+    active &&
+    (!committedRevision || committedRevision() === snapshot.revision) &&
+    (options?.expectedRevision === undefined || options.expectedRevision === snapshot.revision);
   const controller: ComposerController = Object.freeze({
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
@@ -379,13 +397,17 @@ export function createComposerController(
       };
     },
     actions: Object.freeze({
-      appendText: (text: string) => active && actions.appendText(text),
-      replaceText: (text: string) => active && actions.replaceText(text),
-      requestSubmit: () => active && actions.requestSubmit(),
-      requestInteractionMode: (mode: ProviderInteractionMode) =>
-        active && actions.requestInteractionMode(mode),
-      requestModelSelection: (choice: ComposerModelChoice) =>
-        active && actions.requestModelSelection(choice),
+      supportsExpectedRevision: true,
+      appendText: (text: string, options?: ComposerActionOptions) =>
+        isCurrent(options) && actions.appendText(text),
+      replaceText: (text: string, options?: ComposerActionOptions) =>
+        isCurrent(options) && actions.replaceText(text),
+      requestSubmit: (options?: ComposerActionOptions) =>
+        isCurrent(options) && actions.requestSubmit(),
+      requestInteractionMode: (mode: ProviderInteractionMode, options?: ComposerActionOptions) =>
+        isCurrent(options) && actions.requestInteractionMode(mode),
+      requestModelSelection: (choice: ComposerModelChoice, options?: ComposerActionOptions) =>
+        isCurrent(options) && actions.requestModelSelection(choice),
     }),
   });
   return Object.freeze({
@@ -630,6 +652,7 @@ function createComposerContributionLease(
       getSnapshot: controller.getSnapshot,
       subscribe: controller.subscribe,
       actions: Object.freeze({
+        supportsExpectedRevision: actions.supportsExpectedRevision === true,
         appendText: guard(actions.appendText),
         replaceText: guard(actions.replaceText),
         requestSubmit: guard(actions.requestSubmit),

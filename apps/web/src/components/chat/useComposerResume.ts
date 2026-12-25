@@ -113,8 +113,10 @@ export function useComposerResume(input: ComposerResumeInput) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
       // Read before the first await: the composer follows the route, so after the user switches
-      // threads it holds the other thread's model.
-      const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+      // threads it holds the other thread's model and mode.
+      const context = composerRef.current?.getSendContext();
+      const modelSelection = context?.selectedModelSelection;
+      const resumeMode = context?.interactionMode ?? interactionMode;
       const createdAt = new Date().toISOString();
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId,
@@ -123,7 +125,7 @@ export function useComposerResume(input: ComposerResumeInput) {
           ? { branch: localCheckoutBranchMismatch.currentBranch }
           : {}),
         runtimeMode,
-        interactionMode,
+        interactionMode: resumeMode,
       });
       if (settingsResult._tag === "Failure") return settingsResult;
       const turnResult = await startThreadTurn({
@@ -139,7 +141,7 @@ export function useComposerResume(input: ComposerResumeInput) {
             attachments: [],
           },
           runtimeMode,
-          interactionMode,
+          interactionMode: resumeMode,
           dispatchMode: "start",
         },
       });

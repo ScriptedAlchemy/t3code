@@ -45,6 +45,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { draftFanoutSelectionsAtom, draftSendState } from "~/components/chat/chatViewSend";
 import { ComposerControl } from "~/components/chat/ComposerControl";
+import { ComposerExtensionSurface as HostComposerExtensionSurface } from "~/components/chat/ComposerExtensionSurface";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -1356,6 +1357,86 @@ it.each(["thread", "draft"] as const)(
     );
   },
 );
+
+it("refuses a plugin's actions that expect an older draft", async () => {
+  await using composer = await openChoiceComposer("plugin-stale-draft", "thread");
+  const { actions, getSnapshot, target } = composer;
+  expect(actions.supportsExpectedRevision).toBe(true);
+  const read = { expectedRevision: getSnapshot().revision };
+  const store = useComposerDraftStore.getState();
+  await act(() => store.setPrompt(target, "Typed since then"));
+  await rs.waitFor(() => expect(getSnapshot().text).toBe("Typed since then"));
+  expect(actions.replaceText("Rewritten", read)).toBe(false);
+  expect(actions.requestInteractionMode("plan", read)).toBe(false);
+  expect(actions.requestModelSelection(pluginModel, read)).toBe(false);
+  expect(actions.requestSubmit(read)).toBe(false);
+  expect(getSnapshot()).toMatchObject({
+    text: "Typed since then",
+    interactionMode: "default",
+    modelSelection: { model: "gpt-5.4" },
+  });
+  expect(dispatches()).toHaveLength(0);
+
+  await act(() =>
+    expect(actions.replaceText("Rewritten", { expectedRevision: getSnapshot().revision })).toBe(
+      true,
+    ),
+  );
+  await rs.waitFor(() => expect(getSnapshot().text).toBe("Rewritten"));
+});
+
+function ReplaceDuringCommit({
+  revision,
+  record,
+}: {
+  readonly revision: number;
+  readonly record: (result: boolean | void) => void;
+}) {
+  const { actions } = useComposerController();
+  // Runs before the host publishes the snapshot of the same commit.
+  useLayoutEffect(() => {
+    if (revision > 0) record(actions.replaceText("Late", { expectedRevision: revision - 1 }));
+  }, [actions, revision, record]);
+  return null;
+}
+
+it("refuses the previous revision while the host commits the next one", async () => {
+  using _environment = installFakeEnvironment([], { acceptCommands: true });
+  using _plugin = installChoicePlugin();
+  const edit = rs.fn(() => true);
+  const record = rs.fn<(result: boolean | void) => void>();
+  const view = (revision: number) => (
+    <HostComposerExtensionSurface
+      snapshot={{
+        environmentId: ENVIRONMENT_ID,
+        projectId: null,
+        threadId: null,
+        draftKey: "commit-order-draft",
+        revision,
+        text: `Draft ${revision}`,
+        attachmentCount: 0,
+        canEdit: true,
+        canSubmit: true,
+        disabledReason: null,
+        isRunning: false,
+        interactionMode: "default",
+        modelSelection: null,
+        availableModels: [],
+      }}
+      onEdit={edit}
+      onSubmit={() => true}
+      onInteractionMode={() => true}
+      onModel={() => true}
+    >
+      <ReplaceDuringCommit revision={revision} record={record} />
+    </HostComposerExtensionSurface>
+  );
+  // The host surface needs no router.
+  await using screen = await render(view(0), { router: false });
+  await screen.rerender(view(1));
+  expect(record.mock.calls).toEqual([[false]]);
+  expect(edit).not.toHaveBeenCalled();
+});
 
 it("checks plan mode against the provider a plugin just chose", async () => {
   const claude = { instanceId: "claudeAgent", model: "claude-opus-4-6" };

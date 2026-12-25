@@ -141,18 +141,23 @@ function createHostComposerController(
   submit: ComposerExtensionSubmit,
   chooseInteractionMode: ComposerExtensionInteractionMode,
   chooseModel: ComposerExtensionModel,
+  committedRevision: () => number,
 ) {
   const origin = Object.freeze({
     environmentId: snapshot.environmentId,
     draftKey: snapshot.draftKey,
   });
-  return createComposerController(snapshot, {
-    appendText: (text) => edit(origin, text, "append"),
-    replaceText: (text) => edit(origin, text, "replace"),
-    requestSubmit: () => submit(origin),
-    requestInteractionMode: (mode) => chooseInteractionMode(origin, mode),
-    requestModelSelection: (choice) => chooseModel(origin, choice),
-  } satisfies ComposerActions);
+  return createComposerController(
+    snapshot,
+    {
+      appendText: (text) => edit(origin, text, "append"),
+      replaceText: (text) => edit(origin, text, "replace"),
+      requestSubmit: () => submit(origin),
+      requestInteractionMode: (mode) => chooseInteractionMode(origin, mode),
+      requestModelSelection: (choice) => chooseModel(origin, choice),
+    } satisfies ComposerActions,
+    committedRevision,
+  );
 }
 
 function ComposerExtensionActionButton(props: ComposerActionButtonProps) {
@@ -231,12 +236,21 @@ export function ComposerExtensionSurface({
   children,
   layoutParts,
 }: ComposerExtensionSurfaceProps & { readonly snapshot: ComposerSnapshot }) {
+  // A child layout effect can act before the host publishes this commit's snapshot.
+  const committedRevision = useStableCallback(() => snapshot.revision);
   const edit = useStableCallback(onEdit);
   const submit = useStableCallback(onSubmit);
   const chooseInteractionMode = useStableCallback(onInteractionMode);
   const chooseModel = useStableCallback(onModel);
   const [owner] = useState(() =>
-    createHostComposerController(snapshot, edit, submit, chooseInteractionMode, chooseModel),
+    createHostComposerController(
+      snapshot,
+      edit,
+      submit,
+      chooseInteractionMode,
+      chooseModel,
+      committedRevision,
+    ),
   );
   const isLayout = layoutParts !== undefined;
   const hasCommands = useUiCompositionValue((snapshot) => snapshot.commands.length > 0);

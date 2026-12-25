@@ -140,6 +140,12 @@ on:
       - apps/web/src/components/chat/timelineRowContext.ts
       - apps/web/src/components/chat/usePendingThreadRequests.ts
       - apps/web/src/components/chat/composerSubmission*
+      - apps/web/src/components/chat/chatViewSend*
+      - apps/web/src/components/chat/useComposerSend*
+      - apps/web/src/components/chat/useComposerResume*
+      - apps/web/src/components/chat/useMultipleModelSend*
+      - apps/web/src/composerDraftStore*
+      - apps/web/src/components/Sidebar*
       - apps/web/src/components/diffs/StyledDiffCodeView*
       - apps/web/src/components/files/FileSelectionToolbar*
       - apps/web/src/components/files/ReadOnlySourcePreview*
