@@ -256,7 +256,7 @@ export const layer = Layer.effect(
         const observe = <Value extends { readonly revision: string }, Error>(
           read: Effect.Effect<Value, Error>,
         ) => read.pipe(Effect.tap(({ revision }) => recordScope(revision)));
-        const { readCheckoutIdentity, readWorkspaceWithRepositories } = evidence;
+        const { readCheckoutIdentity, readRecords, readWorkspaceWithRepositories } = evidence;
         return FeatureEvidence.of({
           ...evidence,
           readWorkspace: observe(evidence.readWorkspace),
@@ -267,6 +267,13 @@ export const layer = Layer.effect(
           readRecord: Effect.fn("ContextCoordinator.readRecord")((query) =>
             observe(evidence.readRecord(query)),
           ),
+          ...(readRecords === undefined
+            ? {}
+            : {
+                readRecords: Effect.fn("ContextCoordinator.readRecords")((query) =>
+                  observe(readRecords(query)),
+                ),
+              }),
           ...(readCheckoutIdentity === undefined
             ? {}
             : {
