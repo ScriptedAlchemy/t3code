@@ -15,6 +15,7 @@ import {
   type ComposerContextClipboardFragment,
   type ComposerContextRecord,
   type EnvironmentId,
+  type PluginOperationScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts";
 import {
@@ -32,6 +33,7 @@ import {
   asKnownContextRecord,
   composerContextImportLookupIds,
   isSameComposerContextPayload,
+  isSamePluginContext,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
   previewAnnotationFromRecord,
@@ -43,7 +45,10 @@ import {
   terminalContextReference,
 } from "~/lib/composerContextRecords";
 import { assetEnvironment } from "~/state/assets";
-import { copiedComposerAttachmentFile } from "~/lib/copiedComposerAttachments";
+import {
+  copiedComposerAttachmentFile,
+  copiedComposerPlugin,
+} from "~/lib/copiedComposerAttachments";
 import {
   countQuestionAttachments,
   holdQuestionAttachmentPreparation,
@@ -66,6 +71,7 @@ import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import {
+  pluginContextMatchesScope,
   replaceComposerContextReferences,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -78,6 +84,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { countPreparingComposerImages, invalidatePendingSubmit } from "./preparingComposerImages";
+import { admitPastedComposerContext } from "./composerContextAction";
 import type { QueuedAttachmentContextBinding } from "./composerContextUndo";
 import { matchRestorableQueuedAttachment } from "./queuedMessageEdit";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -109,6 +116,8 @@ export function useComposerContextImport(input: {
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly attachmentTargetKey: string;
   readonly questionAttachmentTarget: DraftId | null;
+  /** Null where the composer cannot send plugin context. */
+  readonly extensionScope: PluginOperationScope | null;
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
@@ -132,6 +141,7 @@ export function useComposerContextImport(input: {
     attachmentDraftTarget,
     attachmentTargetKey,
     questionAttachmentTarget,
+    extensionScope,
     pendingUserInputs,
     composerContextRecords,
     composerImages,
@@ -595,8 +605,37 @@ export function useComposerContextImport(input: {
   };
   const importContextFragment = (
     fragment: ComposerContextClipboardFragment,
-  ): ReadonlyMap<string, string> =>
-    importContextRecords(fragment.records, fragment.source.environmentId);
+  ): ReadonlyMap<string, string> => {
+    const rewritten = new Map(
+      importContextRecords(fragment.records, fragment.source.environmentId),
+    );
+    if (!extensionScope) return rewritten;
+    const target = scopeThreadRef(extensionScope.environmentId, extensionScope.threadId);
+    // A refused record keeps its unresolved link, which blocks the send until it is removed.
+    for (const reference of fragment.records) {
+      const pasted = copiedComposerPlugin(fragment.source.environmentId, reference);
+      if (!pasted) continue;
+      const store = useComposerDraftStore.getState();
+      const held = store
+        .getComposerDraft(target)
+        ?.extensionContexts?.find((record) => isSamePluginContext(record, pasted));
+      if (held) {
+        rewritten.set(pasted.contextId, held.contextId);
+        continue;
+      }
+      if (
+        pasted.scopePolicy === "remove" &&
+        !pluginContextMatchesScope(pasted.scope, extensionScope)
+      ) {
+        rewritten.set(pasted.contextId, "");
+        continue;
+      }
+      const admitted = admitPastedComposerContext(extensionScope, pasted);
+      if (admitted && store.addExtensionContext(target, admitted, { appendReference: false }))
+        rewritten.set(pasted.contextId, admitted.contextId);
+    }
+    return rewritten;
+  };
   const importContextFragmentStable = useStableCallback(importContextFragment);
 
   return {

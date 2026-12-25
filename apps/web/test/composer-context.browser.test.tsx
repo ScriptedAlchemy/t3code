@@ -4,6 +4,7 @@ import {
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   ComposerContextId,
+  EnvironmentId,
   ThreadId,
   WS_METHODS,
   type PluginContextRecord,
@@ -15,6 +16,14 @@ import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import { defineComposerContextCodec, type PluginSearchQuery } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
+import {
+  copiedComposerPlugin,
+  rememberCopiedComposerAttachments,
+} from "~/lib/copiedComposerAttachments";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -42,6 +51,7 @@ import {
 } from "./fakeEnvironment";
 import { act, render } from "./render";
 import {
+  admitPastedComposerContext,
   bindComposerContext,
   prepareComposerContext,
   prepareInlineComposerContexts,
@@ -234,8 +244,114 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
       await pressKeys("{ControlOrMeta>}s{/ControlOrMeta}");
       await rs.waitFor(() => expect(held()?.extensionContexts).toEqual([record]));
       expect(held()?.prompt.trimEnd()).toBe(prompt.trimEnd());
-      prompt = held()!.prompt;
+
       requests.length = 0;
+      const fireClipboard = (type: "cut" | "paste", clipboardData: DataTransfer) =>
+        act(() => {
+          document
+            .querySelector('[data-testid="composer-editor"]')!
+            .dispatchEvent(
+              new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }),
+            );
+        });
+      const copied = new DataTransfer();
+      await page.getByTestId("composer-editor").click();
+      await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
+      await fireClipboard("cut", copied);
+      await rs.waitFor(() => expect(held()?.extensionContexts ?? []).toEqual([]));
+      const fragment = copied.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
+      expect(fragment).toContain(record.contextId);
+      for (const value of [fragment, decodeURIComponent(copied.getData("text/html"))]) {
+        expect(value).not.toContain("recall 7");
+        expect(value).not.toContain("private-key");
+        expect(value).not.toContain("decisions/7");
+      }
+      await fireClipboard("paste", copied);
+      await rs.waitFor(() => expect(held()?.extensionContexts).toHaveLength(1));
+      const { prepared: _preview, ...unprepared } = record;
+      const pasted = held()!.extensionContexts![0]!;
+      expect(pasted).toEqual({ ...unprepared, contextId: expect.any(String) });
+      // A new id proves the clipboard supplied it, not the draft's undo history.
+      expect(pasted.contextId).not.toBe(record.contextId);
+      expect(held()!.prompt).toContain(formatComposerContextReference(pasted));
+      await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
+      await fireClipboard("paste", copied);
+      expect(held()?.extensionContexts).toEqual([pasted]);
+      record = pasted;
+      prompt = held()!.prompt;
+
+      const [receipt] = rememberCopiedComposerAttachments(ENVIRONMENT_ID, new Map(), [record]);
+      expect(copiedComposerPlugin(ENVIRONMENT_ID, receipt!)).toEqual(pasted);
+      expect(copiedComposerPlugin(EnvironmentId.make("other"), receipt!)).toBeUndefined();
+      expect(
+        copiedComposerPlugin(ENVIRONMENT_ID, { ...receipt!, label: "changed" }),
+      ).toBeUndefined();
+      rememberCopiedComposerAttachments(ENVIRONMENT_ID, new Map(), [record]);
+      expect(copiedComposerPlugin(ENVIRONMENT_ID, receipt!)).toBeUndefined();
+
+      const elsewhere = { ...scope, threadId: ThreadId.make("other") };
+      const pasteForeign = async (
+        scopePolicy: PluginContextRecord["scopePolicy"],
+        external = false,
+      ) => {
+        const foreign = {
+          ...record,
+          contextId: ComposerContextId.make(`foreign-${scopePolicy}`),
+          label: `Foreign ${scopePolicy}`,
+          scope: elsewhere,
+          scopePolicy,
+          prepared: { releaseId: "v1", text: "forged text", sources: record.sources },
+        };
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/plain", ` and ${formatComposerContextReference(foreign)}`);
+        clipboardData.setData(
+          COMPOSER_CONTEXT_CLIPBOARD_MIME,
+          encodeComposerContextFragment({
+            version: 1,
+            source: { environmentId: ENVIRONMENT_ID },
+            records: external
+              ? [foreign]
+              : rememberCopiedComposerAttachments(ENVIRONMENT_ID, new Map(), [foreign]),
+          })!,
+        );
+        await page.getByTestId("composer-editor").click();
+        // Collapse past the end, since a click can land on the chip and select it.
+        await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}{ArrowRight}");
+        await fireClipboard("paste", clipboardData);
+        await rs.waitFor(() => expect(held()?.prompt).not.toBe(prompt));
+        const result = held()!;
+        await act(() => useComposerDraftStore.getState().setPrompt(target, prompt));
+        await rs.waitFor(() => expect(held()?.extensionContexts).toEqual([record]));
+        return result;
+      };
+      const external = await pasteForeign("retain", true);
+      expect(external.extensionContexts).toEqual([record]);
+      const blocked = await pasteForeign("block");
+      expect(blocked.extensionContexts).toEqual([record]);
+      expect(blocked.prompt).toContain("t3-context://v1/plugin/foreign-block");
+      const removed = await pasteForeign("remove");
+      expect(removed.extensionContexts).toEqual([record]);
+      expect(removed.prompt).not.toContain("Foreign remove");
+      const retained = await pasteForeign("retain");
+      expect(retained.extensionContexts).toHaveLength(2);
+      expect(retained.extensionContexts![1]).toMatchObject({ scope: elsewhere });
+      expect(JSON.stringify(retained.extensionContexts)).not.toContain("forged text");
+
+      const admit = (change: Partial<PluginContextRecord> = {}) =>
+        admitPastedComposerContext(scope, { ...record, ...change });
+      expect(admit()).not.toBeNull();
+      expect(admit({ codecId: "missing", required: false })).toBeNull();
+      for (const change of [
+        { codecId: "missing" },
+        { schemaVersion: 2 },
+        { payload: "unreadable" },
+        { scope: elsewhere },
+      ])
+        expect(admit(change)).toBeNull();
+      await setSession({ ...owner, permissions: [AuthOrchestrationReadScope] });
+      expect(admit()).toBeNull();
+      await setSession(owner);
+      expect(requests).toEqual([]);
     } else {
       await act(() => {
         useComposerDraftStore.getState().setPrompt(target, prompt);

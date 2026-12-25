@@ -15,6 +15,7 @@ import type { PluginSearchQuery } from "@t3tools/plugin-api/ui";
 import type { RegisteredContextCodec } from "@t3tools/plugin-api/ui-registry";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   hasUnavailablePluginContext,
   pluginContextMatchesScope,
 } from "@t3tools/shared/composerContextReferences";
@@ -23,6 +24,7 @@ import { AsyncResult } from "effect/reactivity";
 import { createHostFeatureClient } from "~/federation/featureClient";
 import { createFeatureClientLifetime } from "~/federation/featureClientLifetime";
 import { getUiComposition } from "~/federation/uiComposition";
+import { copyablePluginContextRecord } from "~/lib/composerContextRecords";
 import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject, readThreadShell } from "~/state/entities";
@@ -359,6 +361,29 @@ export function resolveInlineComposerContexts(
     bindings.push({ record, live: { owner, codec: entry.codec } });
   }
   return bindings;
+}
+
+/**
+ * Admits a pasted record under the live checks a send makes in this thread. The clipboard grants
+ * nothing: the copy gets a new id, loses any prepared text, and is read again on send.
+ */
+export function admitPastedComposerContext(
+  scope: PluginOperationScope,
+  pasted: PluginContextRecord,
+): PluginContextRecord | null {
+  const record = {
+    ...copyablePluginContextRecord(pasted),
+    contextId: ComposerContextId.make(randomUUID()),
+  };
+  const prompt = formatComposerContextReference(record);
+  const binding = resolveInlineComposerContexts(scope, prompt, [record])?.[0];
+  if (!binding?.live) return null;
+  try {
+    binding.live.codec.decode(structuredClone(record.payload));
+  } catch {
+    return null;
+  }
+  return record;
 }
 
 const sameSources = (

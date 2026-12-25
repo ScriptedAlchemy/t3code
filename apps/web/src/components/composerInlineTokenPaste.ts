@@ -85,6 +85,8 @@ export function importPastedComposerText(
     return id ? ComposerContextId.make(id) : undefined;
   };
   const text = replaceComposerContextReferences(pastedText, (occurrence) => {
+    // An empty id marks plugin context whose policy removes it outside its own scope.
+    if (rewrittenIds.get(occurrence.contextId) === "") return "";
     const contextId = nextId(occurrence.contextId);
     return contextId
       ? formatComposerContextReference({

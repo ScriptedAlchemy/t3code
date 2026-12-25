@@ -72,6 +72,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   clampManagedRuntimeMode,
+  COMPOSER_CONTEXT_MAX_RECORDS,
   isRuntimeModeAbove,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1880,13 +1881,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           );
       }),
     ];
+    const plugins = (inlinePluginContexts ?? []).filter((record) => wanted.has(record.contextId));
+    records.push(...rememberCopiedComposerAttachments(environmentId, copiedFiles, plugins));
     if (records.length === 0) return null;
     const fragment = encodeComposerContextFragment({
       version: 1,
       source: { environmentId, ...(activeThread ? { threadId: activeThread.id } : {}) },
-      records,
+      // A paste refuses the whole fragment when it holds more than this.
+      records: records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
     });
-    if (fragment) rememberCopiedComposerAttachments(environmentId, copiedFiles);
     return fragment;
   };
   const copyComposerSnapshot = async (imageId: string) => {
@@ -1938,6 +1941,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentDraftTarget,
     attachmentTargetKey,
     questionAttachmentTarget,
+    extensionScope,
     pendingUserInputs,
     composerContextRecords,
     composerImages,

@@ -19,6 +19,7 @@ import {
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
   CommandId,
+  COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
   MessageId,
   AuthSessionId,
@@ -607,6 +608,34 @@ describe("composerDraftStore context persistence", () => {
     const other = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other"));
     store.setPrompt(other, prompt, { ...restore, scope: { ...scope, ...other } });
     expect(store.getComposerDraft(other)?.extensionContexts ?? []).toEqual([]);
+  });
+
+  it("registers pasted plugin chips without a second link, up to the record limit", () => {
+    const store = useComposerDraftStore.getState();
+    const record = (index: number): PluginContextRecord => ({
+      version: 1,
+      kind: "plugin",
+      contextId: ComposerContextId.make(`decision-${index}`),
+      pluginId: "example/plugin",
+      codecId: "citation",
+      schemaVersion: 1,
+      required: true,
+      scope: { ...threadRef, projectId: ProjectId.make("project") },
+      scopePolicy: "block",
+      label: "Decision",
+      sources: [],
+      payload: index,
+    });
+    store.setPrompt(threadRef, "Compare");
+    for (let index = 0; index < COMPOSER_CONTEXT_MAX_RECORDS; index++)
+      expect(store.addExtensionContext(threadRef, record(index), { appendReference: false })).toBe(
+        true,
+      );
+    const overflow = record(COMPOSER_CONTEXT_MAX_RECORDS);
+    expect(store.addExtensionContext(threadRef, overflow, { appendReference: false })).toBe(false);
+    const draft = store.getComposerDraft(threadRef);
+    expect(draft?.prompt).toBe("Compare");
+    expect(draft?.extensionContexts).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS);
   });
 
   it("keeps cited extension requests scoped across reload, move, removal and send", () => {

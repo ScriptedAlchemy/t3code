@@ -915,7 +915,11 @@ interface ComposerDraftStoreState {
   addRestoredMessage: (threadRef: ComposerThreadTarget, restored: RestoredHeldMessage) => void;
   setExtensionContext: (target: ScopedThreadRef, context: ComposerContextDraft | null) => boolean;
   /** Adds an inline record and its reference, at the caret when the composer is open. */
-  addExtensionContext: (target: ScopedThreadRef, record: PluginContextRecord) => boolean;
+  addExtensionContext: (
+    target: ScopedThreadRef,
+    record: PluginContextRecord,
+    options?: { readonly appendReference?: boolean },
+  ) => boolean;
   /** Swaps every inline record at once. Refuses if the draft no longer holds the ones that were read. */
   replaceExtensionContexts: (
     target: ScopedThreadRef,
@@ -3881,7 +3885,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set({ draftsByThreadKey });
           return true;
         },
-        addExtensionContext: (target, record) => {
+        addExtensionContext: (target, record, options) => {
           const key = resolveComposerDraftKey(get(), target);
           const before = key ? get().draftsByThreadKey[key] : undefined;
           if (
@@ -3890,7 +3894,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             (before?.extensionContexts?.length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS
           )
             return false;
-          const placedAtCaret = contextInsertionHandlers.get(key)?.([record]) ?? false;
+          const keepsPrompt =
+            options?.appendReference === false ||
+            (contextInsertionHandlers.get(key)?.([record]) ?? false);
           set((state) => {
             const existing = state.draftsByThreadKey[key] ?? createEmptyThreadDraft();
             return {
@@ -3898,7 +3904,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...state.draftsByThreadKey,
                 [key]: {
                   ...existing,
-                  prompt: placedAtCaret
+                  prompt: keepsPrompt
                     ? existing.prompt
                     : ensureInlineContextReferences(existing.prompt, [record]),
                   extensionContexts: [...(existing.extensionContexts ?? []), record],

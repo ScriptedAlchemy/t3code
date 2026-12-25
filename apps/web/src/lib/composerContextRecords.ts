@@ -25,6 +25,7 @@ import type {
   KnownComposerContextRecord,
   MessageId,
   OrchestrationMessageContext,
+  PluginContextRecord,
   PreviewAnnotationContextRecord,
   PreviewAnnotationPayload,
   ResponseContextRecord,
@@ -616,6 +617,21 @@ export function copyableAttachmentContextRecord(
     uploadedAttachmentContextRecord(attachment, upload) ??
     (attachment.file ? attachmentContextRecord({ attachment, attachmentId: attachment.id }) : null)
   );
+}
+
+/** Prepared text is a private preview that only its own draft may hold. */
+export function copyablePluginContextRecord(record: PluginContextRecord): PluginContextRecord {
+  const { prepared: _preview, ...copyable } = record;
+  return copyable;
+}
+
+/** Sources can move on after a copy, so their revisions do not make a different chip. */
+export function isSamePluginContext(left: PluginContextRecord, right: PluginContextRecord) {
+  const identity = (record: PluginContextRecord): PluginContextRecord => ({
+    ...copyablePluginContextRecord(record),
+    sources: record.sources.map(({ sourceId }) => ({ sourceId, sourceRevision: "*" })),
+  });
+  return isSameComposerContextPayload(identity(left), identity(right));
 }
 
 export function attachmentContextRecord(
