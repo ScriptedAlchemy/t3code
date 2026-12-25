@@ -1731,7 +1731,12 @@ const make = Effect.gen(function* () {
         runId: input.runId,
       });
     }
-    if (input.followRestart === true && explicitRun !== undefined) {
+    // A queued run can start before the command takes the thread lock, so the choice between
+    // cancelling and interrupting it is made under that lock.
+    if (
+      explicitRun !== undefined &&
+      (input.followRestart === true || explicitRun.status === "queued")
+    ) {
       const result = yield* orchestrator.interruptRunFollowingRestart({
         type: "run.interrupt",
         threadId: input.threadId,
@@ -1760,15 +1765,6 @@ const make = Effect.gen(function* () {
           readonly status: ThreadManagementTerminalRunStatus;
         },
       } as const;
-    }
-    if (explicitRun?.status === "queued") {
-      const dispatch = yield* orchestrator.dispatch({
-        type: "queued-run.cancel",
-        commandId: input.commandId,
-        threadId: input.threadId,
-        runId: explicitRun.id,
-      });
-      return { type: "interrupt_requested", run: explicitRun, dispatch } as const;
     }
     const interruptibleRun = latestActiveRun(target);
     if (interruptibleRun === undefined) {

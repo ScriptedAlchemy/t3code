@@ -16951,6 +16951,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...steersReachedByInterrupt(command, runId),
     }) as const;
 
+  // Nothing reached a provider yet. Stop keeps what the user wrote in the held queue, as it does
+  // for the rest of the thread; a later run would release a held agent message, so that one ends.
+  const dispatchQueuedRunInterrupt = Effect.fn("Orchestrator.dispatchQueuedRunInterrupt")(
+    function* (input: {
+      readonly command: RunInterruptCommand;
+      readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+      readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "subagents">;
+      readonly run: OrchestrationV2Run;
+    }) {
+      const { command, events, projection, run } = input;
+      const {
+        messages: [message],
+      } = yield* loadProjectionForCommand(command, ["messages"], {
+        messageIds: [run.userMessageId],
+      });
+      const isKept =
+        command.holdQueue === true &&
+        message !== undefined &&
+        queuedMessageOwner(message) === "user" &&
+        message.scheduledTaskId === undefined;
+      if (!isKept) {
+        yield* dispatchQueuedRunCancel(
+          { ...command, type: "queued-run.cancel", runId: run.id },
+          events,
+        );
+      }
+      if (command.holdQueue !== true) return;
+      yield* holdStoppedThread({
+        command,
+        events,
+        projection: isKept
+          ? projection
+          : { ...projection, runs: projection.runs.filter(({ id }) => id !== run.id) },
+        cohortRunIds: [],
+        now: yield* DateTime.now,
+      });
+    },
+  );
+
   const dispatchRunInterrupt = Effect.fn("Orchestrator.dispatchRunInterrupt")(function* (
     command: RunInterruptCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -16980,6 +17019,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const projection = { ...records, turnItems };
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    if (run?.status === "queued") {
+      yield* dispatchQueuedRunInterrupt({ command, events, projection, run });
+      return cancelDeferredSteers(command, run.id);
+    }
     const {
       nodes: [rootNode],
     } = yield* loadProjectionForCommand(command, ["nodes"], {
@@ -17328,7 +17371,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (providerTurn === undefined) {
-      if (command.markSettled === true && !isActiveRun(run) && run.status !== "queued") {
+      if (command.markSettled === true && !isActiveRun(run)) {
         yield* markStoppedRun({
           command,
           events,
@@ -17340,12 +17383,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       // Force stop picked this run before it settled; one that ended meanwhile has nothing to stop.
-      if (
-        command.allowAlreadySettled === true &&
-        !hasBackgroundWork &&
-        !isActiveRun(run) &&
-        run.status !== "queued"
-      ) {
+      if (command.allowAlreadySettled === true && !hasBackgroundWork && !isActiveRun(run)) {
         return;
       }
       return yield* new OrchestratorDispatchError({
@@ -21248,7 +21286,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
-          (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
+          // Stop finds the queued run it names already held.
+          (command.type === "run.interrupt" &&
+            (command.allowAlreadySettled === true || command.holdQueue === true)) ||
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
