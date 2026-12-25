@@ -40,7 +40,8 @@ export const transactionRemember = defineFeatureCommand({
       description: "The revision returned by Read project note. Read again after a conflict.",
     }),
   }),
-  output: Schema.Struct({ note: Schema.String }),
+  // T3 keeps results in command receipts, which forgetting a note does not erase.
+  output: Schema.Struct({ saved: Schema.Literal(true) }),
   error: Schema.Never,
 });
 
@@ -56,7 +57,7 @@ export const transactionForgetNote = defineFeatureCommand({
   version: "1",
   scope: "project",
   input: Schema.Struct({}),
-  output: Schema.Struct({ forgotten: Schema.String }),
+  output: Schema.Struct({ forgotten: Schema.Literal(true) }),
   error: Schema.Literal("There is no note to forget."),
 });
 

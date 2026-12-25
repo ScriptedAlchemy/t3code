@@ -103,7 +103,7 @@ const domain: FeatureDomainImplementation = {
             changes: [{ type: "put", key: NOTE_KEY, value: { note: command.note } }],
           },
         ],
-        result: { note: command.note },
+        result: { saved: true },
       }),
     ),
     implementFeatureProjectCommand(transactionSaveNote, ({ command }) =>
@@ -116,7 +116,7 @@ const domain: FeatureDomainImplementation = {
             changes: [{ type: "put", key: NOTE_KEY, value: { note: command.note } }],
           },
         ],
-        result: { note: command.note },
+        result: { saved: true },
       }),
     ),
     implementFeatureProjectCommand(
@@ -135,7 +135,7 @@ const domain: FeatureDomainImplementation = {
               changes: [{ type: "delete", key: NOTE_KEY }],
             },
           ],
-          result: { forgotten: stored!.record!.value.note },
+          result: { forgotten: true },
         });
       },
       undefined,
