@@ -1070,6 +1070,76 @@ describe("domain command transactions", () => {
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
+  it.effect("a command can refuse when its plugin has no such record", () =>
+    Effect.gen(function* () {
+      const registry = yield* DomainRegistry.DomainRegistry;
+      const commits = yield* DomainCommit.DomainCommit;
+      const projectStorage = bindValidationStorage(
+        yield* FeatureProjectStorageStore.FeatureProjectStorageStore,
+      );
+      const seen: Array<number | null> = [];
+      const original = domain();
+      const declaration = {
+        ...original.declaration,
+        commands: [{ localId: "forget", version: "1" }],
+      };
+      yield* registry.register({
+        pluginId,
+        releaseId: "domain-v1",
+        generation,
+        projectStorage,
+        domain: validateFeatureDomainImplementation(
+          {
+            ...original,
+            declaration,
+            commands: [
+              defineFeatureDomainCommand({
+                localId: "forget",
+                version: "1",
+                input: Schema.Struct({ key: Schema.String }),
+                output: Schema.Null,
+                error: Schema.Literal("no such fact"),
+                reads: ({ key }) => [{ collectionId: "facts", key }],
+                decide: ({ command, records, snapshot }) => {
+                  const [stored] = records!;
+                  seen.push(stored!.record === null ? null : stored!.revision);
+                  if (stored!.record === null) return Result.fail("no such fact" as const);
+                  return Result.succeed({
+                    state: snapshot.state,
+                    events: [],
+                    intents: [],
+                    jobs: [],
+                    result: null,
+                    projectWrites: [
+                      {
+                        collectionId: "facts",
+                        mutationId: "forget",
+                        expectedRevision: stored!.revision,
+                        changes: [{ type: "delete", key: command.key }],
+                      },
+                    ],
+                  });
+                },
+              }),
+            ],
+          },
+          declaration,
+        ),
+      });
+      yield* seedThreads;
+      yield* putValidationRecord(projectStorage, pluginId, projectId, 1);
+      const forget = (id: string, key: string) =>
+        commits.execute(command(id, {}, { commandName: "forget", input: { key } }), principal);
+      expect(yield* forget("wrong", "missing").pipe(Effect.flip)).toMatchObject({
+        code: "refused",
+        pluginError: "no such fact",
+      });
+      yield* forget("right", "entry");
+      expect(yield* forget("again", "entry").pipe(Effect.flip)).toMatchObject({ code: "refused" });
+      expect(seen).toEqual([null, 1, null]);
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
   it.effect(
     "retracting a source resets its summaries with the receipt and fences late writes",
     () =>

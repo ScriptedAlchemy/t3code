@@ -160,6 +160,7 @@ import {
 } from "../../provider/CodexDeveloperInstructions.ts";
 import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
 import {
+  codexMcpToolOfApproval,
   describeMcpElicitation,
   persistableCodexMcpTool,
   toMcpElicitationResponse,
@@ -7407,6 +7408,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ) {
               return acceptance;
             }
+            const requestedTool = codexMcpToolOfApproval(payload);
+            if (
+              ownRequest === undefined &&
+              requestedTool !== undefined &&
+              CODEX_T3_MCP_SERVERS.has(payload.serverName) &&
+              loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
+              (yield* mcpSessions.read(context.input.threadId))
+                ?.pluginDataTools?.()
+                .has(requestedTool)
+            )
+              return acceptance;
 
             const nativeRequestId =
               payload.mode === "url"

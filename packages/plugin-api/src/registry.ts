@@ -2,7 +2,7 @@ import { LocalProviderInstallPointer } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { parseJson } from "./artifactInstallation.ts";
-import { FEATURE_COMPANION_MANIFEST } from "./featureInstallation.ts";
+import { FEATURE_COMPANION_MANIFEST, isCompanionArchive } from "./featureInstallation.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 import { Identifier, PluginId } from "./identifier.ts";
 import { validateRemoteProviderUrl } from "./release.ts";
@@ -42,6 +42,11 @@ export const PluginRegistryEntry = Schema.Struct({
   url: text(2048),
   /** SHA-256 of the file at `url`. */
   sha256: LocalProviderInstallPointer.fields.lockSha256,
+  /**
+   * npm packages of a companion by platform, for publishers that ship one package per target. Each
+   * holds the manifest that `sha256` pins. T3 Code versions without this field read `url`.
+   */
+  archives: Schema.optionalKey(Schema.Record(Schema.String, text(2048))),
 });
 export type PluginRegistryEntry = typeof PluginRegistryEntry.Type;
 
@@ -63,7 +68,13 @@ const hasKnownKind = Schema.is(Schema.Struct({ kind: PluginRegistryEntry.fields.
 const isLoopback = (url: URL) => url.protocol === "http:";
 
 export const isCompanionRelease = (entry: Pick<PluginRegistryEntry, "url">) =>
-  entry.url.endsWith("/" + FEATURE_COMPANION_MANIFEST);
+  entry.url.endsWith("/" + FEATURE_COMPANION_MANIFEST) || isCompanionArchive(new URL(entry.url));
+
+/** Where this host downloads a listed release from. */
+export const registryReleaseUrl = (
+  { archives, url }: PluginRegistryEntry,
+  host: { readonly platform: string; readonly architecture: string },
+) => archives?.[`${host.platform}-${host.architecture}`] ?? url;
 
 /** Throws an error whose message says what is wrong with the registry. */
 export function parsePluginRegistry(bytes: Uint8Array, source: string): PluginRegistry {
@@ -74,26 +85,47 @@ export function parsePluginRegistry(bytes: Uint8Array, source: string): PluginRe
   } catch (cause) {
     throw new Error("This address does not serve a list of T3 Code plugins.", { cause });
   }
+  const resolve = (address: string) => {
+    const url = new URL(validateRemoteProviderUrl(new URL(address, base).href));
+    // A remote registry must not make this server request addresses on its own machine.
+    if (isLoopback(url) && !isLoopback(base)) throw new Error("Loopback artifact address.");
+    if (url.search) throw new Error("Unexpected query.");
+    return url;
+  };
   const seen = new Set<string>();
   // An unknown kind belongs to a newer T3 Code, so it must not hide the others.
   const known = registry.plugins.filter(hasKnownKind);
   const plugins = known.flatMap((input) => {
     try {
       const decoded = decodeEntry(input);
-      const url = new URL(validateRemoteProviderUrl(new URL(decoded.url, base).href));
-      // A remote registry must not make this server request addresses on its own machine.
-      if (isLoopback(url) && !isLoopback(base)) throw new Error("Loopback artifact address.");
+      const url = resolve(decoded.url);
       const file = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
       if (
-        url.search ||
-        (file !== PLUGIN_LOCK_FILE &&
-          (file !== FEATURE_COMPANION_MANIFEST || decoded.kind !== "feature"))
+        file !== PLUGIN_LOCK_FILE &&
+        (file !== FEATURE_COMPANION_MANIFEST || decoded.kind !== "feature")
       ) {
         throw new Error("Expected the address of a release lock.");
       }
+      const archives = Object.entries(decoded.archives ?? {}).map(([platform, address]) => {
+        const archive = resolve(address);
+        if (
+          file !== FEATURE_COMPANION_MANIFEST ||
+          !isCompanionArchive(archive) ||
+          !decoded.platforms.some((item) => item === platform)
+        ) {
+          throw new Error("Expected a companion package for a listed platform.");
+        }
+        return [platform, archive.href] as const;
+      });
       if (seen.has(decoded.pluginId)) throw new Error("Duplicate plugin.");
       seen.add(decoded.pluginId);
-      return [{ ...decoded, url: url.href }];
+      return [
+        {
+          ...decoded,
+          url: url.href,
+          ...(decoded.archives && { archives: Object.fromEntries(archives) }),
+        },
+      ];
     } catch {
       return [];
     }

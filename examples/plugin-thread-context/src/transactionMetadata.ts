@@ -40,7 +40,8 @@ export const transactionRemember = defineFeatureCommand({
       description: "The revision returned by Read project note. Read again after a conflict.",
     }),
   }),
-  output: Schema.Struct({ note: Schema.String }),
+  // T3 keeps results in command receipts, which forgetting a note does not erase.
+  output: Schema.Struct({ saved: Schema.Literal(true) }),
   error: Schema.Never,
 });
 
@@ -49,6 +50,15 @@ export const transactionSaveNote = defineFeatureCommand({
   ...transactionRemember,
   localId: "save-note",
   scope: "project",
+});
+
+export const transactionForgetNote = defineFeatureCommand({
+  localId: "forget-note",
+  version: "1",
+  scope: "project",
+  input: Schema.Struct({}),
+  output: Schema.Struct({ forgotten: Schema.Literal(true) }),
+  error: Schema.Literal("There is no note to forget."),
 });
 
 /** Written directly by the settle task, under its lease. */
@@ -139,6 +149,11 @@ export const transactionDomain = {
     {
       localId: transactionSaveNote.localId,
       version: transactionSaveNote.version,
+      scope: "project",
+    },
+    {
+      localId: transactionForgetNote.localId,
+      version: transactionForgetNote.version,
       scope: "project",
     },
   ],
@@ -232,6 +247,16 @@ export function transactionRelease(
         title: "Save a project's note",
         description:
           "Replace a project's note without a thread. Read it first and pass its revision as projectRevision.",
+      },
+      {
+        localId: "forget-note",
+        access: "command",
+        domainId: transactionDomain.localId,
+        commandId: transactionForgetNote.localId,
+        commandVersion: transactionForgetNote.version,
+        effects: "data",
+        title: "Forget a project's note",
+        description: "Delete a project's note, also from context already given to its threads.",
       },
     ],
     contributions: [{ localId: "transaction", kind: "toolbar", order: 45 }],

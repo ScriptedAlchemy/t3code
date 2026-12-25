@@ -203,7 +203,9 @@ const manifestSha256Flag = Flag.String("manifest-sha256").pipe(
 
 const companionFlags = {
   source: Argument.String("path-or-url").pipe(
-    Argument.withDescription("Trusted companion directory or HTTPS URL."),
+    Argument.withDescription(
+      "Trusted companion directory, or the HTTPS URL of a directory or npm package (.tgz).",
+    ),
     Argument.optional,
   ),
   bundled: Flag.Boolean("bundled").pipe(

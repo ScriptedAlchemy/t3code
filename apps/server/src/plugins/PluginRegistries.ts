@@ -1,12 +1,16 @@
 import { type PluginRegistryPreview, type PluginRegistryStatus } from "@t3tools/contracts";
 import {
   FEATURE_COMPANION_MANIFEST,
+  isCompanionArchive,
   readPinnedCompanionVariant,
+  verifyCompanionPin,
 } from "@t3tools/plugin-api/feature-installation";
 import {
   MAX_METADATA_BYTES,
   ProviderInstallationError,
+  featureInstallationRoot,
   isProviderInstallationError,
+  readPluginFile,
 } from "@t3tools/plugin-api/installation";
 import {
   MAX_REGISTRY_BYTES,
@@ -14,6 +18,7 @@ import {
   type PluginRegistryEntry,
   parsePluginRegistry,
   pluginRegistryProblem,
+  registryReleaseUrl,
 } from "@t3tools/plugin-api/registry";
 import {
   encodeSavedRegistries,
@@ -37,7 +42,7 @@ import * as Schema from "effect/Schema";
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 import { pluginWriteError } from "./pluginArtifactStore.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
-import { readRemoteCompanionFile, readRemotePluginFile } from "./remoteFeatureCompanion.ts";
+import { openRemoteCompanion, readRemotePluginFile } from "./remoteFeatureCompanion.ts";
 
 declare const __T3CODE_BUILD_PLUGIN_REGISTRY_URL__: string | undefined;
 const DEFAULT_REGISTRY_URL = "https://scriptedalchemy.github.io/t3-plugins/registry.json";
@@ -50,6 +55,7 @@ const OFFICIAL_ID = "official";
 const HOST_ID = "host";
 const MAX_REGISTRIES = 32;
 const REGISTRY_TIMEOUT = "10 seconds";
+const ARCHIVE_TIMEOUT = "1 minute";
 const FRESH_FOR_MS = 5 * 60_000;
 const RETRY_AFTER_MS = 30_000;
 
@@ -178,6 +184,38 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
     });
   });
 
+  // An npm package must be downloaded whole to read its manifest, so its pinned bytes are kept.
+  const archiveManifests = new Map<string, Uint8Array>();
+  const readCompanionManifest = Effect.fn("PluginRegistries.readCompanionManifest")(function* (
+    url: URL,
+    pin: string,
+  ) {
+    const archived = isCompanionArchive(url);
+    if (archived && !archiveManifests.has(pin)) {
+      yield* featureInstallationRoot(stateDir).pipe(
+        Effect.flatMap((root) =>
+          readPluginFile(path.join(root, "locks", pin + ".json"), MAX_METADATA_BYTES),
+        ),
+        Effect.tap((bytes) => verifyCompanionPin(bytes, pin)),
+        Effect.map((bytes) => archiveManifests.set(pin, bytes)),
+        Effect.ignore,
+      );
+    }
+    const bytes =
+      archiveManifests.get(pin) ??
+      (yield* openRemoteCompanion(url).pipe(
+        Effect.flatMap((readFile) => readFile(FEATURE_COMPANION_MANIFEST, MAX_METADATA_BYTES)),
+        Effect.timeoutOrElse({
+          duration: archived ? ARCHIVE_TIMEOUT : REGISTRY_TIMEOUT,
+          orElse: () => Effect.fail(fail("The plugin file download timed out.")),
+        }),
+      ));
+    const variant = yield* readPinnedCompanionVariant(bytes, pin);
+    // A copy, because a view would keep the whole unpacked package in memory.
+    if (archived) archiveManifests.set(pin, new Uint8Array(bytes));
+    return variant;
+  });
+
   // The launch environment gives a digest and an address, so the plugin's name comes from its pinned manifest.
   const fetchHostCatalog = Effect.fn("PluginRegistries.fetchHostCatalog")(function* () {
     const releases = yield* readCompanionCatalog(companionCatalog);
@@ -186,17 +224,14 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       ({ title, manifestSha256, source }) =>
         Effect.gen(function* () {
           const url = new URL(source);
-          if (!url.pathname.endsWith("/" + FEATURE_COMPANION_MANIFEST)) {
+          if (
+            !isCompanionArchive(url) &&
+            !url.pathname.endsWith("/" + FEATURE_COMPANION_MANIFEST)
+          ) {
             if (!url.pathname.endsWith("/")) url.pathname += "/";
             url.pathname += FEATURE_COMPANION_MANIFEST;
           }
-          const bytes = yield* readRemoteCompanionFile(url, MAX_METADATA_BYTES).pipe(
-            Effect.timeoutOrElse({
-              duration: REGISTRY_TIMEOUT,
-              orElse: () => Effect.fail(fail("The plugin file download timed out.")),
-            }),
-          );
-          const { release } = yield* readPinnedCompanionVariant(bytes, manifestSha256);
+          const { release } = yield* readCompanionManifest(url, manifestSha256);
           return {
             pluginId: release.pluginId,
             kind: "feature" as const,
@@ -274,8 +309,10 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
 
   const listed = (registry: PluginRegistry | undefined): ReadonlyArray<ListedPlugin> =>
     (registry?.plugins ?? []).map((entry) => {
-      const problem = pluginRegistryProblem(entry, { platform, architecture });
-      return problem === undefined ? entry : { ...entry, problem };
+      const host = { platform, architecture };
+      const problem = pluginRegistryProblem(entry, host);
+      const plugin = { ...entry, url: registryReleaseUrl(entry, host) };
+      return problem === undefined ? plugin : { ...plugin, problem };
     });
 
   const read: PluginRegistries["Service"]["read"] = Effect.fn("PluginRegistries.read")(function* ({

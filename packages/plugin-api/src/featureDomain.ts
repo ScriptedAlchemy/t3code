@@ -232,7 +232,27 @@ export const FeatureTaskClaim = Schema.Struct({
 });
 export type FeatureTaskClaim = typeof FeatureTaskClaim.Type;
 
+/** One stored record of this plugin that a command needs to decide, such as the one it edits. */
+export interface FeatureRecordReference {
+  readonly collectionId: string;
+  readonly key: string;
+}
+export interface FeatureStoredRecord {
+  /** The collection's revision, for `expectedRevision`. */
+  readonly revision: number;
+  readonly record: FeatureProjectStorageRecord | null;
+}
+export interface FeatureCommandOptions<Input> {
+  /**
+   * Up to 16 records of the command's own project, given to `decide` in this order. If their
+   * collections change before the commit, the host reads and decides again.
+   */
+  readonly reads?: (command: Input) => ReadonlyArray<FeatureRecordReference>;
+}
+
 export interface FeatureDomainDecisionInput<Input = unknown> {
+  /** What `reads` named. Absent without `reads`, and on a host that predates it. */
+  readonly records?: ReadonlyArray<FeatureStoredRecord>;
   readonly command: Input;
   readonly principal?: { readonly sessionId: string };
   readonly snapshot: FeatureDomainSnapshot;
@@ -245,6 +265,7 @@ export interface FeatureDomainDecisionInput<Input = unknown> {
 }
 
 export interface FeatureProjectDecisionInput<Input = unknown> {
+  readonly records?: ReadonlyArray<FeatureStoredRecord>;
   readonly command: Input;
   readonly principal: { readonly sessionId: string };
   readonly scope: PluginProjectScope;
@@ -283,17 +304,15 @@ export function defineFeatureCommand<Input, Output, Error>(
   return Object.freeze(definition);
 }
 
-export interface FeatureDomainCommand<Input, Error> extends FeatureDomainCommandDefinition<
-  Input,
-  unknown,
-  Error
-> {
+export interface FeatureDomainCommand<Input, Error>
+  extends FeatureDomainCommandDefinition<Input, unknown, Error>, FeatureCommandOptions<Input> {
   readonly decide: (
     input: FeatureDomainDecisionInput<Input>,
   ) => Result.Result<FeatureDomainPlan, Error>;
 }
 
-export interface FeatureDomainCommandHandler extends FeatureDomainCommandDeclaration {
+export interface FeatureDomainCommandHandler
+  extends FeatureDomainCommandDeclaration, FeatureCommandOptions<unknown> {
   readonly input: Schema.Codec<unknown, unknown>;
   readonly output: Schema.Codec<unknown, unknown>;
   readonly error: Schema.Codec<unknown, unknown>;
@@ -339,11 +358,16 @@ export interface FeatureProjectCommandHandler extends Omit<
   ) => Result.Result<FeatureProjectPlan, unknown>;
 }
 
-export function defineFeatureDomainCommand<Input, Error>(
-  command: FeatureDomainCommand<Input, Error>,
-): FeatureDomainCommandHandler {
+const erasedReads = <Input>(reads: FeatureCommandOptions<Input>["reads"] | undefined) =>
+  reads && { reads: (command: unknown) => reads(command as Input) };
+
+export function defineFeatureDomainCommand<Input, Error>({
+  reads,
+  ...command
+}: FeatureDomainCommand<Input, Error>): FeatureDomainCommandHandler {
   return Object.freeze({
     ...command,
+    ...erasedReads(reads),
     decide: (input: FeatureDomainDecisionInput) =>
       command.decide({ ...input, command: input.command as Input }),
   });
@@ -352,14 +376,16 @@ export function defineFeatureDomainCommand<Input, Error>(
 export function implementFeatureDomainCommand<Input, Output, Error>(
   definition: FeatureDomainCommandDefinition<Input, Output, Error>,
   decide: (input: FeatureDomainDecisionInput<Input>) => Result.Result<FeatureDomainPlan, Error>,
+  options: FeatureCommandOptions<Input> = {},
 ): FeatureDomainCommandHandler {
-  return defineFeatureDomainCommand({ ...definition, decide });
+  return defineFeatureDomainCommand({ ...definition, ...options, decide });
 }
 
 export function implementValidatedFeatureDomainCommand<Input, Output, Error>(
   definition: FeatureDomainCommandDefinition<Input, Output, Error>,
   validate: FeatureDomainValidator<Input>,
   decide: (input: FeatureDomainDecisionInput<Input>) => Result.Result<FeatureDomainPlan, Error>,
+  options: FeatureCommandOptions<Input> = {},
 ): ValidatedFeatureDomainCommandHandler {
   const { localId, version, input, output, error } = definition;
   return Object.freeze({
@@ -368,6 +394,7 @@ export function implementValidatedFeatureDomainCommand<Input, Output, Error>(
     input,
     output,
     error,
+    ...erasedReads(options.reads),
     validate: (input: FeatureDomainValidationInput) =>
       validate({ ...input, command: input.command as Input }),
     // Older hosts require a decide function and must reject a command that needs validation.
@@ -386,6 +413,7 @@ export function implementFeatureProjectCommand<Input, Output, Error>(
   decide: (input: FeatureProjectDecisionInput<Input>) => Result.Result<FeatureProjectPlan, Error>,
   /** Reads run at the project root. The caller then also needs to read threads and files. */
   validate?: FeatureDomainValidator<Input>,
+  options: FeatureCommandOptions<Input> = {},
 ): FeatureProjectCommandHandler {
   const { localId, version, scope, input, output, error } = definition;
   return Object.freeze({
@@ -395,6 +423,7 @@ export function implementFeatureProjectCommand<Input, Output, Error>(
     input,
     output,
     error,
+    ...erasedReads(options.reads),
     ...(validate && {
       validate: (input: FeatureDomainValidationInput) =>
         validate({ ...input, command: input.command as Input }),
@@ -507,6 +536,11 @@ const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
 const CommandCodecs = {
   ...FeatureDomainCommandDeclaration.fields,
   scope: Schema.optionalKey(Schema.Never),
+  reads: Schema.optionalKey(
+    Schema.declare((value): value is NonNullable<FeatureDomainCommandHandler["reads"]> =>
+      Predicate.isFunction(value),
+    ),
+  ),
   input: Codec,
   output: Codec,
   error: Codec,

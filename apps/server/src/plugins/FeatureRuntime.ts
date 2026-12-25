@@ -124,6 +124,7 @@ import {
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import * as FeaturePlanners from "./FeaturePlanners.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
+import * as PluginDataTools from "./PluginDataTools.ts";
 import {
   acquireFeatureServices,
   bindFeatureServices,
@@ -1154,6 +1155,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const planners = yield* Effect.serviceOption(FeaturePlanners.FeaturePlanners);
   if (published && Option.isSome(planners))
     yield* planners.value.publish({ environmentId, activations });
+  const dataTools = yield* Effect.serviceOption(PluginDataTools.PluginDataTools);
+  if (published && Option.isSome(dataTools)) yield* dataTools.value.publish(tools);
   yield* publishCatalog;
   yield* Deferred.succeed(publication, undefined);
   if (closed) yield* stopStarts;

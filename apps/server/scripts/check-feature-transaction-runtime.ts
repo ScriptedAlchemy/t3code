@@ -434,7 +434,7 @@ const serveNoteTools = Effect.fn("serveNoteTools")(function* () {
   const server = Context.get(mcp, McpServer.McpServer);
   const call = Effect.fn("callNoteTool")(function* (
     access: "read-only" | "approval-required",
-    localId: "read-note" | "remember" | "project-note" | "save-note",
+    localId: "read-note" | "remember" | "project-note" | "save-note" | "forget-note",
     args: Readonly<Record<string, unknown>>,
   ) {
     const name = yield* assert(`find ${localId}`, () => {
@@ -671,6 +671,22 @@ const checkProjectCommand = Effect.fn("checkProjectCommand")(function* (
       NodeAssert.deepEqual(other.value, { revision: 0, note: null });
     });
 
+    // An unwritten project has nothing to forget, and the plugin can say so.
+    const forget = (commandId: string, project: ProjectId) =>
+      tools.call("approval-required", "forget-note", { projectId: project, commandId, input: {} });
+    const nothing = yield* forget("forget-nothing", otherProjectId);
+    const forgotten = yield* forget("forget-note", projectId);
+    const emptied = yield* tools.call("read-only", "project-note", { projectId, input: {} });
+    const again = yield* forget("forget-again", projectId);
+    const afterwards = yield* decodeNote(emptied.text);
+    yield* domain.execute(save("page-restore", "Saved by an outside client.", 3, generation), page);
+    yield* assert("a caller below full access forgets the note", () => {
+      NodeAssert.match(nothing.text, /There is no note to forget\./);
+      NodeAssert.equal(forgotten.failed, false, forgotten.text);
+      NodeAssert.deepEqual(afterwards.value, { revision: 3, note: null });
+      NodeAssert.match(again.text, /There is no note to forget\./);
+    });
+
     const foreignThread = ThreadId.make("domain-proof-foreign");
     yield* sink.write({
       events: [
@@ -756,8 +772,8 @@ const checkProjectCommand = Effect.fn("checkProjectCommand")(function* (
     yield* ProjectPluginData.purgeDeletedProjects(projectId);
     const left = yield* rows();
     yield* assert("deleting the project removes its records and receipts", () => {
-      NodeAssert.deepEqual(reopened.value, { revision: 2, note: "Saved by an outside client." });
-      NodeAssert.equal(kept, 5);
+      NodeAssert.deepEqual(reopened.value, { revision: 4, note: "Saved by an outside client." });
+      NodeAssert.equal(kept, 9);
       NodeAssert.equal(refused, "invalid-scope");
       NodeAssert.equal(left, 0);
     });

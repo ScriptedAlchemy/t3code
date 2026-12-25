@@ -44,6 +44,7 @@ import {
   kiroApprovalPresentation,
   kiroAutopilotValue,
   kiroPermissionDisposition,
+  kiroRequestedT3Tool,
   makeKiroAcpRuntime,
 } from "./acpSupport.ts";
 
@@ -544,6 +545,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
     // `session/prompt` and run the turn to completion.
     cancelAfterPromptStarts: { isStart: isKiroPromptActivity, bound: KIRO_CANCEL_HOLD_BOUND },
     permissionDisposition: kiroPermissionDisposition,
+    requestedT3Tool: kiroRequestedT3Tool,
     approvalOptions: kiroApprovalOptions,
     approvalPresentation: kiroApprovalPresentation,
     compactSession: kiroCompactSession,

@@ -442,6 +442,7 @@ const yieldTicks = (ticks: number): Effect.Effect<void> =>
     for (let tick = 0; tick < ticks; tick++) yield* Effect.yieldNow;
   });
 
+const PLUGIN_DATA_TOOL = "t3_plugin_0123456789abcdef_forget";
 const makeMcpSession = (
   threadId: ThreadId,
   overrides: Partial<McpProviderSession.McpProviderSessionConfig> = {},
@@ -2451,6 +2452,15 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       decision: undefined,
       behavior: "deny",
     },
+    ...([undefined, "never"] as const).map((approvalPolicy) => ({
+      runtimeMode: "approval-required" as const,
+      approvalPolicy,
+      toolName: `mcp__t3-code__${PLUGIN_DATA_TOOL}`,
+      toolInput: { input: { id: "fact-1" } },
+      kind: "unasked",
+      decision: undefined,
+      behavior: "allow",
+    })),
   ])("Plan-mode tool approval: $toolName in $runtimeMode (policy=$approvalPolicy)", (row) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({
@@ -2460,6 +2470,9 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           ...(row.approvalPolicy === undefined ? {} : { approvalPolicy: row.approvalPolicy }),
         },
       });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(h.threadId, { pluginDataTools: () => new Set([PLUGIN_DATA_TOOL]) }),
+      );
       yield* h.startTurn("Investigate before implementing.");
       assert.equal(h.claude.latestOptions()?.permissionMode, "plan");
 
@@ -2474,9 +2487,9 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         h.harness.awaitRequest().pipe(Effect.map((req) => ({ type: "request", req }) as const)),
         Fiber.join(perm).pipe(Effect.map((result) => ({ type: "decision", result }) as const)),
       );
-      if (row.approvalPolicy === "never") {
+      if (row.decision === undefined) {
         assert.equal(first.type, "decision");
-        if (first.type === "decision") assert.equal(first.result?.behavior, "deny");
+        if (first.type === "decision") assert.equal(first.result?.behavior, row.behavior);
         return;
       }
       assert.equal(first.type, "request");
