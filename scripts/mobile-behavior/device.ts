@@ -399,6 +399,8 @@ export function makeDevice(
       Effect.map((value) => JSON.parse(String(value)) as Recording),
     ),
     press: (selector: string) => run(["press", selector]),
+    /** Answers a system dialog, which blocks every other press. An app that isn't responding gets its Wait. */
+    acceptAlert: run(["alert", "accept"]),
     pressAt: (x: number, y: number) => run(["press", String(x), String(y)]),
     longPress: (selector: string) => run(["longpress", selector, "800"]),
     type: (text: string) => run(["type", text]),
@@ -627,7 +629,7 @@ const ANR_CLEAR_READS = 5;
 
 /** Scrolls the row's list a bounded number of times until `locateAndroidRow` finds it ready. */
 export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
-  device: Pick<Device, "nodes" | "swipe" | "press">,
+  device: Pick<Device, "nodes" | "swipe" | "acceptAlert">,
   label: string,
   maxSwipes = 6,
 ) {
@@ -653,7 +655,7 @@ export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
         );
       anrWaits++;
       yield* Console.error(`Android showed "${dialog.title}" over the app; pressing Wait.`);
-      yield* device.press(`@${dialog.wait.ref}`);
+      yield* device.acceptAlert;
       const stayed = (current: ReadonlyArray<AxNode>) =>
         androidDialog(current)?.title === dialog.title;
       for (let read = 0; read < ANR_CLEAR_READS && stayed(nodes); read++)

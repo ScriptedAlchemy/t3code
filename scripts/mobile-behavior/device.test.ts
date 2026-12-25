@@ -798,7 +798,7 @@ const androidSettingsFixture = (
         state.offset = Math.min(max, Math.max(0, state.offset + (y1 - y2)));
         return "";
       }),
-    press: (selector: string) => Effect.die(`unexpected press ${selector}`),
+    acceptAlert: Effect.die("no alert expected"),
   };
 };
 
@@ -953,12 +953,11 @@ const androidAnrFixture = (
   return {
     state,
     swipe: settings.swipe,
-    press: (selector: string) =>
-      Effect.sync(() => {
-        state.presses.push(selector);
-        state.readsSincePress = 0;
-        return "";
-      }),
+    acceptAlert: Effect.sync(() => {
+      state.presses.push("Wait");
+      state.readsSincePress = 0;
+      return "";
+    }),
     nodes: Effect.suspend(() =>
       shown(state.presses.length, state.readsSincePress++)
         ? Effect.succeed(
@@ -976,7 +975,7 @@ it.effect.each(["System UI", "Pixel Launcher"])(
       const device = androidAnrFixture(`${app} isn't responding`, (presses) => presses === 0);
       const row = yield* revealAndroidRow(device, "Federated notes");
       expect(row.label).toBe("Federated notes");
-      expect(device.state.presses).toEqual(["@e17"]);
+      expect(device.state.presses).toEqual(["Wait"]);
     }),
 );
 
@@ -988,7 +987,7 @@ it.effect("waits out both system apps when one ANR dialog follows the other", ()
     );
     const row = yield* revealAndroidRow(device, "Federated notes");
     expect(row.label).toBe("Federated notes");
-    expect(device.state.presses).toEqual(["@e17", "@e17"]);
+    expect(device.state.presses).toEqual(["Wait", "Wait"]);
   }),
 );
 
@@ -1008,7 +1007,7 @@ it.effect.each([
     expect(error.message).toContain(
       'the dialog "T3 Code Dev isn\'t responding" covers the screen after 1 Wait press(es)',
     );
-    expect(device.state.presses).toEqual(["@e17"]);
+    expect(device.state.presses).toEqual(["Wait"]);
   }),
 );
 
@@ -1020,7 +1019,7 @@ it.effect("keeps scrolling after System UI's ANR dialog swallows a swipe", () =>
       // The dialog appears over the first swipe, which leaves the list where it was.
       swipe: (x: number, y1: number, y2: number) =>
         state.swipes++ === 0 ? Effect.succeed("") : settings.swipe(x, y1, y2),
-      press: (selector: string) => Effect.sync(() => (state.presses.push(selector), "")),
+      acceptAlert: Effect.sync(() => (state.presses.push("Wait"), "")),
       nodes: Effect.suspend(() =>
         state.reads++ === 1
           ? Effect.succeed(androidAnrNodes("System UI isn't responding"))
@@ -1029,7 +1028,7 @@ it.effect("keeps scrolling after System UI's ANR dialog swallows a swipe", () =>
     };
     const row = yield* revealAndroidRow(device, "Federated notes");
     expect(row.label).toBe("Federated notes");
-    expect(state.presses).toEqual(["@e17"]);
+    expect(state.presses).toEqual(["Wait"]);
   }),
 );
 
@@ -1059,7 +1058,7 @@ it.effect.each([
     name: "Pixel Launcher's ANR that returns after two Waits",
     title: "Pixel Launcher isn't responding",
     shown: (presses: number, reads: number) => presses === 0 || reads > 0,
-    presses: ["@e17", "@e17"],
+    presses: ["Wait", "Wait"],
     reason:
       'the dialog "Pixel Launcher isn\'t responding" covers the screen after 2 Wait press(es)',
   },
@@ -1068,14 +1067,14 @@ it.effect.each([
     title: "System UI isn't responding",
     // Each Wait clears the dialog for one read before System UI stalls again.
     shown: (presses: number, reads: number) => presses === 0 || reads > 0,
-    presses: ["@e17", "@e17"],
+    presses: ["Wait", "Wait"],
     reason: 'the dialog "System UI isn\'t responding" covers the screen after 2 Wait press(es)',
   },
   {
     name: "System UI's ANR that stays after Wait",
     title: "System UI isn't responding",
     shown: () => true,
-    presses: ["@e17"],
+    presses: ["Wait"],
     reason: 'the dialog "System UI isn\'t responding" stayed after Wait',
   },
 ])("fails naming $name", ({ title, shown, presses, reason }) =>
@@ -1121,12 +1120,12 @@ it.effect.each([
               return screen ? Effect.succeed(screen) : settings.nodes;
             }),
             swipe: settings.swipe,
-            press: (selector) => Effect.sync(() => (presses.push(selector), "")),
+            acceptAlert: Effect.sync(() => (presses.push("Wait"), "")),
           },
           "Federated notes",
         ).pipe(Effect.match({ onSuccess: () => "revealed", onFailure: (error) => error.message }));
         expect(result).toContain(`the dialog "${title}" covers the screen`);
-        expect(presses).toEqual(waits.map(() => "@e17"));
+        expect(presses).toEqual(waits.map(() => "Wait"));
       }
     }),
 );
@@ -1142,7 +1141,7 @@ it.effect("reads again when only the status bar shows after a Wait", () =>
           return screen ? Effect.succeed(screen) : settings.nodes;
         }),
         swipe: settings.swipe,
-        press: () => Effect.succeed(""),
+        acceptAlert: Effect.succeed(""),
       },
       "Federated notes",
     );
@@ -1167,7 +1166,7 @@ it.effect.each([
     const device = {
       nodes: Effect.sync((): AxNode[] => (reads++, nodes)),
       swipe: () => Effect.die("no swipe expected"),
-      press: () => Effect.die("no press expected"),
+      acceptAlert: Effect.die("no alert expected"),
     };
     const error = yield* revealAndroidRow(device, "Federated notes").pipe(Effect.flip);
     expect(error.message).toContain("No scrollable list is visible.");
