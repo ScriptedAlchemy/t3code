@@ -35,6 +35,23 @@ it("keeps the preferred iPhone paired with a supported runtime when equal-versio
   expect(selected).toEqual({ runtime: generic, phone: pro });
 });
 
+it("prefers the iPhone the checks pass on over a newer runtime for another iPhone", () => {
+  const newer = {
+    ...deviceSpecific,
+    version: "27.3",
+    identifier: `${deviceSpecific.identifier}-new`,
+  };
+  const newest = { ...generic, version: "27.4", identifier: `${generic.identifier}-new` };
+  expect(selectIosSimulator({ runtimes: [newer, generic], devicetypes })).toEqual({
+    runtime: generic,
+    phone: pro,
+  });
+  expect(selectIosSimulator({ runtimes: [generic, newest, newer], devicetypes })).toEqual({
+    runtime: newest,
+    phone: pro,
+  });
+});
+
 it("selects the newest compatible iPhone pair and preserves the runtime's full identifier", () => {
   const newer = {
     ...deviceSpecific,
@@ -49,7 +66,10 @@ it("selects the newest compatible iPhone pair and preserves the runtime's full i
     identifier: "com.apple.CoreSimulator.SimRuntime.watchOS-30-0",
   };
   expect(
-    selectIosSimulator({ runtimes: [generic, unavailable, tabletOnly, watch, newer], devicetypes }),
+    selectIosSimulator({
+      runtimes: [deviceSpecific, unavailable, tabletOnly, watch, newer],
+      devicetypes,
+    }),
   ).toEqual({ runtime: newer, phone: otherPhone });
 });
 
