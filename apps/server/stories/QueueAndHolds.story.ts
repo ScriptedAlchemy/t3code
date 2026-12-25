@@ -361,4 +361,46 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  it.effect("cancels a queued run named by an interrupt and keeps the order of the rest", () => {
+    const t1 = Thread.ref("interrupt-queued");
+    return Story.make({ name: "interrupt-queued" })(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "never sent"),
+        Thread.queue(t1, "second"),
+        Thread.queue(t1, "third"),
+        Thread.interrupt(t1, { queued: 0 }),
+      ),
+      Story.runs(t1, ["running", "cancelled", "queued", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "second"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "third"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "cancelled", "completed", "completed"]),
+    );
+  });
+
+  it.effect("a Stop that names a queued run holds the user's messages, not an agent's", () => {
+    const t1 = Thread.ref("stop-queued");
+    return Story.make({ name: "stop-queued" })(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "from an agent", { createdBy: "agent", creationSource: "mcp" }),
+        Thread.queue(t1, "mine"),
+        Thread.queue(t1, "mine too"),
+        Thread.interrupt(t1, { queued: 0, holdQueue: true }),
+        Thread.interrupt(t1, { queued: 0, holdQueue: true }),
+      ),
+      Story.runs(t1, ["running", "cancelled", "queued:held", "queued:held"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "cancelled", "queued:held", "queued:held"]),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "mine"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "mine too"),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
 });
