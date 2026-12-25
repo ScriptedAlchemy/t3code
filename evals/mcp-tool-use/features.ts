@@ -30,6 +30,8 @@ const advertise = (bindings: ReturnType<typeof compileFeatureTools>): ReadonlyAr
     ).toolkit.tools,
   );
 const transaction = transactionRelease(entry);
+// The cases run inside a thread, where the tools for callers without one would only duplicate these.
+const [readNote, saveNote] = transaction.tools;
 
 /** The tools each `setup.features` entry installs, built by the host's own MCP adapter. */
 export const featureTools = {
@@ -44,7 +46,7 @@ export const featureTools = {
   ),
   "project-note": advertise(
     compileFeatureTools(
-      transaction,
+      { ...transaction, tools: [readNote, saveNote] },
       "eval",
       new Map([[transactionNoteRead.localId, transactionNoteRead]]),
       [
