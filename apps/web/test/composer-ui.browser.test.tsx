@@ -249,15 +249,9 @@ it.each(["pending", "cancelled"] as const)(
   },
 );
 
-it("dispatches only the files left attached by the emitted replacement editor", async () => {
-  createTestFederationHost();
-  const installed = await initializeFederatedUiPlugins({
-    format: 1,
-    selectedEditor: "t3/composer-layout/plain-editor",
-    plugins: [{ enabled: true, release: composerLayoutRelease }],
-  });
-  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
-  const thread = threadWithHistory("composer-editor-file-replacement", 1);
+it("dispatches only the files left attached after a plugin replaces the draft text", async () => {
+  using plugin = installChoicePlugin();
+  const thread = threadWithHistory("composer-plugin-file-replacement", 1);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
   });
@@ -292,10 +286,15 @@ it("dispatches only the files left attached by the emitted replacement editor", 
     // AppRoot owns the real router.
     router: false,
   });
-  const editor = page.getByTestId("federated-plain-editor");
+  const controller = await plugin.controller(thread.id);
+  await rs.waitFor(() =>
+    expect(controller.getSnapshot()).toMatchObject({ canEdit: true, attachmentCount: 3 }),
+  );
   const editedText = `Read ${retainedReference}`;
-  await editor.fill(editedText);
-  await expect.element(editor).toHaveValue(editedText);
+  await act(() => {
+    expect(controller.actions.replaceText(editedText)).toBe(true);
+  });
+  expect(controller.getSnapshot()).toMatchObject({ text: editedText, attachmentCount: 2 });
   expect(store.getComposerDraft(target)?.files.map((file) => file.id)).toEqual([
     retained.id,
     standalone.id,
