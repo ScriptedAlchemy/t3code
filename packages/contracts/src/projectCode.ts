@@ -109,21 +109,7 @@ export const ProjectCodeQueryInput = Schema.Struct({
 });
 export type ProjectCodeQueryInput = typeof ProjectCodeQueryInput.Type;
 
-export const ProjectCodeIndexTarget = Schema.Struct({
-  projectId: ProjectId,
-  threadId: Schema.optional(ThreadId),
-});
-export type ProjectCodeIndexTarget = typeof ProjectCodeIndexTarget.Type;
-
-/** A checkout's index changed: a generation was published, or a build of one failed. */
-export const ProjectCodeIndexEvent = Schema.Struct({
-  outcome: Schema.Literals(["published", "failed"]),
-  // The generation that now answers queries; null while the checkout has none.
-  generation: Schema.NullOr(NonNegativeInt),
-});
-export type ProjectCodeIndexEvent = typeof ProjectCodeIndexEvent.Type;
-
-/** Why the plugin selected for saved-thread code queries gave no answer. */
+/** Why no plugin answered a code query. `not-installed` also covers a server with none selected. */
 export const ProjectCodePluginFailure = Schema.Literals([
   "timed-out",
   "too-large",
@@ -262,9 +248,6 @@ export const ProjectCodeIndexInfo = Schema.Struct({
   indexedAt: Schema.NullOr(Schema.Number),
   changedFiles: NonNegativeInt,
   changedPaths: Schema.Array(BoundedPath).check(Schema.isMaxLength(20)),
-  // The successor of the generation that answered: being built, or its last build failed.
-  // Absent when neither; older servers always omit it.
-  refresh: Schema.optionalKey(Schema.Literals(["building", "failed"])),
 });
 export type ProjectCodeIndexInfo = typeof ProjectCodeIndexInfo.Type;
 

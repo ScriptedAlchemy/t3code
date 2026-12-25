@@ -490,20 +490,21 @@ The optional thread-context example pairs a composer action with a read-only ser
 
 For automatic model checks, [enable the server-only TLA-ts plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/tla-ts). It sends the thread’s agent a bounded result for models in the current checkout, including the actions that caused a violation.
 
-### Route saved-thread code queries to a plugin
+### Serve code queries from a plugin
+
+T3 Code has no code index of its own. Until a plugin is selected, code queries fail and ask for TraceDecay.
 
 Install and enable a feature release on the server that owns the checkout. Its read tool and thread operation must both be named `code-query`, with operation version `1`. The operation receives the [project code query](../../packages/contracts/src/projectCode.ts) and returns a `ProjectCodeQueryResult` for that operation and checkout. For TraceDecay, use a release with a matching native engine for the server platform.
 
 For TraceDecay, [enable the paired release](#install-a-paired-release) for `tracedecay/workspace`. A companion saved for Find Symbol alone does not enable that release. T3 calls its federated services directly. No standalone TraceDecay MCP server is needed.
 
-Open the installed release in **Settings → Plugins**, turn on **Code search in drafts and threads** and restart. This selects project-wide routing. Operators can override the saved choice using either server variable below and restarting.
+Open the installed release in **Settings → Plugins**, turn on **Code search in drafts and threads** and restart. Operators can override the saved choice with `T3CODE_PROJECT_CODE_PLUGIN=tracedecay/workspace` and a restart.
 
-- `T3CODE_THREAD_CODE_PLUGIN=tracedecay/workspace` sends saved-thread queries to the plugin. Drafts and queries without a thread ID use the built-in project index. Automatic indexing only runs in registered project roots, including worktrees registered as separate projects.
-- `T3CODE_PROJECT_CODE_PLUGIN=tracedecay/workspace` also sends queries without a thread ID to the plugin. It takes precedence if both settings are present. The release must support the `project` worker's `engine` resource with a `{ projectCode: query }` request at the registered project root. T3 checks the physical checkout and project before and after the read. This mode suppresses built-in index builds, including explicit refreshes. Checkpoint file history and cache cleanup remain in T3.
+Queries without a thread ID, such as those from drafts, go to the `project` worker's `engine` resource as `{ projectCode: query }` at the registered project root. T3 checks the physical checkout and project before and after the read. Checkpoint file history stays in T3.
 
 Run `t3_project_code_query` with a project ID and a symbols query for a known function. Repeat with a saved thread ID and check the returned symbol and checkout. A thread may have its own worktree. Repeat after restart. The same settings apply to WebSocket queries. [Memory and summary planning](federated-memory-recall.md) can be selected independently.
 
-The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use the plugin. A provider session can query its own thread or the root of its own active project. An archived project or thread, a missing plugin, a timeout after 18 seconds, or a reply over 64 KB fails the query. T3 rejects a mismatched checkout or operation and never retries against its built-in index. Unset both variables, turn off the switch and restart to restore built-in queries. Switching readers does not migrate or delete data.
+The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use the plugin. A provider session can query its own thread or the root of its own active project. An archived project or thread, a missing plugin, a timeout after 18 seconds, or a reply over 64 KB fails the query. T3 rejects a mismatched checkout or operation. T3 does not read or delete the `code-index` folder an earlier version left in its data directory.
 
 If T3 cannot read `feature-artifacts/intelligence.json`, the Plugins page stays available. For invalid contents, **Reset** moves the file to a new `intelligence-backup-*` folder beside it. Restart to use the defaults or make new selections first. For a filesystem error, repair access to the file and refresh the list. Server environment overrides still apply.
 

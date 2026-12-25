@@ -23162,12 +23162,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "インデックス作成中",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "このサーバーはインデックスの鮮度を報告しません。",
   "89c76f4859fe07a7": ["インデックス世代 ", ["generation"], " はチェックアウトと一致しています。"],
   "badcd39a1362e33d": [
@@ -23181,16 +23176,15 @@
   "e0a0874f6d657a14": "一部のファイルがインデックス化されていないか、参照が未解決です。結果が欠けている可能性があります。",
   "71ff7d1b68d17886": ["古い @", ["commit"]],
   "7a3ecdbd47bd6023": "古い",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "other": [["count"], " 個のファイルがインデックス作成後に変更されました。"]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    "次のコードクエリでインデックスが更新されます。"
   ],
   "85af5a165188d20b": "別のコードクエリがこのチェックアウトをインデックス化しています。",
   "602895fa8be50fe2": "未インデックス",
@@ -23349,10 +23343,10 @@
     ["plugin"],
     " によるコード検索の結果が多すぎて一度に返せません。検索条件を絞り込んでください。"
   ],
-  "52877b48fe2ae5ff": [
-    "このサーバーはコード検索に ",
+  "983ddeb944ea0008": [
+    "コード検索には ",
     ["plugin"],
-    " を使う設定ですが、インストールされていません。"
+    " が必要です。このサーバーにインストールし、Web またはデスクトップの「設定」→「プラグイン」で「下書きとスレッドでのコード検索」をオンにしてから、サーバーを再起動してください。"
   ],
   "c07746aecd121e8b": [
     "このサーバーはコード検索に ",
@@ -24062,8 +24056,6 @@
   "460f477516fd71e4": "On macOS, check System Settings > Privacy & Security > Local Network and allow T3 Code, then retry. Also check that the host is awake and on the same network.",
   "87e4064c6d79bd4c": "Search Facts, Conversations, and Symbols",
   "2f9b5862cca7b098": "Open Project Memory",
-  "4a852ce125dbf7bd": "Index added projects and worktrees with active agents. Worktree indexes are removed when threads settle. When off, checkouts index only when asked a code question.",
-  "42b750b12f771f91": "Automatic code indexing",
   "1fdf38562bbcf86e": "Claude または Codex のターンの後、空の入力欄に次のメッセージの予測を表示します。Tab で使用します。毎回、プランでキャッシュされたリクエストが 1 つ追加されます。Codex 0.165 以降が必要です。Claude のスレッドは再起動時に更新されます。",
   "350fa079e97eac51": [
     "Clear model evaluations for ",

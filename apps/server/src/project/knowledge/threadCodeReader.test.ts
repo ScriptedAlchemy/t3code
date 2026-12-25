@@ -56,8 +56,6 @@ import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../../plugins/FeatureStateStore.ts";
-import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { layerProjectCodeRpc } from "../../ws.ts";
 import * as CodeIntelligence from "./CodeIntelligence.ts";
@@ -223,7 +221,8 @@ const seedThread = Effect.gen(function* () {
 interface Selected {
   readonly projectWorker?: FeatureRuntime.FeatureRuntime["Service"]["queryProjectRoot"];
   readonly beforeThreadDispatch?: Effect.Effect<void>;
-  readonly configured?: string;
+  /** Null selects nothing. */
+  readonly configured?: string | null;
   readonly enabled?: boolean;
   readonly tool?: boolean;
   readonly held?: HeldStart;
@@ -233,7 +232,10 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
   const plugin = yield* fakePlugin(selected);
   const warnings: Array<unknown> = [];
   const environment = HostProcess.Environment.of({
-    ...(!selected.projectWorker && { T3CODE_THREAD_CODE_PLUGIN: selected.configured ?? pluginId }),
+    ...(!selected.projectWorker &&
+      selected.configured !== null && {
+        T3CODE_PROJECT_CODE_PLUGIN: selected.configured ?? pluginId,
+      }),
   });
   const base = Layer.effectDiscard(seedThread).pipe(
     Layer.provideMerge(
@@ -251,8 +253,6 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
   const services = Layer.mergeAll(
     FileHistory.layer,
     PeerForwarding.layer,
-    WorkspaceEntries.layer,
-    GitVcsDriver.layerVcs,
     Layer.succeed(HostProcess.Environment, environment),
     Layer.succeed(IntelligencePlugins.AtStartup, selected.projectWorker ? { code: pluginId } : {}),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -370,7 +370,7 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
   };
 });
 
-describe("saved-thread code queries through a plugin", () => {
+describe("code queries through a plugin", () => {
   it.effect.each(["mcp", "ws"] as const)("accepts an answer after 12 seconds on %s", (transport) =>
     Effect.gen(function* () {
       const code = yield* setup();
@@ -415,7 +415,12 @@ describe("saved-thread code queries through a plugin", () => {
     ["too-large", "worker-large", {}, "Retry with a lower limit"],
     ["plugin-error", "broken", {}, `'${pluginId}' failed to answer`],
     ["plugin-error", "worker-broken", {}, `'${pluginId}' failed to answer`],
-    ["not-installed", "any", { configured: "example/typo" }, "'example/typo' is not installed"],
+    [
+      "not-installed",
+      "any",
+      { configured: "example/typo" },
+      "need the 'example/typo' plugin. Install it",
+    ],
     ["not-running", "any", { enabled: false }, `'${pluginId}' is installed but not running`],
     ["no-code-query", "any", { tool: false }, `'${pluginId}' has no compatible 'code-query' tool`],
   ] as const)("says a query failed as %s (%s)", ([failure, text, selected, message]) =>
@@ -430,9 +435,36 @@ describe("saved-thread code queries through a plugin", () => {
       });
       const unusable = text === "any";
       expect(
-        code.warnings.filter((warning) => String(warning).includes("saved threads will fail")),
+        code.warnings.filter((warning) => String(warning).includes("Code queries will fail")),
       ).toEqual(unusable ? [expect.anything()] : []);
       if (unusable) expect(String(code.warnings)).toContain(message);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks for TraceDecay when no plugin is selected", () =>
+    Effect.gen(function* () {
+      const code = yield* setup({ configured: null });
+      const filesOnly = [AuthFilesystemReadScope];
+      expect(yield* code.mcp("any")).toContain(
+        "need the 'tracedecay/workspace' plugin. Install it on this server",
+      );
+      expect(yield* Effect.flip(code.ws("any", filesOnly))).toMatchObject({
+        _tag: "analysis-failed",
+        plugin: { id: "tracedecay/workspace", failure: "not-installed" },
+      });
+      expect(code.warnings).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects an answer for another checkout or operation", () =>
+    Effect.gen(function* () {
+      for (const invalid of [
+        { ...answer(1), checkoutPath: "/elsewhere" },
+        { ...answer(1), operation: "status" },
+      ]) {
+        const code = yield* setup({ projectWorker: () => Effect.succeed(invalid) });
+        expect(yield* Effect.flip(code.ws("greet"))).toMatchObject({ reason: "invalid-result" });
+      }
     }).pipe(Effect.scoped),
   );
 
@@ -444,7 +476,7 @@ describe("saved-thread code queries through a plugin", () => {
       yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
       const code = yield* Fiber.join(pending);
       expect(yield* code.mcp("any")).toContain("still starting");
-      expect(String(code.warnings)).not.toContain("saved threads will fail");
+      expect(String(code.warnings)).not.toContain("Code queries will fail");
       yield* Deferred.succeed(held.resume, undefined);
       yield* code.runtime.catalogChanges.pipe(
         Stream.filter(([plugin]) => plugin?.available === true),

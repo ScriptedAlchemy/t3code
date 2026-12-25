@@ -24051,12 +24051,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "Indexerar",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "Den här servern rapporterar inte hur aktuellt indexet är.",
   "89c76f4859fe07a7": ["Indexgeneration ", ["generation"], " matchar utcheckningen."],
   "badcd39a1362e33d": [
@@ -24070,16 +24065,16 @@
   "e0a0874f6d657a14": "Vissa filer är inte indexerade eller har olösta referenser. Resultat kan saknas.",
   "71ff7d1b68d17886": ["Inaktuellt @", ["commit"]],
   "7a3ecdbd47bd6023": "Inaktuellt",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "one": [["count"], " fil har ändrats sedan indexeringen."],
+        "other": [["count"], " filer har ändrats sedan indexeringen."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " Nästa kodfråga uppdaterar indexet."
   ],
   "85af5a165188d20b": "En annan kodfråga indexerar den här utcheckningen.",
   "602895fa8be50fe2": "Inte indexerat",
@@ -24240,10 +24235,10 @@
     ["plugin"],
     " hittade för mycket för ett enda svar. Prova en snävare sökning."
   ],
-  "52877b48fe2ae5ff": [
-    "Den här servern är inställd på att söka i kod med ",
+  "983ddeb944ea0008": [
+    "Kodsökning kräver ",
     ["plugin"],
-    ", som inte är installerat."
+    ". Installera det på den här servern, slå på ”Kodsökning i utkast och trådar” för det i Inställningar → Plugins på webben eller datorn och starta sedan om servern."
   ],
   "c07746aecd121e8b": [
     "Den här servern är inställd på att söka i kod med ",
@@ -24956,8 +24951,6 @@
   "460f477516fd71e4": "On macOS, check System Settings > Privacy & Security > Local Network and allow T3 Code, then retry. Also check that the host is awake and on the same network.",
   "87e4064c6d79bd4c": "Search Facts, Conversations, and Symbols",
   "2f9b5862cca7b098": "Open Project Memory",
-  "4a852ce125dbf7bd": "Index added projects and worktrees with active agents. Worktree indexes are removed when threads settle. When off, checkouts index only when asked a code question.",
-  "42b750b12f771f91": "Automatic code indexing",
   "1fdf38562bbcf86e": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "350fa079e97eac51": [
     "Clear model evaluations for ",

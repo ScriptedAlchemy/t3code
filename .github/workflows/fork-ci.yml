@@ -113,7 +113,7 @@ jobs:
           # without running a second build for every change to the sidebar.
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]] && ! git diff --quiet HEAD^1 HEAD -- \
             .github/workflows/{fork-ci,fork-release,release-desktop}.yml .github/scripts/codesign-with-retry.sh \
-            scripts/{build-desktop-artifact,smoke-desktop-app}.ts scripts/lib/code-intelligence-smoke.ts; then
+            scripts/{build-desktop-artifact,smoke-desktop-app}.ts; then
             echo 'arches=["arm64","x64"]' >> "$GITHUB_OUTPUT"
           else
             echo 'arches=["arm64"]' >> "$GITHUB_OUTPUT"

@@ -24337,12 +24337,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "Indexation",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "Ce serveur n’indique pas la fraîcheur de l’index.",
   "89c76f4859fe07a7": [
     "La génération d’index ",
@@ -24360,16 +24355,16 @@
   "e0a0874f6d657a14": "Certains fichiers ne sont pas indexés ou des références ne sont pas résolues. Des résultats peuvent manquer.",
   "71ff7d1b68d17886": ["Obsolète @", ["commit"]],
   "7a3ecdbd47bd6023": "Obsolète",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "one": [["count"], " fichier a changé depuis l’indexation."],
+        "other": [["count"], " fichiers ont changé depuis l’indexation."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " La prochaine requête de code actualise l’index."
   ],
   "85af5a165188d20b": "Une autre requête de code indexe cette copie de travail.",
   "602895fa8be50fe2": "Non indexé",
@@ -24530,10 +24525,10 @@
     ["plugin"],
     " a trouvé trop de résultats pour une seule réponse. Essayez une recherche plus précise."
   ],
-  "52877b48fe2ae5ff": [
-    "Ce serveur est configuré pour rechercher du code avec ",
+  "983ddeb944ea0008": [
+    "La recherche de code nécessite ",
     ["plugin"],
-    ", qui n’est pas installé."
+    ". Installez-le sur ce serveur, activez « Recherche de code dans les brouillons et les fils » dans Paramètres → Plugins sur le web ou l’application de bureau, puis redémarrez le serveur."
   ],
   "c07746aecd121e8b": [
     "Ce serveur est configuré pour rechercher du code avec ",
@@ -25246,8 +25241,6 @@
   "460f477516fd71e4": "On macOS, check System Settings > Privacy & Security > Local Network and allow T3 Code, then retry. Also check that the host is awake and on the same network.",
   "87e4064c6d79bd4c": "Search Facts, Conversations, and Symbols",
   "2f9b5862cca7b098": "Open Project Memory",
-  "4a852ce125dbf7bd": "Index added projects and worktrees with active agents. Worktree indexes are removed when threads settle. When off, checkouts index only when asked a code question.",
-  "42b750b12f771f91": "Automatic code indexing",
   "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
   "350fa079e97eac51": [
     "Clear model evaluations for ",

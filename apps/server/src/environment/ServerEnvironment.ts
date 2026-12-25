@@ -258,7 +258,6 @@ export const make = Effect.gen(function* () {
       projectCodeAffected: true,
       projectCodePath: true,
       projectCodeFileHistory: true,
-      projectCodeIndexEvents: true,
       requiredWorktreeBootstrap: true,
       worktreeLaunchWithoutBaseRef: true,
       threadShellPolicyKind: true,

@@ -1,16 +1,14 @@
 import { part, plural } from "gt-i18n";
 import {
   WS_METHODS,
-  type EnvironmentId,
+  type ProjectCodeError,
   type ProjectCodeIndexInfo,
-  type ProjectCodeIndexTarget,
   type ProjectCodePluginFailure,
   type ProjectCodeQueryInput,
   type ProjectFileHistoryInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { type Atom } from "effect/reactivity";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -20,12 +18,16 @@ import {
   EnvironmentRpcUnavailableError,
   getInitialServerConfig,
   requestGuarded,
-  subscribe,
 } from "../rpc/client.ts";
-import {
-  createEnvironmentGuardedRpcQueryAtomFamily,
-  createEnvironmentSubscriptionAtomFamily,
-} from "../state/runtime.ts";
+import { createEnvironmentGuardedRpcQueryAtomFamily } from "../state/runtime.ts";
+
+const isAnalysisFailure = (
+  error: unknown,
+): error is Extract<ProjectCodeError, { readonly _tag: "analysis-failed" }> =>
+  typeof error === "object" &&
+  error !== null &&
+  "_tag" in error &&
+  error._tag === "analysis-failed";
 
 const requireProjectCode = Effect.fn("ProjectCode.requireCapability")(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -38,14 +40,15 @@ const requireProjectCode = Effect.fn("ProjectCode.requireCapability")(function* 
   }
 });
 
-const pluginFailureMessage = (plugin: string, failure: ProjectCodePluginFailure): Marked => {
+const pluginFailureMessage = (id: string, failure: ProjectCodePluginFailure): Marked => {
+  const plugin = id === "tracedecay/workspace" ? "TraceDecay" : id;
   switch (failure) {
     case "timed-out":
       return msg`Code search with ${{ plugin }} took too long. Try a narrower search.`;
     case "too-large":
       return msg`Code search with ${{ plugin }} found too much to return at once. Try a narrower search.`;
     case "not-installed":
-      return msg`This server is set to search code with ${{ plugin }}, which is not installed.`;
+      return msg`Code search needs ${{ plugin }}. Install it on this server, turn on “Code search in drafts and threads” for it in Settings → Plugins on web or desktop, then restart the server.`;
     case "not-running":
       return msg`This server is set to search code with ${{ plugin }}, which is not running. It may be disabled.`;
     case "no-code-query":
@@ -57,89 +60,50 @@ const pluginFailureMessage = (plugin: string, failure: ProjectCodePluginFailure)
   }
 };
 
+/** Wire failures are tagged data, which every view shows as a generic error. */
+export function projectCodeFailure<E>(error: E | ProjectCodeError) {
+  if (!isAnalysisFailure(error)) return error;
+  if (error.settingsProblem)
+    return Object.assign(new Error(error.settingsProblem), {
+      pluginFailure: "unavailable" as const,
+    });
+  return error.plugin
+    ? Object.assign(
+        translatableError(pluginFailureMessage(error.plugin.id, error.plugin.failure)),
+        { pluginFailure: error.plugin.failure },
+      )
+    : error;
+}
+
+/** Whether no plugin serves code queries on this server, so the user has to install one. */
+export const needsCodePlugin = (failure: unknown): boolean =>
+  failure instanceof Error &&
+  "pluginFailure" in failure &&
+  failure.pluginFailure === "not-installed";
+
 const queryProjectCode = Effect.fn("ProjectCode.request")(function* (input: ProjectCodeQueryInput) {
   yield* requireProjectCode();
   return yield* requestGuarded(WS_METHODS.projectCodeQuery, input).pipe(
-    // Wire failures are tagged data, which every view shows as a generic error.
-    Effect.mapError((error) => {
-      if (error._tag !== "analysis-failed") return error;
-      if (error.settingsProblem)
-        return Object.assign(new Error(error.settingsProblem), { pluginFailure: "unavailable" });
-      return error.plugin
-        ? Object.assign(
-            translatableError(pluginFailureMessage(error.plugin.id, error.plugin.failure)),
-            { pluginFailure: error.plugin.failure },
-          )
-        : error;
-    }),
+    Effect.mapError(projectCodeFailure),
   );
 });
 
 export function createProjectCodeAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
-  // An atom drops a value equal to its last one, and the same signal can arrive twice running.
-  let received = 0;
-  const indexEvents = createEnvironmentSubscriptionAtomFamily(runtime, {
-    label: "project-code:index-events",
-    idleTtlMs: 0,
-    subscribe: (input: ProjectCodeIndexTarget) =>
-      Stream.unwrap(
-        getInitialServerConfig().pipe(
-          Effect.map((config) =>
-            config.environment.capabilities.projectCodeIndexEvents === true
-              ? subscribe(WS_METHODS.projectCodeSubscribeIndex, input)
-              : Stream.never,
-          ),
-        ),
-      ).pipe(Stream.map((event) => ({ ...event, received: ++received }))),
-  });
-  const refreshTrigger = ({
-    environmentId,
-    input,
-  }: {
-    readonly environmentId: EnvironmentId;
-    readonly input: ProjectCodeQueryInput;
-  }) =>
-    indexEvents({
-      environmentId,
-      input: {
-        projectId: input.projectId,
-        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-      },
-    });
-  // Queries start builds, so only a real publication or a failure re-runs one; the re-read signal
-  // a settle removal or a stopped build sends would otherwise start the build it just ended.
-  // Per registry, as `refreshOnSignalWhileRead` keeps its own bookkeeping.
-  const queryRefreshTrigger = (target: {
-    readonly environmentId: EnvironmentId;
-    readonly input: ProjectCodeQueryInput;
-  }) => {
-    const signal = refreshTrigger(target);
-    const lastSignificant = new WeakMap<AtomRegistry.AtomRegistry, number>();
-    return Atom.transform(signal, (get) => {
-      const event = AsyncResult.getOrElse(get(signal), () => null);
-      if (event !== null && (event.outcome !== "published" || event.generation !== null)) {
-        lastSignificant.set(get.registry, event.received);
-      }
-      return lastSignificant.get(get.registry) ?? 0;
-    });
-  };
   return {
     query: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "project-code:query",
       tag: WS_METHODS.projectCodeQuery,
       staleTimeMs: 0,
-      refreshTrigger: queryRefreshTrigger,
       execute: queryProjectCode,
     }),
     // Badges read freshness without indexing; a short stale window keeps remounts from
-    // starting a worker each time a panel reopens.
+    // asking the plugin again each time a panel reopens.
     freshness: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "project-code:freshness",
       tag: WS_METHODS.projectCodeQuery,
       staleTimeMs: 30_000,
-      refreshTrigger,
       execute: queryProjectCode,
     }),
     fileHistory: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
@@ -158,26 +122,6 @@ export type ProjectCodeIndexBadge = {
   readonly detail: string;
 };
 
-const REFRESH_DETAIL = {
-  building: msg("A newer index is being built."),
-  failed: msg("The last refresh failed, so this index is still answering."),
-} as const;
-
-const FIRST_INDEX_BADGE: Record<"building" | "failed", ProjectCodeIndexBadge> = {
-  building: {
-    label: msg("Indexing"),
-    tone: "muted",
-    detail: msg("Building the first index for this checkout."),
-  },
-  failed: {
-    label: msg("Index failed"),
-    tone: "warn",
-    detail: msg(
-      "Building the first index for this checkout failed. The next code query tries again.",
-    ),
-  },
-};
-
 /**
  * The plain-text badge every client shows for an index. Stale names the commit the index was
  * built at when HEAD has moved since, otherwise how many files changed under it.
@@ -185,19 +129,6 @@ const FIRST_INDEX_BADGE: Record<"building" | "failed", ProjectCodeIndexBadge> = 
 export function projectCodeIndexBadge(
   index: ProjectCodeIndexInfo | undefined,
   resolve: M = mSource,
-): ProjectCodeIndexBadge {
-  const badge = describeIndexState(index, resolve);
-  if (index?.refresh === undefined) return badge;
-  if (index.state === "unindexed") {
-    const first = FIRST_INDEX_BADGE[index.refresh];
-    return { ...first, label: resolve(first.label), detail: resolve(first.detail) };
-  }
-  return { ...badge, detail: `${badge.detail} ${resolve(REFRESH_DETAIL[index.refresh])}` };
-}
-
-function describeIndexState(
-  index: ProjectCodeIndexInfo | undefined,
-  resolve: M,
 ): ProjectCodeIndexBadge {
   if (index === undefined) {
     return {
@@ -260,7 +191,7 @@ function describeIndexState(
                 count: index.changedFiles,
               }} files have changed since indexing.`,
             },
-          )} Code queries refresh the index, and so do agent turns while automatic indexing is on.`,
+          )} The next code query refreshes the index.`,
         ),
       };
     }

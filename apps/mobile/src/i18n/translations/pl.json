@@ -8289,10 +8289,10 @@
     ["plugin"],
     " zwróciło zbyt wiele wyników na jedną odpowiedź. Zawęź wyszukiwanie."
   ],
-  "52877b48fe2ae5ff": [
-    "Ten serwer ma wyszukiwać kod za pomocą ",
+  "983ddeb944ea0008": [
+    "Wyszukiwanie kodu wymaga wtyczki ",
     ["plugin"],
-    ", ale ta wtyczka nie jest zainstalowana."
+    ". Zainstaluj ją na tym serwerze, włącz dla niej „Wyszukiwanie kodu w wersjach roboczych i wątkach” w Ustawienia → Wtyczki w przeglądarce lub aplikacji desktopowej, a potem uruchom serwer ponownie."
   ],
   "c07746aecd121e8b": [
     "Ten serwer ma wyszukiwać kod za pomocą ",
@@ -15819,12 +15819,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "Indeksowanie",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "Ten serwer nie zgłasza aktualności indeksu.",
   "89c76f4859fe07a7": ["Generacja indeksu ", ["generation"], " odpowiada kopii roboczej."],
   "badcd39a1362e33d": [
@@ -15838,16 +15833,18 @@
   "e0a0874f6d657a14": "Niektóre pliki nie są zindeksowane lub odwołania są nierozwiązane. Może brakować wyników.",
   "71ff7d1b68d17886": ["Nieaktualny @", ["commit"]],
   "7a3ecdbd47bd6023": "Nieaktualny",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "one": [["count"], " plik zmienił się od czasu indeksowania."],
+        "few": [["count"], " pliki zmieniły się od czasu indeksowania."],
+        "many": [["count"], " plików zmieniło się od czasu indeksowania."],
+        "other": [["count"], " pliku zmieniło się od czasu indeksowania."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " Następne zapytanie o kod odświeży indeks."
   ],
   "85af5a165188d20b": "Inne zapytanie o kod indeksuje tę kopię roboczą.",
   "602895fa8be50fe2": "Niezindeksowany",
@@ -16386,8 +16383,6 @@
   ],
   "1fe03c7ca050f4ff": "Hides details",
   "95b49a7fe24ad207": "Shows paths and how to fix it",
-  "42b750b12f771f91": "Automatic code indexing",
-  "08db2758f8ed6149": "Index a project when you add it, and a worktree while an agent works in it. A worktree's index is removed when its thread settles. While this is off, a checkout only indexes when something asks it a code question.",
   "e1a5cece23a5a9c8": "hide offline environments",
   "76a31c99fcd34015": "legacy",
   "1c0cb0cb37c85a9b": "plan mode",

@@ -696,13 +696,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
-    id: "auto-code-index",
-    title: msg("Automatic code indexing"),
-    to: "/settings/labs",
-    scope: "environment",
-    searchTerms: ["beta code graph index worktree automatic settle cleanup background"],
-  },
-  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",

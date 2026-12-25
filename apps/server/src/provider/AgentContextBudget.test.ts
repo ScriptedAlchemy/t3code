@@ -106,7 +106,6 @@ import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts"
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import * as DocumentText from "./DocumentText.ts";
@@ -325,10 +324,7 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provide(
     Layer.mergeAll(
       ToolSearch.layer,
-      CodeIntelligence.layer.pipe(
-        Layer.provide(GitVcsDriver.layerVcs),
-        Layer.provide(WorkspaceEntries.layer),
-      ),
+      CodeIntelligence.layer,
       FileHistory.layer,
       ConversationSummaries.layer,
       ExternalHistory.layer,

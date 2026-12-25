@@ -8,7 +8,6 @@ import * as Runtime from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
   WS_METHODS,
-  type ProjectCodeIndexEvent,
   type ProjectCodeQueryResult,
   type ServerConfig,
 } from "@t3tools/contracts";
@@ -16,13 +15,10 @@ import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { defineFeatureCommand } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureReadScope } from "@t3tools/plugin-api/feature-client";
 import { defineFeatureSubscription } from "@t3tools/plugin-api/feature-subscription";
-import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
-import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
-import type { M } from "gt-react";
+import { type M, mSource } from "gt-react";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";
 
@@ -492,13 +488,13 @@ describe("host feature client", () => {
     });
   });
 
-  it("keeps a submitted draft symbol search live until its first index publishes", async () => {
+  it("searches a draft's symbols and says when a code plugin is missing", async () => {
     const environmentId = EnvironmentId.make(projectScope.environmentId);
     const draftConfig = {
       ...config(),
       environment: {
         ...config().environment,
-        capabilities: { projectCode: true, projectCodeIndexEvents: true },
+        capabilities: { projectCode: true },
       },
     } as Pick<ServerConfig, "environment" | "featurePlugins">;
     const readAtom = appAtomRegistry.get.bind(appAtomRegistry);
@@ -513,16 +509,6 @@ describe("host feature client", () => {
     using _run = rs
       .spyOn(Runtime, "runEnvironmentCommand")
       .mockImplementation(((_environmentId: EnvironmentId, effect: never) => effect) as never);
-    const subscribed = Promise.withResolvers<Queue.Queue<ProjectCodeIndexEvent, Cause.Done>>();
-    const watching = Promise.withResolvers<void>();
-    using subscribe = rs
-      .spyOn(Rpc, "subscribe")
-      .mockImplementation(
-        () =>
-          Stream.callback<ProjectCodeIndexEvent>((queue) =>
-            Effect.sync(() => subscribed.resolve(queue)),
-          ).pipe(Stream.ensuring(Effect.sync(() => watching.resolve()))) as never,
-      );
     const answer = (index: Partial<ProjectCodeQueryResult["index"]>, names: string[] = []) =>
       ({
         coverage: { state: names.length === 0 ? "unavailable" : "complete" },
@@ -531,18 +517,23 @@ describe("host feature client", () => {
           symbol: { name, kind: "function", path: "src/a.ts", startLine: 3 },
         })),
       }) as unknown as ProjectCodeQueryResult;
-    const refreshStarted = Promise.withResolvers<void>();
-    const refreshInterrupted = Promise.withResolvers<void>();
+    const interrupted = Promise.withResolvers<void>();
+    const inFlight = Promise.withResolvers<void>();
     using query = rs
       .spyOn(Rpc, "requestInSession")
       .mockReturnValueOnce(
-        Effect.succeed(answer({ state: "unindexed", refresh: "building" })) as never,
+        Effect.fail({
+          _tag: "analysis-failed",
+          path: "/a",
+          reason: "worker-failed",
+          plugin: { id: "tracedecay/workspace", failure: "not-installed" },
+        }) as never,
       )
-      .mockReturnValueOnce(Effect.succeed(answer({ state: "ready" }, ["needle"])) as never)
+      .mockReturnValueOnce(Effect.succeed(answer({ state: "partial" }, ["needle"])) as never)
       .mockReturnValueOnce(
         Effect.callback<never>(() => {
-          refreshStarted.resolve();
-          return Effect.sync(() => refreshInterrupted.resolve());
+          inFlight.resolve();
+          return Effect.sync(() => interrupted.resolve());
         }) as never,
       );
     const session = fakeSession("first");
@@ -555,7 +546,7 @@ describe("host feature client", () => {
       true,
       lifetime,
       false,
-      ((message: string) => message) as M,
+      mSource,
     );
     const mixed = {
       ...draftConfig,
@@ -594,27 +585,15 @@ describe("host feature client", () => {
       ((message: string) => message) as M,
     );
     expect(scoped.projectSymbolSearch).toBeUndefined();
-    const refreshed = Promise.withResolvers<unknown>();
-    const onRefresh = rs.fn(refreshed.resolve);
-
-    const first = await draft.projectSymbolSearch?.search(
-      " needle ",
-      new AbortController().signal,
-      onRefresh,
-    );
-    expect(first).toMatchObject({ symbols: [] });
-    expect(first?.indexNotice).toBeTruthy();
-    const events = await subscribed.promise;
-    // A bare re-read signal must not start another build; the publication re-runs the query.
-    Queue.offerUnsafe(events, { outcome: "published", generation: null });
-    Queue.offerUnsafe(events, { outcome: "published", generation: 1 });
-    await expect(refreshed.promise).resolves.toEqual({
+    const search = () =>
+      draft.projectSymbolSearch?.search(" needle ", new AbortController().signal);
+    await expect(search()).resolves.toEqual({
+      symbols: [],
+      indexNotice: expect.stringContaining("Code search needs TraceDecay"),
+    });
+    await expect(search()).resolves.toEqual({
       symbols: [{ name: "needle", kind: "function", path: "src/a.ts", startLine: 3 }],
     });
-    expect(subscribe).toHaveBeenCalledWith(WS_METHODS.projectCodeSubscribeIndex, {
-      projectId: projectScope.projectId,
-    });
-    expect(query).toHaveBeenCalledTimes(2);
     for (const [boundSession, method, input] of query.mock.calls) {
       expect(boundSession).toBe(session);
       expect(method).toBe(WS_METHODS.projectCodeQuery);
@@ -624,12 +603,11 @@ describe("host feature client", () => {
       });
     }
 
-    // Revoking the client stops the watch and abandons an in-flight refresh.
-    Queue.offerUnsafe(events, { outcome: "failed", generation: 1 });
-    await refreshStarted.promise;
+    // Revoking the client abandons an in-flight search.
+    const abandoned = search();
+    await inFlight.promise;
     lifetime.dispose();
-    await refreshInterrupted.promise;
-    await watching.promise;
-    expect(onRefresh).toHaveBeenCalledTimes(1);
+    await interrupted.promise;
+    await expect(abandoned).resolves.toBeNull();
   });
 });

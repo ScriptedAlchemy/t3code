@@ -1304,7 +1304,6 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumenta
 const ServerCoreWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.projectCodeQuery,
   WS_METHODS.projectCodeFileHistory,
-  WS_METHODS.projectCodeSubscribeIndex,
   WS_METHODS.projectKnowledgeSearch,
   WS_METHODS.projectKnowledgeList,
   WS_METHODS.projectKnowledgeReadSource,
@@ -1393,16 +1392,10 @@ function toProjectCodeError(
         projectId: ProjectIdSchema.make(error.projectId),
         threadId: ThreadIdSchema.make(error.threadId),
       } as const;
-    case "CodeIntelligencePathOutsideCheckout":
-      return { _tag: "path-outside-checkout", path: error.path } as const;
     case "WorkspacePathOutsideRootError":
       return { _tag: "path-outside-checkout", path: error.relativePath } as const;
-    case "CodeIntelligenceInspectionFailed":
-      return {
-        _tag: "analysis-failed",
-        path: error.path,
-        reason: error.reason,
-      } as const;
+    case "CodeIntelligenceInvalidResult":
+      return { _tag: "analysis-failed", path: error.path, reason: "invalid-result" } as const;
     case "ProjectStoreV2Error":
       return { _tag: "authority-failed", authority: "project-store" } as const;
     case "ProjectionStoreSetupError":
@@ -1415,11 +1408,6 @@ function toProjectCodeError(
     case "WorkspaceRootStatFailedError":
     case "WorkspaceRootNotDirectoryError":
       return { _tag: "authority-failed", authority: "workspace-paths" } as const;
-    case "WorkspaceEntriesReadDirectoryError":
-    case "WorkspaceSearchIndexCreateFailed":
-    case "WorkspaceSearchIndexScanTimedOut":
-    case "WorkspaceSearchIndexSearchFailed":
-      return { _tag: "authority-failed", authority: "workspace-entries" } as const;
   }
 }
 export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
@@ -1427,7 +1415,7 @@ export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.Authenticate
     Effect.gen(function* () {
       const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
       const reader = yield* selectedThreadCodeReader;
-      const readThread = reader?.bind(
+      const readThread = reader.bind(
         yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId,
         currentSession,
       );
@@ -1445,10 +1433,6 @@ export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.Authenticate
             ),
         [WS_METHODS.projectCodeQuery]: (input) =>
           codeIntelligence.query(input, readThread).pipe(Effect.mapError(toProjectCodeError)),
-        [WS_METHODS.projectCodeSubscribeIndex]: (input) =>
-          Stream.unwrap(codeIntelligence.subscribeIndex(input)).pipe(
-            Stream.mapError(toProjectCodeError),
-          ),
       };
     }),
   );
@@ -2649,7 +2633,6 @@ export const layerServerConfigWsRpc = (options: {
                 projectCodeTests: false,
                 projectCodeAffected: false,
                 projectCodePath: false,
-                projectCodeIndexEvents: false,
               }),
               ...(!canReadThreads && { projectCodeFileHistory: false }),
               ...(directFileAttachments && environment.capabilities.fileAttachments !== undefined

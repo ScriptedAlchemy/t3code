@@ -8,7 +8,6 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 
-import * as CodeIntelligence from "../project/knowledge/CodeIntelligence.ts";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -174,7 +173,6 @@ export const layerObserver = Layer.effect(
     const vcsStatus = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const pullRequests = yield* PullRequestService.PullRequestService;
-    const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
 
     // Many agents can finish in the same project at once. Invalidate once per project in a
     // fixed window, with a trailing refresh even under continuous activity. Pushes and explicit
@@ -255,8 +253,6 @@ export const layerObserver = Layer.effect(
       }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
-          // The index builds in the code intelligence service, off this turn's lane.
-          yield* codeIntelligence.refreshIfIndexed(cwd);
           const [, local] = yield* Effect.all(
             [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
             { concurrency: "unbounded" },

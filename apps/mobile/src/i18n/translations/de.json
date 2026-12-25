@@ -7546,10 +7546,10 @@
     ["plugin"],
     " hat zu viele Ergebnisse für eine Antwort gefunden. Versuche eine engere Suche."
   ],
-  "52877b48fe2ae5ff": [
-    "Dieser Server soll Code mit ",
+  "983ddeb944ea0008": [
+    "Für die Codesuche wird ",
     ["plugin"],
-    " durchsuchen, aber das Plugin ist nicht installiert."
+    " benötigt. Installiere es auf diesem Server, aktiviere dafür im Web oder auf dem Desktop unter Einstellungen → Plugins die Option „Codesuche in Entwürfen und Threads“ und starte den Server dann neu."
   ],
   "c07746aecd121e8b": [
     "Dieser Server soll Code mit ",
@@ -14731,12 +14731,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "Wird indexiert",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "Dieser Server meldet nicht, wie aktuell der Index ist.",
   "89c76f4859fe07a7": ["Index-Generation ", ["generation"], " entspricht dem Checkout."],
   "badcd39a1362e33d": [
@@ -14750,16 +14745,16 @@
   "e0a0874f6d657a14": "Einige Dateien sind nicht indexiert oder Verweise sind unaufgelöst. Ergebnisse können fehlen.",
   "71ff7d1b68d17886": ["Veraltet @", ["commit"]],
   "7a3ecdbd47bd6023": "Veraltet",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "one": [["count"], " Datei hat sich seit der Indexierung geändert."],
+        "other": [["count"], " Dateien haben sich seit der Indexierung geändert."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " Die nächste Codeabfrage aktualisiert den Index."
   ],
   "85af5a165188d20b": "Eine andere Code-Abfrage indexiert diesen Checkout gerade.",
   "602895fa8be50fe2": "Nicht indexiert",
@@ -15298,8 +15293,6 @@
   ],
   "1fe03c7ca050f4ff": "Hides details",
   "95b49a7fe24ad207": "Shows paths and how to fix it",
-  "42b750b12f771f91": "Automatic code indexing",
-  "08db2758f8ed6149": "Index a project when you add it, and a worktree while an agent works in it. A worktree's index is removed when its thread settles. While this is off, a checkout only indexes when something asks it a code question.",
   "e1a5cece23a5a9c8": "hide offline environments",
   "76a31c99fcd34015": "legacy",
   "1c0cb0cb37c85a9b": "plan mode",

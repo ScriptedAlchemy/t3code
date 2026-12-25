@@ -3,8 +3,13 @@ import {
   EnvironmentRegistry,
   type EnvironmentSupervisor,
 } from "@t3tools/client-runtime/connection";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { invokeClientService } from "@t3tools/client-runtime/client-feature-services";
-import { projectCodeIndexBadge } from "@t3tools/client-runtime/projectCode";
+import {
+  needsCodePlugin,
+  projectCodeFailure,
+  projectCodeIndexBadge,
+} from "@t3tools/client-runtime/projectCode";
 import {
   createFeatureCommandTransport,
   executeFeatureCommand,
@@ -18,7 +23,7 @@ import {
   resolveFeatureSubscription,
   watchFeatureSubscription,
 } from "@t3tools/client-runtime/rpc/feature-subscriptions";
-import { requestInSession, subscribe, type RpcSession } from "@t3tools/client-runtime/rpc";
+import { requestInSession, type RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   createThreadPolicyTransports,
   readFeatureThreadPolicy,
@@ -54,7 +59,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useLocale, useMessages, type M } from "gt-react";
 import {
@@ -380,7 +384,7 @@ export function createHostFeatureClient(
     supportsProjectCode(config, environmentId, pluginId)
       ? {
           checkoutDescription: m(msg("Search the project's current checkout.")),
-          search: async (text, signal, onRefresh) => {
+          search: async (text, signal) => {
             const query = text.trim();
             const readConfig = () =>
               appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
@@ -391,71 +395,35 @@ export function createHostFeatureClient(
               projectId: ProjectId.make(projectId),
               query: { operation: "search", text: query, limit: 10 },
             } satisfies ProjectCodeQueryInput;
-            // `undefined` means the read was cancelled and must not be shown.
-            const read = async (parent: AbortSignal) => {
-              const pending = lifetime.begin(parent);
-              if (pending === null) return undefined;
-              const request = runEnvironmentCommand(
-                environmentId,
-                requestInSession(session, method, input),
-                { method, input },
-              ).pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime));
-              const result = await Effect.runPromiseExit(request, { signal: pending.signal });
-              pending.release();
-              if (pending.signal.aborted || !lifetime.isActive() || !hasCapability()) {
-                return undefined;
-              }
-              if (Exit.isFailure(result)) return null;
-              const { coverage, index, matches } = result.value;
-              if (coverage.state === "unavailable") {
-                return index?.state === "unindexed" || index?.state === "indexing"
-                  ? { symbols: [], indexNotice: projectCodeIndexBadge(index, m).detail }
-                  : null;
-              }
-              return {
-                symbols: matches.map(({ symbol: { name, kind, path, startLine } }) => ({
-                  name,
-                  kind,
-                  path,
-                  startLine,
-                })),
-              };
-            };
-            const watch =
-              onRefresh !== undefined &&
-              readConfig()?.environment.capabilities.projectCodeIndexEvents === true
-                ? lifetime.begin(signal)
-                : null;
-            // Watch from the start so the build the first read starts cannot publish unseen, and
-            // apply refreshes only after the first answer.
-            const firstRead = Promise.withResolvers<void>();
-            if (watch !== null && onRefresh !== undefined) {
-              const indexMethod = WS_METHODS.projectCodeSubscribeIndex;
-              const target = { projectId: input.projectId };
-              const refreshes = subscribe(indexMethod, target).pipe(
-                // A bare re-read signal would start the build that just ended, as in projectCode.query.
-                Stream.filter(
-                  (event) => event.outcome !== "published" || event.generation !== null,
-                ),
-                Stream.runForEach(() =>
-                  Effect.promise(async () => {
-                    await firstRead.promise;
-                    const next = await read(watch.signal);
-                    if (next !== undefined) onRefresh(next);
-                  }),
-                ),
-              );
-              void Effect.runPromiseExit(
-                runEnvironmentCommand(environmentId, refreshes, {
-                  method: indexMethod,
-                  input: target,
-                }).pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime)),
-                { signal: watch.signal },
-              ).then(watch.release);
+            const pending = lifetime.begin(signal);
+            if (pending === null) return null;
+            const request = runEnvironmentCommand(
+              environmentId,
+              requestInSession(session, method, input),
+              { method, input },
+            ).pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime));
+            const result = await Effect.runPromiseExit(request, { signal: pending.signal });
+            pending.release();
+            if (pending.signal.aborted || !lifetime.isActive() || !hasCapability()) return null;
+            if (Exit.isFailure(result)) {
+              const failure = projectCodeFailure(Cause.squash(result.cause));
+              const indexNotice = needsCodePlugin(failure) ? errorDisplayMessage(failure, m) : null;
+              return indexNotice === null ? null : { symbols: [], indexNotice };
             }
-            const first = await read(signal);
-            firstRead.resolve();
-            return first ?? null;
+            const { coverage, index, matches } = result.value;
+            if (coverage.state === "unavailable") {
+              return index?.state === "unindexed" || index?.state === "indexing"
+                ? { symbols: [], indexNotice: projectCodeIndexBadge(index, m).detail }
+                : null;
+            }
+            return {
+              symbols: matches.map(({ symbol: { name, kind, path, startLine } }) => ({
+                name,
+                kind,
+                path,
+                startLine,
+              })),
+            };
           },
         }
       : undefined;

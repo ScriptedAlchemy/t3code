@@ -50,7 +50,6 @@ import {
 } from "../apps/server/src/plugins/bundledFeatureCompanions.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
-import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -778,10 +777,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     : targetKey === hostKey
       ? path.join(serverDir, "dist-exe", executableName)
       : targetExecutable;
-  const codeIntelligenceWorker = path.join(
-    serverDir,
-    "dist-exe/project/knowledge/codeIntelligenceWorkerThread.mjs",
-  );
   const webClient = path.join(serverDir, "dist/client");
   const resourceMonitorDir = Option.getOrElse(input.resourceMonitorDir, () =>
     path.join(serverDir, "dist/resource-monitor"),
@@ -790,10 +785,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* requireInput(
     builtExecutable,
     `Run \`node apps/server/scripts/cli.ts build-exe${targetKey === hostKey ? "" : ` --target ${targetKey}`}\` first.`,
-  );
-  yield* requireInput(
-    codeIntelligenceWorker,
-    `Run \`node apps/server/scripts/cli.ts build-exe --target ${targetKey}\` first.`,
   );
   yield* requireInput(path.join(webClient, "index.html"), "Run `vp run --filter t3 build` first.");
   yield* requireInput(
@@ -808,12 +799,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
 
   yield* Effect.log(`[cli-archive] Staging ${stem}...`);
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
-  const codeIntelligenceWorkerTarget = path.join(
-    contentDir,
-    "project/knowledge/codeIntelligenceWorkerThread.mjs",
-  );
-  yield* fs.makeDirectory(path.dirname(codeIntelligenceWorkerTarget), { recursive: true });
-  yield* fs.copyFile(codeIntelligenceWorker, codeIntelligenceWorkerTarget);
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageFeatureCompanions({
@@ -866,13 +851,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   if (input.platform !== "win") {
     yield* fs.chmod(executablePath, 0o755);
   }
-  // The staged tree is the shipped one, so this is where an analysis process that cannot
-  // start inside the executable would show up; another target's binary cannot run here.
-  if (targetKey === hostKey) {
-    yield* smokeCodeIntelligenceProcess(executablePath, []);
-    yield* Effect.log("[cli-archive] Code analysis process answered a query.");
-  }
-
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
   const archivePath = path.join(
     input.outputDir,

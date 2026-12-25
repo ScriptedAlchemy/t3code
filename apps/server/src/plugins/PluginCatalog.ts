@@ -430,8 +430,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       const options = PluginIntelligenceCapability.literals.flatMap((capability) => {
         const { pluginId, overridden } = choices[capability];
         if (problem && !overridden) return [];
-        const selected =
-          pluginId === plugin.pluginId && (capability !== "code" || choices.code.includeProject);
+        const selected = pluginId === plugin.pluginId;
         return selected || plugin.capabilities?.includes(capability)
           ? [{ capability, selected, overridden }]
           : [];

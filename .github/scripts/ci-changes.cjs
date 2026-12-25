@@ -80,7 +80,7 @@ const DESKTOP_LAUNCH = [
   /^apps\/server\/src\/persistence\/Migrations/,
   /^apps\/server\/src\/orchestration-v2\/((ThreadSettlementService|ProjectionStore)\.ts$|legacy\/)/,
   /^packages\/contracts\/src\/settings\.ts$/,
-  /^scripts\/(build-desktop-artifact\.ts|smoke-desktop-app\.ts|lib\/(code-intelligence-smoke|server-compile-cache|server-quit-cache-report)\.ts|fixtures\/desktop-launch\/)/,
+  /^scripts\/(build-desktop-artifact\.ts|smoke-desktop-app\.ts|lib\/(server-compile-cache|server-quit-cache-report)\.ts|fixtures\/desktop-launch\/)/,
 ];
 
 const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);

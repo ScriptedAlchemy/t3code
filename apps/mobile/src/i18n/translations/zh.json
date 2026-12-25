@@ -6860,7 +6860,11 @@
   "496fc9e4772e4714": "此服务器不支持代码搜索。",
   "3e1749a1f67076a5": ["使用 ", ["plugin"], " 搜索代码耗时过长。请缩小搜索范围。"],
   "5b0c76b51989d46e": ["使用 ", ["plugin"], " 搜索代码的结果过多，无法一次返回。请缩小搜索范围。"],
-  "52877b48fe2ae5ff": ["此服务器设置为使用 ", ["plugin"], " 搜索代码，但该插件未安装。"],
+  "983ddeb944ea0008": [
+    "代码搜索需要 ",
+    ["plugin"],
+    "。请在此服务器上安装它，在网页版或桌面版的“设置”→“插件”中为它开启“在草稿和会话中搜索代码”，然后重启服务器。"
+  ],
   "c07746aecd121e8b": [
     "此服务器设置为使用 ",
     ["plugin"],
@@ -13504,12 +13508,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "正在索引",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "此服务器不报告索引的新鲜度。",
   "89c76f4859fe07a7": ["索引代 ", ["generation"], " 与检出一致。"],
   "badcd39a1362e33d": ["索引代 ", ["generation"], " 与 ", ["commit"], " 处的检出一致。"],
@@ -13517,16 +13516,15 @@
   "e0a0874f6d657a14": "部分文件未建立索引或存在未解析的引用。结果可能不完整。",
   "71ff7d1b68d17886": ["已过期 @", ["commit"]],
   "7a3ecdbd47bd6023": "已过期",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "other": [["count"], " 个文件在建立索引后发生了更改。"]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    "下一次代码查询会刷新索引。"
   ],
   "85af5a165188d20b": "另一个代码查询正在为此检出建立索引。",
   "602895fa8be50fe2": "未索引",
@@ -14065,8 +14063,6 @@
   ],
   "1fe03c7ca050f4ff": "Hides details",
   "95b49a7fe24ad207": "Shows paths and how to fix it",
-  "42b750b12f771f91": "Automatic code indexing",
-  "08db2758f8ed6149": "Index a project when you add it, and a worktree while an agent works in it. A worktree's index is removed when its thread settles. While this is off, a checkout only indexes when something asks it a code question.",
   "e1a5cece23a5a9c8": "hide offline environments",
   "76a31c99fcd34015": "legacy",
   "1c0cb0cb37c85a9b": "plan mode",

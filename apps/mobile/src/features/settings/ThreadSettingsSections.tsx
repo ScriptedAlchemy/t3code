@@ -137,13 +137,6 @@ export function SettingsLabsRouteScreen() {
           description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
         <MachineBetaSection
-          title={gt`Automatic code indexing`}
-          icon="magnifyingglass"
-          capability="projectCode"
-          setting="autoCodeIndexEnabled"
-          description={gt`Index a project when you add it, and a worktree while an agent works in it. A worktree's index is removed when its thread settles. While this is off, a checkout only indexes when something asks it a code question.`}
-        />
-        <MachineBetaSection
           title={gt`Background compaction`}
           icon="arrow.down.right.and.arrow.up.left"
           setting="backgroundCompactionEnabled"
@@ -362,7 +355,6 @@ export function NewThreadSettingsSection() {
 }
 
 type MachineBetaSetting =
-  | "autoCodeIndexEnabled"
   | "backgroundCompactionEnabled"
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled";
@@ -459,7 +451,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "fastWorktreeCheckout" | "projectCode" | "threadGroups";
+  readonly capability?: "fastWorktreeCheckout" | "threadGroups";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

@@ -189,8 +189,8 @@ it.effect.each([undefined, here, there])(
     }),
 );
 
-it.effect.each([{ selection: "thread", threadId: "thread" }, { selection: "project" }] as const)(
-  "refuses linked callers of a $selection plugin code query",
+it.effect.each([{ target: "thread", threadId: "thread" }, { target: "project" }] as const)(
+  "refuses linked callers of a $target plugin code query",
   (row) =>
     Effect.gen(function* () {
       const scope = caller();
@@ -204,12 +204,9 @@ it.effect.each([{ selection: "thread", threadId: "thread" }, { selection: "proje
         { ...scope, client: { ...scope.client!, linked: true } },
       ).pipe(
         Effect.provide(server([])),
-        Effect.provideService(
-          HostProcess.Environment,
-          row.selection === "thread"
-            ? { T3CODE_THREAD_CODE_PLUGIN: "example/code" }
-            : { T3CODE_PROJECT_CODE_PLUGIN: "example/code" },
-        ),
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_PROJECT_CODE_PLUGIN: "example/code",
+        }),
       );
       expect(result).toContain("capability_denied");
     }),
@@ -253,7 +250,7 @@ it.effect.each([
     const answers: Array<unknown> = [];
     const code = Layer.mock(CodeIntelligence.CodeIntelligence)({
       query: (input, readThread) =>
-        readThread!({ ...input, threadId: input.threadId!, checkoutPath: "/checkout" }).pipe(
+        readThread({ ...input, threadId: input.threadId!, checkoutPath: "/checkout" }).pipe(
           Effect.tap((answer) => Effect.sync(() => answers.push(answer))),
           Effect.andThen(Effect.die("answered")),
         ),
@@ -302,7 +299,9 @@ it.effect.each([
     ).pipe(
       Effect.exit,
       Effect.provide(server([], undefined, code).pipe(Layer.provide(runtime))),
-      Effect.provideService(HostProcess.Environment, { T3CODE_THREAD_CODE_PLUGIN: "example/code" }),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_PROJECT_CODE_PLUGIN: "example/code",
+      }),
     );
     expect(answers).toEqual(row.disclosed ? ["private source"] : []);
   }),

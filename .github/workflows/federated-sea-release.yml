@@ -369,8 +369,7 @@ jobs:
             lib/libatomic.so.1 \
             lib/libatomic.so.1.LICENSE \
             resource-monitor/linux-arm64/t3-resource-monitor \
-            project-memory/project-memory-linux-arm64.node \
-            project/knowledge/codeIntelligenceWorkerThread.mjs; do
+            project-memory/project-memory-linux-arm64.node; do
             if [[ ! -e "$root/app/$required" ]]; then
               echo "::error::Extracted archive is missing $required." >&2
               exit 1

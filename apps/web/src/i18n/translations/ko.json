@@ -22969,12 +22969,7 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "521c92ef83482a52": "A newer index is being built.",
-  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
   "c13dad6885476eb9": "인덱싱 중",
-  "9f1fab830b8eb777": "Building the first index for this checkout.",
-  "3d5cb9b068122034": "Index failed",
-  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
   "406d82a67b42005b": "이 서버는 인덱스 최신 상태를 보고하지 않습니다.",
   "89c76f4859fe07a7": ["인덱스 세대 ", ["generation"], "이(가) 체크아웃과 일치합니다."],
   "badcd39a1362e33d": [
@@ -22988,16 +22983,15 @@
   "e0a0874f6d657a14": "일부 파일이 인덱싱되지 않았거나 참조가 확인되지 않았습니다. 결과가 누락될 수 있습니다.",
   "71ff7d1b68d17886": ["오래됨 @", ["commit"]],
   "7a3ecdbd47bd6023": "오래됨",
-  "7f9c748b8a66b0a0": [
+  "3648ee7291579e08": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " file has changed since indexing."],
-        "other": [["count"], " files have changed since indexing."]
+        "other": [["count"], "개 파일이 인덱싱 이후 변경되었습니다."]
       }
     ],
-    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
+    " 다음 코드 쿼리에서 인덱스가 새로 고쳐집니다."
   ],
   "85af5a165188d20b": "다른 코드 쿼리가 이 체크아웃을 인덱싱하고 있습니다.",
   "602895fa8be50fe2": "인덱싱 안 됨",
@@ -23156,10 +23150,10 @@
     ["plugin"],
     "(으)로 코드를 검색한 결과가 너무 많아 한 번에 반환할 수 없습니다. 검색 범위를 좁혀 보세요."
   ],
-  "52877b48fe2ae5ff": [
-    "이 서버는 ",
+  "983ddeb944ea0008": [
+    "코드 검색에는 ",
     ["plugin"],
-    "(으)로 코드를 검색하도록 설정되어 있지만 설치되어 있지 않습니다."
+    " 플러그인이 필요합니다. 이 서버에 설치하고 웹 또는 데스크톱의 설정 → 플러그인에서 ‘초안 및 스레드에서 코드 검색’을 켠 다음 서버를 다시 시작하세요."
   ],
   "c07746aecd121e8b": [
     "이 서버는 ",
@@ -23869,8 +23863,6 @@
   "460f477516fd71e4": "On macOS, check System Settings > Privacy & Security > Local Network and allow T3 Code, then retry. Also check that the host is awake and on the same network.",
   "87e4064c6d79bd4c": "Search Facts, Conversations, and Symbols",
   "2f9b5862cca7b098": "Open Project Memory",
-  "4a852ce125dbf7bd": "Index added projects and worktrees with active agents. Worktree indexes are removed when threads settle. When off, checkouts index only when asked a code question.",
-  "42b750b12f771f91": "Automatic code indexing",
   "1fdf38562bbcf86e": "Claude 또는 Codex 턴이 끝난 뒤 빈 입력창에 예상되는 다음 메시지를 표시합니다. Tab을 누르면 사용합니다. 제안마다 요금제에서 캐시된 요청이 하나 더 발생합니다. Codex 0.165 이상이 필요합니다. Claude 스레드는 다시 시작하면 업데이트됩니다.",
   "350fa079e97eac51": [
     "Clear model evaluations for ",

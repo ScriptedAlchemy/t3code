@@ -142,15 +142,7 @@ export interface ProjectSymbolSearchResult {
 
 export interface ProjectSymbolSearch {
   readonly checkoutDescription: string;
-  /**
-   * Resolves with the first answer. `onRefresh` then receives a new answer each time the
-   * checkout's index is published or fails to build, until `signal` aborts.
-   */
-  readonly search: (
-    text: string,
-    signal: AbortSignal,
-    onRefresh?: (result: ProjectSymbolSearchResult | null) => void,
-  ) => Promise<ProjectSymbolSearchResult | null>;
+  readonly search: (text: string, signal: AbortSignal) => Promise<ProjectSymbolSearchResult | null>;
 }
 
 export interface FeatureClient {
