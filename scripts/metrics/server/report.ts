@@ -196,6 +196,8 @@ const MemorySample = Schema.Struct({
 });
 export type MemorySample = typeof MemorySample.Type;
 
+const ExitedProcess = Schema.Struct({ pid: Schema.Number, startTicks: Schema.Number });
+
 /** Which processes ended between a `soak.beforeRetire` sample and the next `soak.retired`. */
 const SoakRetirement = Schema.Struct({
   threadId: Schema.String,
@@ -206,7 +208,9 @@ const SoakRetirement = Schema.Struct({
   retiring: Schema.Array(
     Schema.Struct({ pid: Schema.Number, startTicks: Schema.Number, exited: Schema.Boolean }),
   ),
-  unrelatedExits: Schema.Array(Schema.Struct({ pid: Schema.Number, startTicks: Schema.Number })),
+  unrelatedExits: Schema.Array(ExitedProcess),
+  /** Older reports grouped these with unrelated exits. */
+  unattributedExits: Schema.optional(Schema.Array(ExitedProcess)),
 });
 export type SoakRetirement = typeof SoakRetirement.Type;
 

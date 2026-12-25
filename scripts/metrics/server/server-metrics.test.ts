@@ -239,7 +239,7 @@ describe("Linux process and service memory", () => {
   });
 
   it("separates a retired thread's processes from unrelated exits", () => {
-    const child = (pid: number, startTicks: number, threadId: string | null) => ({
+    const child = (pid: number, startTicks: number | null, threadId: string | null) => ({
       pid,
       startTicks,
       threadId,
@@ -258,6 +258,7 @@ describe("Linux process and service memory", () => {
       child(12, 100, "old"),
       child(13, 100, "other"),
       child(14, 100, "other"),
+      child(15, 100, null),
     ]);
     // Pid 13 now belongs to a later process, so the one sampled before has exited.
     const after = sample(20, [
@@ -274,7 +275,11 @@ describe("Linux process and service memory", () => {
         { pid: 12, startTicks: 100, exited: false },
       ],
       unrelatedExits: [{ pid: 13, startTicks: 100 }],
+      unattributedExits: [{ pid: 15, startTicks: 100 }],
     });
+    expect(retirementExits("old", before, sample(20, [child(12, null, null)]))).toBeNull();
+    expect(retirementExits("old", before, { ...after, server: child(1, 2, null) })).toBeNull();
+    expect(retirementExits("old", before, { ...after, server: child(1, null, null) })).toBeNull();
   });
 
   it("distinguishes shared pages, file cache and inaccessible counters", () => {

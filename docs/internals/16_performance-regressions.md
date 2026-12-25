@@ -89,7 +89,10 @@ cgroup. Reading them wrongly is easy:
 - Compare `soak.beforeRetire` with the next `soak.retired`, using the matching `soakRetirements`
   entry. Providers exit after a while idle, so the retiring thread runs one more turn first to keep
   its process live. Other threads’ providers can still exit between the samples: subtract the
-  processes in `unrelatedExits` from the first sample. An empty `retiring` list means no process
+  processes in `unrelatedExits` from the first sample. Leave `unattributedExits` out of the
+  comparison because their thread is unknown. Older reports include them in `unrelatedExits`.
+  A missing comparison means the server changed or a process identity could not be verified.
+  An empty `retiring` list means no process
   could be tied to the thread (an older checkout, or an unreadable environment), so do not credit
   that pair’s savings to retirement.
 - Match processes by pid and `startTicks`, since the kernel reuses pids. Missing counters are null.
