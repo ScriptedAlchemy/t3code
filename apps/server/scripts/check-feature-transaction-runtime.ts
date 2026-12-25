@@ -521,7 +521,7 @@ const checkCommandTool = Effect.fn("checkCommandTool")(function* (
       NodeAssert.equal(saved.commandId, first.commandId);
       NodeAssert.equal(saved.replayed, false);
       NodeAssert.equal(saved.revision, 1);
-      NodeAssert.deepEqual(saved.value, { note: first.input.note });
+      NodeAssert.deepEqual(saved.value, { saved: true });
       NodeAssert.equal(staleThread, "conflict");
       NodeAssert.equal(staleProject, "conflict");
       NodeAssert.deepEqual(shared, { revision: 1, note: first.input.note });
@@ -548,7 +548,7 @@ const checkCommandTool = Effect.fn("checkCommandTool")(function* (
       NodeAssert.equal(replay.replayed, true);
       NodeAssert.equal(replay.commandId, first.commandId);
       NodeAssert.equal(replay.revision, 1);
-      NodeAssert.deepEqual(replay.value, { note: first.input.note });
+      NodeAssert.deepEqual(replay.value, { saved: true });
       NodeAssert.deepEqual(latest, { revision: 2, note: "Prefer small changes." });
       NodeAssert.equal(revision, 2);
     });
@@ -636,7 +636,7 @@ const checkProjectCommand = Effect.fn("checkProjectCommand")(function* (
       ),
     });
     yield* assert("a project page saves once and is refused elsewhere", () => {
-      NodeAssert.deepEqual(saved.value, { note: "Saved from the project page." });
+      NodeAssert.deepEqual(saved.value, { saved: true });
       NodeAssert.equal(saved.revision, 0);
       NodeAssert.deepEqual([saved.replayed, retried.replayed], [false, true]);
       NodeAssert.deepEqual(refusals, {
