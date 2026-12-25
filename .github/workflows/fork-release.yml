@@ -3,7 +3,7 @@ name: Fork release
 # Pushes to main share one running publication and one replaceable pending run.
 # release.yml needs upstream's signing identities and
 # deploy secrets, so this reuses only its per-platform packaging
-# (release-desktop.yml). Both Mac installers use the same runner.
+# (release-desktop.yml).
 
 on:
   push:
