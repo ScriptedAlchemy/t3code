@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import * as ServerSourceControlHost from "./ServerSourceControlHost.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -102,7 +103,7 @@ export const make = Effect.gen(function* () {
 
   return SourceControlDrivers.of({
     kinds,
-    get: Effect.fn("SourceControlDrivers.get")(function* (kind) {
+    get: Effect.fn("SourceControlDrivers.get", { attributes: routineSpan })(function* (kind) {
       const driver = drivers.get(kind);
       return driver === undefined ? null : yield* Cache.get(builds, driver);
     }),

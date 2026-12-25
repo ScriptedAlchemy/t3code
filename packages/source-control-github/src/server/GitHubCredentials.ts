@@ -16,6 +16,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import {
   requireSettingsSecretLiteral,
   type ServerSettings,
@@ -344,7 +345,9 @@ export const make = Effect.gen(function* () {
           : MISSING_TTL,
   });
 
-  const saved = Effect.fn("GitHubCredentials.saved")(function* (rawHost: string) {
+  const saved = Effect.fn("GitHubCredentials.saved", { attributes: routineSpan })(function* (
+    rawHost: string,
+  ) {
     const host = normalizeHost(rawHost);
     if (!isGitHubHost(host)) return yield* new GitHubNotSignedInError({ host });
     if ((yield* hostChoice(host))?.enabled === false) {
@@ -361,7 +364,7 @@ export const make = Effect.gen(function* () {
   });
 
   return GitHubCredentials.of({
-    get: Effect.fn("GitHubCredentials.get")(function* (rawHost) {
+    get: Effect.fn("GitHubCredentials.get", { attributes: routineSpan })(function* (rawHost) {
       const host = normalizeHost(rawHost);
       const fromSettings = yield* saved(host);
       if (Option.isSome(fromSettings)) return fromSettings.value;
