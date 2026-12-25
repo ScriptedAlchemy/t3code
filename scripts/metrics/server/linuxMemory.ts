@@ -15,14 +15,23 @@ export function processMemory(status: string, rollup: string) {
     rssBytes:
       bytes(rollup, /^Rss:\s+(\d+) kB$/m, 1024) ?? bytes(status, /^VmRSS:\s+(\d+) kB$/m, 1024),
     pssBytes: bytes(rollup, /^Pss:\s+(\d+) kB$/m, 1024),
+    swapBytes: bytes(status, /^VmSwap:\s+(\d+) kB$/m, 1024),
     peakRssBytes: bytes(status, /^VmHWM:\s+(\d+) kB$/m, 1024),
   };
 }
 
-export function cgroupMemory(stat: string, current: string, peak: string) {
+export function cgroupMemory(
+  stat: string,
+  current: string,
+  peak: string,
+  swap: string,
+  swapPeak: string,
+) {
   return {
     currentBytes: bytes(current, /^(\d+)$/m),
     peakBytes: bytes(peak, /^(\d+)$/m),
+    swapBytes: bytes(swap, /^(\d+)$/m),
+    peakSwapBytes: bytes(swapPeak, /^(\d+)$/m),
     anonBytes: bytes(stat, /^anon (\d+)$/m),
     fileBytes: bytes(stat, /^file (\d+)$/m),
   };
@@ -96,6 +105,8 @@ export const linuxMemory = Effect.fn("serverMetrics.linuxMemory")(function* (pid
       yield* read(`${root}/memory.stat`),
       yield* read(`${root}/memory.current`),
       yield* read(`${root}/memory.peak`),
+      yield* read(`${root}/memory.swap.current`),
+      yield* read(`${root}/memory.swap.peak`),
     );
   }
   const children = yield* descendantProcesses(pid).pipe(

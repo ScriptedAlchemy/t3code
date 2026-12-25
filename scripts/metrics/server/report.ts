@@ -175,6 +175,7 @@ const ProcessMemory = Schema.Struct({
   name: Schema.NullOr(Schema.String),
   rssBytes: Schema.NullOr(Schema.Number),
   pssBytes: Schema.NullOr(Schema.Number),
+  swapBytes: Schema.optional(Schema.NullOr(Schema.Number)),
   peakRssBytes: Schema.NullOr(Schema.Number),
 });
 const MemorySample = Schema.Struct({
@@ -186,6 +187,8 @@ const MemorySample = Schema.Struct({
     Schema.Struct({
       currentBytes: Schema.NullOr(Schema.Number),
       peakBytes: Schema.NullOr(Schema.Number),
+      swapBytes: Schema.optional(Schema.NullOr(Schema.Number)),
+      peakSwapBytes: Schema.optional(Schema.NullOr(Schema.Number)),
       anonBytes: Schema.NullOr(Schema.Number),
       fileBytes: Schema.NullOr(Schema.Number),
     }),

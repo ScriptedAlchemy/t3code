@@ -215,6 +215,7 @@ describe("Linux process and service memory", () => {
           rssBytes: null,
           pssBytes: null,
           peakRssBytes: null,
+          swapBytes: null,
         },
       ]);
     }).pipe(
@@ -277,17 +278,26 @@ describe("Linux process and service memory", () => {
   });
 
   it("distinguishes shared pages, file cache and inaccessible counters", () => {
-    const status = "Name:\tclaude\nVmHWM:   4500 kB\nVmRSS: 4000 kB\n";
+    const status = "Name:\tclaude\nVmHWM:   4500 kB\nVmRSS: 4000 kB\nVmSwap: 320 kB\n";
     expect(processMemory(status, "Rss: 4100 kB\nPss: 3500 kB\nPss_Anon: 1700 kB\n")).toEqual({
       name: "claude",
       rssBytes: 4100 * 1024,
       pssBytes: 3500 * 1024,
+      swapBytes: 320 * 1024,
       peakRssBytes: 4500 * 1024,
     });
     expect(processMemory(status, "")).toMatchObject({ rssBytes: 4000 * 1024, pssBytes: null });
-    expect(processMemory("", "")).toMatchObject({ rssBytes: null, pssBytes: null });
-    expect(cgroupMemory("inactive_file 42\nfile 123\nanon 0\n", "150\n", "")).toEqual({
+    expect(processMemory("", "")).toMatchObject({
+      rssBytes: null,
+      pssBytes: null,
+      swapBytes: null,
+    });
+    expect(
+      cgroupMemory("inactive_file 42\nfile 123\nanon 0\n", "150\n", "", "0\n", "4096\n"),
+    ).toEqual({
       currentBytes: 150,
+      swapBytes: 0,
+      peakSwapBytes: 4096,
       peakBytes: null,
       fileBytes: 123,
       anonBytes: 0,

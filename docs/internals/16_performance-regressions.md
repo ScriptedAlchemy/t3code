@@ -99,6 +99,9 @@ cgroup. Reading them wrongly is easy:
 - Cgroup counters cover the server’s `cgroupPath` and every group below it. That can include
   unrelated processes and file cache, and exits cannot be subtracted from it. Agent scopes put
   descendants under another path, outside those counters; `--no-agent-scope` keeps them inside.
+- Check `swapBytes` alongside RSS. A drop in resident pages can reflect swapping. Process
+  `VmSwap` excludes shared memory. The cgroup reports current swap and, where available,
+  `peakSwapBytes`. Older reports omit these fields.
 - A cgroup peak covers the group’s entire lifetime. Never add it to process memory, or sum process
   high-water marks as a simultaneous peak. Heap snapshots also raise RSS.
 
