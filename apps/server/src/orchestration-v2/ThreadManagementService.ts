@@ -240,6 +240,8 @@ export interface ThreadManagementInterruptInput {
   readonly runId?: RunId;
   /** Target the current restart continuation of the named run. */
   readonly followRestart?: boolean;
+  /** An agent asked for it: a queued message that a person wrote is held, not cancelled. */
+  readonly byAgent?: true;
   readonly reason?: string;
 }
 
@@ -250,6 +252,8 @@ export type ThreadManagementInterruptResult =
       readonly dispatch: Orchestrator.OrchestratorV2DispatchResult;
     }
   | { readonly type: "no_active_run" }
+  /** The queued run stays in the queue, held for the person who wrote its message. */
+  | { readonly type: "held"; readonly run: OrchestrationV2Run }
   | {
       readonly type: "already_terminal";
       readonly run: OrchestrationV2Run & { readonly status: ThreadManagementTerminalRunStatus };
@@ -460,7 +464,7 @@ export interface ThreadManagementServiceShape {
     threadId: ThreadId,
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
   readonly dispatch: (
-    command: OrchestrationV2ServerCommand,
+    command: Orchestrator.DispatchCommand,
   ) => Effect.Effect<
     Orchestrator.OrchestratorV2DispatchResult,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -677,6 +681,18 @@ function latestRun(
 ): OrchestrationV2Run | undefined {
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
+
+/** Whether cancelling the queued run held it instead, for the person who wrote its message. */
+export const keptQueued = (
+  { storedEvents }: Pick<Orchestrator.OrchestratorV2DispatchResult, "storedEvents">,
+  runId: RunId,
+) =>
+  storedEvents.some(
+    ({ event }) =>
+      event.type === "run.updated" &&
+      event.payload.id === runId &&
+      event.payload.status === "queued",
+  );
 
 export function latestActiveRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
@@ -1743,8 +1759,12 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         runId: explicitRun.id,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.byAgent === undefined ? {} : { byAgent: input.byAgent }),
       });
       if (result.dispatch !== undefined) {
+        if (keptQueued(result.dispatch, result.run.id)) {
+          return { type: "held", run: result.run } as const;
+        }
         return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;
       }
       if (!isTerminalRunStatus(result.run.status)) {

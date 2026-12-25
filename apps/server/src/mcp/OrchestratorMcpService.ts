@@ -149,6 +149,7 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 
+import { HELD_FOR_PERSON_NOTE } from "../orchestration-v2/queuedMessageAuthor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { requestKeyReused } from "./requestIdentity.ts";
@@ -5004,6 +5005,7 @@ const make = Effect.gen(function* () {
           status:
             previous.interruptStatus ??
             (previous.runId ? ("interrupt_requested" as const) : ("no_active_run" as const)),
+          ...(previous.held === true ? { note: HELD_FOR_PERSON_NOTE } : {}),
         };
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
@@ -5090,6 +5092,7 @@ const make = Effect.gen(function* () {
           }),
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
+          byAgent: true,
           reason: agentStopReason(input.reason),
         })
         .pipe(
@@ -5107,6 +5110,14 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           runId: null,
           status: "no_active_run",
+        } satisfies OrchestratorMcpThreadInterruptResult;
+      }
+      if (result.type === "held") {
+        return {
+          threadId: input.threadId,
+          runId: result.run.id,
+          status: "no_active_run",
+          note: HELD_FOR_PERSON_NOTE,
         } satisfies OrchestratorMcpThreadInterruptResult;
       }
       return {

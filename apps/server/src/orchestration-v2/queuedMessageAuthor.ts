@@ -49,6 +49,18 @@ export function queuedMessageOwner(
   return message.authorBeforeAgentEdit?.createdBy ?? message.createdBy;
 }
 
+/** Whether a person queued it, so that only a person may remove it. A schedule's message is not theirs. */
+export const isPersonsQueuedMessage = (
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "authorBeforeAgentEdit" | "scheduledTaskId"
+  >,
+) => queuedMessageOwner(message) === "user" && message.scheduledTaskId === undefined;
+
+/** What an agent reads when it cancels such a message. */
+export const HELD_FOR_PERSON_NOTE =
+  "Held, not cancelled: a person wrote this queued message. It stays in the queue, unsent, until they send or remove it.";
+
 /** Carries that owner over when a stored message is rebuilt, such as when it is sent as a steer. */
 export function keptQueuedMessageOwner(
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
