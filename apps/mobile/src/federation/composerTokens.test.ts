@@ -9,7 +9,7 @@ const original = { text: "Retained draft" };
 const other = { text: "Unrelated draft" };
 const scope = { draftKey: key, workspaceRoot: "/repo", worktreePath: "/worktree" };
 
-function fixture(initiallyLoaded: boolean) {
+function fixture(initiallyLoaded: boolean, accept = () => true) {
   let loaded = initiallyLoaded;
   let target: typeof scope | null | undefined = initiallyLoaded ? scope : undefined;
   const listeners = new Set<() => void>();
@@ -27,6 +27,7 @@ function fixture(initiallyLoaded: boolean) {
     readRevision: (id) => drafts.get(id),
     readSnapshot: (id) => drafts.get(id) ?? { text: "" },
     insertContext: (...args) => {
+      if (!accept()) return false;
       writes.push(args);
       const [id, content] = args;
       drafts.set(id, { text: `${drafts.get(id)?.text} ${content.text} ` });
@@ -60,6 +61,18 @@ function fixture(initiallyLoaded: boolean) {
     },
   };
 }
+
+it("keeps the draft lease usable after the host refuses an insertion", () => {
+  let allowed = false;
+  const host = fixture(true, () => allowed);
+  expect(host.lease.insert({ kind: "text", text: "Blocked" })).toBe(false);
+  expect(host.drafts.get(key)).toEqual(original);
+  allowed = true;
+  expect(host.lease.canInsert).toBe(true);
+  expect(host.lease.insert({ kind: "text", text: "Accepted" })).toBe(true);
+  expect(host.writes).toHaveLength(1);
+  host.lease.dispose();
+});
 
 it("binds a restored page after hydration and inserts native text and semantic file tokens into that exact draft", () => {
   const host = fixture(false);

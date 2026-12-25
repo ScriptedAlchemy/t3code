@@ -233,6 +233,10 @@ describe("native page controllers", () => {
       target: { ...target, pageId: "note" },
     });
     expect(session.controller.canInsertComposerToken).toBe(true);
+    input.composer.canInsert = false;
+    expect(session.controller.canInsertComposerToken).toBe(false);
+    expect(session.controller.insertComposerToken({ kind: "text", text: "Blocked" })).toBe(false);
+    input.composer.canInsert = true;
     expect(session.controller.insertComposerToken({ kind: "text", text: "First" })).toBe(true);
     expect(input.composer.insert).toHaveBeenCalledOnce();
     session.dispose();

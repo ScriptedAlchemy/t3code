@@ -40,36 +40,6 @@ const cli = NodePath.join(mobileRoot, "scripts/federation-cli.cjs");
 const run = (file, args, env = environment, cwd = workspaceRoot) =>
   NodeChildProcess.execFileSync(file, args, { cwd, env, stdio: "inherit" });
 
-run(process.execPath, [
-  cli,
-  "bundle-mf-remote",
-  "--project-root",
-  "scripts/fixtures/native-federation",
-  "--platform",
-  platform,
-  "--dev",
-  "false",
-  "--max-workers",
-  "2",
-  "--output",
-  NodePath.join(output, "remote"),
-]);
-const remoteRoot = NodePath.join(output, "remote", platform);
-const manifest = JSON.parse(
-  NodeFS.readFileSync(NodePath.join(remoteRoot, "mf-manifest.json"), "utf8"),
-);
-NodeAssert.equal(manifest.name, "t3_native_contract");
-NodeAssert.ok(
-  manifest.exposes.some((expose) => expose.name === "native" || expose.path === "./native"),
-);
-for (const entry of NodeFS.readdirSync(remoteRoot, { recursive: true })) {
-  if (!entry.endsWith(".bundle")) continue;
-  const bundle = NodePath.join(remoteRoot, entry);
-  run(hermesc, ["-emit-binary", "-O", "-out", `${bundle}.hbc`, bundle]);
-}
-const remoteCode = NodeFS.readFileSync(NodePath.join(remoteRoot, "exposed/native.bundle"), "utf8");
-NodeAssert.ok(remoteCode.includes("Native extension nested bundle resolved"));
-
 const selection = NodeChildProcess.execFileSync(
   process.execPath,
   [
@@ -77,9 +47,70 @@ const selection = NodeChildProcess.execFileSync(
     `https://plugins.example/native/${platform}/mf-manifest.json`,
     "development",
     platform,
+    "--services",
   ],
   { cwd: workspaceRoot, env: environment, encoding: "utf8" },
 );
+const { plugins } = JSON.parse(selection);
+NodeAssert.equal(plugins.length, 2);
+const [consumer, provider] = plugins.map(({ release }) => release);
+NodeAssert.equal(consumer.format, 2);
+NodeAssert.equal(provider.format, 2);
+NodeAssert.deepEqual(consumer.requiredServices[0].token, provider.providedServices[0].token);
+NodeAssert.ok(consumer.requiredServices[0].providers.includes(provider.pluginId));
+
+function buildRemote(target, release) {
+  const destination = NodePath.join(output, target === "pages" ? "remote" : target);
+  run(
+    process.execPath,
+    [
+      cli,
+      "bundle-mf-remote",
+      "--project-root",
+      "scripts/fixtures/native-federation",
+      "--platform",
+      platform,
+      "--dev",
+      "false",
+      "--reset-cache",
+      "--max-workers",
+      "2",
+      "--output",
+      destination,
+    ],
+    {
+      ...environment,
+      T3_NATIVE_FIXTURE_TARGET: target,
+      EXPO_PUBLIC_T3_NATIVE_FIXTURE_SCOPED: "1",
+      EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ: "",
+      EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID: "v1",
+    },
+  );
+  const remoteRoot = NodePath.join(destination, platform);
+  const manifest = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(remoteRoot, "mf-manifest.json"), "utf8"),
+  );
+  NodeAssert.equal(manifest.name, release.artifact.container);
+  NodeAssert.ok(
+    manifest.exposes.some((expose) => expose.name === "native" || expose.path === "./native"),
+  );
+  for (const entry of NodeFS.readdirSync(remoteRoot, { recursive: true })) {
+    if (!entry.endsWith(".bundle")) continue;
+    const bundle = NodePath.join(remoteRoot, entry);
+    run(hermesc, ["-emit-binary", "-O", "-out", `${bundle}.hbc`, bundle]);
+  }
+  const remoteCode = NodeFS.readFileSync(
+    NodePath.join(remoteRoot, "exposed/native.bundle"),
+    "utf8",
+  );
+  return remoteCode;
+}
+
+const remoteCode = buildRemote("pages", consumer);
+NodeAssert.ok(remoteCode.includes("Native extension nested bundle resolved"));
+NodeAssert.ok(remoteCode.includes("Read scoped note"));
+const serviceCode = buildRemote("services", provider);
+NodeAssert.ok(serviceCode.includes("A thread scope is required."));
 const selectedEnvironment = { ...environment, EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS: selection };
 const hostBundle = NodePath.join(output, "selected/main.jsbundle");
 run(
@@ -129,6 +160,6 @@ run(
   mobileRoot,
 );
 console.log(
-  "Native federation proof passed: independent Metro remote, selected T3 host and default Expo app compiled to Hermes bytecode. Device execution remains a separate check.",
+  "Native federation proof passed: independent Metro page and service remotes, selected T3 host and default Expo app compiled to Hermes bytecode. Device execution remains a separate check.",
 );
 console.log(`Artifacts: ${output}`);
