@@ -14,7 +14,7 @@ export interface ContextRestartUsage {
 
 type ContextRestartNotDue =
   | "off"
-  | "summaries_off"
+  | "no_summaries"
   | "not_codex"
   | "unmeasured"
   | "below_mark"
@@ -23,12 +23,13 @@ type ContextRestartNotDue =
 /** The restart a thread is large enough for, or why it is not. */
 export function contextRestartDue(input: {
   readonly aboveTokens: number | null;
-  readonly summariesEnabled: boolean;
+  /** Built-in summaries are on, or an installed plugin supplies them. */
+  readonly summariesAvailable: boolean;
   readonly driver: string;
   readonly usage: ContextRestartUsage | undefined;
 }): OrchestrationV2ContextRestart | ContextRestartNotDue {
   if (input.aboveTokens === null) return "off";
-  if (!input.summariesEnabled) return "summaries_off";
+  if (!input.summariesAvailable) return "no_summaries";
   if (input.driver !== "codex") return "not_codex";
   if (input.usage === undefined) return "unmeasured";
   if (input.usage.usedTokens < input.aboveTokens) return "below_mark";

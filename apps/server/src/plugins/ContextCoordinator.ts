@@ -1,6 +1,7 @@
 import { PluginOperationJson, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import {
   type FeatureContextCoverage,
+  FeatureContextHandoffSummaries,
   FeatureContextTransition,
   FeatureContextInvocation,
   FeatureContextItems,
@@ -26,12 +27,17 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import type {
+  MissingHandoffSummary,
+  PluginHandoffSummary,
+} from "../orchestration-v2/ContextHandoffDelivery.ts";
 import { evidenceRevision } from "../persistence/OrchestrationEventStore.ts";
 import { canonicalJson } from "./canonicalIdentity.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import { hostTracingContext } from "./FeatureServiceBindings.ts";
 import {
+  leaveOnInterrupt,
   ProjectStorageObservation,
   unavailableProjectStorage,
 } from "./FeatureProjectStorageStore.ts";
@@ -96,6 +102,20 @@ export class ContextCoordinator extends Context.Service<
     readonly prepareSessionTransition: (
       input: ContextTransitionInput,
     ) => Effect.Effect<Option.Option<ContextSessionTransition>, ContextPreparationError>;
+    /** Whether an enabled plugin declares handoff summaries, even if it is not running. */
+    readonly hasHandoffSummaries: Effect.Effect<boolean>;
+    /**
+     * Asks each declaring plugin to summarize history that a handoff cannot carry in full. Never
+     * fails: a plugin that is not running, fails or cites something else is reported as missing.
+     * Plugins answer one after another, so check each offer's `isCurrent` again before sending it.
+     */
+    readonly summarizeHandoff: (input: {
+      readonly turn: ContextTurn;
+      readonly threadIds: ReadonlySet<ThreadId>;
+      readonly itemIds: ReadonlySet<string>;
+      /** Plugins whose sources already changed during this turn. Reported missing, not asked. */
+      readonly stalePluginIds: ReadonlySet<string>;
+    }) => Effect.Effect<ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary>>;
     readonly hasContributors: (phase: FeatureContextRequest["phase"]) => Effect.Effect<boolean>;
     /** Fails `already-delivered` or `uncertain` when this exact turn message already left the host. */
     readonly checkReplay: (turn: ContextTurn) => Effect.Effect<void, ContextDeliveryFailure>;
@@ -137,6 +157,7 @@ const invoke = <Args extends ReadonlyArray<unknown>, A>(
 const decodeItems = Schema.decodeEffect(FeatureContextItems);
 const decodeRequest = Schema.decodeEffect(FeatureContextRequest);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const decodeHandoffSummaries = Schema.decodeEffect(FeatureContextHandoffSummaries);
 const isPreparationError = Schema.is(ContextPreparationError);
 const encodeItem = Schema.encodeSync(Schema.fromJsonString(FeatureContextItem));
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -191,12 +212,25 @@ export const layer = Layer.effect(
       return Object.freeze(shown ? request : { ...request, text: input.text });
     });
 
+    // Callbacks that ignored their time limit and still run, at most one of each kind per thread.
+    const overdue = new Set<string>();
     const call = Effect.fn("ContextCoordinator.call")(function* <A>(
+      kind: "collect" | "revalidate" | "summarizeHandoff" | "transition",
       entry: Collected | Omit<Collected, "items">,
       request: FeatureContextRequest,
       effect: Effect.Effect<A, ContextCallbackError, FeatureContextServices>,
     ) {
       const { registration, reads, inconsistent } = entry;
+      const { pluginId, generation, declaration } = registration;
+      const callKey = [
+        kind,
+        pluginId,
+        generation,
+        declaration.localId,
+        request.scope.threadId,
+      ].join("\0");
+      if (overdue.has(callKey))
+        return yield* new ContextPreparationError({ reason: "unavailable", pluginId });
       const evidenceVersion = registration.evidenceVersion ?? "1";
       // The first read of a source is the revision the items came from. A later read that disagrees
       // means the contributor combined two states, so its entry is stale rather than re-fenced.
@@ -264,12 +298,11 @@ export const layer = Layer.effect(
               ),
             });
       const { projectWorker } = registration;
-      let callback = effect;
+      let open = true;
       let queryProjectWorker: FeatureContextInvocation["Service"]["queryProjectWorker"];
       if (projectWorker !== undefined && boundEvidence !== undefined) {
         const { query, checkouts } = projectWorker;
         const hostContext = yield* Effect.context<never>();
-        let open = true;
         const unavailable = () => new FeatureContextReadError({ reason: "unavailable" });
         const verifyWorkspace = Effect.gen(function* () {
           if (!open || !registration.isCurrent()) return yield* unavailable();
@@ -315,16 +348,9 @@ export const layer = Layer.effect(
           Effect.updateContext<never, never>(() => hostContext),
           Effect.mapError(unavailable),
         );
-        callback = effect.pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              open = false;
-            }),
-          ),
-        );
       }
       const invocation = registration.invocation(request);
-      return yield* callback.pipe(
+      return yield* effect.pipe(
         Effect.provideService(FeatureContextInvocation, {
           ...invocation,
           ...(queryProjectWorker && { queryProjectWorker }),
@@ -380,10 +406,23 @@ export const layer = Layer.effect(
         Effect.provideService(EvidenceChangeObservation, {
           record: (source) => record({ ...sourceOf(source.scope), revision: source.revision }),
         }),
-        // No plugin scope outlives its callback, so no plugin work can overlap provider I/O.
+        // No plugin scope outlives its callback, so its work cannot overlap provider I/O unless it
+        // refuses to be interrupted.
         Effect.scoped,
         // Keep the caller's host services (including its SQL client) out of plugin callbacks.
         Effect.updateContext<never, never>(hostTracingContext),
+        (work) =>
+          leaveOnInterrupt(work, (fiber) =>
+            Effect.sync(() => {
+              overdue.add(callKey);
+              fiber.addObserver(() => overdue.delete(callKey));
+            }),
+          ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            open = false;
+          }),
+        ),
         Effect.raceFirst(
           Deferred.await(registration.closed).pipe(
             Effect.andThen(
@@ -409,8 +448,8 @@ export const layer = Layer.effect(
               }),
             ),
         }),
+        // Cancelling the turn never reaches this handler, so an interrupt here is the plugin's own.
         Effect.catchCause((cause) => {
-          if (Cause.hasInterrupts(cause)) return Effect.interrupt;
           const error = Cause.findErrorOption(cause);
           return Effect.fail(
             Option.isSome(error) && isPreparationError(error.value)
@@ -490,6 +529,7 @@ export const layer = Layer.effect(
                   inconsistent: { value: false },
                 };
                 const items = yield* call(
+                  "collect",
                   state,
                   request,
                   invoke(
@@ -619,6 +659,7 @@ export const layer = Layer.effect(
                   for (const entry of valid) {
                     const { registration } = entry;
                     const result = yield* call(
+                      "revalidate",
                       entry,
                       request,
                       invoke(
@@ -843,6 +884,7 @@ export const layer = Layer.effect(
             });
             if (!(yield* isCurrent())) return undefined;
             const proposal = yield* call(
+              "transition",
               { registration, reads, inconsistent },
               request,
               invoke(
@@ -885,7 +927,84 @@ export const layer = Layer.effect(
       },
     );
 
+    const summarizers = () =>
+      registry.declarations().filter(({ declaration }) => declaration.handoffSummary === "1");
+    const summarizeWith = Effect.fn("ContextCoordinator.summarizeWith")(function* (
+      { pluginId, releaseId, declaration }: ContextRegistry.ContextDeclaration,
+      input: Parameters<ContextCoordinator["Service"]["summarizeHandoff"]>[0],
+    ) {
+      yield* ready;
+      if (input.stalePluginIds.has(pluginId))
+        return yield* new ContextPreparationError({ reason: "stale", pluginId });
+      const registration = registry.get(pluginId, declaration.localId);
+      const summarize = registration?.implementation.summarizeHandoff;
+      if (!registration || registration.releaseId !== releaseId || !summarize)
+        return yield* new ContextPreparationError({ reason: "unavailable", pluginId });
+      const request = yield* makeRequest(input.turn);
+      const items = yield* deliveries.handoffItems(
+        input.turn.projectId,
+        input.threadIds,
+        input.itemIds,
+      );
+      const state = {
+        registration,
+        reads: new Map<string, ContextDeliveryStore.ContextSourceRevision>(),
+        inconsistent: { value: false },
+      };
+      const summaries = yield* call(
+        "summarizeHandoff",
+        state,
+        request,
+        invoke(
+          summarize.bind(registration.implementation),
+          Object.freeze({
+            turn: request,
+            items: Object.freeze(items.map((item) => Object.freeze({ ...item }))),
+          }),
+        ).pipe(
+          Effect.flatMap(decodeHandoffSummaries),
+          Effect.mapError((cause) => new ContextCallbackError({ cause })),
+        ),
+      );
+      const citable = new Set(items.map(({ itemId }) => itemId));
+      // Deleting on use also refuses an item that two summaries cite.
+      if (summaries.some(({ itemIds }) => itemIds.some((id) => !citable.delete(id))))
+        return yield* new ContextPreparationError({ reason: "invalid-source", pluginId });
+      const sources = [...state.reads.values()].map((source) =>
+        "evidenceVersion" in source && !source.projectThread
+          ? { ...source, forHandoff: true as const }
+          : source,
+      );
+      const isCurrent = deliveries.checkSources(sources).pipe(
+        Effect.map((changed) => changed.length === 0 && registration.isCurrent()),
+        Effect.orElseSucceed(() => false),
+      );
+      if (state.inconsistent.value || !(yield* isCurrent))
+        return yield* new ContextPreparationError({ reason: "stale", pluginId });
+      return summaries.map(({ text, itemIds }) => ({
+        pluginId,
+        text,
+        coveredItemIds: itemIds,
+        isCurrent,
+      }));
+    });
+
     return ContextCoordinator.of({
+      hasHandoffSummaries: Effect.sync(() => summarizers().length > 0),
+      summarizeHandoff: Effect.fn("ContextCoordinator.summarizeHandoff")((input) =>
+        Effect.forEach(summarizers(), (entry) =>
+          summarizeWith(entry, input).pipe(
+            Effect.catchCause((cause) => {
+              const { pluginId } = entry;
+              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+              return Effect.logWarning("Handing off without a plugin's summary", {
+                pluginId,
+                reason: error?.reason ?? "internal",
+              }).pipe(Effect.as([{ pluginId, unavailable: true as const }]));
+            }),
+          ),
+        ).pipe(Effect.map((offers) => offers.flat())),
+      ),
       hasSessionTransitions: ready.pipe(
         Effect.map(() =>
           registry

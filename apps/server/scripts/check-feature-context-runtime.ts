@@ -10,14 +10,18 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CommandId,
+  ContextHandoffId,
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2ContextHandoff,
 } from "@t3tools/contracts";
 import { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -52,6 +56,7 @@ import {
   turnItemUpdatedEvent,
 } from "../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import { deliverContextHandoffs } from "../src/orchestration-v2/ContextHandoffDelivery.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -292,6 +297,160 @@ const transitionProof = Effect.fn("ContextProof.transition")(function* (
   );
 });
 
+// A provider that is new to the thread gets the plugin's cited summaries, before and after a restart.
+// Without them the same handoff still arrives, and its receipt says so.
+const handoffProof = Effect.fn("ContextProof.handoff")(function* (
+  filename: string,
+  releases: ReadonlyArray<FeaturePluginRelease>,
+) {
+  const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+  const itemOf = (index: number) => TurnItemId.make(`handoff-item-${index}`);
+  const indexes = Array.from({ length: 12 }, (_, index) => index);
+  const text = (index: number) => `Request ${index}: ${"detail ".repeat(200)}`;
+  const seedHistory = Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    for (const index of indexes) {
+      const run = {
+        ...makeRun(scope.threadId, RunId.make(`handoff-run-${index}`), now),
+        ordinal: index + 10,
+      };
+      const message = makeMessage(scope.threadId, MessageId.make(`handoff-message-${index}`), now, {
+        role: "user",
+        runId: run.id,
+        text: text(index),
+      });
+      yield* sink.write({
+        events: [
+          runEvent(`handoff-run-${index}`, "run.created", run),
+          messageUpdatedEvent(`handoff-message-${index}`, message),
+          turnItemUpdatedEvent(`handoff-item-${index}`, {
+            id: itemOf(index),
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            threadId: scope.threadId,
+            runId: run.id,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index + 10,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            messageId: message.id,
+            text: message.text,
+            attachments: [],
+            inputIntent: "turn_start",
+          }),
+        ],
+      });
+    }
+  });
+  const handoff: OrchestrationV2ContextHandoff = {
+    id: ContextHandoffId.make("handoff-proof"),
+    threadId: scope.threadId,
+    targetRunId: RunId.make("context-run"),
+    fromProviderThreadIds: [ProviderThreadId.make("previous-provider")],
+    toProviderThreadId: ProviderThreadId.make("new-provider"),
+    coveredRunOrdinals: { from: 10, to: 21 },
+    strategy: "full_thread_summary",
+    status: "ready",
+    summaryMessageId: null,
+    summaryText: "",
+    history: {
+      messages: indexes.map((index) => ({
+        itemId: itemOf(index),
+        threadId: scope.threadId,
+        runId: RunId.make(`handoff-run-${index}`),
+        providerThreadId: null,
+        status: "completed" as const,
+        kind: "user_message" as const,
+        role: "user" as const,
+        text: text(index),
+      })),
+      omittedItems: 0,
+      coverage: "Earlier runs",
+    },
+    createdByProviderInstanceId: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const switchProvider = Effect.fn("ContextProof.switchProvider")(function* (prompt: string) {
+    const coordinator = yield* ContextCoordinator.ContextCoordinator;
+    const receipts: string[] = [];
+    const delivered = yield* deliverContextHandoffs({
+      handoffs: [handoff],
+      providerThread: {
+        id: ProviderThreadId.make("new-provider"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: ProviderInstanceId.make("new-provider"),
+        providerSessionId: null,
+        appThreadId: scope.threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      budget: 14_000,
+      alreadyDeliveredItemIds: new Set(),
+      pluginSummaries: (itemIds) =>
+        coordinator.summarizeHandoff({
+          turn: { ...delivery("handoff").turn, text: prompt },
+          threadIds: new Set([scope.threadId]),
+          itemIds,
+          stalePluginIds: new Set(),
+        }),
+      persist: ({ summaryText }) => Effect.sync(() => void receipts.push(summaryText)),
+    });
+    return { context: delivered.context, receipt: receipts.at(-1) ?? "" };
+  });
+  const summary = /\[Summary from the plugin t3\/project-memory-fixture of 4 earlier items,/;
+  yield* seedHistory.pipe(
+    Effect.provide(host(filename, scope.environmentId, releases)),
+    Effect.scoped,
+  );
+  for (const _restart of [1, 2]) {
+    yield* Effect.gen(function* () {
+      const { context, receipt } = yield* switchProvider("Continue.");
+      NodeAssert.match(context, summary);
+      NodeAssert.match(context, /The user asked: Request 0: detail/);
+      NodeAssert.ok(context.includes(text(11).trim()), "the newest request arrives in full");
+      NodeAssert.match(receipt, /with a summary from the plugin t3\/project-memory-fixture\./);
+    }).pipe(Effect.provide(host(filename, scope.environmentId, releases)), Effect.scoped);
+  }
+  const without = Effect.fn("ContextProof.withoutSummary")(function* (prompt: string) {
+    const { context, receipt } = yield* switchProvider(prompt);
+    NodeAssert.doesNotMatch(context, summary);
+    NodeAssert.ok(context.includes(text(11).trim()), "the handoff goes ahead");
+    NodeAssert.match(receipt, /without a summary from the plugin t3\/project-memory-fixture/);
+  });
+  yield* without("Please forget the summary.").pipe(
+    Effect.provide(host(filename, scope.environmentId, releases)),
+    Effect.scoped,
+  );
+  yield* without("Continue.").pipe(
+    Effect.provide(
+      host(filename, scope.environmentId, releases, () =>
+        Promise.reject(new Error("The plugin's code is missing")),
+      ),
+    ),
+    Effect.scoped,
+  );
+  yield* Console.log(
+    "Verified emitted handoff summaries for a new provider, across a restart, and with a failing and an absent plugin.",
+  );
+});
+
 // Context may cite any thread of its own project, archived ones included, and nothing outside it.
 const projectMemoryProof = Effect.fn("ContextProof.projectMemory")(function* (
   filename: string,
@@ -362,6 +521,7 @@ const projectMemoryProof = Effect.fn("ContextProof.projectMemory")(function* (
       /We ship on Mondays instead\./,
     );
   }).pipe(Effect.provide(host(filename, scope.environmentId, releases)), Effect.scoped);
+  yield* handoffProof(filename, releases);
   yield* Console.log(
     "Verified emitted project context: it cited an archived thread before and after a restart, and dropped changed and foreign threads.",
   );

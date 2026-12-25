@@ -4,7 +4,7 @@ import { contextRestartDue, contextRestartRefusal } from "./ContextRestart.ts";
 
 const due = {
   aboveTokens: 200_000,
-  summariesEnabled: true,
+  summariesAvailable: true,
   driver: "codex",
   usage: { usedTokens: 200_000, firstUsedTokens: 100_000 },
 } as const;
@@ -21,7 +21,7 @@ describe("context restart rule", () => {
   it.each([
     ["due at the mark", due, { usedTokens: 200_000, aboveTokens: 200_000 }],
     ["setting empty", { ...due, aboveTokens: null }, "off"],
-    ["summaries off", { ...due, summariesEnabled: false }, "summaries_off"],
+    ["no source of summaries", { ...due, summariesAvailable: false }, "no_summaries"],
     ["Claude", { ...due, driver: "claudeAgent" }, "not_codex"],
     ["no measured usage", { ...due, usage: undefined }, "unmeasured"],
     [

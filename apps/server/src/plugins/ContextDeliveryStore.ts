@@ -13,6 +13,7 @@ import {
   FeatureContextRequest,
   type FeatureContextCoverage,
   type FeatureContextDeliveryPage,
+  type FeatureContextHandoffItem,
   type FeatureContextNativeSession,
   type FeatureContextObservationPage,
 } from "@t3tools/plugin-api/feature-context";
@@ -27,7 +28,11 @@ import * as Struct from "effect/Struct";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { evidenceRevision, evidenceRevisionSql } from "../persistence/OrchestrationEventStore.ts";
+import {
+  evidenceRevision,
+  evidenceRevisionSequence,
+  evidenceRevisionSql,
+} from "../persistence/OrchestrationEventStore.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -82,6 +87,8 @@ interface ContextEvidenceSourceRevision {
   readonly revision: string;
   /** Another thread of the project. It stays a valid source while archived. */
   readonly projectThread?: true;
+  /** Read for a handoff, whose own record on the thread is not a change to the source. */
+  readonly forHandoff?: true;
 }
 export type ContextSourceRevision =
   | ContextDomainSourceRevision
@@ -168,6 +175,12 @@ export class ContextDeliveryStore extends Context.Service<
       pluginId: string,
       query: FeatureContextObservationQuery,
     ) => Effect.Effect<FeatureContextObservationPage, ContextDeliveryError>;
+    /** The saved items of `itemIds` in these threads of the project, oldest first in each thread. */
+    readonly handoffItems: (
+      projectId: PluginOperationScope["projectId"],
+      threadIds: ReadonlySet<ThreadId>,
+      itemIds: ReadonlySet<string>,
+    ) => Effect.Effect<ReadonlyArray<FeatureContextHandoffItem>, ContextDeliveryError>;
     readonly eraseSource: (
       scope: PluginOperationScope,
       pluginId: string,
@@ -251,6 +264,7 @@ const HistoryCursor = Schema.Struct({
 const decodeCursor = Schema.decodeUnknownEffect(Schema.fromJsonString(HistoryCursor));
 const decodeQuery = Schema.decodeUnknownEffect(FeatureContextDeliveryQuery);
 const decodeObservationQuery = Schema.decodeUnknownEffect(FeatureContextObservationQuery);
+const encodeItemIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeCursor = Schema.encodeSync(Schema.fromJsonString(HistoryCursor));
 interface NativeSessionRow {
   readonly environment_id: string;
@@ -807,6 +821,24 @@ export const layer = Layer.effect(
       ),
       query,
       observations,
+      handoffItems: Effect.fn("ContextDeliveryStore.handoffItems")(function* (
+        projectId,
+        threadIds,
+        itemIds,
+      ) {
+        if (threadIds.size === 0 || itemIds.size === 0) return [];
+        return yield* sql<FeatureContextHandoffItem>`
+          SELECT item.turn_item_id AS "itemId", item.thread_id AS "threadId",
+            item.run_id AS "runId", item.type AS kind,
+            CASE WHEN item.type IN ('user_message', 'assistant_message')
+              THEN json_extract(item.payload_json, '$.messageId') END AS "messageId"
+          FROM orchestration_v2_projection_turn_items AS item
+          JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = item.thread_id
+          WHERE thread.project_id = ${projectId} AND thread.deleted_at IS NULL
+            AND item.thread_id IN ${sql.in([...threadIds])}
+            AND item.turn_item_id IN (SELECT value FROM json_each(${encodeItemIds([...itemIds])}))
+          ORDER BY item.thread_id, item.ordinal, item.turn_item_id`;
+      }, Effect.mapError(storageError)),
       eraseSource,
       eraseProjectSource,
       recordHostEvents,
@@ -927,7 +959,12 @@ export const layer = Layer.effect(
                 workspace_root: string;
                 payload_json: string;
               }>`
-                SELECT ${evidenceRevisionSql(sql, source.scope, kind)} AS revision
+                SELECT ${evidenceRevisionSql(
+                  sql,
+                  source.scope,
+                  kind,
+                  "forHandoff" in source ? evidenceRevisionSequence(source.revision) : undefined,
+                )} AS revision
                   ${kind === "linked-pr" ? sql`, project.workspace_root, thread.payload_json` : sql``}
                 FROM projection_projects AS project
                 JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id

@@ -331,6 +331,7 @@ function unsettledStoppedProviderTurn(
 }
 
 export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
+const isEvidenceChanged = Schema.is(ContextHandoffEvidenceChangedError);
 const isRunExecutionStartError = Schema.is(RunExecutionService.RunExecutionStartError);
 const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
@@ -2311,9 +2312,12 @@ export const layer: Layer.Layer<
           }),
         };
       };
-      const summariesFor =
-        (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>, replaysEarlierRuns: boolean) =>
-        (itemIds: ReadonlySet<string>) =>
+      const stalePluginIds = new Set<string>();
+      const summariesFor = (
+        handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
+        replaysEarlierRuns: boolean,
+      ) => ({
+        summaries: (itemIds: ReadonlySet<string>) =>
           conversationSummaries.forHandoff({
             projectId: projection.thread.projectId,
             handoffs,
@@ -2322,7 +2326,31 @@ export const layer: Layer.Layer<
             ...(replaysEarlierRuns && run.ordinal > 1
               ? { replayed: { threadId: projection.thread.id, from: 1, to: run.ordinal - 1 } }
               : {}),
-          });
+          }),
+        pluginSummaries: (itemIds: ReadonlySet<string>) =>
+          Option.isNone(featureContext)
+            ? Effect.succeed([])
+            : featureContext.value.summarizeHandoff({
+                turn: {
+                  threadId,
+                  projectId: projection.thread.projectId,
+                  runId,
+                  attemptId: attempt.id,
+                  messageId: message.id,
+                  providerThreadId: providerThread.id,
+                  phase: "start",
+                  text: message.text,
+                },
+                itemIds,
+                stalePluginIds,
+                threadIds: new Set(
+                  handoffs.flatMap((handoff) => [
+                    handoff.threadId,
+                    ...(handoff.history?.messages ?? []).map((item) => item.threadId),
+                  ]),
+                ),
+              }),
+      });
       /** The context restart this turn is large enough for, or undefined. */
       const dueContextRestart = Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings.pipe(
@@ -2335,7 +2363,9 @@ export const layer: Layer.Layer<
         const measured = latestNativeContextUsage(projection, providerThread);
         const due = contextRestartDue({
           aboveTokens: settings.contextRestartAboveTokens,
-          summariesEnabled: settings.enableConversationSummaries,
+          summariesAvailable:
+            settings.enableConversationSummaries ||
+            (Option.isSome(featureContext) && (yield* featureContext.value.hasHandoffSummaries)),
           driver: session.driver,
           usage: measured && {
             usedTokens: measured.usage.usedTokens,
@@ -3304,7 +3334,7 @@ export const layer: Layer.Layer<
             providerThread: freshThread,
             budget: freshContext.budget,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
-            summaries: summariesFor(withRecoveryHandoff(handoff), true),
+            ...summariesFor(withRecoveryHandoff(handoff), true),
             persist: () => Effect.void,
           }).pipe(
             Effect.asSome,
@@ -4080,10 +4110,7 @@ export const layer: Layer.Layer<
               runId: run.id,
               budget: deliveryTarget.budget,
               alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
-              summaries: summariesFor(
-                [...effectiveHandoffs, ...retryHandoff.handoffs],
-                resumeFellBack,
-              ),
+              ...summariesFor([...effectiveHandoffs, ...retryHandoff.handoffs], resumeFellBack),
               evidence: (messages) =>
                 deliveredKnowledgeForHistory({
                   projectId: projection.thread.projectId,
@@ -4289,6 +4316,7 @@ export const layer: Layer.Layer<
             const unsentBeforePrompt = (error: unknown) =>
               Predicate.isTagged(error, "ContextPreparationError") ||
               Predicate.isTagged(error, "ContextDeliveryError") ||
+              isEvidenceChanged(error) ||
               refused(error);
             // Keep historical estimation out of the final SQLite transaction. Charge the actual
             // outgoing prompt, including replayed attachments, and count the inline handoffs once.
@@ -4319,25 +4347,35 @@ export const layer: Layer.Layer<
               const available = Math.min(originalBudget, remaining(current));
               return Math.max(0, available - Buffer.byteLength(builtinContext) - 32);
             }).pipe(Effect.orElseSucceed(() => 0));
+            let staleSummaries: ContextHandoffEvidenceChangedError | undefined;
             const operation =
               coordinator === undefined
                 ? sendWithContext("")
-                : coordinator.deliver(
-                    {
-                      turn: featureTurn,
-                      budgetBytes,
-                      ...(transition && { transitionCurrent: transition.isGenerationCurrent }),
-                      isCurrent: Effect.gen(function* () {
-                        if (!(yield* featureTargetIsCurrent(targetThread))) return false;
-                        return transition ? yield* transition.isCurrent(transitionSequence) : true;
-                      }),
-                      onPrepared: (deliveryId) => {
-                        featureDeliveryId = deliveryId;
+                : coordinator
+                    .deliver(
+                      {
+                        turn: featureTurn,
+                        budgetBytes,
+                        ...(transition && { transitionCurrent: transition.isGenerationCurrent }),
+                        isCurrent: Effect.gen(function* () {
+                          if (!(yield* featureTargetIsCurrent(targetThread))) return false;
+                          staleSummaries = yield* delivery.checkPluginSummaries.pipe(
+                            Effect.as(undefined),
+                            Effect.catch((error) => Effect.succeed(error)),
+                          );
+                          if (staleSummaries !== undefined) return false;
+                          return transition
+                            ? yield* transition.isCurrent(transitionSequence)
+                            : true;
+                        }),
+                        onPrepared: (deliveryId) => {
+                          featureDeliveryId = deliveryId;
+                        },
                       },
-                    },
-                    sendWithContext,
-                    (error) => (refused(error) ? "unsent" : "uncertain"),
-                  );
+                      sendWithContext,
+                      (error) => (refused(error) ? "unsent" : "uncertain"),
+                    )
+                    .pipe(Effect.mapError((error) => staleSummaries ?? error));
             yield* operation.pipe(
               // Clear pending handoff markers for refused prompts so the next turn retains the native session.
               Effect.tapError((error) =>
@@ -4403,7 +4441,17 @@ export const layer: Layer.Layer<
               }),
             );
           },
-          Effect.retry({ while: Schema.is(ContextHandoffEvidenceChangedError), times: 1 }),
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (isEvidenceChanged(error))
+                for (const id of error.stalePluginIds ?? []) stalePluginIds.add(id);
+            }),
+          ),
+          // Each retry leaves out at least one more plugin, so a plugin never fails the turn.
+          Effect.retry({
+            while: (error) => isEvidenceChanged(error) && error.stalePluginIds !== undefined,
+          }),
+          Effect.retry({ while: isEvidenceChanged, times: 1 }),
           Effect.mapError((cause) =>
             cause._tag === "ProviderAdapterTurnStartError"
               ? cause

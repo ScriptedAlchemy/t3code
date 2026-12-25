@@ -43,6 +43,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   ConversationSummaryRuntime,
@@ -8307,8 +8308,35 @@ describe("orchestration v2 context restart", () => {
       ),
   });
 
+  const plugin = "example/memory";
+  const pluginSummary = "The plugin remembers how the earliest runs settled the plan.";
+  /** A coordinator whose one plugin offers a summary of the older items, or is not running. */
+  const coordinator = (running: boolean) =>
+    ContextCoordinator.ContextCoordinator.of({
+      hasSessionTransitions: Effect.succeed(false),
+      prepareSessionTransition: () => Effect.succeedNone,
+      hasContributors: () => Effect.succeed(false),
+      checkReplay: () => Effect.void,
+      deliver: (_input, send) => send(""),
+      dropped: () => Effect.void,
+      hasHandoffSummaries: Effect.succeed(true),
+      summarizeHandoff: ({ itemIds }) =>
+        Effect.succeed([
+          running
+            ? {
+                pluginId: plugin,
+                text: pluginSummary,
+                coveredItemIds: [...itemIds].map((id) => TurnItemId.make(id)),
+                isCurrent: Effect.succeed(true),
+              }
+            : { pluginId: plugin, unavailable: true as const },
+        ]),
+    });
+
   it.live.each([
     "restarts",
+    "plugin-summaries",
+    "plugin-missing",
     "claude",
     "setting-empty",
     "summaries-off",
@@ -8323,6 +8351,8 @@ describe("orchestration v2 context restart", () => {
         const generation = yield* Ref.make(0);
         const pendingBackgroundWork = yield* Ref.make(false);
         const claude = scenario === "claude";
+        const viaPlugin = scenario === "plugin-summaries" || scenario === "plugin-missing";
+        const restarts = scenario === "restarts" || scenario === "plugin-summaries";
         const selection = claude ? CLAUDE_MODEL_SELECTION : CODEX_MODEL_SELECTION;
         const usage = (usedTokens: number) => ({ usedTokens, maxTokens: 1_000_000 });
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
@@ -8350,11 +8380,27 @@ describe("orchestration v2 context restart", () => {
               7: usage(215_000),
             },
           }),
+          ...(viaPlugin
+            ? [
+                makeTestAdapter({
+                  instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  driver: CLAUDE_DRIVER,
+                  capabilities: ClaudeProviderCapabilities,
+                  modelSelection: CLAUDE_MODEL_SELECTION,
+                  responseByRunOrdinal: { 7: "Answer from another provider" },
+                  capturedTurns,
+                }),
+              ]
+            : []),
         ]);
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          const dispatch = (ordinal: number, text: string) =>
+          const dispatch = (
+            ordinal: number,
+            text: string,
+            modelSelection: typeof selection = selection,
+          ) =>
             orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make(`context-restart:${ordinal}`),
@@ -8364,17 +8410,17 @@ describe("orchestration v2 context restart", () => {
               creationSource: "web",
               text,
               attachments: [],
-              modelSelection: selection,
+              modelSelection,
               dispatchMode: { type: "start_immediately" },
             });
-          const run = (ordinal: number, text: string) =>
-            dispatch(ordinal, text).pipe(
+          const run = (...args: Parameters<typeof dispatch>) =>
+            dispatch(...args).pipe(
               Effect.andThen(
                 orchestrator.streamStoredEvents.pipe(
                   Stream.filter(
                     ({ event }) =>
                       event.type === "run.updated" &&
-                      event.payload.ordinal === ordinal &&
+                      event.payload.ordinal === args[0] &&
                       (event.payload.status === "completed" || event.payload.status === "failed"),
                   ),
                   Stream.runHead,
@@ -8405,7 +8451,23 @@ describe("orchestration v2 context restart", () => {
           const receipts = projection.turnItems.filter(
             (item) => item.type === "handoff" && item.contextRestart !== undefined,
           );
-          if (scenario !== "restarts") {
+          if (viaPlugin) {
+            // A provider that is new to the thread has no native thread to restart.
+            yield* run(7, "Next step", CLAUDE_MODEL_SELECTION);
+            const switched = yield* orchestrator.getThreadProjection(restartThreadId);
+            assert.equal(switched.runs.at(-1)?.status, "completed");
+            const prompt = (yield* Ref.get(capturedTurns)).at(-1)!.text;
+            const receipt = switched.contextHandoffs.at(-1)!.summaryText;
+            assert.include(prompt, "Next step");
+            if (scenario === "plugin-summaries") {
+              assert.include(prompt, pluginSummary);
+              assert.include(receipt, `with a summary from the plugin ${plugin}`);
+            } else {
+              assert.notInclude(prompt, pluginSummary);
+              assert.include(receipt, `without a summary from the plugin ${plugin}`);
+            }
+          }
+          if (!restarts) {
             assert.equal(yield* Ref.get(generation), 1);
             assert.equal(turns[5]!.nativeThreadId, turns[4]!.nativeThreadId);
             assert.lengthOf(receipts, 0);
@@ -8420,12 +8482,13 @@ describe("orchestration v2 context restart", () => {
             assert.include(history, words(`Answer ${ordinal}`));
           }
           assert.notInclude(history, words(`Request 2`));
-          assert.include(history, summaryText);
+          assert.include(history, viaPlugin ? pluginSummary : summaryText);
           assert.deepEqual(
             receipts.map((item) => (item.type === "handoff" ? item.contextRestart : null)),
             [{ usedTokens: 250_000, aboveTokens: 200_000 }],
           );
 
+          if (viaPlugin) return;
           yield* run(7, "Next step");
           assert.equal(yield* Ref.get(generation), 2);
           assert.equal(
@@ -8446,13 +8509,18 @@ describe("orchestration v2 context restart", () => {
               layerRegistry,
               {
                 settings: {
-                  enableConversationSummaries: scenario !== "summaries-off",
+                  enableConversationSummaries: scenario !== "summaries-off" && !viaPlugin,
                   contextRestartAboveTokens: scenario === "setting-empty" ? null : 200_000,
                 },
               },
             ),
           ),
-          Effect.provideService(ConversationSummaryRuntime, summaries(scenario === "gap")),
+          viaPlugin
+            ? Effect.provideService(
+                ContextCoordinator.ContextCoordinator,
+                coordinator(scenario === "plugin-summaries"),
+              )
+            : Effect.provideService(ConversationSummaryRuntime, summaries(scenario === "gap")),
         );
       }),
     ),
