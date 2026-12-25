@@ -40,7 +40,6 @@ export interface MissingHandoffSummary {
   readonly unavailable: true;
 }
 type UsableSummary = HandoffSummary | PluginHandoffSummary;
-export type HandoffSummaryOffer = UsableSummary | MissingHandoffSummary;
 
 const fromPlugin = (summary: UsableSummary): summary is PluginHandoffSummary =>
   "pluginId" in summary;
@@ -252,13 +251,6 @@ function handoffReceiptLine(input: {
   return "";
 }
 
-const usableSummaries = (
-  offers: ReadonlyArray<HandoffSummaryOffer>,
-): ReadonlyArray<UsableSummary> =>
-  offers.flatMap((offer) =>
-    "unavailable" in offer ? [] : [fromPlugin(offer) ? renderPluginSummary(offer) : offer],
-  );
-
 const STUBBED_ITEMS = 5;
 const NOT_SHOWN_LINES = 3;
 
@@ -404,7 +396,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
      */
     readonly summaries?: (
       itemIds: ReadonlySet<string>,
-    ) => Effect.Effect<ReadonlyArray<HandoffSummaryOffer>>;
+    ) => Effect.Effect<ReadonlyArray<HandoffSummary>>;
+    /** Asked once per delivery: a plugin may word the same summary differently each time. */
+    readonly pluginSummaries?: (
+      itemIds: ReadonlySet<string>,
+    ) => Effect.Effect<ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary>>;
   }) {
     const empty = {
       context: "",
@@ -515,7 +511,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
     );
     if (
-      input.summaries !== undefined &&
+      (input.summaries !== undefined || input.pluginSummaries !== undefined) &&
       (priorOmitted.size > 0 || selected.omittedItemIds.length > 0)
     ) {
       // The newest messages stay verbatim when they fit. Tool results around them may give way
@@ -533,9 +529,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       summaryItems = eligible;
       // Most covered items per byte first, so coarse summaries of old history come before the
       // finer ones next to the tail. Ties keep the offered order, nearest the present first.
-      const answers = yield* input.summaries(eligible);
-      missing = answers.flatMap((answer) => ("unavailable" in answer ? [answer.pluginId] : []));
-      offered = usableSummaries(answers);
+      const [builtIn, plugins] = yield* Effect.all([
+        input.summaries?.(eligible) ?? Effect.succeed([]),
+        input.pluginSummaries?.(eligible) ?? Effect.succeed([]),
+      ]);
+      missing = plugins.flatMap((answer) => ("unavailable" in answer ? [answer.pluginId] : []));
+      offered = [
+        ...builtIn,
+        ...plugins.flatMap((answer) =>
+          "unavailable" in answer ? [] : [renderPluginSummary(answer)],
+        ),
+      ];
       const offers = offered.toSorted(
         (a, b) =>
           b.coveredItemIds.length / Buffer.byteLength(b.text) -
@@ -734,10 +738,15 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const revalidate = Effect.fn("orchestrationV2.revalidateHandoffEvidence")(
       function* () {
         if (input.summaries !== undefined && summaryFactIds.length > 0) {
-          const current = usableSummaries(yield* input.summaries(summaryItems));
-          // A summary's header names it, so equal text is the same summary.
+          const current = yield* input.summaries(summaryItems);
+          // A summary's header names it, so equal text is the same summary. Plugin summaries go by
+          // their sources, below.
           if (
-            chosen.some((summary) => !current.some((candidate) => candidate.text === summary.text))
+            chosen.some(
+              (summary) =>
+                !fromPlugin(summary) &&
+                !current.some((candidate) => candidate.text === summary.text),
+            )
           )
             return yield* new ContextHandoffEvidenceChangedError();
         }

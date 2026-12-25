@@ -2313,42 +2313,44 @@ export const layer: Layer.Layer<
         };
       };
       const stalePluginIds = new Set<string>();
-      const summariesFor =
-        (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>, replaysEarlierRuns: boolean) =>
-        (itemIds: ReadonlySet<string>) =>
-          Effect.all([
-            conversationSummaries.forHandoff({
-              projectId: projection.thread.projectId,
-              handoffs,
-              itemIds,
-              // A summary may cite a source this handoff did not carry, for runs the caller names.
-              ...(replaysEarlierRuns && run.ordinal > 1
-                ? { replayed: { threadId: projection.thread.id, from: 1, to: run.ordinal - 1 } }
-                : {}),
-            }),
-            Option.isNone(featureContext)
-              ? Effect.succeed([])
-              : featureContext.value.summarizeHandoff({
-                  turn: {
-                    threadId,
-                    projectId: projection.thread.projectId,
-                    runId,
-                    attemptId: attempt.id,
-                    messageId: message.id,
-                    providerThreadId: providerThread.id,
-                    phase: "start",
-                    text: message.text,
-                  },
-                  itemIds,
-                  stalePluginIds,
-                  threadIds: new Set(
-                    handoffs.flatMap((handoff) => [
-                      handoff.threadId,
-                      ...(handoff.history?.messages ?? []).map((item) => item.threadId),
-                    ]),
-                  ),
-                }),
-          ]).pipe(Effect.map(([builtIn, plugins]) => [...builtIn, ...plugins]));
+      const summariesFor = (
+        handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
+        replaysEarlierRuns: boolean,
+      ) => ({
+        summaries: (itemIds: ReadonlySet<string>) =>
+          conversationSummaries.forHandoff({
+            projectId: projection.thread.projectId,
+            handoffs,
+            itemIds,
+            // A summary may cite a source this handoff did not carry, for runs the caller names.
+            ...(replaysEarlierRuns && run.ordinal > 1
+              ? { replayed: { threadId: projection.thread.id, from: 1, to: run.ordinal - 1 } }
+              : {}),
+          }),
+        pluginSummaries: (itemIds: ReadonlySet<string>) =>
+          Option.isNone(featureContext)
+            ? Effect.succeed([])
+            : featureContext.value.summarizeHandoff({
+                turn: {
+                  threadId,
+                  projectId: projection.thread.projectId,
+                  runId,
+                  attemptId: attempt.id,
+                  messageId: message.id,
+                  providerThreadId: providerThread.id,
+                  phase: "start",
+                  text: message.text,
+                },
+                itemIds,
+                stalePluginIds,
+                threadIds: new Set(
+                  handoffs.flatMap((handoff) => [
+                    handoff.threadId,
+                    ...(handoff.history?.messages ?? []).map((item) => item.threadId),
+                  ]),
+                ),
+              }),
+      });
       /** The context restart this turn is large enough for, or undefined. */
       const dueContextRestart = Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings.pipe(
@@ -3332,7 +3334,7 @@ export const layer: Layer.Layer<
             providerThread: freshThread,
             budget: freshContext.budget,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
-            summaries: summariesFor(withRecoveryHandoff(handoff), true),
+            ...summariesFor(withRecoveryHandoff(handoff), true),
             persist: () => Effect.void,
           }).pipe(
             Effect.asSome,
@@ -4108,10 +4110,7 @@ export const layer: Layer.Layer<
               runId: run.id,
               budget: deliveryTarget.budget,
               alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
-              summaries: summariesFor(
-                [...effectiveHandoffs, ...retryHandoff.handoffs],
-                resumeFellBack,
-              ),
+              ...summariesFor([...effectiveHandoffs, ...retryHandoff.handoffs], resumeFellBack),
               evidence: (messages) =>
                 deliveredKnowledgeForHistory({
                   projectId: projection.thread.projectId,

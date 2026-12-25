@@ -403,7 +403,7 @@ const handoffProof = Effect.fn("ContextProof.handoff")(function* (
       },
       budget: 14_000,
       alreadyDeliveredItemIds: new Set(),
-      summaries: (itemIds) =>
+      pluginSummaries: (itemIds) =>
         coordinator.summarizeHandoff({
           turn: { ...delivery("handoff").turn, text: prompt },
           threadIds: new Set([scope.threadId]),
