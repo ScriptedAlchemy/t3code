@@ -14,6 +14,7 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -364,6 +365,7 @@ export const make = Effect.gen(function* () {
 
   const appCredential: GitHubRequestPolicy["Service"]["appCredential"] = Effect.fn(
     "GitHubRest.appCredential",
+    { attributes: routineSpan },
   )(function* (host) {
     const token = yield* appSignIn.token(normalizeHost(host));
     if (Option.isNone(token)) return Option.none();
@@ -374,7 +376,10 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const choose = Effect.fn("GitHubRest.credential")(function* (host: string, personal: boolean) {
+  const choose = Effect.fn("GitHubRest.credential", { attributes: routineSpan })(function* (
+    host: string,
+    personal: boolean,
+  ) {
     const pinned = yield* PinnedGitHubCredential;
     if (pinned !== null) {
       if (pinned.host !== host) {
