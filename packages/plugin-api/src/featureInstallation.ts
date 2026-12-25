@@ -34,6 +34,8 @@ import {
 import { ProviderPluginRelease } from "./release.ts";
 
 export const FEATURE_COMPANION_MANIFEST = "federation-artifacts.json";
+/** An npm package that holds a companion's manifest and the files of at least one target. */
+export const isCompanionArchive = (url: Pick<URL, "pathname">) => url.pathname.endsWith(".tgz");
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_FEATURE_BYTES = 512 * 1024 * 1024;
 

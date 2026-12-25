@@ -69,7 +69,7 @@ import {
   requireExpectedRelease,
 } from "./pluginDistribution.ts";
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
-import { readRemoteCompanionFile } from "./remoteFeatureCompanion.ts";
+import { openRemoteCompanion } from "./remoteFeatureCompanion.ts";
 
 /** Starting a plugin again belongs to the running host, not to its saved selection. */
 export type FeatureSelectionInput = Exclude<
@@ -591,10 +591,6 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         const url = new URL(source);
         validateRemoteProviderUrl(source);
         if (url.search) throw new Error("Invalid companion source URL.");
-        if (url.pathname.endsWith("/" + FEATURE_COMPANION_MANIFEST)) {
-          return new URL("./", url);
-        }
-        if (!url.pathname.endsWith("/")) url.pathname += "/";
         return url;
       },
       catch: () =>
@@ -618,12 +614,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
 
     const local = path.resolve(source);
     if (remote === undefined) yield* requireDirectory(local);
-    const lockBytes = yield* remote === undefined
+    const readRemote = remote && (yield* openRemoteCompanion(remote));
+    const lockBytes = yield* readRemote === undefined
       ? readPluginFile(path.join(local, FEATURE_COMPANION_MANIFEST), MAX_METADATA_BYTES)
-      : readRemoteCompanionFile(new URL(FEATURE_COMPANION_MANIFEST, remote), MAX_METADATA_BYTES);
+      : readRemote(FEATURE_COMPANION_MANIFEST, MAX_METADATA_BYTES);
     const variant = yield* readVariant(lockBytes);
     const digest = variant.inventorySha256;
-    const artifact = yield* remote === undefined
+    const artifact = yield* readRemote === undefined
       ? Effect.gen(function* () {
           const store = path.join(local, "plugin-artifacts");
           yield* requireDirectory(store);
@@ -636,11 +633,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           );
         })
       : acquireCompanionArtifact(variant, (file, limit, exactSize) =>
-          readRemoteCompanionFile(
-            new URL("plugin-artifacts/installed/" + digest + "/" + file, remote),
-            limit,
-            exactSize,
-          ),
+          readRemote("plugin-artifacts/installed/" + digest + "/" + file, limit, exactSize),
         );
     const current = yield* stageFeature(
       active ? active.activation : yield* readFeatureActivation(root),
