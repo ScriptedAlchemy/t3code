@@ -28,6 +28,8 @@ if (NodePath.relative(import.meta.dirname, process.cwd()) === "") {
       ),
     );
   define.test({
+    // Rstest reads `pool` only from the root config, so apps/server's own limit is lost here.
+    ...(owners?.has("apps/server") ? { pool: { maxWorkers: 1 } } : {}),
     projects: [
       ...packageProjects.filter((dir) => !owners || owners.has(dir)),
       ...(!owners || owners.has("root")
