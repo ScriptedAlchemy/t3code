@@ -1,4 +1,11 @@
-import type { ComposerContextRecord, EnvironmentId, PluginContextRecord } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextClipboardFragment,
+  type ComposerContextRecord,
+  type EnvironmentId,
+  type PluginContextRecord,
+} from "@t3tools/contracts";
+import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { randomUUID } from "./utils";
 
 // Keep the latest copy's files alive after source removal, including preview URL revocation.
@@ -30,6 +37,23 @@ export function rememberCopiedComposerAttachments(
   });
   latestCopy = files.size || plugins.size ? { environmentId, files, plugins } : null;
   return references;
+}
+
+// Register the latest copy when the user copies, even for a send that failed earlier.
+export function copyComposerDraftFragment(
+  source: ComposerContextClipboardFragment["source"],
+  records: readonly ComposerContextRecord[],
+  files: ReadonlyMap<string, File>,
+  plugins: readonly PluginContextRecord[],
+) {
+  if (records.length === 0 && plugins.length === 0) return null;
+  const references = rememberCopiedComposerAttachments(source.environmentId, files, plugins);
+  return encodeComposerContextFragment({
+    version: 1,
+    source,
+    // A paste refuses the whole fragment when it holds more than this.
+    records: [...records, ...references].slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
+  });
 }
 
 export function copiedComposerPlugin(

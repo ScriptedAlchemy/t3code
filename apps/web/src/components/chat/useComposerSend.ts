@@ -78,11 +78,8 @@ import { type ChatMessage } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
-import {
-  COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
+import { copyComposerDraftFragment } from "~/lib/copiedComposerAttachments";
+import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@t3tools/shared/composerContextClipboard";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -2365,9 +2362,14 @@ export function useComposerSend(input: ComposerSendInput) {
         const hasText = sendSnapshot.draftText.trim().length > 0;
         // Its attachments copy as context records, so pasting the message brings them back.
         const inlineContextIds = new Set(collectInlineContextIds(sendSnapshot.draftText));
+        const failedPlugins = (inlineContexts ?? []).filter((record) =>
+          inlineContextIds.has(record.contextId),
+        );
         const failedRecords: ComposerContextRecord[] = [];
         const screenshotContextIds = new Set<string>();
         for (const candidate of outgoingMessageContext?.records ?? []) {
+          // Only the original draft can restore a plugin chip. A send receipt cannot.
+          if (candidate.kind === "plugin") continue;
           const record = asKnownContextRecord(candidate);
           if (record?.kind === "image" || record?.kind === "file") continue;
           if (!inlineContextIds.has(candidate.contextId)) continue;
@@ -2404,14 +2406,6 @@ export function useComposerSend(input: ComposerSendInput) {
           standaloneReferences.length === 0
             ? sendSnapshot.draftText
             : `${sendSnapshot.draftText}\n${standaloneReferences.join(" ")}`;
-        const failedFragment =
-          failedRecords.length === 0
-            ? null
-            : encodeComposerContextFragment({
-                version: 1,
-                source: { environmentId, threadId: threadIdForSend },
-                records: failedRecords,
-              });
         const isInterrupted = isAtomCommandInterrupted(failure);
         // Without an answer it may have arrived, and a copy of it would run twice.
         const isUnanswered =
@@ -2446,9 +2440,12 @@ export function useComposerSend(input: ComposerSendInput) {
                   actionProps: {
                     children: m(msg("Copy message")),
                     onClick: () => {
-                      if (failedFragment) {
-                        rememberCopiedComposerAttachments(environmentId, failedFiles);
-                      }
+                      const failedFragment = copyComposerDraftFragment(
+                        { environmentId, threadId: threadIdForSend },
+                        failedRecords,
+                        failedFiles,
+                        failedPlugins,
+                      );
                       // Text alone would paste chips with no attachment behind them.
                       void writeTextToClipboard(
                         failedText,

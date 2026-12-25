@@ -72,7 +72,6 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   clampManagedRuntimeMode,
-  COMPOSER_CONTEXT_MAX_RECORDS,
   isRuntimeModeAbove,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -271,12 +270,11 @@ import {
   environmentContextRecord,
   environmentContextReference,
 } from "~/lib/composerContextRecords";
-import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
+import { copyComposerDraftFragment } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
-import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
   ComposerContextRecord,
   OrchestrationV2Run,
@@ -1882,15 +1880,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }),
     ];
     const plugins = (inlinePluginContexts ?? []).filter((record) => wanted.has(record.contextId));
-    records.push(...rememberCopiedComposerAttachments(environmentId, copiedFiles, plugins));
-    if (records.length === 0) return null;
-    const fragment = encodeComposerContextFragment({
-      version: 1,
-      source: { environmentId, ...(activeThread ? { threadId: activeThread.id } : {}) },
-      // A paste refuses the whole fragment when it holds more than this.
-      records: records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
-    });
-    return fragment;
+    return copyComposerDraftFragment(
+      { environmentId, ...(activeThread ? { threadId: activeThread.id } : {}) },
+      records,
+      copiedFiles,
+      plugins,
+    );
   };
   const copyComposerSnapshot = async (imageId: string) => {
     const image = composerImages.find((candidate) => candidate.id === imageId);

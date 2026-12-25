@@ -18,6 +18,7 @@ import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import {
@@ -25,6 +26,7 @@ import {
   rememberCopiedComposerAttachments,
 } from "~/lib/copiedComposerAttachments";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import type { TiptapEditorHTMLElement } from "@tiptap/react";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -47,6 +49,7 @@ import {
   dispatchedCommands,
   installFakeEnvironment,
   publishFeaturePlugins,
+  rejectPendingCommand,
   threadWithHistory,
 } from "./fakeEnvironment";
 import { act, render } from "./render";
@@ -121,6 +124,7 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
   };
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
+    holdCommand: (command) => mode === "bare" && command.type === "message.dispatch",
     featurePlugins: [plugin],
   });
   const requests: PluginOperationInput[] = [];
@@ -261,7 +265,11 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
       await rs.waitFor(() => expect(held()?.extensionContexts ?? []).toEqual([]));
       const fragment = copied.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
       expect(fragment).toContain(record.contextId);
-      for (const value of [fragment, decodeURIComponent(copied.getData("text/html"))]) {
+      for (const value of [
+        fragment,
+        copied.getData("text/plain"),
+        decodeURIComponent(copied.getData("text/html")),
+      ]) {
         expect(value).not.toContain("recall 7");
         expect(value).not.toContain("private-key");
         expect(value).not.toContain("decisions/7");
@@ -314,9 +322,12 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
               : rememberCopiedComposerAttachments(ENVIRONMENT_ID, new Map(), [foreign]),
           })!,
         );
-        await page.getByTestId("composer-editor").click();
-        // Collapse past the end, since a click can land on the chip and select it.
-        await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}{ArrowRight}");
+        // A synthetic paste can outrun the editor's response to a native caret move.
+        await act(() => {
+          document
+            .querySelector<TiptapEditorHTMLElement>('[data-testid="composer-editor"]')!
+            .editor!.commands.focus("end");
+        });
         await fireClipboard("paste", clipboardData);
         await rs.waitFor(() => expect(held()?.prompt).not.toBe(prompt));
         const result = held()!;
@@ -463,6 +474,23 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
     await page.getByRole("button", { name: "Decision 7. Show details" }).click();
     await expect.element(page.getByText("recall 7", { exact: true })).toBeVisible();
     await expect.element(page.getByText("decisions/7 · r2", { exact: true })).toBeVisible();
+    if (mode === "bare") {
+      await act(() => useComposerDraftStore.getState().setPrompt(target, "Next draft"));
+      await rejectPendingCommand("Not now.");
+      await expect.element(page.getByText("Message not sent")).toBeVisible();
+      using _text = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+      using copy = rs.spyOn(navigator.clipboard, "write").mockResolvedValue(undefined);
+      const action = document.querySelector<HTMLButtonElement>('[data-slot="toast-action"]')!;
+      expect(action.textContent).toBe("Copy message");
+      await act(() => action.click());
+      await rs.waitFor(() => expect(copy).toHaveBeenCalledOnce());
+      const html = await (await copy.mock.calls[0]![0][0]!.getType("text/html")).text();
+      expect(decodeURIComponent(html)).not.toMatch(/private-key|recall 7|decisions\/7/);
+      const [reference] = decodeComposerContextClipboardHtml(html)!.records;
+      const restored = copiedComposerPlugin(ENVIRONMENT_ID, reference!);
+      expect(restored).toEqual({ ...record, sources });
+      expect(held()?.prompt).toBe("Next draft");
+    }
     return;
   }
   const draft = () => useComposerDraftStore.getState().getComposerDraft(target)?.extensionContext;
