@@ -91,6 +91,8 @@ interface SpawnedCursorWorker {
   /** Routes worker-side protocol logs to the session that produced them. */
   readonly protocolLoggers: Map<string, CursorAgentSdk.CursorAgentSdkProtocolLogger>;
   readonly sessionProtocolLoggers: Map<number, CursorAgentSdk.CursorAgentSdkProtocolLogger>;
+  /** Completed when a gated text generation is ready to send. */
+  readonly textGenerateReady: Map<number, Deferred.Deferred<void>>;
   readonly nextId: () => number;
   readonly requestWithId: (
     id: number,
@@ -227,6 +229,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           number,
           CursorAgentSdk.CursorAgentSdkProtocolLogger
         >();
+        const textGenerateReady = new Map<number, Deferred.Deferred<void>>();
         const closedDone = yield* Deferred.make<void>();
         const endedDone = yield* Deferred.make<void>();
         const stdoutDone = yield* Deferred.make<void>();
@@ -367,6 +370,12 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 Queue.offerUnsafe(run.queue, { _tag: "delta", update: parsed.update });
               }
               return Effect.void;
+            }
+            case "textGenerateReady": {
+              const ready = textGenerateReady.get(parsed.id);
+              return ready === undefined
+                ? Effect.void
+                : Deferred.succeed(ready, undefined).pipe(Effect.asVoid);
             }
             case "startupPhase":
               return activeRuns.get(parsed.sendId)?.onStartupPhase?.(parsed.phase) ?? Effect.void;
@@ -652,6 +661,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           scope: workerScope,
           protocolLoggers,
           sessionProtocolLoggers,
+          textGenerateReady,
           nextId,
           requestWithId,
           request,
@@ -1146,7 +1156,10 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const lease = yield* acquireWorker;
         const { worker } = lease;
         const textGenerateId = worker.nextId();
-        return yield* worker
+        const { beforeDispatch } = input;
+        const ready = yield* Deferred.make<void>();
+        if (beforeDispatch !== undefined) worker.textGenerateReady.set(textGenerateId, ready);
+        const generated = worker
           .requestWithId(
             textGenerateId,
             {
@@ -1159,6 +1172,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               stateRoot: input.stateRoot,
               blind: input.blind,
               evaluating: input.evaluating,
+              ...(beforeDispatch === undefined ? {} : { awaitDispatch: true }),
             },
             "textGenerate",
           )
@@ -1172,8 +1186,28 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 )
                 .pipe(Effect.timeoutOption(WORKER_CLOSE_TIMEOUT), Effect.ignore),
             ),
-            Effect.ensuring(releaseWorker(lease)),
           );
+        // A refusal ends the race, which cancels the generation while the worker still waits.
+        const gated =
+          beforeDispatch === undefined
+            ? generated
+            : Effect.raceFirst(
+                generated,
+                Deferred.await(ready).pipe(
+                  Effect.andThen(beforeDispatch),
+                  Effect.andThen(
+                    worker.request(
+                      (id) => ({ id, type: "approveTextGenerate", textGenerateId }),
+                      "textGenerate",
+                    ),
+                  ),
+                  Effect.andThen(Effect.never),
+                ),
+              );
+        return yield* gated.pipe(
+          Effect.ensuring(Effect.sync(() => worker.textGenerateReady.delete(textGenerateId))),
+          Effect.ensuring(releaseWorker(lease)),
+        );
       }),
       assertComplete: Effect.void,
     });

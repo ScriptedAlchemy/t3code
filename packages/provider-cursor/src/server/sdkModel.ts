@@ -76,6 +76,10 @@ function cursorSdkMaxMode(
   return variants.length > 0 && variants.every((variant) => variant.isMaxMode === true);
 }
 
+export function isExplicitCursorModel(model: string): boolean {
+  return !["", "auto", "default"].includes(model.trim().toLowerCase());
+}
+
 export function cursorSdkModelSelection(
   modelSelection: ModelSelection,
   models: ReadonlyArray<ServerProviderModel> = [],

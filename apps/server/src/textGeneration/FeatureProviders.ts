@@ -155,6 +155,7 @@ export const make = Effect.gen(function* () {
         ({ slug, supportsTextGeneration }) =>
           supportsTextGeneration !== false &&
           isProviderModel(slug) &&
+          instance.textGeneration.supportsFeatureGeneration?.(slug, auth) !== false &&
           !exhaustedUsageWindow(snapshot, now, slug),
       ),
       ({ slug }) =>

@@ -25,7 +25,11 @@ import {
   supportedTextGenerationOperations,
   type TextGenerationSupport,
 } from "./textGenerationSupport.ts";
-import type { ProviderTextGenerationRuntime, ProviderTextGeneration } from "./textGeneration.ts";
+import type {
+  FeatureGenerationInput,
+  ProviderTextGeneration,
+  ProviderTextGenerationRuntime,
+} from "./textGeneration.ts";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 
@@ -171,7 +175,13 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
 
 export interface LazyProviderTextGenerationOptions<E, R> extends TextGenerationSupport {
   readonly driver: ProviderDriverKind;
-  readonly load: Effect.Effect<ProviderTextGeneration, E, R | Scope.Scope>;
+  /** Set only when the loaded service implements `generateFeature`; hosts read it before loading. */
+  readonly supportsFeatureGeneration?: ProviderTextGenerationRuntime["supportsFeatureGeneration"];
+  readonly load: Effect.Effect<
+    ProviderTextGeneration & Pick<ProviderTextGenerationRuntime, "generateFeature">,
+    E,
+    R | Scope.Scope
+  >;
 }
 
 /**
@@ -255,6 +265,23 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
         Effect.flatMap(resolve("generateReviewGuide"), (service) =>
           service.generateReviewGuide(input),
         ),
+      ...(options.supportsFeatureGeneration
+        ? {
+            supportsFeatureGeneration: options.supportsFeatureGeneration,
+            generateFeature: (input: FeatureGenerationInput) =>
+              Effect.flatMap(
+                resolve("generateFeature"),
+                (service) =>
+                  service.generateFeature?.(input) ??
+                  Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateFeature",
+                      detail: `${options.driver} does not support feature generation.`,
+                    }),
+                  ),
+              ),
+          }
+        : {}),
     } satisfies ProviderTextGenerationRuntime;
   },
 );

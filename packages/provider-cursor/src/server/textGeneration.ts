@@ -11,8 +11,10 @@ import {
 } from "@t3tools/contracts";
 import type { CursorSettings } from "../settings.ts";
 
+import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { cursorSdkModelSelection } from "./sdkModel.ts";
+import { toJsonSchemaObject } from "@t3tools/provider-core/server/textGenerationUtils";
+import { cursorSdkModelSelection, isExplicitCursorModel } from "./sdkModel.ts";
 import type { CursorAuth } from "./auth.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
@@ -21,6 +23,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 const CURSOR_TIMEOUT_MS = 180_000;
 
 const isTextGenerationError = Schema.is(TextGenerationError);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+type CursorJsonRunner = TextGenerationOperations.Runner<TextGenerationOperations.Operation>;
 
 const TEXT_GENERATION_STAGE_DETAIL: Readonly<Record<string, string>> = {
   "textGenerate.load": "Cursor SDK could not be loaded.",
@@ -74,6 +79,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
   readonly cwd: string;
   readonly blind?: boolean | undefined;
   readonly evaluating?: boolean | undefined;
+  readonly beforeSend?: Effect.Effect<void, E> | undefined;
   readonly mapError: (
     step: "create" | "dispose" | "send" | "cancel" | "wait" | "stream" | "toolWork",
     cause: unknown,
@@ -131,6 +137,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
         ),
       { interruptible: true },
     );
+    if (input.beforeSend !== undefined) yield* input.beforeSend;
     const run = yield* Effect.tryPromise({
       try: (signal) =>
         agent.send(input.prompt).then((started) => {
@@ -190,7 +197,10 @@ const runCursorTextGenerationWithStore = <E>(input: {
 };
 
 export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.runInProcess")(
-  function* (input: CursorAgentSdk.CursorAgentSdkTextGenerateInput) {
+  function* (
+    input: CursorAgentSdk.CursorAgentSdkTextGenerateInput,
+    beforeSend?: Effect.Effect<void, CursorAgentSdk.CursorAgentSdkRunnerError>,
+  ) {
     const sdk = yield* CursorSdk.CursorSdk;
     const { Agent } = yield* Effect.try({
       try: sdk.load,
@@ -222,6 +232,7 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
       cwd: input.cwd,
       blind: input.blind,
       evaluating: input.evaluating,
+      beforeSend,
       mapError: (step, cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: `textGenerate.${step}`, cause }),
     });
@@ -265,20 +276,27 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     return apiKey;
   });
 
-  const runCursorJson: TextGenerationOperations.Runner = Effect.fn(
-    "CursorTextGeneration.runCursorJson",
-  )(
+  const runCursorJson: CursorJsonRunner = Effect.fn("CursorTextGeneration.runCursorJson")(
     function* (input) {
-      const { operation, prompt, modelSelection } = input;
-      const evaluating = operation === "generateModelEvaluation";
+      const { operation, modelSelection, beforeDispatch } = input;
+      const feature = operation === "generateFeature";
+      // One sandboxed request on exactly the selected model: no fallback and no retries.
+      const evaluating = feature || operation === "generateModelEvaluation";
       const blind =
         evaluating || operation === "checkFactStanding" || operation === "curateProjectMemory";
-      if (evaluating && ["", "auto", "default"].includes(modelSelection.model.trim())) {
+      if (evaluating && !isExplicitCursorModel(modelSelection.model)) {
         return yield* new TextGenerationError({
           operation,
-          detail: "Cursor evaluation requires an explicit model. Choose a named judge model.",
+          detail: feature
+            ? "This feature requires an explicit Cursor model. Choose a named model."
+            : "Cursor evaluation requires an explicit model. Choose a named judge model.",
         });
       }
+      const reportUsage = yield* TextGenerationOperations.ReportUsage;
+      // Cursor cannot enforce an output schema, and a feature's prompt need not describe one.
+      const prompt = feature
+        ? `${input.prompt}\n\nReturn only a JSON value matching this schema, with no Markdown fences or commentary.\n${yield* encodeJson(toJsonSchemaObject(input.outputSchema))}`
+        : input.prompt;
 
       const apiKey = yield* resolveCursorApiKey(operation);
       const sdkFailure = (detail: string) => (cause: unknown) =>
@@ -310,7 +328,22 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           stateRoot,
           blind,
           evaluating,
-        }).pipe(Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)));
+          beforeDispatch: beforeDispatch?.pipe(
+            Effect.mapError(
+              (cause) =>
+                new CursorAgentSdk.CursorAgentSdkRunnerError({
+                  method: "textGenerate.dispatch",
+                  cause,
+                }),
+            ),
+          ),
+        }).pipe(
+          Effect.mapError((error) =>
+            isTextGenerationError(error.cause)
+              ? error.cause
+              : sdkFailure(workerTextGenerationDetail(error))(error),
+          ),
+        );
       } else {
         const { Agent } = yield* Effect.try({
           try: sdk.load,
@@ -346,12 +379,28 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           cwd,
           blind,
           evaluating,
+          beforeSend: beforeDispatch,
           mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
           logDisposeErrors: true,
         });
       }
       const request = Effect.gen(function* () {
         const promptResult = yield* executePrompt;
+        if (feature) {
+          const { usage } = promptResult;
+          yield* reportUsage(
+            TextGenerationOperations.featureUsage(
+              {
+                inputTokens: usage?.inputTokens,
+                outputTokens: usage?.outputTokens,
+                cachedInputTokens: usage?.cacheReadTokens,
+                cacheCreationTokens: usage?.cacheWriteTokens,
+                reasoningTokens: usage?.reasoningTokens,
+              },
+              promptResult.status === "finished",
+            ),
+          );
+        }
         const rawResult = promptResult.result?.trim() ?? "";
         if (promptResult.status !== "finished" || !rawResult) {
           return yield* new TextGenerationError({
@@ -365,6 +414,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         if (
           evaluating &&
           (promptResult.model?.id !== resolvedModel.id ||
+            (feature && !!promptResult.model.maxMode !== !!resolvedModel.maxMode) ||
             resolvedModel.params?.some(
               (requested) =>
                 !promptResult.model?.params?.some(
@@ -374,7 +424,9 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         ) {
           return yield* new TextGenerationError({
             operation,
-            detail: "Cursor did not confirm the selected model and options for evaluation.",
+            detail: feature
+              ? "Cursor did not confirm the selected model and options."
+              : "Cursor did not confirm the selected model and options for evaluation.",
           });
         }
 
@@ -418,8 +470,12 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     },
   );
 
-  return TextGenerationOperations.fromRunner("CursorTextGeneration", runCursorJson, {
-    supportsInvestigation: false,
-    supportsBlindEvaluation: true,
-  });
+  return {
+    ...TextGenerationOperations.fromRunner("CursorTextGeneration", runCursorJson, {
+      supportsInvestigation: false,
+      supportsBlindEvaluation: true,
+    }),
+    generateFeature: (input: FeatureGenerationInput) =>
+      runCursorJson({ ...input, operation: "generateFeature" }),
+  };
 });
