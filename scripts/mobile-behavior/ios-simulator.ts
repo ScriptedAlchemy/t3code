@@ -46,8 +46,10 @@ export function selectIosSimulator(inventory: {
     })
     .sort(
       (a, b) =>
-        b.runtime.version.localeCompare(a.runtime.version, undefined, { numeric: true }) ||
+        // The checks pass on this phone. A newer runtime can support only phones that
+        // agent-device cannot drive yet: on the iPhone Duo it cannot read the display size.
         Number(b.phone.name === "iPhone 17 Pro") - Number(a.phone.name === "iPhone 17 Pro") ||
+        b.runtime.version.localeCompare(a.runtime.version, undefined, { numeric: true }) ||
         a.runtime.identifier.localeCompare(b.runtime.identifier) ||
         b.phone.name.localeCompare(a.phone.name, undefined, { numeric: true }),
     );

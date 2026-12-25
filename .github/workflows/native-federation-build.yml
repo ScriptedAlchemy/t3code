@@ -74,11 +74,13 @@ jobs:
   ios-interactions:
     name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || 'Actual T3 Code iOS interactions' }}
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    runs-on: macos-latest
+    runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
     timeout-minutes: 185
     env:
       APP_VARIANT: development
       CI: "1"
+      # The owner's Mac selects the command line tools, which have no iOS SDK.
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
       EXPO_NO_DOTENV: "1"
       NODE_OPTIONS: --max-old-space-size=4096
       T3_NATIVE_CLIENT_CACHE: "off"
