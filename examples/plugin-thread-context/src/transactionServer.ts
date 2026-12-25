@@ -25,6 +25,7 @@ import {
   transactionCommand,
   transactionDomain,
   transactionFindMessage,
+  transactionForgetNote,
   transactionIdentity,
   transactionNoteRead,
   transactionNotes,
@@ -42,6 +43,7 @@ const decodeStateEffect = Schema.decodeUnknownEffect(TransactionState);
 const SettledRecord = Schema.Struct({ count: Schema.Int, threadId: Schema.String });
 const NoteRecord = Schema.Struct({ note: Schema.String });
 const decodeNote = Schema.decodeUnknownEffect(NoteRecord);
+const isNote = Schema.is(NoteRecord);
 const NOTE_KEY = "current";
 const readNote = Effect.fn("TransactionFixture.readNote")(function* () {
   const storage = yield* FeatureProjectStorage;
@@ -116,6 +118,28 @@ const domain: FeatureDomainImplementation = {
         ],
         result: { note: command.note },
       }),
+    ),
+    implementFeatureProjectCommand(
+      transactionForgetNote,
+      ({ records }) => {
+        const stored = records?.[0];
+        if (!isNote(stored?.record?.value))
+          return Result.fail("There is no note to forget." as const);
+        return Result.succeed({
+          intents: [{ type: "context-source.erase", sourceId: `note/${NOTE_KEY}` }],
+          projectWrites: [
+            {
+              collectionId: transactionNotes.localId,
+              mutationId: "forget-note",
+              expectedRevision: stored!.revision,
+              changes: [{ type: "delete", key: NOTE_KEY }],
+            },
+          ],
+          result: { forgotten: stored!.record!.value.note },
+        });
+      },
+      undefined,
+      { reads: () => [{ collectionId: transactionNotes.localId, key: NOTE_KEY }] },
     ),
   ],
   events: [

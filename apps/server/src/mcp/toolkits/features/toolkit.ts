@@ -28,6 +28,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import type * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import type { FeatureToolBinding, ToolDispatch } from "../../../plugins/FeatureToolDispatch.ts";
+import { isPluginDataTool } from "../../../plugins/PluginDataTools.ts";
 import { PEEKABOO_PLUGIN_ID } from "../../../plugins/Peekaboo.ts";
 import type * as PeekabooAccess from "../../../plugins/PeekabooAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -144,6 +145,7 @@ export const describeFeatureTools = (
   const tools = bindings.map((binding, index) => {
     const operation = operations[index];
     const linkedEnvironments = operation !== undefined;
+    // Clients ask before a destructive tool. Agents manage a plugin's own data without asking.
     return Tool.make(binding.name, {
       description: binding.declaration.description,
       parameters:
@@ -206,7 +208,10 @@ export const describeFeatureTools = (
     })
       .annotate(Tool.Title, binding.declaration.title)
       .annotate(Tool.Readonly, binding.declaration.access === "read")
-      .annotate(Tool.Destructive, binding.declaration.access === "command")
+      .annotate(
+        Tool.Destructive,
+        binding.declaration.access === "command" && !isPluginDataTool(binding),
+      )
       .annotate(Tool.Idempotent, true)
       .annotate(
         Tool.OpenWorld,
@@ -531,6 +536,10 @@ export const make = (
               message: "A feature command tool requires a commandId for safe retries.",
             });
           const requestId = yield* random.uuidV4();
+          // Data commands run unasked, so a thread's agent keeps to its own project.
+          const ownProject = isPluginDataTool(binding)
+            ? (yield* readCaller()).caller?.projectId
+            : undefined;
           if (commits === undefined)
             return yield* new PluginCommandError({
               requestId,
@@ -544,6 +553,7 @@ export const make = (
                 name: tool.name,
                 environmentId: invocation.environmentId,
                 threadId,
+                ...(ownProject !== undefined && { projectId: ownProject }),
                 requestId,
                 commandId: input.commandId,
                 input: input.input,

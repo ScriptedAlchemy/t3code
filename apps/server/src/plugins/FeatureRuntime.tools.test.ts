@@ -100,6 +100,8 @@ const reader = { sessionId: "session:read", scopes: [AuthOrchestrationReadScope]
 const files = { ...reader, scopes: [AuthOrchestrationReadScope, AuthFilesystemReadScope] };
 const operator = { sessionId: "session:operate", scopes: [AuthOrchestrationOperateScope] };
 const generation = "generation-1";
+/** What the host erased from delivered context. `setup` clears it. */
+const erased: Array<readonly [projectId: string, pluginId: string, sourceId: string]> = [];
 /** The caller session each `save` decision saw, in order. `setup` clears it. */
 const decisions: Array<string | undefined> = [];
 const child = makeThread(ThreadId.make("thread:child"), now, {
@@ -123,6 +125,7 @@ const declaration = {
   commands: [
     { localId: "save", version: "1" },
     { localId: "note", version: "1", scope: "project" as const },
+    { localId: "forget", version: "1" },
   ],
   tasks: [task],
   events: [{ localId: "saved", version: 1 }],
@@ -177,6 +180,26 @@ const domain = validateFeatureDomainImplementation(
           return Result.succeed({ result: scope.projectId });
         },
       ),
+      defineFeatureDomainCommand({
+        localId: "forget",
+        version: "1",
+        input: Schema.Struct({ notify: Schema.Boolean }),
+        output: Schema.Int,
+        error: Schema.Never,
+        decide: ({ command, snapshot }) => {
+          decisions.push("forget");
+          return Result.succeed({
+            state: snapshot.state,
+            events: [],
+            intents: [
+              { type: "context-source.erase", sourceId: "fact/1" },
+              ...(command.notify ? [{ type: "notice.publish" as const, text: "Forgotten" }] : []),
+            ],
+            jobs: [],
+            result: 1,
+          });
+        },
+      }),
     ],
   },
   declaration,
@@ -236,6 +259,7 @@ const release = decodeFeaturePluginSelection({
           { ...command, localId: "save", effects: "data" },
           { ...command, localId: "queue", effects: "host" },
           { ...command, localId: "note", commandId: "note", effects: "data" },
+          { ...command, localId: "forget", commandId: "forget", effects: "data" },
         ],
       },
     },
@@ -256,7 +280,15 @@ const stores = Layer.mergeAll(
 const services = Layer.merge(DomainCommit.layer, FeatureEvidenceHost.layer).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      EventSink.layerFromStoresWithDomains.pipe(Layer.provideMerge(stores)),
+      EventSink.layerFromStoresWithDomains.pipe(
+        Layer.provide(
+          Layer.succeed(EventSink.FeatureCommitHooks, {
+            eraseProjectSource: ({ projectId }, pluginId, sourceId) =>
+              Effect.sync(() => void erased.push([projectId, pluginId, sourceId])),
+          }),
+        ),
+        Layer.provideMerge(stores),
+      ),
       DomainRegistry.layer,
       TaskRegistry.layer,
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -292,6 +324,7 @@ const layer = services.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 // Exercise registration and dispatch with a controlled activation lifetime.
 const setup = Effect.fn("test.featureTools")(function* () {
   decisions.length = 0;
+  erased.length = 0;
   const sink = yield* EventSink.EventSinkV2;
   const commandId = CommandId.make("create:tools");
   const at = DateTime.formatIso(now);
@@ -531,6 +564,7 @@ describe("feature tool dispatch", () => {
           "save",
           "queue",
           "note",
+          "forget",
         ]);
         expect(runtime.tools[0]!.name).toMatch(/^t3_plugin_[a-f0-9]{16}_local$/);
         expect(() =>
@@ -1129,8 +1163,11 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
           projection.findThread(id).pipe(
             Effect.orDie,
             Effect.map((thread) => ({
-              ...liveThreadShell(id, { runtimeMode: thread!.runtimeMode }),
-              projectId,
+              ...liveThreadShell(id, {
+                runtimeMode: thread!.runtimeMode,
+                interactionMode: thread!.interactionMode,
+              }),
+              projectId: thread!.projectId,
               providerInstanceId: hooks.providerInstanceId,
             })),
             Effect.tap(() => {
@@ -1144,12 +1181,12 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
     ),
   );
   const server = Context.get(context, McpServer.McpServer);
-  const nameOf = (localId: "save" | "queue" | "note") =>
+  const nameOf = (localId: "save" | "queue" | "note" | "forget") =>
     runtime.tools.find((tool) => tool.declaration.localId === localId)!.name;
   const textOf = (result: McpSchema.CallToolResult) =>
     result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
   const callTool = (
-    localId: "save" | "queue" | "note",
+    localId: "save" | "queue" | "note" | "forget",
     args: Record<string, unknown>,
     scope: McpInvocationContext.McpInvocationScope,
   ) =>
@@ -1242,8 +1279,14 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
         { sessionId: "ui-session", scopes: [AuthOrchestrationOperateScope] },
       )
       .pipe(Effect.match({ onFailure: ({ code }) => ({ code }), onSuccess: (result) => result }));
+  const setInteractionMode = (mode: "default" | "plan") =>
+    sql`UPDATE orchestration_v2_projection_threads
+      SET interaction_mode = ${mode}, payload_json = json_set(payload_json, '$.interactionMode', ${mode})
+      WHERE thread_id = ${threadId}`.pipe(Effect.orDie, Effect.asVoid);
   return {
     call,
+    callTool,
+    setInteractionMode,
     note,
     callFromUi,
     derivedId,
@@ -1463,6 +1506,62 @@ it.effect("holds a project command to its caller's project, access and plugin", 
     expect(decisions).toEqual(["client:agent", `thread:${threadId}`]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
+
+describe("a command that changes only its plugin's data", () => {
+  it.effect.each([
+    ["approval-required", "default"],
+    ["approval-required", "plan"],
+    ["auto-accept-edits", "default"],
+    ["full-access", "default"],
+  ] as const)("runs for the agent of a %s/%s thread", ([runtimeMode, interactionMode]) =>
+    Effect.gen(function* () {
+      const { call, callTool, setRuntimeMode, setInteractionMode } = yield* serveCommandTools();
+      const inThread = yield* threadAgent(yield* makeRegistry);
+      yield* setRuntimeMode(runtimeMode);
+      yield* setInteractionMode(interactionMode);
+      const forget = { commandId: "forget", input: { notify: false } };
+      expect(yield* callTool("forget", forget, inThread)).toMatchObject({
+        value: 1,
+        replayed: false,
+      });
+      // The erasure is always this plugin's and this project's: a plan names only the source.
+      expect(erased).toEqual([[projectId, release.pluginId, "fact/1"]]);
+      // Host effects keep needing the broadest access.
+      const queued = yield* call("queue", {}, inThread);
+      if (runtimeMode === "full-access") expect(queued).toMatchObject({ replayed: false });
+      else expect(queued).toMatchObject({ code: "capability_denied" });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "is refused other effects, another project, read-only access and a stopped plugin",
+    () =>
+      Effect.gen(function* () {
+        const { callTool, state } = yield* serveCommandTools();
+        const inThread = yield* threadAgent(yield* makeRegistry);
+        const sink = yield* EventSink.EventSinkV2;
+        const elsewhere = makeThread(ThreadId.make("thread:elsewhere"), now, {
+          projectId: ProjectId.make("project:elsewhere"),
+        });
+        yield* sink.write({ events: [threadCreatedEvent("created:elsewhere", elsewhere)] });
+        const forget = { commandId: "forget", input: { notify: false } };
+        expect(
+          yield* callTool("forget", { commandId: "notify", input: { notify: true } }, inThread),
+        ).toMatchObject({ code: "forbidden" });
+        expect(
+          yield* callTool("forget", { ...forget, threadId: elsewhere.id }, inThread),
+        ).toMatchObject({ code: "invalid-scope" });
+        expect(
+          yield* callTool("forget", { ...forget, threadId }, callerWith("read-only")),
+        ).toMatchObject({ code: "capability_denied" });
+        state.current = false;
+        expect(yield* callTool("forget", forget, inThread)).toHaveProperty("protocolError");
+        expect(erased).toEqual([]);
+        // Only the first call reached the plugin.
+        expect(decisions).toEqual(["forget"]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+});
 
 describe("feature command answers after the caller's session ends", () => {
   it.effect.each([

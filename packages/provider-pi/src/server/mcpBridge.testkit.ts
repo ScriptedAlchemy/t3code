@@ -63,6 +63,7 @@ export async function loadMcpBridge(
     readonly activatesOnRegistration?: boolean;
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
+    readonly pluginDataTools?: string;
     readonly deviceToolsAvailable?: boolean;
     readonly inputSchema?: Record<string, unknown>;
     readonly unavailable?: () => boolean;
@@ -110,6 +111,7 @@ export async function loadMcpBridge(
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: {
       env: {
+        T3_MCP_PLUGIN_DATA_TOOLS: options.pluginDataTools ?? "",
         T3_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
         T3_MCP_URL: "http://fixture.invalid/mcp",
         T3_MCP_BEARER_TOKEN: "fixture-token",

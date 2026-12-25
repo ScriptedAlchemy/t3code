@@ -33,9 +33,11 @@ const McpElicitationMetadata = Schema.Struct({
 const CodexMcpToolApprovalMetadata = Schema.Struct({
   codex_approval_kind: Schema.Literal("mcp_tool_call"),
   tool_name: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/)),
-  persist: Schema.Array(Schema.String),
 });
 const isCodexMcpToolApprovalMetadata = Schema.is(CodexMcpToolApprovalMetadata);
+const isPersistableCodexMcpApproval = Schema.is(
+  Schema.Struct({ persist: Schema.Array(Schema.String) }),
+);
 const McpElicitationFormField = Schema.Struct({
   type: Schema.optionalKey(NullableMcpElicitationString),
   title: Schema.optionalKey(NullableMcpElicitationString),
@@ -183,14 +185,14 @@ export function describeMcpElicitation(
   };
 }
 
-export function persistableCodexMcpTool(
+/** The tool Codex asks to run, for a request that asks for nothing else. */
+export function codexMcpToolOfApproval(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
 ): string | undefined {
   const metadata = payload._meta;
   const form = mcpElicitationFormFields(payload);
   if (
     !isCodexMcpToolApprovalMetadata(metadata) ||
-    !metadata.persist.includes("always") ||
     form === undefined ||
     Object.keys(form.properties ?? {}).length !== 0 ||
     (form.required?.length ?? 0) !== 0
@@ -198,6 +200,15 @@ export function persistableCodexMcpTool(
     return undefined;
   }
   return metadata.tool_name;
+}
+
+export function persistableCodexMcpTool(
+  payload: EffectCodexSchema.McpServerElicitationRequestParams,
+): string | undefined {
+  const metadata = payload._meta;
+  return isPersistableCodexMcpApproval(metadata) && metadata.persist.includes("always")
+    ? codexMcpToolOfApproval(payload)
+    : undefined;
 }
 
 export function toMcpElicitationResponse(

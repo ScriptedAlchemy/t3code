@@ -51,6 +51,15 @@ export const transactionSaveNote = defineFeatureCommand({
   scope: "project",
 });
 
+export const transactionForgetNote = defineFeatureCommand({
+  localId: "forget-note",
+  version: "1",
+  scope: "project",
+  input: Schema.Struct({}),
+  output: Schema.Struct({ forgotten: Schema.String }),
+  error: Schema.Literal("There is no note to forget."),
+});
+
 /** Written directly by the settle task, under its lease. */
 export const transactionSettled = {
   localId: "settled",
@@ -139,6 +148,11 @@ export const transactionDomain = {
     {
       localId: transactionSaveNote.localId,
       version: transactionSaveNote.version,
+      scope: "project",
+    },
+    {
+      localId: transactionForgetNote.localId,
+      version: transactionForgetNote.version,
       scope: "project",
     },
   ],
@@ -232,6 +246,16 @@ export function transactionRelease(
         title: "Save a project's note",
         description:
           "Replace a project's note without a thread. Read it first and pass its revision as projectRevision.",
+      },
+      {
+        localId: "forget-note",
+        access: "command",
+        domainId: transactionDomain.localId,
+        commandId: transactionForgetNote.localId,
+        commandVersion: transactionForgetNote.version,
+        effects: "data",
+        title: "Forget a project's note",
+        description: "Delete a project's note, also from context already given to its threads.",
       },
     ],
     contributions: [{ localId: "transaction", kind: "toolbar", order: 45 }],
