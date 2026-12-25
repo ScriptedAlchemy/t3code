@@ -13,6 +13,8 @@ export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
 export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 
+/** Comma-separated tools of T3's server that run unasked, fixed when Pi starts. */
+export const T3_MCP_PLUGIN_DATA_TOOLS_ENV = "T3_MCP_PLUGIN_DATA_TOOLS";
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
@@ -120,6 +122,7 @@ const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const DEVICE_TOOLS_ENV = ${JSON.stringify(T3_PI_DEVICE_TOOLS_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
+const PLUGIN_DATA_TOOLS_ENV = ${JSON.stringify(T3_MCP_PLUGIN_DATA_TOOLS_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(`${PI_RUNTIME_INSTRUCTIONS}\n\n${T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${PI_SUBAGENT_INSTRUCTIONS}`)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const DEVICE_INSTRUCTIONS = ${JSON.stringify(T3_CODE_DEVICE_TOOL_INSTRUCTIONS)};
@@ -691,12 +694,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     (pi.getAllTools?.() ?? []).some((tool) => tool.name === name && tool.sourceInfo?.source === "builtin" &&
       (tool.sourceInfo.path === "builtin:" + name || tool.sourceInfo.path === "<builtin:" + name + ">"));
 
-  const readOnlyMcpTools = new Set<string>();
-  const isReadOnlyMcpTool = (name: string) => {
+  // Read-only tools, and those that change only a plugin's own data in this project.
+  const unaskedMcpTools = new Set<string>();
+  const pluginDataTools = new Set((env(PLUGIN_DATA_TOOLS_ENV) ?? "").split(","));
+  const isUnaskedMcpTool = (name: string) => {
     const extensionPath = env(EXTENSION_PATH_ENV);
-    if (extensionPath === undefined || !readOnlyMcpTools.has(name) || typeof pi.getAllTools !== "function") return false;
+    if (extensionPath === undefined || !unaskedMcpTools.has(name) || typeof pi.getAllTools !== "function") return false;
     // A user extension may own the same name. Only our registered HTTP bridge
-    // may inherit the canonical T3 server's read-only annotation.
+    // may use what T3's server says about its tools.
     return pi.getAllTools().some((tool) => tool.name === name &&
       typeof tool.sourceInfo?.path === "string" &&
       NodePath.resolve(tool.sourceInfo.path) === NodePath.resolve(extensionPath));
@@ -708,7 +713,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const { toolName, input } = event;
     if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
     if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
-    if (isReadOnlyMcpTool(toolName)) return;
+    if (isUnaskedMcpTool(toolName)) return;
     if (
       mode === "auto-accept-edits" && FILE_CHANGE_TOOLS.has(toolName) &&
       isBuiltinTool(toolName) && await isWorkspaceEdit(toolName, input, ctx.cwd)
@@ -761,12 +766,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // Pi's own MCP name for T3, reserves it against Pi's configured MCP servers.
     // model-only keeps it out of codemode; it hides its own declaration.
     const prefixes = supportsExposure ? ["mcp__t3-code__", ALIAS_PREFIX] : ["mcp__t3-code__"];
-    readOnlyMcpTools.clear();
+    unaskedMcpTools.clear();
     for (const tool of catalog) {
       const name = tool.name;
       for (const prefix of prefixes) {
         const toolName = \`\${prefix}\${name}\`;
-        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        if (tool.annotations?.readOnlyHint === true || pluginDataTools.has(name)) unaskedMcpTools.add(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
         const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
         pi.registerTool({

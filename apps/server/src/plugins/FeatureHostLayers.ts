@@ -23,6 +23,7 @@ import * as FeatureProjectWorkers from "./FeatureProjectWorkers.ts";
 import * as FeatureWorkerResources from "./FeatureWorkerResources.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as GenerationPort from "./GenerationPort.ts";
+import * as PluginDataTools from "./PluginDataTools.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import * as ThreadPolicyApprovalStore from "./ThreadPolicyApprovalStore.ts";
 import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
@@ -72,6 +73,7 @@ export const layerEvents = Layer.effect(
       ThreadPolicyContinuationStore.layer,
       DomainStore.layer,
       FeaturePlanners.layer,
+      PluginDataTools.layer,
       FeaturePreviews.layer,
     ),
   ),

@@ -3035,7 +3035,8 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
     );
 });
 
-export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
+const CLAUDE_T3_MCP_TOOL_PREFIX = "mcp__t3-code__";
+export const CLAUDE_T3_MCP_TOOL_WILDCARD = `${CLAUDE_T3_MCP_TOOL_PREFIX}*`;
 
 // Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
 export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
@@ -3105,7 +3106,10 @@ export function claudeMcpQueryOverrides(input: {
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpAllowedTools = input.readOnlySandbox
-    ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
+    ? [
+        ...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
+        ...[...(session.pluginDataTools?.() ?? [])].map((name) => CLAUDE_T3_MCP_TOOL_PREFIX + name),
+      ]
     : [CLAUDE_T3_MCP_TOOL_WILDCARD];
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
@@ -14599,6 +14603,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               behavior: "deny",
               message:
                 "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.",
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
+
+          // Plan mode sends even pre-approved tools here.
+          if (
+            toolName.startsWith(CLAUDE_T3_MCP_TOOL_PREFIX) &&
+            (yield* mcpSessions.read(context.input.threadId))
+              ?.pluginDataTools?.()
+              .has(toolName.slice(CLAUDE_T3_MCP_TOOL_PREFIX.length))
+          ) {
+            return {
+              behavior: "allow",
+              updatedInput: toolInput,
               toolUseID: callbackOptions.toolUseID,
             } satisfies PermissionResult;
           }

@@ -117,6 +117,17 @@ export function kiroPermissionDisposition(
   return disposition === "allow" && !offersOnce ? "ask" : disposition;
 }
 
+/** Kiro names the server itself in its metadata, apart from the tool ID and the title. */
+export function kiroRequestedT3Tool(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): string | undefined {
+  const server = unknownRecord(unknownRecord(request.toolCall._meta)?.kiro)?.serverName;
+  const toolId = unknownRecord(request.toolCall.rawInput)?.tool_id;
+  return server === "t3-code" && typeof toolId === "string"
+    ? /^t3-code::(?<tool>[A-Za-z0-9_-]+)$/.exec(toolId.trim())?.groups?.tool
+    : undefined;
+}
+
 /**
  * Surfaces Kiro's `_meta.kiro.files` on end-of-turn "Review changes" cards and falls back to
  * `_meta.kiro.consent.resource` when a consent request arrives without tracked tool paths.

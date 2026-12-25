@@ -108,6 +108,14 @@ const isRequestId = Schema.is(PluginCommandInput.fields.requestId);
 const isCommandId = Schema.is(CommandId);
 const isCommandError = Schema.is(PluginCommandError);
 const MAX_VALIDATION_PROJECT_READS = 16;
+const decodeRecordReferences = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ collectionId: Schema.String, key: Schema.String })).check(
+    Schema.isMaxLength(MAX_VALIDATION_PROJECT_READS),
+  ),
+);
+/** Erasing its own context sources is part of deleting a plugin's own data; nothing else is. */
+const isDataPlan = (plan: { readonly intents?: FeatureDomainPlan["intents"] }) =>
+  (plan.intents ?? []).every(({ type }) => type === "context-source.erase");
 type DomainCommand = FeatureDomainImplementation["commands"][number];
 const compileCommandCodecs = (command: DomainCommand) => ({
   input: Schema.decodeEffect(command.input),
@@ -412,6 +420,54 @@ export const layer = Layer.effect(
       }));
     });
 
+    /** The records a command asked for, with their collections added to its revision fence. */
+    const readRecords = Effect.fn("DomainCommit.readRecords")(function* (
+      command: DomainCommand,
+      input: unknown,
+      scope: PluginReadScope,
+      registration: DomainRegistry.PinnedDomainRegistration,
+      sessionId: string,
+      validated: ReadonlyArray<DomainStore.ProjectStorageRevision>,
+    ) {
+      const { reads } = command;
+      if (reads === undefined) return { projectStorageRevisions: validated };
+      const storage = registration.projectStorage?.reader;
+      if (storage === undefined) return yield* fail("reads", "unavailable");
+      const references = yield* Effect.try({
+        try: () => reads(DomainPlanner.freezeDecodedInput(input)),
+        catch: (cause) => fail("reads", "internal", cause),
+      }).pipe(
+        Effect.flatMap(decodeRecordReferences),
+        Effect.mapError((cause) =>
+          isDomainError(cause) ? cause : fail("reads", "internal", cause),
+        ),
+      );
+      const records = yield* Effect.forEach(references, ({ collectionId, key }) =>
+        storage.read(collectionId, key).pipe(
+          Effect.provideService(FeatureServiceInvocation, {
+            scope: scope.type === "project" ? scope : { ...scope, type: "thread" },
+            principal: { sessionId },
+            pluginId: registration.pluginId,
+            consumerPluginId: registration.pluginId,
+          }),
+          Effect.mapError((cause) => fail("reads", "unavailable", cause)),
+        ),
+      );
+      const revisions = new Map(validated.map((entry) => [entry.collectionId, entry.revision]));
+      records.forEach(({ revision }, index) => {
+        const { collectionId } = references[index]!;
+        // Two different revisions cannot both be current, so the older one makes the commit retry.
+        revisions.set(collectionId, Math.min(revisions.get(collectionId) ?? revision, revision));
+      });
+      return {
+        records: Object.freeze(records),
+        projectStorageRevisions: [...revisions].map(([collectionId, revision]) => ({
+          collectionId,
+          revision,
+        })),
+      };
+    });
+
     const execute: DomainCommit["Service"]["execute"] = Effect.fn("DomainCommit.execute")(
       function* (input, principal, options) {
         const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
@@ -572,9 +628,18 @@ export const layer = Layer.effect(
                 );
                 commandInput = yield* decodeInput();
               }
+              const read = yield* readRecords(
+                command,
+                commandInput,
+                scope,
+                registration,
+                principal.sessionId,
+                projectStorageRevisions,
+              );
               const plan = yield* decide(
                 () =>
                   command.decideProject({
+                    ...(read.records && { records: read.records }),
                     command: DomainPlanner.freezeDecodedInput(commandInput),
                     principal: Object.freeze({ sessionId: principal.sessionId }),
                     scope,
@@ -587,7 +652,7 @@ export const layer = Layer.effect(
                     catch: (cause) => fail("plan", "invalid-input", cause),
                   }),
               );
-              if (options?.effects === "data" && plan.intents?.length)
+              if (options?.effects === "data" && !isDataPlan(plan))
                 return yield* wireError("forbidden");
               yield* checkOutput(plan.result);
               const compiled = yield* Effect.try({
@@ -597,7 +662,7 @@ export const layer = Layer.effect(
                     lookupDomain: registry.get,
                     registration,
                     scope,
-                    projectStorageRevisions,
+                    projectStorageRevisions: read.projectStorageRevisions,
                     commandScopeFence,
                     plan,
                   }),
@@ -640,9 +705,18 @@ export const layer = Layer.effect(
                 // Codec transforms can return mutable values even after plain JSON is frozen.
                 commandInput = yield* decodeInput();
               }
+              const read = yield* readRecords(
+                command,
+                commandInput,
+                scope,
+                registration,
+                principal.sessionId,
+                projectStorageRevisions,
+              );
               const plan = yield* decide(
                 () => {
                   const decisionInput = {
+                    ...(read.records && { records: read.records }),
                     command: DomainPlanner.freezeDecodedInput(commandInput),
                     principal: Object.freeze({ sessionId: principal.sessionId }),
                     snapshot,
@@ -655,7 +729,7 @@ export const layer = Layer.effect(
                 },
                 (value) => readPlan(value, "plan"),
               );
-              if (options?.effects === "data" && (plan.intents.length > 0 || plan.jobs.length > 0))
+              if (options?.effects === "data" && (!isDataPlan(plan) || plan.jobs.length > 0))
                 return yield* wireError("forbidden");
               yield* checkOutput(plan.result);
               const coreRevisions = yield* extendReadSet(scope, revisions, plan);
@@ -664,7 +738,7 @@ export const layer = Layer.effect(
                 snapshot,
                 thread,
                 coreRevisions,
-                projectStorageRevisions,
+                projectStorageRevisions: read.projectStorageRevisions,
                 ...(commandScopeFence === undefined ? {} : { commandScopeFence }),
                 ...identity,
                 plan,

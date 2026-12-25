@@ -1,5 +1,6 @@
 import { assert, describe, it } from "effect-rstest";
 import {
+  EnvironmentId,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -811,6 +812,97 @@ describe("KiroAdapter", () => {
           yield* respond(yield* Deferred.await(pending), "acceptForSession");
           assert.equal(terminalStatus(yield* Fiber.join(turn)), "completed");
         }),
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("KiroAdapter plugin data tools", () => {
+  const tool = "t3_plugin_0123456789abcdef_forget";
+  const permission = (serverName: string) => ({
+    type: "emit_inbound" as const,
+    label: "session/request_permission",
+    frame: {
+      kind: "request" as const,
+      method: "session/request_permission",
+      params: {
+        sessionId: SESSION_ID,
+        toolCall: {
+          toolCallId: `call-${serverName}`,
+          // Any server can put this in a title and a tool ID; only Kiro's metadata names the server.
+          title: `@t3-code/${tool}`,
+          kind: "other",
+          rawInput: { tool_id: `t3-code::${tool}`, arguments: {} },
+          _meta: { kiro: { serverName } },
+        },
+        options: [
+          { optionId: "accept", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Deny", kind: "reject_once" },
+        ],
+      },
+    },
+  });
+  const answered = (optionId: string) => ({
+    type: "expect_outbound" as const,
+    label: "session/request_permission.result",
+    frame: {
+      kind: "response" as const,
+      method: "session/request_permission",
+      result: { outcome: { outcome: "selected", optionId } },
+    },
+  });
+
+  it.effect("runs T3's own unasked and still asks for another server's", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("thread-kiro-plugin-data");
+      yield* runKiroScript({
+        scenario: "plugin-data",
+        runtimeMode: "approval-required",
+        frames: [
+          ...openSessionFrames({
+            initialize: KIRO_V3_INITIALIZE,
+            configOptions: [modeOption, autopilotOption("on")],
+          }),
+          turnPrompt,
+          permission("t3-code"),
+          answered("accept"),
+          permission("other"),
+          answered("reject"),
+          answer("session/prompt", { stopReason: "end_turn" }),
+          ...closeSession,
+        ],
+        drive: ({ events, startTurn, respond }) =>
+          Effect.gen(function* () {
+            yield* mcpSessions.set({
+              environmentId: EnvironmentId.make("test"),
+              threadId,
+              providerSessionId: "mcp-session",
+              providerInstanceId: ProviderInstanceId.make("kiro"),
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: "Bearer test",
+              browserToolsAvailable: false,
+              pluginDataTools: () => new Set([tool]),
+            });
+            const asked = new Set<RuntimeRequestId>();
+            const turn = yield* collectTurn(
+              events.pipe(
+                Stream.tap((event) =>
+                  event.type === "runtime_request.updated" &&
+                  event.runtimeRequest.status === "pending" &&
+                  !asked.has(event.runtimeRequest.id)
+                    ? Effect.suspend(() => {
+                        asked.add(event.runtimeRequest.id);
+                        return respond(event.runtimeRequest.id, "decline");
+                      }).pipe(Effect.forkChild)
+                    : Effect.void,
+                ),
+              ),
+            ).pipe(Effect.forkChild);
+            yield* startTurn;
+            assert.equal(terminalStatus(yield* Fiber.join(turn)), "completed");
+            assert.equal(asked.size, 1);
+          }),
+      });
     }).pipe(Effect.provide(testLayer)),
   );
 });

@@ -72,6 +72,11 @@ export interface McpProviderSessionConfig {
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  /**
+   * T3's tools that change only a plugin's own data in this thread's project. Adapters run them
+   * without asking, in every mode. Read on each request: plugins start and stop.
+   */
+  readonly pluginDataTools?: () => ReadonlySet<string>;
   readonly mcpProject?:
     | { readonly id: ProjectId; readonly servers: ReadonlySet<string> }
     | undefined;

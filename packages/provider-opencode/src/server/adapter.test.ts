@@ -1006,7 +1006,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       yield* thread.resume({ runtimePolicy: sup });
       assert.deepStrictEqual(
         childUpdates().at(-1)!.permission,
-        openCodeChildPermissionRules(openCodePermissionRules(sup, ["grill-me"]), [taskDeny]),
+        openCodeChildPermissionRules(
+          openCodePermissionRules(sup, {
+            tools: { servers: [], disabledSkills: ["grill-me"], fingerprint: "" },
+          }),
+          [taskDeny],
+        ),
       );
       yield* thread.resume({ runtimePolicy: full });
       assert.equal(permAction(perms.get(child)!, "bash"), "allow");
@@ -3022,6 +3027,16 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       question: "allow",
     });
     checkPerms(rOf("auto-accept-edits"), { edit: "allow", bash: "ask" });
+    checkPerms(
+      openCodePermissionRules(policyOf("approval-required"), {
+        pluginDataTools: () => new Set(["t3_plugin_1_forget"]),
+      }),
+      {
+        "t3-code_t3_plugin_1_forget": "allow",
+        other_t3_plugin_1_forget: "ask",
+        "t3-code_delegate_task": "ask",
+      },
+    );
     checkPerms(full, { bash: "allow", edit: "allow" });
     checkPerms(
       rOf("full-access", { approvalPolicy: { granular: { request_permissions: true } } }),

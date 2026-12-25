@@ -659,6 +659,17 @@ describe("Pi tool discovery permissions", () => {
         );
       }
       assert.equal(confirmations.length, 4);
+      // T3 names the tools that change only a plugin's own data. Another server's still ask.
+      const withData = await loadMcpBridge({
+        modern: true,
+        runtimeMode,
+        pluginDataTools: "task_status",
+      });
+      const dataHook = withData.handlers.get("tool_call") as unknown as typeof hook;
+      assert.isUndefined(await dataHook({ toolName: "mcp__t3-code__task_status", input: {} }, ctx));
+      for (const toolName of ["mcp__t3-code__delegate_task", "mcp__other__task_status"])
+        assert.isTrue((await dataHook({ toolName, input: {} }, ctx))?.block);
+      confirmations.length = 4;
       bridge.setBridgeSourcePath("/user/extensions/replacement.ts");
       assert.equal(
         (await hook({ toolName: "mcp__t3-code__orchestrator_capabilities", input: {} }, ctx))

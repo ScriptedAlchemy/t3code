@@ -634,6 +634,13 @@ export interface AcpAdapterFlavor {
       }
     | undefined;
   /** Grok Auto asks only about classifier refusals; T3 policy must not auto-approve them. */
+  /**
+   * The tool of T3's own MCP server that a request asks to run, only when the request itself proves
+   * the server. A title that another server or a command could also carry proves nothing.
+   */
+  readonly requestedT3Tool?: (
+    request: EffectAcpSchema.RequestPermissionRequest,
+  ) => string | undefined;
   readonly permissionDisposition?: (
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
@@ -9897,6 +9904,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return { outcome: { outcome: "cancelled" } } as const;
               }
               const trackedTurn = yield* Ref.get(activeTurn);
+              const pluginDataTools =
+                trackedTurn === null
+                  ? undefined
+                  : (yield* mcpSessions.read(trackedTurn.input.threadId))?.pluginDataTools;
               const params =
                 trackedTurn !== null && nativeParams.sessionId === (yield* Ref.get(activeSessionId))
                   ? withTrackedPermissionToolCall(
@@ -9935,7 +9946,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) => {
+                const disposition = (flavor.permissionDisposition ?? acpPermissionDisposition)(
+                  policy,
+                  request,
+                );
+                const tool = disposition === "ask" ? flavor.requestedT3Tool?.(request) : undefined;
+                return tool !== undefined &&
+                  pluginDataTools?.().has(tool) === true &&
+                  // A standing grant would outlive the plugin.
+                  request.options.some((option) => option.kind === "allow_once")
+                  ? "allow"
+                  : disposition;
+              };
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so
