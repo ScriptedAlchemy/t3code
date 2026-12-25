@@ -220,11 +220,13 @@ const REPLACED_SPANS_PREFIX = "Replaced earlier spans with ";
 const OMITTED_SUMMARY_PREFIX = "Some omitted items have conversation summaries; read one with ";
 const PLUGIN_SUMMARY_PREFIX = "Replaced earlier items with a summary from the plugin ";
 const MISSING_SUMMARY_PREFIX = "Continued without a summary from the plugin ";
+const UNFIT_SUMMARY_PREFIX = "Left out a summary from the plugin ";
 const RECEIPT_PREFIXES = [
   REPLACED_SPANS_PREFIX,
   OMITTED_SUMMARY_PREFIX,
   PLUGIN_SUMMARY_PREFIX,
   MISSING_SUMMARY_PREFIX,
+  UNFIT_SUMMARY_PREFIX,
 ] as const;
 
 const renderPluginSummary = (summary: PluginHandoffSummary): PluginHandoffSummary => {
@@ -665,15 +667,26 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             : [],
         ),
       );
+      const omitted = stillOmitted(handoff);
+      const leftOut = new Set(
+        offered.flatMap((offer) =>
+          fromPlugin(offer) &&
+          !chosen.includes(offer) &&
+          offer.coveredItemIds.some((id) => omitted.has(id))
+            ? [offer.pluginId]
+            : [],
+        ),
+      );
       return withHandoffReceipt(
         handoff.summaryText,
         [
           handoffReceiptLine({
             summaryIds: summaryDelivery(handoff).summaryIds ?? [],
-            omittedHaveSummaries: omittedHaveSummaries(stillOmitted(handoff)),
+            omittedHaveSummaries: omittedHaveSummaries(omitted),
           }),
           ...[...plugins].map((id) => `${PLUGIN_SUMMARY_PREFIX}${id}.`),
           ...missing.map((id) => `${MISSING_SUMMARY_PREFIX}${id}, which could not supply one.`),
+          ...[...leftOut].map((id) => `${UNFIT_SUMMARY_PREFIX}${id}, which did not fit.`),
         ]
           .filter((line) => line !== "")
           .join("\n"),

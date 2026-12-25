@@ -19,8 +19,17 @@ An installed plugin can offer summaries through a context contributor that decla
 `handoffSummary`. Its offers join the built-in ones and compete under the same rule, so they work
 with built-in summaries off and for a provider that is new to the thread. The host names the plugin
 and the cited range in the text. It asks only when some history does not fit. A plugin that is
-enabled but not running, fails, or cites an item it was not given never stops the handoff: history
-arrives as it would without the plugin, and the receipt says that its summary is missing.
+enabled but not running, fails, runs out of time, or cites an item it was not given never stops the
+handoff: history arrives as it would without the plugin, and the receipt says that its summary is
+missing. The receipt also names a plugin whose summary was left out because it did not fit.
+
+Plugins answer one after another, and `collect` runs after them, so a source can change after its
+plugin answered. The transaction that admits the prompt checks the sources of every plugin summary
+again and leaves a changed one out. It compares sources, not text, because a plugin may word the
+same summary differently on each call. It also ignores the handoff records the host writes on the
+turn's own thread in between; counting them would make every summary drawn from that thread stale.
+Only reads made through the host can be checked, so a plugin that keeps erased text in its own
+memory can still offer it.
 
 Within a provider handoff payload, selected evidence is stored in `history.messages`. The
 `summaryText` field carries a compact coverage and recovery receipt, which also appears in the
