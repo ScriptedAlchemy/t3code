@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import type { FeatureEvidence } from "./featureEvidence.ts";
+import type { FeatureEvidence, FeatureProjectEvidence } from "./featureEvidence.ts";
 import type { FeatureProjectStorage } from "./featureProjectStorage.ts";
 import type { FeatureInvocation } from "./featureServer.ts";
 import type { FeatureServiceInvocation, FeatureServices } from "./featureServices.ts";
@@ -230,6 +230,7 @@ export class FeatureContextInvocation extends Context.Service<
 export type FeatureContextServices =
   | FeatureContextInvocation
   | FeatureEvidence
+  | FeatureProjectEvidence
   | FeatureProjectStorage
   | FeatureServiceInvocation
   | FeatureServices

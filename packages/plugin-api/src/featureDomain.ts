@@ -2,6 +2,7 @@ import {
   ModelSelection,
   PluginOperationJson,
   PluginOperationScope,
+  type PluginProjectScope,
   ProviderInteractionMode,
   RuntimeMode,
   RunId,
@@ -82,6 +83,35 @@ export const FeatureDomainEvent = Schema.Struct({
 });
 export type FeatureDomainEvent = typeof FeatureDomainEvent.Type;
 
+/**
+ * Erases retained results of the commands whose project write produced `revision` of
+ * `collectionId` in this project. Exact retries keep matching. Results stay replayable only
+ * for the listed command versions; other retries fail with `erased`. Only user commands can erase.
+ * The plan must write the same collection with an expected revision at least as high as `revision`.
+ */
+const ReceiptErasure = Schema.Struct({
+  type: Schema.Literal("receipt.erase"),
+  collectionId: FeatureProjectStorageWrite.fields.collectionId,
+  revision: Version,
+  retainResultFor: Schema.Array(FeatureDomainCommandDeclaration).check(Schema.isMaxLength(16)),
+});
+/**
+ * Reset matching snapshots of another domain in this plugin and project to its initial state.
+ * The target must declare the source collection and revision path. Only a user command
+ * deleting from that collection and erasing the same revision's receipt can request this.
+ */
+const DerivedStateErasure = Schema.Struct({
+  type: Schema.Literal("derived-state.erase"),
+  domainId: FeatureDomainIdentifier,
+  collectionId: FeatureProjectStorageWrite.fields.collectionId,
+  revision: Version,
+});
+/** A user command can scrub this plugin’s source from existing project threads and block reuse there. */
+const ContextSourceErasure = Schema.Struct({
+  type: Schema.Literal("context-source.erase"),
+  sourceId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
+});
+
 export const FeatureHostIntent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("notice.publish"),
@@ -96,34 +126,9 @@ export const FeatureHostIntent = Schema.Union([
     type: Schema.Literal("relation.remove"),
     localId: FeatureDomainIdentifier,
   }),
-  /**
-   * Erases retained results of the commands whose project write produced `revision` of
-   * `collectionId` in this project. Exact retries keep matching. Results stay replayable only
-   * for the listed command versions; other retries fail with `erased`. Only user commands can erase.
-   * The plan must write the same collection with an expected revision at least as high as `revision`.
-   */
-  Schema.Struct({
-    type: Schema.Literal("receipt.erase"),
-    collectionId: FeatureProjectStorageWrite.fields.collectionId,
-    revision: Version,
-    retainResultFor: Schema.Array(FeatureDomainCommandDeclaration).check(Schema.isMaxLength(16)),
-  }),
-  /**
-   * Reset matching snapshots of another domain in this plugin and project to its initial state.
-   * The target must declare the source collection and revision path. Only a user command
-   * deleting from that collection and erasing the same revision's receipt can request this.
-   */
-  Schema.Struct({
-    type: Schema.Literal("derived-state.erase"),
-    domainId: FeatureDomainIdentifier,
-    collectionId: FeatureProjectStorageWrite.fields.collectionId,
-    revision: Version,
-  }),
-  /** A user command can scrub this plugin’s source from existing project threads and block reuse there. */
-  Schema.Struct({
-    type: Schema.Literal("context-source.erase"),
-    sourceId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
-  }),
+  ReceiptErasure,
+  DerivedStateErasure,
+  ContextSourceErasure,
   Schema.Struct({
     type: Schema.Literal("work.cancel"),
     key: Schema.optionalKey(FeatureDomainIdentifier),
@@ -163,21 +168,21 @@ export const FeatureHostIntent = Schema.Union([
 ]);
 export type FeatureHostIntent = typeof FeatureHostIntent.Type;
 
+const projectWrites = Schema.NonEmptyArray(FeatureProjectStorageWrite).check(
+  Schema.isMaxLength(16),
+  Schema.makeFilter(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 262_144,
+    { message: "Project collection writes exceed the plan budget." },
+  ),
+);
+
 export const FeatureDomainPlan = Schema.Struct({
   state: FeatureStateJson,
   events: bounded(FeatureDomainEvent),
   intents: bounded(FeatureHostIntent),
   jobs: bounded(FeatureTaskRequest),
   result: PluginOperationJson,
-  projectWrites: Schema.optionalKey(
-    Schema.NonEmptyArray(FeatureProjectStorageWrite).check(
-      Schema.isMaxLength(16),
-      Schema.makeFilter(
-        (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 262_144,
-        { message: "Project collection writes exceed the plan budget." },
-      ),
-    ),
-  ),
+  projectWrites: Schema.optionalKey(projectWrites),
 }).check(
   Schema.makeFilter(
     (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 524_288,
@@ -185,6 +190,16 @@ export const FeatureDomainPlan = Schema.Struct({
   ),
 );
 export type FeatureDomainPlan = typeof FeatureDomainPlan.Type;
+
+/** A project command has no thread to notify, relate or queue work in, so it can only save and erase. */
+export const FeatureProjectPlan = Schema.Struct({
+  result: PluginOperationJson,
+  projectWrites: Schema.optionalKey(projectWrites),
+  intents: Schema.optionalKey(
+    bounded(Schema.Union([ReceiptErasure, DerivedStateErasure, ContextSourceErasure])),
+  ),
+});
+export type FeatureProjectPlan = typeof FeatureProjectPlan.Type;
 
 export const FeatureDomainRelation = Schema.Struct({
   localId: FeatureDomainIdentifier,
@@ -229,6 +244,15 @@ export interface FeatureDomainDecisionInput<Input = unknown> {
   readonly allocatedIds: ReadonlyArray<string>;
 }
 
+export interface FeatureProjectDecisionInput<Input = unknown> {
+  readonly command: Input;
+  readonly principal: { readonly sessionId: string };
+  readonly scope: PluginProjectScope;
+  readonly logicalTime: string;
+  /** As for a thread command. */
+  readonly allocatedIds: ReadonlyArray<string>;
+}
+
 export interface FeatureDomainCommandDefinition<
   Input,
   Output,
@@ -239,6 +263,20 @@ export interface FeatureDomainCommandDefinition<
   readonly error: Schema.Codec<Error, unknown>;
 }
 
+export interface FeatureProjectCommandDefinition<
+  Input,
+  Output,
+  Error,
+> extends FeatureDomainCommandDefinition<Input, Output, Error> {
+  readonly scope: "project";
+}
+
+export function defineFeatureCommand<Input, Output, Error>(
+  definition: FeatureProjectCommandDefinition<Input, Output, Error>,
+): FeatureProjectCommandDefinition<Input, Output, Error>;
+export function defineFeatureCommand<Input, Output, Error>(
+  definition: FeatureDomainCommandDefinition<Input, Output, Error>,
+): FeatureDomainCommandDefinition<Input, Output, Error>;
 export function defineFeatureCommand<Input, Output, Error>(
   definition: FeatureDomainCommandDefinition<Input, Output, Error>,
 ): FeatureDomainCommandDefinition<Input, Output, Error> {
@@ -290,6 +328,17 @@ export interface ValidatedFeatureDomainCommandHandler extends Omit<
   readonly decideValidated: FeatureDomainCommandHandler["decide"];
 }
 
+export interface FeatureProjectCommandHandler extends Omit<
+  FeatureDomainCommandHandler,
+  "decide" | "scope"
+> {
+  readonly scope: "project";
+  readonly validate?: FeatureDomainValidator<unknown>;
+  readonly decideProject: (
+    input: FeatureProjectDecisionInput,
+  ) => Result.Result<FeatureProjectPlan, unknown>;
+}
+
 export function defineFeatureDomainCommand<Input, Error>(
   command: FeatureDomainCommand<Input, Error>,
 ): FeatureDomainCommandHandler {
@@ -323,6 +372,34 @@ export function implementValidatedFeatureDomainCommand<Input, Output, Error>(
       validate({ ...input, command: input.command as Input }),
     // Older hosts require a decide function and must reject a command that needs validation.
     decideValidated: (input: FeatureDomainDecisionInput) =>
+      decide({ ...input, command: input.command as Input }),
+  });
+}
+
+/**
+ * A command that a project page, a thread's agent or an outside client can run in a project without
+ * a thread. It keeps no domain state: records and their revisions live in project collections.
+ * The host commits the writes with the receipt, so a retry with the same command ID saves once.
+ */
+export function implementFeatureProjectCommand<Input, Output, Error>(
+  definition: FeatureProjectCommandDefinition<Input, Output, Error>,
+  decide: (input: FeatureProjectDecisionInput<Input>) => Result.Result<FeatureProjectPlan, Error>,
+  /** Reads run at the project root. The caller then also needs to read threads and files. */
+  validate?: FeatureDomainValidator<Input>,
+): FeatureProjectCommandHandler {
+  const { localId, version, scope, input, output, error } = definition;
+  return Object.freeze({
+    localId,
+    version,
+    scope,
+    input,
+    output,
+    error,
+    ...(validate && {
+      validate: (input: FeatureDomainValidationInput) =>
+        validate({ ...input, command: input.command as Input }),
+    }),
+    decideProject: (input: FeatureProjectDecisionInput) =>
       decide({ ...input, command: input.command as Input }),
   });
 }
@@ -410,7 +487,9 @@ export interface FeatureDomainImplementation {
   readonly state: Schema.Codec<unknown, unknown>;
   readonly initialState: FeatureStateJson;
   readonly commands: ReadonlyArray<
-    FeatureDomainCommandHandler | ValidatedFeatureDomainCommandHandler
+    | FeatureDomainCommandHandler
+    | ValidatedFeatureDomainCommandHandler
+    | FeatureProjectCommandHandler
   >;
   readonly events: ReadonlyArray<FeatureDomainEventDefinition>;
   readonly tasks: ReadonlyArray<FeatureTaskHandler>;
@@ -427,10 +506,14 @@ const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
 );
 const CommandCodecs = {
   ...FeatureDomainCommandDeclaration.fields,
+  scope: Schema.optionalKey(Schema.Never),
   input: Codec,
   output: Codec,
   error: Codec,
 };
+const Validate = Schema.declare((value): value is FeatureDomainValidator<unknown> =>
+  Predicate.isFunction(value),
+);
 const Decide = Schema.declare((value): value is FeatureDomainCommandHandler["decide"] =>
   Predicate.isFunction(value),
 );
@@ -444,10 +527,19 @@ const Implementation = Schema.Struct({
       Schema.Struct({
         ...CommandCodecs,
         decide: Schema.optionalKey(Schema.Never),
-        validate: Schema.declare((value): value is FeatureDomainValidator<unknown> =>
-          Predicate.isFunction(value),
-        ),
+        validate: Validate,
         decideValidated: Decide,
+      }),
+      Schema.Struct({
+        ...CommandCodecs,
+        scope: Schema.Literal("project"),
+        decide: Schema.optionalKey(Schema.Never),
+        decideValidated: Schema.optionalKey(Schema.Never),
+        validate: Schema.optionalKey(Validate),
+        decideProject: Schema.declare(
+          (value): value is FeatureProjectCommandHandler["decideProject"] =>
+            Predicate.isFunction(value),
+        ),
       }),
       Schema.Struct({
         ...CommandCodecs,

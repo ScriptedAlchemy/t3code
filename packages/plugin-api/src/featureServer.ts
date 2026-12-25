@@ -11,7 +11,11 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeatureOperationScope, FeaturePluginIdentity } from "./feature.ts";
-import type { FeatureEvidence, FeatureEvidenceError } from "./featureEvidence.ts";
+import type {
+  FeatureEvidence,
+  FeatureEvidenceError,
+  FeatureProjectEvidence,
+} from "./featureEvidence.ts";
 import type { FeatureProviderSelection } from "./featureGeneration.ts";
 import {
   validateFeaturePreviewImplementation,
@@ -155,14 +159,16 @@ export interface FeatureOperationHandler {
 }
 
 /**
- * Both scopes can read declared project collections. Only a thread operation receives
- * thread context and evidence. A project operation has no implicit thread or checkout.
+ * Both scopes can read declared project collections and, with `projectThreads`, project evidence.
+ * Only a thread operation receives thread context and evidence. A project operation has no implicit
+ * thread or checkout.
  */
 export type FeatureOperationServices<OperationScope extends FeatureOperationScope> =
   | ([OperationScope] extends ["project"]
       ? never
       : FeatureInvocation | FeatureEvidence | FeaturePreviews)
   | FeatureServiceInvocation
+  | FeatureProjectEvidence
   | FeatureProjectStorage
   | Scope.Scope;
 

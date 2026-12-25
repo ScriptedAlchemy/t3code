@@ -1,5 +1,6 @@
 import { ThreadId } from "@t3tools/contracts";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import { FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
 import {
   defineFeatureCommand,
   type FeatureDomainDeclaration,
@@ -43,6 +44,13 @@ export const transactionRemember = defineFeatureCommand({
   error: Schema.Never,
 });
 
+/** The same note, saved in the project itself: a project page or an outside client has no thread. */
+export const transactionSaveNote = defineFeatureCommand({
+  ...transactionRemember,
+  localId: "save-note",
+  scope: "project",
+});
+
 /** Written directly by the settle task, under its lease. */
 export const transactionSettled = {
   localId: "settled",
@@ -51,7 +59,7 @@ export const transactionSettled = {
   migrations: [],
 } as const satisfies FeatureProjectCollectionDeclaration;
 
-/** Written only by the remember command, in the same commit as its receipt. */
+/** Written only by the note commands, in the same commit as their receipts. */
 export const transactionNotes = {
   localId: "notes",
   schemaVersion: 1,
@@ -85,6 +93,23 @@ export const transactionNoteRead = defineFeatureOperation({
   error: FeatureProjectStorageError,
 });
 
+export const transactionProjectNoteRead = defineFeatureOperation({
+  ...transactionNoteRead,
+  localId: "project-note",
+  scope: "project",
+});
+
+/** Finds text in a message of any thread in the project. */
+export const transactionFindMessage = defineFeatureOperation({
+  localId: "find-message",
+  version: "1",
+  scope: "project",
+  access: "read",
+  input: Schema.Struct({ threadId: ThreadId, text: Schema.String }),
+  output: Schema.Struct({ messageId: Schema.NullOr(Schema.String) }),
+  error: FeatureEvidenceError,
+});
+
 export const transactionRead = defineFeatureOperation({
   localId: "context",
   version: "1",
@@ -111,6 +136,11 @@ export const transactionDomain = {
   commands: [
     { localId: transactionCommand.localId, version: transactionCommand.version },
     { localId: transactionRemember.localId, version: transactionRemember.version },
+    {
+      localId: transactionSaveNote.localId,
+      version: transactionSaveNote.version,
+      scope: "project",
+    },
   ],
   events: [{ localId: "changed", version: 1 }],
   tasks: [transactionTask],
@@ -129,6 +159,7 @@ export function transactionRelease(
     format: 29,
     ...transactionIdentity,
     ...featureHostCompatibility,
+    evidence: { version: "3", projectThreads: true },
     domains: [transactionDomain],
     projectStorage: [transactionSettled, transactionNotes],
     operations: [
@@ -148,6 +179,18 @@ export function transactionRelease(
         localId: transactionNoteRead.localId,
         version: transactionNoteRead.version,
         scope: "thread",
+        access: "read",
+      },
+      {
+        localId: transactionProjectNoteRead.localId,
+        version: transactionProjectNoteRead.version,
+        scope: "project",
+        access: "read",
+      },
+      {
+        localId: transactionFindMessage.localId,
+        version: transactionFindMessage.version,
+        scope: "project",
         access: "read",
       },
     ],
@@ -170,6 +213,25 @@ export function transactionRelease(
         title: "Save project note",
         description:
           "Replace the note shared by every thread in this project. Read the project note first and pass its revision as projectRevision.",
+      },
+      {
+        localId: "project-note",
+        access: "read",
+        operationId: transactionProjectNoteRead.localId,
+        title: "Read a project's note",
+        description:
+          "Read a project's note without a thread, with the revision that saving a new note requires.",
+      },
+      {
+        localId: "save-note",
+        access: "command",
+        domainId: transactionDomain.localId,
+        commandId: transactionSaveNote.localId,
+        commandVersion: transactionSaveNote.version,
+        effects: "data",
+        title: "Save a project's note",
+        description:
+          "Replace a project's note without a thread. Read it first and pass its revision as projectRevision.",
       },
     ],
     contributions: [{ localId: "transaction", kind: "toolbar", order: 45 }],

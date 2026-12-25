@@ -58,8 +58,9 @@ type PreparedContinuationPlan = DomainPlanner.CompiledDomainPlan & {
 
 export type ContinuationReadSet = Pick<
   DomainStore.DomainWrite,
-  "pluginId" | "domainId" | "scope" | "stateVersion" | "expectedRevision" | "coreRevisions"
->;
+  "pluginId" | "domainId" | "stateVersion" | "expectedRevision" | "coreRevisions"
+> &
+  Pick<DomainStore.DomainIdentity, "scope">;
 
 export type PreparedContinuation =
   | {

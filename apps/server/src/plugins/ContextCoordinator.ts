@@ -9,7 +9,7 @@ import {
   FeatureContextReadError,
   type FeatureContextServices,
 } from "@t3tools/plugin-api/feature-context";
-import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
+import { FeatureEvidence, FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
 import {
   FeatureServiceError,
@@ -39,6 +39,7 @@ import {
   EvidenceChangeObservation,
   LinkedPullRequestObservation,
   unavailableEvidence,
+  unavailableProjectEvidence,
 } from "./FeatureEvidenceHost.ts";
 
 export class ContextPreparationError extends Schema.TaggedError<
@@ -205,22 +206,63 @@ export const layer = Layer.effect(
         if (recorded === undefined) reads.set(key, source);
         else if (canonicalJson(recorded) !== canonicalJson(source)) inconsistent.value = true;
       };
-      const recordScope = (revision: string) =>
-        Effect.sync(() =>
-          record({
-            pluginId: registration.pluginId,
-            scope: request.scope,
-            evidenceVersion,
-            revision,
-          }),
-        );
-      const observe = <Value extends { readonly revision: string }, Error>(
-        read: Effect.Effect<Value, Error>,
-      ) => read.pipe(Effect.tap(({ revision }) => recordScope(revision)));
+      const sourceOf = (scope: FeatureContextRequest["scope"]) => ({
+        pluginId: registration.pluginId,
+        scope,
+        evidenceVersion,
+        ...(scope.threadId !== request.scope.threadId && { projectThread: true as const }),
+      });
+      /** Every read of a thread's evidence fences the delivery on that thread's revision. */
+      const observeEvidence = (
+        evidence: FeatureEvidence["Service"],
+        scope: FeatureContextRequest["scope"],
+      ) => {
+        const recordScope = (revision: string) =>
+          Effect.sync(() => record({ ...sourceOf(scope), revision }));
+        const observe = <Value extends { readonly revision: string }, Error>(
+          read: Effect.Effect<Value, Error>,
+        ) => read.pipe(Effect.tap(({ revision }) => recordScope(revision)));
+        const { readCheckoutIdentity, readWorkspaceWithRepositories } = evidence;
+        return FeatureEvidence.of({
+          ...evidence,
+          readWorkspace: observe(evidence.readWorkspace),
+          ...(readWorkspaceWithRepositories === undefined
+            ? {}
+            : { readWorkspaceWithRepositories: observe(readWorkspaceWithRepositories) }),
+          query: Effect.fn("ContextCoordinator.query")((query) => observe(evidence.query(query))),
+          readRecord: Effect.fn("ContextCoordinator.readRecord")((query) =>
+            observe(evidence.readRecord(query)),
+          ),
+          ...(readCheckoutIdentity === undefined
+            ? {}
+            : {
+                readCheckoutIdentity: (revision: string) =>
+                  readCheckoutIdentity(revision).pipe(Effect.tap(() => recordScope(revision))),
+              }),
+        });
+      };
       const boundEvidence = registration.evidence?.(request.scope);
-      const evidence = boundEvidence ?? unavailableEvidence("undeclared");
-      const { readCheckoutIdentity, readWorkspaceWithRepositories } = evidence;
-      const readWorkspace = observe(evidence.readWorkspace);
+      const evidence = observeEvidence(
+        boundEvidence ?? unavailableEvidence("undeclared"),
+        request.scope,
+      );
+      const { readWorkspace } = evidence;
+      const boundProjectEvidence = registration.projectEvidence?.(request.scope.projectId);
+      const projectEvidence =
+        boundProjectEvidence === undefined
+          ? unavailableProjectEvidence("undeclared")
+          : FeatureProjectEvidence.of({
+              ...boundProjectEvidence,
+              thread: Effect.fn("ContextCoordinator.projectThread")((threadId) =>
+                boundProjectEvidence
+                  .thread(threadId)
+                  .pipe(
+                    Effect.map((evidence) =>
+                      observeEvidence(evidence, { ...request.scope, threadId }),
+                    ),
+                  ),
+              ),
+            });
       const { projectWorker } = registration;
       let callback = effect;
       let queryProjectWorker: FeatureContextInvocation["Service"]["queryProjectWorker"];
@@ -329,33 +371,14 @@ export const layer = Layer.effect(
           pluginId: registration.pluginId,
           consumerPluginId: registration.pluginId,
         }),
-        Effect.provideService(
-          FeatureEvidence,
-          FeatureEvidence.of({
-            ...evidence,
-            readWorkspace,
-            ...(readWorkspaceWithRepositories === undefined
-              ? {}
-              : { readWorkspaceWithRepositories: observe(readWorkspaceWithRepositories) }),
-            query: Effect.fn("ContextCoordinator.query")((query) => observe(evidence.query(query))),
-            readRecord: Effect.fn("ContextCoordinator.readRecord")((query) =>
-              observe(evidence.readRecord(query)),
-            ),
-            ...(readCheckoutIdentity === undefined
-              ? {}
-              : {
-                  readCheckoutIdentity: (revision: string) =>
-                    readCheckoutIdentity(revision).pipe(Effect.tap(() => recordScope(revision))),
-                }),
-          }),
-        ),
+        Effect.provideService(FeatureEvidence, evidence),
+        Effect.provideService(FeatureProjectEvidence, projectEvidence),
         // The host evidence binding reports linked PR and change-feed revisions through these.
         Effect.provideService(LinkedPullRequestObservation, {
           record: (source) => record({ ...source, pluginId: registration.pluginId }),
         }),
         Effect.provideService(EvidenceChangeObservation, {
-          record: (source) =>
-            record({ ...source, pluginId: registration.pluginId, evidenceVersion }),
+          record: (source) => record({ ...sourceOf(source.scope), revision: source.revision }),
         }),
         // No plugin scope outlives its callback, so no plugin work can overlap provider I/O.
         Effect.scoped,

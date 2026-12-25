@@ -21,6 +21,7 @@ import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
   defineFeatureDomainCommand,
   defineFeatureTask,
+  implementFeatureProjectCommand,
   validateFeatureDomainImplementation,
 } from "@t3tools/plugin-api/feature-domain";
 import {
@@ -119,7 +120,10 @@ const task = {
 const declaration = {
   localId: "ledger",
   stateVersion: 1,
-  commands: [{ localId: "save", version: "1" }],
+  commands: [
+    { localId: "save", version: "1" },
+    { localId: "note", version: "1", scope: "project" as const },
+  ],
   tasks: [task],
   events: [{ localId: "saved", version: 1 }],
 };
@@ -159,6 +163,20 @@ const domain = validateFeatureDomainImplementation(
           });
         },
       }),
+      implementFeatureProjectCommand(
+        {
+          localId: "note",
+          version: "1",
+          scope: "project",
+          input: Schema.Struct({ note: Schema.String }),
+          output: Schema.String,
+          error: Schema.Never,
+        },
+        ({ principal, scope }) => {
+          decisions.push(principal.sessionId);
+          return Result.succeed({ result: scope.projectId });
+        },
+      ),
     ],
   },
   declaration,
@@ -217,6 +235,7 @@ const release = decodeFeaturePluginSelection({
           { ...tool, localId: "preview", resultMedia: "preview-observation" },
           { ...command, localId: "save", effects: "data" },
           { ...command, localId: "queue", effects: "host" },
+          { ...command, localId: "note", commandId: "note", effects: "data" },
         ],
       },
     },
@@ -511,6 +530,7 @@ describe("feature tool dispatch", () => {
           "preview",
           "save",
           "queue",
+          "note",
         ]);
         expect(runtime.tools[0]!.name).toMatch(/^t3_plugin_[a-f0-9]{16}_local$/);
         expect(() =>
@@ -1124,10 +1144,21 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
     ),
   );
   const server = Context.get(context, McpServer.McpServer);
-  const nameOf = (localId: "save" | "queue") =>
+  const nameOf = (localId: "save" | "queue" | "note") =>
     runtime.tools.find((tool) => tool.declaration.localId === localId)!.name;
   const textOf = (result: McpSchema.CallToolResult) =>
     result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+  const callTool = (
+    localId: "save" | "queue" | "note",
+    args: Record<string, unknown>,
+    scope: McpInvocationContext.McpInvocationScope,
+  ) =>
+    server.callTool({ name: nameOf(localId), arguments: args }).pipe(
+      Effect.map((result): Record<string, unknown> => JSON.parse(textOf(result))),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, mcpClient),
+      Effect.catch((error) => Effect.succeed({ protocolError: error.message })),
+    );
   /** Calls a command tool and returns its JSON result or failure, or the protocol error. */
   const call = (
     localId: "save" | "queue",
@@ -1138,21 +1169,25 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
     } = {},
     scope = agent,
   ) =>
-    server
-      .callTool({
-        name: nameOf(localId),
-        arguments: {
-          threadId: args.threadId ?? threadId,
-          commandId: args.commandId ?? "remember",
-          input: args.input ?? { queue: localId === "queue" },
-        },
-      })
-      .pipe(
-        Effect.map((result): Record<string, unknown> => JSON.parse(textOf(result))),
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, mcpClient),
-        Effect.catch((error) => Effect.succeed({ protocolError: error.message })),
-      );
+    callTool(
+      localId,
+      {
+        threadId: args.threadId ?? threadId,
+        commandId: args.commandId ?? "remember",
+        input: args.input ?? { queue: localId === "queue" },
+      },
+      scope,
+    );
+  const note = (project: string | undefined, scope = agent) =>
+    callTool(
+      "note",
+      {
+        ...(project !== undefined && { projectId: project }),
+        commandId: "note",
+        input: { note: "Shared" },
+      },
+      scope,
+    );
   const visible = (scope: McpInvocationContext.McpInvocationScope) =>
     Effect.sync(() =>
       server.tools
@@ -1209,6 +1244,7 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
       .pipe(Effect.match({ onFailure: ({ code }) => ({ code }), onSuccess: (result) => result }));
   return {
     call,
+    note,
     callFromUi,
     derivedId,
     visible,
@@ -1401,6 +1437,32 @@ const threadAgent = (
       );
     return { ...scope, isSessionCurrent } satisfies McpInvocationContext.McpInvocationScope;
   });
+
+it.effect("holds a project command to its caller's project, access and plugin", () =>
+  Effect.gen(function* () {
+    const { note, visible, nameOf, state } = yield* serveCommandTools();
+    const inThread = yield* threadAgent(yield* makeRegistry);
+    const linked = { ...agent, client: { ...agent.client!, linked: true } };
+    expect(yield* note(projectId, callerWith("read-only"))).toMatchObject({
+      code: "capability_denied",
+    });
+    expect(yield* note(undefined)).toMatchObject({ code: "invalid_request" });
+    expect(yield* note("project:missing")).toMatchObject({ code: "invalid-scope" });
+    expect(yield* note("project:other", inThread)).toMatchObject({ code: "capability_denied" });
+    expect(yield* visible(linked)).not.toContain(nameOf("note"));
+    expect(yield* note(projectId, linked)).toHaveProperty("protocolError");
+    state.current = false;
+    expect(yield* note(projectId)).toHaveProperty("protocolError");
+    expect(decisions).toEqual([]);
+
+    state.current = true;
+    const saved = { value: projectId, revision: 0, replayed: false };
+    expect(yield* note(projectId)).toMatchObject(saved);
+    expect(yield* note(projectId)).toMatchObject({ ...saved, replayed: true });
+    expect(yield* note(undefined, inThread)).toMatchObject(saved);
+    expect(decisions).toEqual(["client:agent", `thread:${threadId}`]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
 
 describe("feature command answers after the caller's session ends", () => {
   it.effect.each([

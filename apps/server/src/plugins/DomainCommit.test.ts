@@ -15,6 +15,7 @@ import {
   type PluginCommandInput,
 } from "@t3tools/contracts";
 import {
+  implementFeatureProjectCommand,
   implementValidatedFeatureDomainCommand,
   defineFeatureDomainCommand,
   defineFeatureTask,
@@ -941,6 +942,132 @@ describe("domain command transactions", () => {
         });
         expect(validations).toBe(1);
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect("saves and forgets a project record without a thread", () =>
+    Effect.gen(function* () {
+      const registry = yield* DomainRegistry.DomainRegistry;
+      const commits = yield* DomainCommit.DomainCommit;
+      const store = yield* DomainStore.DomainStore;
+      const sql = yield* SqlClient.SqlClient;
+      const projectStorage = bindValidationStorage(
+        yield* FeatureProjectStorageStore.FeatureProjectStorageStore,
+      );
+      let duringValidation: Effect.Effect<void> = Effect.void;
+      const definition = {
+        version: "1",
+        scope: "project",
+        input: Schema.Struct({ revision: Schema.Int }),
+        output: Schema.Null,
+        error: Schema.Never,
+      } as const;
+      const commands = [
+        implementFeatureProjectCommand(
+          { ...definition, localId: "save-fact" },
+          ({ command }) =>
+            Result.succeed({
+              result: null,
+              projectWrites: [
+                {
+                  collectionId: "facts",
+                  mutationId: "save",
+                  expectedRevision: command.revision,
+                  changes: [{ type: "put", key: "entry", value: { count: command.revision } }],
+                },
+              ],
+            }),
+          ({ command, readProjectRecord }) =>
+            Effect.gen(function* () {
+              const read = yield* readProjectRecord!("facts", "entry");
+              yield* duringValidation;
+              if (read.revision !== command.revision)
+                return yield* Effect.fail("conflict" as const);
+            }),
+        ),
+        implementFeatureProjectCommand({ ...definition, localId: "forget-fact" }, ({ command }) =>
+          Result.succeed({
+            result: null,
+            intents: [
+              {
+                type: "receipt.erase",
+                collectionId: "facts",
+                revision: command.revision,
+                retainResultFor: [],
+              },
+            ],
+            projectWrites: [
+              {
+                collectionId: "facts",
+                mutationId: "forget",
+                expectedRevision: command.revision,
+                changes: [{ type: "delete", key: "entry" }],
+              },
+            ],
+          }),
+        ),
+      ];
+      const original = domain();
+      const declaration = {
+        ...original.declaration,
+        commands: commands.map(({ localId, version, scope }) => ({ localId, version, scope })),
+      };
+      yield* registry.register({
+        pluginId,
+        releaseId: "domain-v1",
+        generation,
+        projectStorage,
+        domain: validateFeatureDomainImplementation(
+          { ...original, declaration, commands },
+          declaration,
+        ),
+      });
+      yield* seedThreads;
+      const run = (
+        id: string,
+        commandName: string,
+        revision: number,
+        caller = validationPrincipal,
+      ) =>
+        commits.execute(
+          command(
+            id,
+            {},
+            {
+              commandName,
+              scope: { type: "project", environmentId, projectId },
+              input: { revision },
+            },
+          ),
+          caller,
+        );
+      const code = (effect: ReturnType<typeof run>) =>
+        effect.pipe(
+          Effect.flip,
+          Effect.map((error) => error.code),
+        );
+      const archive = (archivedAt: string | null) =>
+        sql`UPDATE projection_projects SET archived_at = ${archivedAt}
+          WHERE project_id = ${projectId}`.pipe(Effect.asVoid, Effect.orDie);
+
+      // Validation reads the project's records and files, so operating alone is not enough.
+      expect(yield* code(run("unread", "save-fact", 0, principal))).toBe("forbidden");
+      expect(yield* run("save", "save-fact", 0)).toMatchObject({ revision: 0, replayed: false });
+      expect(yield* code(run("stale", "save-fact", 0))).toBe("conflict");
+
+      duringValidation = archive("2026-12-01T00:00:00.000Z");
+      expect(yield* code(run("archived-during", "save-fact", 1))).toBe("unavailable");
+      expect(yield* code(run("archived", "save-fact", 1))).toBe("invalid-scope");
+      yield* archive(null);
+
+      yield* run("forget", "forget-fact", 1);
+      expect(yield* store.receipt(pluginId, domainId, "save")).toMatchObject({
+        value: null,
+        erased: true,
+        scope: { type: "project", projectId },
+      });
+      expect(yield* sql`SELECT record_key FROM plugin_project_records`).toEqual([]);
+      expect(yield* sql`SELECT thread_id FROM plugin_domain_aggregates`).toEqual([]);
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
   it.effect(

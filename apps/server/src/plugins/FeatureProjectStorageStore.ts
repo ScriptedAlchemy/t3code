@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Replay receipts fingerprint bounded JSON without exposing host database handles.
 import * as NodeCrypto from "node:crypto";
 
-import type { EnvironmentId, ProjectId, PluginOperationScope } from "@t3tools/contracts";
+import type { EnvironmentId, PluginReadScope, ProjectId } from "@t3tools/contracts";
 import {
   FeatureProjectStorage,
   FeatureProjectStorageWriter,
@@ -166,7 +166,7 @@ export interface ProjectStorageBinding {
   readonly compileWrites: (
     writes: ReadonlyArray<FeatureProjectStorageWrite>,
     owner: {
-      readonly scope: PluginOperationScope;
+      readonly scope: PluginReadScope;
       readonly commandId: string;
       readonly source:
         | { readonly type: "command"; readonly sessionId: string; readonly domainId: string }
@@ -705,7 +705,8 @@ const make = Effect.gen(function* () {
           { discard: true },
         ).pipe(
           Effect.provideService(FeatureServiceInvocation, {
-            scope: { type: "thread", ...owner.scope },
+            scope:
+              owner.scope.type === "project" ? owner.scope : { ...owner.scope, type: "thread" },
             principal:
               source.type === "command"
                 ? { sessionId: source.sessionId }

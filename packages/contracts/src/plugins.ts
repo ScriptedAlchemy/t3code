@@ -33,7 +33,7 @@ export const PluginOperationScope = Schema.Struct({
 });
 export type PluginOperationScope = typeof PluginOperationScope.Type;
 
-/** A project read names no thread. Commands, evidence and hosted legacy operations stay thread-scoped. */
+/** A project read or command names no thread. Hosted legacy operations stay thread-scoped. */
 export const PluginProjectScope = Schema.Struct({
   type: Schema.Literal("project"),
   environmentId: EnvironmentId,
@@ -128,11 +128,10 @@ export const PluginCommandInput = Schema.Struct({
   commandVersion: Identifier,
   requestId: Identifier,
   commandId: CommandId,
-  scope: Schema.Struct({
-    ...PluginOperationScope.fields,
-    type: Schema.optionalKey(Schema.Literal("thread")),
-  }),
+  /** Must match the command's declared scope. */
+  scope: PluginReadScope,
   input: PluginOperationJson,
+  /** Thread commands only. A project command has no domain revision. */
   expectedRevision: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   deadlineMs: PluginOperationInput.fields.deadlineMs,
 });
@@ -142,6 +141,7 @@ export const PluginCommandResult = Schema.Struct({
   requestId: Identifier,
   commandId: CommandId,
   value: PluginOperationJson,
+  /** The thread's domain revision, or 0 for a project command. */
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   replayed: Schema.Boolean,
 });

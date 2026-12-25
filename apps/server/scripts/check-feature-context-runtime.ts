@@ -22,6 +22,7 @@ import {
 import { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { notes, policy, setSource } from "@t3tools/plugin-thread-context/context-sources";
+import { memoryRelease } from "@t3tools/plugin-thread-context/project-memory-metadata";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -291,9 +292,85 @@ const transitionProof = Effect.fn("ContextProof.transition")(function* (
   );
 });
 
+// Context may cite any thread of its own project, archived ones included, and nothing outside it.
+const projectMemoryProof = Effect.fn("ContextProof.projectMemory")(function* (
+  filename: string,
+  entry: string,
+) {
+  const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+  const archived = ThreadId.make("archived-thread");
+  const foreign = ThreadId.make("foreign-thread");
+  const releases = [memoryRelease(entry)];
+  const said = (threadId: ThreadId, text: string) =>
+    messageUpdatedEvent(
+      `memory-said-${threadId}-${text.length}`,
+      makeMessage(threadId, MessageId.make(`message-${threadId}`), now, { role: "user", text }),
+    );
+  const cite = (
+    id: string,
+    threadId: ThreadId,
+    budgetBytes?: ContextCoordinator.ContextDeliveryInput["budgetBytes"],
+  ) => {
+    const input = delivery(id, "start", budgetBytes);
+    return { ...input, turn: { ...input.turn, text: `cite:${threadId}` } };
+  };
+  yield* Effect.gen(function* () {
+    yield* seed(scope.environmentId);
+    const sink = yield* EventSink.EventSinkV2;
+    const coordinator = yield* ContextCoordinator.ContextCoordinator;
+    yield* sink.write({
+      events: [
+        threadCreatedEvent(
+          "memory-archived",
+          makeThread(archived, now, { projectId: scope.projectId, archivedAt: now }),
+        ),
+        threadCreatedEvent(
+          "memory-foreign",
+          makeThread(foreign, now, { projectId: ProjectId.make("another-project") }),
+        ),
+        said(archived, "We ship on Fridays."),
+        said(foreign, "Private to another project."),
+      ],
+    });
+    NodeAssert.match(
+      yield* coordinator.deliver(cite("cite-archived", archived), Effect.succeed, () => "unsent"),
+      /Earlier in this project: We ship on Fridays\./,
+    );
+    NodeAssert.equal(
+      yield* coordinator.deliver(cite("cite-foreign", foreign), Effect.succeed, () => "unsent"),
+      "",
+    );
+    // The cited thread changes after collection, so its text must not be sent.
+    const change = yield* Effect.cached(
+      sink
+        .write({ events: [said(archived, "We ship on Mondays instead.")] })
+        .pipe(Effect.as(4096), Effect.orDie),
+    );
+    NodeAssert.equal(
+      yield* coordinator.deliver(
+        cite("cite-changed", archived, change),
+        Effect.succeed,
+        () => "unsent",
+      ),
+      "",
+    );
+  }).pipe(Effect.provide(host(filename, scope.environmentId, releases)), Effect.scoped);
+  yield* Effect.gen(function* () {
+    const coordinator = yield* ContextCoordinator.ContextCoordinator;
+    NodeAssert.match(
+      yield* coordinator.deliver(cite("cite-reopened", archived), Effect.succeed, () => "unsent"),
+      /We ship on Mondays instead\./,
+    );
+  }).pipe(Effect.provide(host(filename, scope.environmentId, releases)), Effect.scoped);
+  yield* Console.log(
+    "Verified emitted project context: it cited an archived thread before and after a restart, and dropped changed and foreign threads.",
+  );
+});
+
 const proof = Effect.gen(function* () {
   const first = yield* acquireThreadContextArtifacts(0, "context-notes-node");
   const second = yield* acquireThreadContextArtifacts(0, "context-policy-node");
+  const memory = yield* acquireThreadContextArtifacts(0, "context-memory-node");
   NodeAssert.notEqual(first.entry, second.entry);
   const releases = [notes.release(first.entry), policy.release(second.entry)];
   const fs = yield* FileSystem.FileSystem;
@@ -502,6 +579,7 @@ const proof = Effect.gen(function* () {
     Effect.scoped,
   );
   yield* transitionProof(path.join(directory, "transition.sqlite"), releases);
+  yield* projectMemoryProof(path.join(directory, "memory.sqlite"), memory.entry);
   yield* Console.log(
     "Verified both Node containers, shared host services, budgets, source changes, steering, private receipts, SQLite replay protection and environment isolation.",
   );

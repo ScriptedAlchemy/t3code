@@ -37,6 +37,8 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to file names and sizes in a project folder that is not in a Git repository. */
   projectFolder: Schema.optionalKey(Schema.Literal(true)),
+  /** Opt in to `FeatureProjectEvidence` in operations and context: every thread of the project. */
+  projectThreads: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 
@@ -402,7 +404,12 @@ export const FeatureProjectEvidenceChanges = Schema.Struct({
 });
 export type FeatureProjectEvidenceChanges = typeof FeatureProjectEvidenceChanges.Type;
 
-/** Canonical reads for one admitted project worker; cursors survive its legitimate restarts. */
+/**
+ * Canonical reads for one admitted project worker, or for an operation or context contributor whose
+ * release declares `projectThreads`. A cursor belongs to its reader and survives restarts: a worker's
+ * cursor is refused elsewhere. Operations and context end at their deadline, so only a worker should
+ * wait on `awaitChange`.
+ */
 export class FeatureProjectEvidence extends Context.Service<
   FeatureProjectEvidence,
   {

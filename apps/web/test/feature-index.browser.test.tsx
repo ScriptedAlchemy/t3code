@@ -197,14 +197,16 @@ async function exerciseIndex({ width, withContext }: { width: number; withContex
         );
         return;
       }
+      const { threadId } = input.scope;
+      if (threadId === undefined) throw new Error("The fixture's commands run in a thread.");
       const previous = receipts.get(input.commandId);
-      const current = read(input.scope.threadId).state;
+      const current = read(threadId).state;
       const state: IndexState =
         input.commandName === "start"
           ? { epoch: current.epoch + 1, status: "running", completed: 0, total: 3, symbols: 0 }
           : { ...current, epoch: current.epoch + 1, status: "cancelled" };
       if (previous === undefined) {
-        commit(input.scope.threadId, state);
+        commit(threadId, state);
         receipts.set(input.commandId, state.epoch);
       }
       const respond = () =>
@@ -213,7 +215,7 @@ async function exerciseIndex({ width, withContext }: { width: number; withContex
             requestId: input.requestId,
             commandId: commands.length === 2 ? commands[0]!.commandId : input.commandId,
             value: { epoch: previous ?? state.epoch },
-            revision: read(input.scope.threadId).revision,
+            revision: read(threadId).revision,
             replayed: previous !== undefined,
           }),
         );

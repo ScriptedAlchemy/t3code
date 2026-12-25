@@ -199,6 +199,17 @@ describe("host feature client", () => {
         }),
       ).resolves.toMatchObject({ ok: false, code: "invalid-scope", uncertain: false });
     }
+    // A command without a thread needs only the containing project, and the same permission.
+    const saveNote = { ...record, scope: "project" as const };
+    expect(client.commandAvailability(identity, "notes", saveNote, projectScope)).toEqual(
+      forbidden,
+    );
+    expect(project.commandAvailability(identity, "notes", saveNote, projectScope)).toMatchObject({
+      available: true,
+    });
+    expect(project.commandAvailability(identity, "notes", saveNote, threadScope)).toMatchObject({
+      code: "invalid-scope",
+    });
     expect(dispatch).not.toHaveBeenCalled();
   });
 

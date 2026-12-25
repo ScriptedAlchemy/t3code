@@ -10,6 +10,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  MessageId,
   PluginCommandResult,
   PluginOperationResult,
   ProjectId,
@@ -19,6 +20,7 @@ import {
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import {
   transactionDomain,
+  transactionFindMessage,
   transactionIdentity,
   transactionNoteRead,
   transactionSettledRead,
@@ -34,6 +36,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 // oxlint-disable-next-line t3code/no-raw-mcp-registration -- This check only calls the toolkit McpHttpServer registers.
 import { McpSchema, McpServer } from "effect/ai";
 import * as Command from "effect/cli/Command";
@@ -41,7 +44,7 @@ import * as Command from "effect/cli/Command";
 import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
 import { featurePluginSmokeSelection } from "../../../scripts/feature-plugin-smoke-selection.ts";
 import { readFeatureTransactionSmokeEvidence } from "../../../scripts/lib/featureTransactionSmokeEvidence.ts";
-import { makeThread } from "../testkit/PersistenceFixtures.ts";
+import { makeMessage, makeThread, messageUpdatedEvent } from "../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
@@ -60,6 +63,7 @@ import * as FeatureHostLayers from "../src/plugins/FeatureHostLayers.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
+import * as ProjectPluginData from "../src/plugins/ProjectPluginData.ts";
 import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as FeatureProviders from "../src/textGeneration/FeatureProviders.ts";
@@ -93,16 +97,16 @@ const principal = {
 };
 const now = DateTime.makeUnsafe("2026-11-30T00:00:00.000Z");
 
-const seed = Effect.gen(function* () {
+const createProject = Effect.fn("createProject")(function* (projectId: ProjectId) {
   const sink = yield* EventSink.EventSinkV2;
-  const commandId = CommandId.make("domain-proof-create-project");
+  const commandId = CommandId.make(`create-${projectId}`);
   yield* sink.commitProjectCommand({
     commandId,
     projectId,
     commandType: "project.create",
     acceptedAt: now,
     event: {
-      eventId: EventId.make("domain-proof-project-created"),
+      eventId: EventId.make(`created-${projectId}`),
       aggregateKind: "project",
       aggregateId: projectId,
       commandId,
@@ -122,6 +126,11 @@ const seed = Effect.gen(function* () {
       },
     },
   });
+});
+
+const seed = Effect.gen(function* () {
+  const sink = yield* EventSink.EventSinkV2;
+  yield* createProject(projectId);
   yield* sink.write({
     events: [threadId, companionId].map((id) => ({
       id: EventId.make(`created-${id}`),
@@ -425,7 +434,7 @@ const serveNoteTools = Effect.fn("serveNoteTools")(function* () {
   const server = Context.get(mcp, McpServer.McpServer);
   const call = Effect.fn("callNoteTool")(function* (
     access: "read-only" | "approval-required",
-    localId: "read-note" | "remember",
+    localId: "read-note" | "remember" | "project-note" | "save-note",
     args: Readonly<Record<string, unknown>>,
   ) {
     const name = yield* assert(`find ${localId}`, () => {
@@ -466,6 +475,7 @@ const serveNoteTools = Effect.fn("serveNoteTools")(function* () {
       yield* assert("the note tool refused the call", () => NodeAssert.equal(failed, true, text));
       return (yield* decodeRefusal(text)).code;
     }),
+    call,
     revision: domain.snapshot(identity).pipe(Effect.map((snapshot) => snapshot.revision)),
   };
 });
@@ -548,11 +558,221 @@ const checkCommandTool = Effect.fn("checkCommandTool")(function* (
   );
 });
 
+const checkProjectCommand = Effect.fn("checkProjectCommand")(function* (
+  selection: FeaturePluginSelection,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "transaction-project-" });
+  const filename = path.join(directory, "statev2.sqlite");
+  const host = (chosen = selection) => Layer.fresh(runtimeLayer(filename, chosen));
+  const otherProjectId = ProjectId.make("domain-proof-other-project");
+  const page = { sessionId: "project-page", scopes: principal.scopes };
+  const save = (
+    id: string,
+    note: string,
+    projectRevision: number,
+    generation: string | null,
+  ): PluginCommandInput => ({
+    ...transactionIdentity,
+    generation,
+    domainId: transactionDomain.localId,
+    commandName: "save-note",
+    commandVersion: "1",
+    commandId: CommandId.make(id),
+    requestId: `request-${id}`,
+    scope: { type: "project", environmentId, projectId },
+    input: { note, projectRevision },
+  });
+  const code = <A, E extends { readonly code: string }, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.flip,
+      Effect.map((error) => error.code),
+    );
+  const generationOf = Effect.map(FeatureRuntime.FeatureRuntime, (runtime) => {
+    const plugin = runtime.catalog.find((entry) => entry.pluginId === transactionIdentity.pluginId);
+    NodeAssert.ok(plugin?.generation);
+    return plugin.generation;
+  });
+  const toolArgs = (projectRevision: number, project?: ProjectId) => ({
+    ...(project && { projectId: project }),
+    commandId: `outside-${projectRevision}`,
+    input: { note: "Saved by an outside client.", projectRevision },
+  });
+
+  yield* Effect.gen(function* () {
+    const domain = yield* DomainCommit.DomainCommit;
+    const runtime = yield* FeatureRuntime.FeatureRuntime;
+    const sink = yield* EventSink.EventSinkV2;
+    // No thread exists yet: a project page saves into an empty project.
+    yield* createProject(projectId);
+    yield* createProject(otherProjectId);
+    const generation = yield* generationOf;
+    const first = save("page-first", "Saved from the project page.", 0, generation);
+    const saved = yield* domain.execute(first, page);
+    const retried = yield* domain.execute(first, page);
+    const refusals = yield* Effect.all({
+      stale: code(domain.execute(save("page-stale", "Stale.", 0, generation), page)),
+      noScope: code(domain.execute(first, { ...page, scopes: [AuthOrchestrationReadScope] })),
+      stolen: code(domain.execute(first, { ...page, sessionId: "another-session" })),
+      unknownProject: code(
+        domain.execute(
+          {
+            ...save("page-unknown", "Lost.", 0, generation),
+            scope: {
+              type: "project",
+              environmentId,
+              projectId: ProjectId.make("missing-project"),
+            },
+          },
+          page,
+        ),
+      ),
+      threadCommand: code(
+        domain.execute(
+          { ...save("page-thread", "Lost.", 0, generation), commandName: "remember" },
+          page,
+        ),
+      ),
+    });
+    yield* assert("a project page saves once and is refused elsewhere", () => {
+      NodeAssert.deepEqual(saved.value, { note: "Saved from the project page." });
+      NodeAssert.equal(saved.revision, 0);
+      NodeAssert.deepEqual([saved.replayed, retried.replayed], [false, true]);
+      NodeAssert.deepEqual(refusals, {
+        stale: "conflict",
+        noScope: "forbidden",
+        stolen: "command-conflict",
+        unknownProject: "invalid-scope",
+        threadCommand: "invalid-scope",
+      });
+    });
+
+    const tools = yield* serveNoteTools();
+    const args = toolArgs(1, projectId);
+    const readOnly = yield* tools.call("read-only", "save-note", args);
+    const unnamed = yield* tools.call("approval-required", "save-note", toolArgs(1));
+    const outside = yield* tools.call("approval-required", "save-note", args);
+    const note = yield* tools.call("read-only", "project-note", { projectId, input: {} });
+    const elsewhere = yield* tools.call("read-only", "project-note", {
+      projectId: otherProjectId,
+      input: {},
+    });
+    const refused = yield* Effect.forEach([readOnly, unnamed], ({ text }) => decodeRefusal(text));
+    const read = yield* decodeNote(note.text);
+    const other = yield* decodeNote(elsewhere.text);
+    yield* assert("an outside client saves without a thread", () => {
+      NodeAssert.deepEqual(
+        refused.map((entry) => entry.code),
+        ["capability_denied", "invalid_request"],
+      );
+      NodeAssert.equal(outside.failed, false, outside.text);
+      NodeAssert.deepEqual(read.value, { revision: 2, note: "Saved by an outside client." });
+      NodeAssert.deepEqual(other.value, { revision: 0, note: null });
+    });
+
+    const foreignThread = ThreadId.make("domain-proof-foreign");
+    yield* sink.write({
+      events: [
+        ...[
+          makeThread(threadId, now, { projectId }),
+          makeThread(foreignThread, now, { projectId: otherProjectId }),
+        ].map((payload) => ({
+          id: EventId.make(`created-${payload.id}`),
+          type: "thread.created" as const,
+          threadId: payload.id,
+          occurredAt: now,
+          payload,
+        })),
+        messageUpdatedEvent(
+          "project-message",
+          makeMessage(threadId, MessageId.make("cited-message"), now, {
+            role: "user",
+            text: "Deploys go out on Fridays.",
+          }),
+        ),
+      ],
+    });
+    const find = (from: ThreadId, scopes = principal.scopes) =>
+      runtime.invoke(
+        {
+          ...transactionIdentity,
+          generation,
+          operationId: transactionFindMessage.localId,
+          operationVersion: transactionFindMessage.version,
+          requestId: "find-message",
+          scope: { type: "project", environmentId, projectId },
+          input: { threadId: from, text: "Fridays" },
+        },
+        { ...principal, scopes },
+      );
+    const found = yield* find(threadId);
+    const foreign = yield* code(find(foreignThread));
+    const unscoped = yield* code(find(threadId, []));
+    yield* assert("a project operation reads its own threads only", () => {
+      NodeAssert.deepEqual(found.value, { messageId: "cited-message" });
+      NodeAssert.equal(foreign, "invalid-scope");
+      NodeAssert.equal(unscoped, "forbidden");
+    });
+  }).pipe(Effect.provide(host()), Effect.scoped);
+
+  const disabled = {
+    ...selection,
+    plugins: selection.plugins.map((plugin) => ({ ...plugin, enabled: false })),
+  };
+  yield* Effect.gen(function* () {
+    const domain = yield* DomainCommit.DomainCommit;
+    const refused = yield* code(
+      domain.execute(save("page-disabled", "Disabled.", 2, "stopped"), page),
+    );
+    const replay = yield* domain.execute(
+      save("page-first", "Saved from the project page.", 0, null),
+      page,
+    );
+    yield* assert("a disabled plugin saves nothing", () => {
+      NodeAssert.equal(refused, "unavailable");
+      NodeAssert.equal(replay.replayed, true);
+    });
+  }).pipe(Effect.provide(host(disabled)), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const domain = yield* DomainCommit.DomainCommit;
+    const generation = yield* generationOf;
+    const tools = yield* serveNoteTools();
+    const note = yield* tools.call("read-only", "project-note", { projectId, input: {} });
+    const reopened = yield* decodeNote(note.text);
+    const sql = yield* SqlClient.SqlClient;
+    const rows = () =>
+      sql<{ readonly n: number }>`SELECT
+        (SELECT COUNT(*) FROM plugin_project_records) +
+        (SELECT COUNT(*) FROM plugin_project_commits) +
+        (SELECT COUNT(*) FROM plugin_domain_commands) AS n`.pipe(Effect.map(([row]) => row!.n));
+    const kept = yield* rows();
+    yield* sql`UPDATE projection_projects SET deleted_at = ${DateTime.formatIso(now)}
+      WHERE project_id = ${projectId}`;
+    const refused = yield* code(
+      domain.execute(save("page-deleted", "Too late.", 2, generation), page),
+    );
+    yield* ProjectPluginData.purgeDeletedProjects(projectId);
+    const left = yield* rows();
+    yield* assert("deleting the project removes its records and receipts", () => {
+      NodeAssert.deepEqual(reopened.value, { revision: 2, note: "Saved by an outside client." });
+      NodeAssert.equal(kept, 5);
+      NodeAssert.equal(refused, "invalid-scope");
+      NodeAssert.equal(left, 0);
+    });
+  }).pipe(Effect.provide(host()), Effect.scoped);
+  yield* Console.log(
+    "A project page and an outside client saved one project note without a thread. Wrong projects, missing scopes and a disabled plugin were refused, and deleting the project removed its data.",
+  );
+});
+
 const checkRuntime = Effect.gen(function* () {
   const artifact = yield* acquireThreadContextArtifacts(0);
   const selection = featurePluginSmokeSelection(artifact.entry, { transaction: true });
   yield* checkTransaction(selection);
   yield* checkCommandTool(selection);
+  yield* checkProjectCommand(selection);
 });
 
 if (import.meta.main) {

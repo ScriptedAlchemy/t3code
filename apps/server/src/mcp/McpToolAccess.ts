@@ -402,14 +402,16 @@ export const afterForwarding = <P, A, E, R, E2, R2, R3 = never>(
   );
 
 export const withinProject = <P, A, E, R>(
-  projectId: (params: P) => ProjectId,
+  /** Undefined means the calling thread's own project. */
+  projectId: (params: P) => ProjectId | undefined,
   declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
 ) => {
   const check = (params: P, remote: boolean) =>
     readCaller().pipe(
       Effect.flatMap(({ scope, caller }) =>
         scope.client?.linked === true ||
-        (caller !== undefined && (remote || caller.projectId !== projectId(params)))
+        (caller !== undefined &&
+          (remote || caller.projectId !== (projectId(params) ?? caller.projectId)))
           ? Effect.fail(
               new OrchestratorMcpFailure({
                 code: "capability_denied",

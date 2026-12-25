@@ -121,7 +121,7 @@ const domain: FeatureDomainImplementation = {
   ],
 };
 
-const request: PluginCommandInput = {
+const request = {
   pluginId,
   releaseId: "projection-rollback-v1",
   generation,
@@ -132,7 +132,7 @@ const request: PluginCommandInput = {
   requestId: "request:projection-rollback",
   scope,
   input: { text: "Projected notice" },
-};
+} satisfies PluginCommandInput;
 
 const thread: OrchestrationV2AppThread = {
   createdBy: "user",

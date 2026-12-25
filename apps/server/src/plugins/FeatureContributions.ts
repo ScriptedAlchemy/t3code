@@ -37,6 +37,7 @@ interface Contributions {
   readonly queryWorker: QueryProjectWorker | undefined;
   readonly workspaceAccess?: WorkspaceAccess;
   readonly bindEvidence: ContextRegistrationInput["evidence"];
+  readonly bindProjectEvidence?: ContextRegistrationInput["projectEvidence"] | undefined;
   readonly isCurrent: () => boolean;
   /** Durable tasks become claimable only once the host publishes the whole selection. */
   readonly isPublished?: () => boolean;
@@ -192,6 +193,7 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
           projectStorage: projectStorage.reader,
           services,
           ...(bindEvidence && { evidence: bindEvidence }),
+          ...(input.bindProjectEvidence && { projectEvidence: input.bindProjectEvidence }),
           ...(query && checkouts && { projectWorker: { query, checkouts } }),
           ...(release.evidence && { evidenceVersion: release.evidence.version }),
           invocation: (request, current) =>

@@ -2,8 +2,10 @@ import {
   FeatureTaskContext,
   defineFeatureTask,
   implementFeatureDomainCommand,
+  implementFeatureProjectCommand,
   type FeatureDomainImplementation,
 } from "@t3tools/plugin-api/feature-domain";
+import { FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   FeatureProjectStorage,
   FeatureProjectStorageError,
@@ -22,11 +24,14 @@ import {
   TransactionState,
   transactionCommand,
   transactionDomain,
+  transactionFindMessage,
   transactionIdentity,
   transactionNoteRead,
   transactionNotes,
+  transactionProjectNoteRead,
   transactionRead,
   transactionRemember,
+  transactionSaveNote,
   transactionSettled,
   transactionSettledRead,
   transactionTask,
@@ -38,6 +43,13 @@ const SettledRecord = Schema.Struct({ count: Schema.Int, threadId: Schema.String
 const NoteRecord = Schema.Struct({ note: Schema.String });
 const decodeNote = Schema.decodeUnknownEffect(NoteRecord);
 const NOTE_KEY = "current";
+const readNote = Effect.fn("TransactionFixture.readNote")(function* () {
+  const storage = yield* FeatureProjectStorage;
+  const { revision, record } = yield* storage.read(transactionNotes.localId, NOTE_KEY);
+  if (record === null) return { revision, note: null };
+  const { note } = yield* decodeNote(record.value).pipe(Effect.orDie);
+  return { revision, note };
+});
 
 const domain: FeatureDomainImplementation = {
   declaration: transactionDomain,
@@ -85,6 +97,19 @@ const domain: FeatureDomainImplementation = {
           {
             collectionId: transactionNotes.localId,
             mutationId: "remember",
+            expectedRevision: command.projectRevision,
+            changes: [{ type: "put", key: NOTE_KEY, value: { note: command.note } }],
+          },
+        ],
+        result: { note: command.note },
+      }),
+    ),
+    implementFeatureProjectCommand(transactionSaveNote, ({ command }) =>
+      Result.succeed({
+        projectWrites: [
+          {
+            collectionId: transactionNotes.localId,
+            mutationId: "save-note",
             expectedRevision: command.projectRevision,
             changes: [{ type: "put", key: NOTE_KEY, value: { note: command.note } }],
           },
@@ -175,14 +200,25 @@ export const featurePlugin = {
         return { revision, records };
       }),
     ),
+    implementFeatureOperation(transactionNoteRead, readNote),
+    implementFeatureOperation(transactionProjectNoteRead, readNote),
     implementFeatureOperation(
-      transactionNoteRead,
-      Effect.fn("TransactionFixture.readNote")(function* () {
-        const storage = yield* FeatureProjectStorage;
-        const { revision, record } = yield* storage.read(transactionNotes.localId, NOTE_KEY);
-        if (record === null) return { revision, note: null };
-        const { note } = yield* decodeNote(record.value).pipe(Effect.orDie);
-        return { revision, note };
+      transactionFindMessage,
+      Effect.fn("TransactionFixture.findMessage")(function* ({ threadId, text }) {
+        const project = yield* FeatureProjectEvidence;
+        const thread = yield* project.thread(threadId);
+        const { revision, items } = yield* thread.query({ kind: "message", limit: 100 });
+        for (const { id } of items) {
+          const record = yield* thread.readRecord({
+            kind: "message",
+            id,
+            revision,
+            offset: 0,
+            limit: 8_192,
+          });
+          if (record.json.includes(text)) return { messageId: id };
+        }
+        return { messageId: null };
       }),
     ),
   ]),

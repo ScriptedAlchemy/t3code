@@ -8,6 +8,7 @@ import type { PluginOperationScope } from "@t3tools/contracts";
 import type {
   FeatureEvidence,
   FeatureEvidenceDeclaration,
+  FeatureProjectEvidence,
 } from "@t3tools/plugin-api/feature-evidence";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import type { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
@@ -46,16 +47,23 @@ export interface ContextRegistrationInput extends ContextDeclaration {
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
   ) => FeatureEvidence["Service"];
+  readonly projectEvidence?: (
+    projectId: PluginOperationScope["projectId"],
+    isCurrent: Effect.Effect<boolean>,
+  ) => FeatureProjectEvidence["Service"];
   readonly isCurrent: () => boolean;
 }
 
 export interface ContextRegistration extends Omit<
   ContextRegistrationInput,
-  "evidence" | "invocation"
+  "evidence" | "invocation" | "projectEvidence"
 > {
   readonly invocation: (request: FeatureContextRequest) => FeatureContextInvocation["Service"];
   /** Evidence for one operation scope, valid only while this registration is current. */
   readonly evidence?: (scope: PluginOperationScope) => FeatureEvidence["Service"];
+  readonly projectEvidence?: (
+    projectId: PluginOperationScope["projectId"],
+  ) => FeatureProjectEvidence["Service"];
   readonly closed: Deferred.Deferred<void>;
 }
 
@@ -150,7 +158,7 @@ export const layer = Layer.effect(
       register: Effect.fn("ContextRegistry.register")(function* (input) {
         const scope = yield* Effect.scope;
         const closed = yield* Deferred.make<void>();
-        const { evidence, invocation, ...fields } = input;
+        const { evidence, invocation, projectEvidence, ...fields } = input;
         const key = keyOf(input.pluginId, input.declaration.localId);
         const declaredKey = declaredKeyOf(
           input.pluginId,
@@ -172,6 +180,12 @@ export const layer = Layer.effect(
             : {
                 evidence: (operationScope: PluginOperationScope) =>
                   evidence(Object.freeze({ ...operationScope }), Effect.sync(isCurrent)),
+              }),
+          ...(projectEvidence === undefined
+            ? {}
+            : {
+                projectEvidence: (projectId: PluginOperationScope["projectId"]) =>
+                  projectEvidence(projectId, Effect.sync(isCurrent)),
               }),
           closed,
           isCurrent,

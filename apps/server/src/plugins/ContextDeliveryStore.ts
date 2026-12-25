@@ -3,6 +3,7 @@ import {
   ThreadId,
   type OrchestrationV2StoredEvent,
   type PluginOperationScope,
+  type PluginReadScope,
 } from "@t3tools/contracts";
 import {
   FeatureContextDeliveryObservation,
@@ -79,6 +80,8 @@ interface ContextEvidenceSourceRevision {
   readonly pluginId: string;
   readonly scope: PluginOperationScope;
   readonly revision: string;
+  /** Another thread of the project. It stays a valid source while archived. */
+  readonly projectThread?: true;
 }
 export type ContextSourceRevision =
   | ContextDomainSourceRevision
@@ -171,7 +174,7 @@ export class ContextDeliveryStore extends Context.Service<
       sourceId: string,
     ) => Effect.Effect<void, ContextDeliveryError>;
     readonly eraseProjectSource: (
-      scope: PluginOperationScope,
+      scope: PluginReadScope,
       pluginId: string,
       sourceId: string,
     ) => Effect.Effect<void, ContextDeliveryError>;
@@ -633,14 +636,19 @@ export const layer = Layer.effect(
     );
 
     const eraseProjectSource = Effect.fn("ContextDeliveryStore.eraseProjectSource")(
-      function* (scope: PluginOperationScope, pluginId: string, sourceId: string) {
+      function* (scope: PluginReadScope, pluginId: string, sourceId: string) {
+        const { environmentId, projectId } = scope;
         const threads = yield* sql<{ thread_id: string }>`
           SELECT thread_id FROM orchestration_v2_projection_threads WHERE project_id = ${scope.projectId}
           UNION SELECT thread_id FROM plugin_context_deliveries
-            WHERE environment_id = ${scope.environmentId} AND project_id = ${scope.projectId}
-          UNION SELECT ${scope.threadId}`;
+            WHERE environment_id = ${environmentId} AND project_id = ${projectId}
+          ${scope.type === "project" ? sql`` : sql`UNION SELECT ${scope.threadId}`}`;
         for (const { thread_id } of threads)
-          yield* eraseSource({ ...scope, threadId: ThreadId.make(thread_id) }, pluginId, sourceId);
+          yield* eraseSource(
+            { environmentId, projectId, threadId: ThreadId.make(thread_id) },
+            pluginId,
+            sourceId,
+          );
       },
       (effect) => sql.withTransaction(effect),
       Effect.mapError(storageError),
@@ -925,7 +933,8 @@ export const layer = Layer.effect(
                 JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
                 WHERE project.project_id = ${source.scope.projectId} AND thread.thread_id = ${source.scope.threadId}
                   AND project.deleted_at IS NULL AND thread.deleted_at IS NULL
-                  AND project.archived_at IS NULL AND thread.archived_at IS NULL
+                  AND project.archived_at IS NULL
+                  ${"projectThread" in source ? sql`` : sql`AND thread.archived_at IS NULL`}
               `;
               if (
                 !row ||

@@ -268,6 +268,7 @@ const previewTool = (isCurrent: () => boolean = () => true): FeatureToolBinding 
   releaseId: "v1",
   hostApiVersion: FEATURE_PLUGIN_API_VERSION,
   generation: "generation",
+  scope: "thread",
   name: "fixture_preview",
   declaration: {
     localId: "preview",

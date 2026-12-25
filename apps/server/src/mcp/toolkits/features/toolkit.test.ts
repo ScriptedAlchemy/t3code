@@ -157,6 +157,7 @@ const fixture = (options: Options = {}) =>
         releaseId: remote ? (options.releaseId ?? releaseId) : releaseId,
         hostApiVersion: remote ? (options.hostApiVersion ?? "1") : "1",
         generation: remote ? "generation-there" : "generation-here",
+        scope: "thread" as const,
         input: Schema.Struct({}) as unknown as Schema.Codec<unknown, unknown>,
         output: PluginOperationJson as unknown as Schema.Codec<unknown, unknown>,
         isCurrent: () => state.current,
@@ -259,7 +260,7 @@ const fixture = (options: Options = {}) =>
               }
               return {
                 requestId: input.requestId,
-                value: { environmentId: host.environmentId, threadId: input.threadId, count: 7 },
+                value: { environmentId: host.environmentId, threadId: input.threadId!, count: 7 },
               };
             }
             const peer = input.peer;

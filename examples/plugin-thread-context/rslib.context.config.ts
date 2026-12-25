@@ -4,7 +4,7 @@ import { featureNodeShareKeys } from "@t3tools/plugin-api/feature-sharing";
 
 import { threadContextProducerShares } from "./federation.shared.config.ts";
 
-export const contextConfig = (name: "notes" | "policy", entry: string) =>
+export const contextConfig = (name: "notes" | "policy" | "memory", entry: string) =>
   defineConfig({
     source: { entry: {} },
     lib: [

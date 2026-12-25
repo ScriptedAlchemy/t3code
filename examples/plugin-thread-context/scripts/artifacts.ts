@@ -22,6 +22,7 @@ const artifactDirectories = {
   "policy-recovery-node": "policy-recovery/node",
   "context-notes-node": "context/notes-node",
   "context-policy-node": "context/policy-node",
+  "context-memory-node": "context/memory-node",
 };
 
 const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (

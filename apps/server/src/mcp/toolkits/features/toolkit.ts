@@ -122,6 +122,18 @@ export const servedBindings = (
   previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
 ) => dispatch.tools.filter((binding) => previews !== undefined || !isPreviewObservation(binding));
 
+const toolProjectId = Schema.optionalKey(
+  ProjectId.annotate({
+    description:
+      "Defaults to the calling thread's project, the only one a thread can use. Required outside a T3 thread.",
+  }),
+);
+
+const retryCommandId = CommandId.annotate({
+  description:
+    "Choose a unique ID for this mutation. Reuse the same ID and input when retrying, even after a restart; use a new ID for a new mutation.",
+});
+
 export const describeFeatureTools = (
   bindings: ReadonlyArray<FeatureToolBinding>,
   /** Every plugin's tools, read live: they share one click tool. */
@@ -135,38 +147,43 @@ export const describeFeatureTools = (
     return Tool.make(binding.name, {
       description: binding.declaration.description,
       parameters:
-        binding.declaration.access === "command"
-          ? Schema.Struct({
-              threadId: Schema.optionalKey(ThreadId),
-              input: Schema.toEncoded(binding.input),
-              commandId: CommandId.annotate({
-                description:
-                  "Choose a unique ID for this mutation. Reuse the same ID and input when retrying, even after a restart; use a new ID for a new mutation.",
-              }),
-              expectedRevision: PluginCommandInput.fields.expectedRevision,
-            })
-          : linkedEnvironments
+        binding.scope === "project"
+          ? binding.declaration.access === "command"
             ? Schema.Struct({
-                projectId: Schema.optionalKey(ProjectId),
-                environmentId: OrchestratorMcpEnvironmentTarget,
-                peerOperation: Schema.optionalKey(
-                  Schema.Literal(operation).annotate({
-                    description: "Set by T3 when a linked environment forwards this read. Omit.",
-                  }),
-                ),
-                threadId: Schema.optionalKey(
-                  ThreadId.annotate({
-                    description:
-                      "Required with a linked environment. Use that environment's thread ID.",
-                  }),
-                ),
+                projectId: toolProjectId,
                 input: Schema.toEncoded(binding.input),
+                commandId: retryCommandId,
               })
-            : Schema.Struct({
-                projectId: Schema.optionalKey(ProjectId),
+            : Schema.Struct({ projectId: toolProjectId, input: Schema.toEncoded(binding.input) })
+          : binding.declaration.access === "command"
+            ? Schema.Struct({
                 threadId: Schema.optionalKey(ThreadId),
                 input: Schema.toEncoded(binding.input),
-              }),
+                commandId: retryCommandId,
+                expectedRevision: PluginCommandInput.fields.expectedRevision,
+              })
+            : linkedEnvironments
+              ? Schema.Struct({
+                  projectId: Schema.optionalKey(ProjectId),
+                  environmentId: OrchestratorMcpEnvironmentTarget,
+                  peerOperation: Schema.optionalKey(
+                    Schema.Literal(operation).annotate({
+                      description: "Set by T3 when a linked environment forwards this read. Omit.",
+                    }),
+                  ),
+                  threadId: Schema.optionalKey(
+                    ThreadId.annotate({
+                      description:
+                        "Required with a linked environment. Use that environment's thread ID.",
+                    }),
+                  ),
+                  input: Schema.toEncoded(binding.input),
+                })
+              : Schema.Struct({
+                  projectId: Schema.optionalKey(ProjectId),
+                  threadId: Schema.optionalKey(ThreadId),
+                  input: Schema.toEncoded(binding.input),
+                }),
       success:
         binding.declaration.access === "command"
           ? Schema.Struct({
@@ -314,6 +331,71 @@ export const make = (
     );
     return {};
   });
+  /** McpToolAccess has already held a thread's agent to its own project and refused linked callers. */
+  const invokeProjectTool = Effect.fn("FeatureMcpTool.invokeProject")(function* (
+    binding: FeatureToolBinding,
+    invocation: McpInvocationContext.McpInvocationScope,
+    sessionId: string,
+    input: {
+      readonly projectId?: ProjectId;
+      readonly input: unknown;
+      readonly commandId?: CommandId;
+    },
+  ) {
+    const projectId = input.projectId ?? (yield* readCaller()).caller?.projectId;
+    if (projectId === undefined)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "Specify projectId when calling a project tool outside a T3 thread.",
+      });
+    const requestId = yield* (yield* SecureRandom.SecureRandom).uuidV4();
+    const reads = invocation.capabilities.has("project-code")
+      ? [AuthOrchestrationReadScope, AuthFilesystemReadScope]
+      : [AuthOrchestrationReadScope];
+    const target = {
+      name: binding.name,
+      environmentId: invocation.environmentId,
+      projectId,
+      requestId,
+      input: input.input,
+    };
+    const { commandId } = input;
+    if (binding.declaration.access === "command" && commandId === undefined)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "A feature command tool requires a commandId for safe retries.",
+      });
+    const sessionEnded = Effect.gen(function* () {
+      return invocation.isSessionCurrent !== undefined && !(yield* invocation.isSessionCurrent);
+    });
+    if (commandId === undefined) {
+      const answer = yield* Effect.result(
+        dispatch.invokeTool(target, { sessionId, scopes: reads }),
+      );
+      if (!binding.isCurrent() || (yield* sessionEnded)) return yield* callerRequired;
+      return yield* Effect.fromResult(answer);
+    }
+    if (commits === undefined)
+      return yield* new PluginCommandError({
+        requestId,
+        commandId,
+        code: "unavailable",
+        retryable: false,
+      });
+    const answer = yield* dispatch
+      .invokeCommandTool(
+        { ...target, commandId },
+        {
+          sessionId,
+          ...(invocation.thread &&
+            !invocation.client && { callerThreadId: invocation.thread.threadId }),
+          scopes: [AuthOrchestrationOperateScope, ...reads],
+        },
+      )
+      .pipe(Effect.provideService(DomainCommit.DomainCommit, commits), Effect.result);
+    if (yield* sessionEnded) return yield* callerRequired;
+    return yield* Effect.fromResult(answer);
+  });
   const handlers: McpToolAccess.Handlers<typeof toolkit.tools> = Object.fromEntries([
     ...tools.map((tool, index) => {
       const binding = bindings[index]!;
@@ -368,6 +450,8 @@ export const make = (
               Effect.ensuring(bound.close),
             );
         }
+        if (binding.scope === "project")
+          return yield* invokeProjectTool(binding, invocation, sessionId, input);
         const threadId = input.threadId ?? invocation.thread?.threadId;
         if (threadId === undefined)
           return yield* new OrchestratorMcpFailure({
@@ -528,6 +612,21 @@ export const make = (
           return yield* peekabooAccessOff;
         return yield* Effect.fromResult(result);
       });
+      const projectOf = (input: { readonly projectId?: ProjectId }) => input.projectId;
+      if (binding.scope === "project")
+        return [
+          tool.name,
+          McpToolAccess.withinProject(
+            projectOf,
+            binding.declaration.access === "read"
+              ? McpToolAccess.reads(invoke)
+              : binding.declaration.effects === "data"
+                ? McpToolAccess.writes(invoke, {
+                    linkedCallers: { refused: "change a project's plugin data" },
+                  })
+                : McpToolAccess.writesOwnerWork("run feature commands with host effects", invoke),
+          ),
+        ];
       return [
         tool.name,
         binding.declaration.access === "read"

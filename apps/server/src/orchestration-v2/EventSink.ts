@@ -18,7 +18,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2StoredEvent,
-  type PluginOperationScope,
+  type PluginReadScope,
   ProviderThreadId,
   RunAttemptId,
   RunId,
@@ -133,7 +133,7 @@ export class FeatureCommitHooks extends Context.Service<
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
     ) => Effect.Effect<void, unknown>;
     readonly eraseProjectSource?: (
-      scope: PluginOperationScope,
+      scope: PluginReadScope,
       pluginId: string,
       sourceId: string,
     ) => Effect.Effect<void, unknown>;
@@ -213,7 +213,7 @@ export interface EventSinkV2Shape {
     readonly reason: string;
   }) => Effect.Effect<number, EventSinkV2Error>;
   readonly commitFeatureCommand: (
-    input: DomainPlanner.CompiledDomainPlan,
+    input: DomainPlanner.CompiledDomainPlan<PluginReadScope>,
   ) => Effect.Effect<
     { readonly receipt: DomainStore.DomainReceipt; readonly replayed: boolean },
     DomainStore.DomainError
@@ -3083,7 +3083,7 @@ const layerBase: Layer.Layer<
     });
 
     const commitFeatureCommand = Effect.fn("EventSink.commitFeatureCommand")(function* (
-      input: DomainPlanner.CompiledDomainPlan,
+      input: DomainPlanner.CompiledDomainPlan<PluginReadScope>,
     ) {
       if (featureDomains === undefined) {
         return yield* new DomainStore.DomainError({ operation: "commit", reason: "unavailable" });
@@ -3225,7 +3225,11 @@ const layerBase: Layer.Layer<
           const outcomes = yield* applyStoredEvents(events);
           const coreSequence =
             events.at(-1)?.sequence ??
-            (yield* eventStore.latestSequence({ threadId: input.write.scope.threadId }));
+            (yield* eventStore.latestSequence(
+              input.write.scope.type === "project"
+                ? undefined
+                : { threadId: input.write.scope.threadId },
+            ));
           const cancelled = yield* featureDomains.cancelOwnedWork(
             input.write,
             input.taskClaim?.taskId,

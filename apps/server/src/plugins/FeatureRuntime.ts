@@ -26,7 +26,11 @@ import {
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
-import { FeatureEvidence, FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
+import {
+  FeatureEvidence,
+  FeatureEvidenceError,
+  FeatureProjectEvidence,
+} from "@t3tools/plugin-api/feature-evidence";
 import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
@@ -112,7 +116,11 @@ import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
 import { DomainStore } from "./DomainStore.ts";
 import { subscribeFeatureDomain } from "./FeatureSubscriptions.ts";
-import { FeatureEvidenceHost, unavailableEvidence } from "./FeatureEvidenceHost.ts";
+import {
+  FeatureEvidenceHost,
+  unavailableEvidence,
+  unavailableProjectEvidence,
+} from "./FeatureEvidenceHost.ts";
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import * as FeaturePlanners from "./FeaturePlanners.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
@@ -308,6 +316,10 @@ interface Activation {
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
   ) => FeatureEvidence["Service"];
+  readonly bindProjectEvidence?: (
+    projectId: ProjectId,
+    isCurrent: Effect.Effect<boolean>,
+  ) => FeatureProjectEvidence["Service"];
 }
 
 /**
@@ -848,6 +860,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         isCurrent,
         workspaceAccess,
       );
+      const bindProjectEvidence = makeProjectEvidenceBinding(
+        release,
+        Option.getOrUndefined(evidence),
+        isCurrent,
+        workspaceAccess,
+      );
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
         plugin.state === undefined
@@ -961,6 +979,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         queryWorker,
         ...(workspaceAccess && { workspaceAccess }),
         bindEvidence,
+        bindProjectEvidence,
         services: bindings,
         isCurrent,
         isPublished: () => published,
@@ -985,6 +1004,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         ...provider,
         ...contributions,
         ...(bindEvidence && { bindEvidence }),
+        ...(bindProjectEvidence && { bindProjectEvidence }),
       };
     });
     const publish = Effect.fnUntraced(function* (activation: Effect.Success<typeof candidate>) {
@@ -1286,6 +1306,24 @@ function makeEvidenceBinding(
     });
 }
 
+function makeProjectEvidenceBinding(
+  release: FeaturePluginRelease,
+  host: FeatureEvidenceHost["Service"] | undefined,
+  admitted: () => boolean,
+  workspaceAccess?: ProjectRepositories.WorkspaceAccess,
+): Activation["bindProjectEvidence"] {
+  if (!release.evidence?.projectThreads || !host) return undefined;
+  return (projectId, current) =>
+    host.bindProject({
+      projectId,
+      // Cursors name their reader. A worker's local ID cannot contain a space.
+      workerId: `${release.pluginId} reads`,
+      version: "2",
+      ...(workspaceAccess && { workspaceAccess }),
+      isCurrent: Effect.map(current, (ok) => ok && admitted()),
+    });
+}
+
 export function compileFeatureOperations(handlers: unknown, release: FeaturePluginRelease) {
   return new Map(
     validateFeatureOperationHandlers(handlers, release).map((handler) => [
@@ -1525,6 +1563,23 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         ? unavailableProjectStorage.reader
         : (activation.projectStorage ?? unavailableProjectStorage).reader;
 
+    // A linked environment or a delegating parent was granted one thread, not its whole project.
+    const projectEvidence = (
+      projectId: ProjectId,
+      verify: Effect.Effect<void, PluginOperationError>,
+      lifetime: Scope.Scope,
+    ) =>
+      activation.bindProjectEvidence === undefined
+        ? unavailableProjectEvidence("undeclared")
+        : peer?.mode === "incoming" || descendant
+          ? unavailableProjectEvidence("unavailable")
+          : activation.bindProjectEvidence(
+              projectId,
+              Effect.isSuccess(verify).pipe(
+                Effect.map((ok) => ok && lifetime.state._tag !== "Closed" && isCurrent()),
+              ),
+            );
+
     const projectExecution = Effect.fn("FeatureRuntime.projectExecution")(function* (
       projectScope: PluginProjectScope,
     ) {
@@ -1635,6 +1690,10 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
         Effect.provideService(FeatureServiceInvocation, invocation),
         Effect.provideService(FeatureProjectStorage, storageReader),
+        Effect.provideService(
+          FeatureProjectEvidence,
+          projectEvidence(project.projectId, verifyDelivery, lifetime),
+        ),
         // Finish plugin cleanup before checking the project for delivery.
         Effect.scoped,
         // The erased registry also holds thread handlers. Drop ambient services so a project
@@ -1986,6 +2045,10 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
           Effect.mapError((cause) => new FeatureHandlerError({ cause })),
           Effect.provideService(FeatureEvidence, evidence),
+          Effect.provideService(
+            FeatureProjectEvidence,
+            projectEvidence(project.projectId, verifyCheckout, lifetime),
+          ),
           Effect.provideService(PublicFeaturePreviews, boundPreviews),
           Effect.provideService(FeatureProjectStorage, storageReader),
           Effect.provideService(FeatureServiceInvocation, {
