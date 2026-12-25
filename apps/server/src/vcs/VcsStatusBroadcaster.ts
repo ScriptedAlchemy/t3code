@@ -46,7 +46,7 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 // Polls that publish nothing back off up to this; any published change resumes the interval.
-const VCS_STATUS_IDLE_POLL_MAX_DELAY = Duration.minutes(5);
+export const VCS_STATUS_IDLE_POLL_MAX_DELAY = Duration.minutes(5);
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.

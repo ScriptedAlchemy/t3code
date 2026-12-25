@@ -649,24 +649,19 @@ it.effect("queues commands until startup signals readiness", () =>
   }),
 );
 
-it.effect("automatic pull backs off failing checkouts and paces slow ones", () =>
+it.effect("automatic pull backs off failing and unchanged checkouts and paces slow ones", () =>
   Effect.gen(function* () {
     const attempts: string[] = [];
     let slowFails = true;
     let bigScan = Duration.seconds(20);
+    let bigBehind = false;
     const git = layerGitVcsDriver({
       statusDetailsRemote: (cwd: string) =>
         Effect.suspend(() => {
           attempts.push(cwd);
           if (cwd === "/big") {
             return TestClock.adjust(bigScan).pipe(
-              Effect.as(
-                remoteStatusDetails({
-                  isDefaultBranch: false,
-                  branch: "feature",
-                  upstreamRef: "origin/feature",
-                }),
-              ),
+              Effect.as(remoteStatusDetails({ behindCount: bigBehind ? 1 : 0 })),
             );
           }
           return cwd === "/slow" && slowFails
@@ -678,8 +673,11 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
                   detail: "Git command timed out.",
                 }),
               )
-            : Effect.succeed(remoteStatusDetails());
+            : Effect.succeed(remoteStatusDetails({ behindCount: 1 }));
         }),
+      statusDetailsLocal: () => Effect.succeed(localStatusDetails({ behindCount: 1 })),
+      pullCurrentBranch: () =>
+        Effect.succeed({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
     });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
       Layer.provide([
@@ -710,7 +708,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       });
 
     yield* pass;
-    // Failures wait 30 s, 60 s, 120 s, ... before the next try; healthy roots keep every pass.
+    // Failures wait 30 s, 60 s, 120 s, ... before the next try; roots that pull keep every pass.
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
     assert.deepStrictEqual(yield* passAfter(30), ["/fast"]);
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
@@ -739,7 +737,14 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
     assert.strictEqual(yield* bigPassAfter(30), 0);
     assert.strictEqual(yield* bigPassAfter(30), 0);
     assert.strictEqual(yield* bigPassAfter(30), 1);
-    // Once the scan is fast again, it runs on every pass.
+    // Checks with nothing to pull wait 60 s, 120 s, 240 s, ... up to five minutes.
+    for (const wait of [60, 120, 240, 300, 300]) {
+      assert.strictEqual(yield* bigPassAfter(wait - 30), 0);
+      assert.strictEqual(yield* bigPassAfter(30), 1);
+    }
+    // A pull resumes every pass.
+    bigBehind = true;
+    assert.strictEqual(yield* bigPassAfter(300), 1);
     assert.strictEqual(yield* bigPassAfter(30), 1);
   }),
 );
