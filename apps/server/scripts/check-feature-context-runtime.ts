@@ -408,6 +408,7 @@ const handoffProof = Effect.fn("ContextProof.handoff")(function* (
           turn: { ...delivery("handoff").turn, text: prompt },
           threadIds: new Set([scope.threadId]),
           itemIds,
+          stalePluginIds: new Set(),
         }),
       persist: ({ summaryText }) => Effect.sync(() => void receipts.push(summaryText)),
     });

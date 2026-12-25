@@ -51,10 +51,15 @@ export function evidenceRevision(sequence: number, kind: "thread" | "execution" 
   return kind === "linked-pr" ? `core:${sequence}` : `core:${THREAD_METADATA_VERSION}:${sequence}`;
 }
 
+export const evidenceRevisionSequence = (revision: string) =>
+  Number(revision.slice(revision.lastIndexOf(":") + 1));
+
 export function evidenceRevisionSql(
   sql: SqlClient.SqlClient,
   scope: { readonly projectId: ProjectId; readonly threadId: ThreadId },
   kind: "thread" | "execution" | "linked-pr",
+  /** Skips the handoff records the host itself wrote on the thread after this sequence. */
+  handoffsAfter?: number,
 ) {
   const threadSequence =
     kind === "linked-pr"
@@ -63,7 +68,8 @@ export function evidenceRevisionSql(
           AND event_type IN ('thread.created', 'thread.metadata-updated', 'thread.deleted',
             'thread.pull-request-link-updated', 'thread.pull-request-synced')`
       : sql`SELECT MAX(sequence) FROM orchestration_events
-        WHERE aggregate_kind = 'thread' AND application_event_version = 2 AND stream_id = ${scope.threadId}`;
+        WHERE aggregate_kind = 'thread' AND application_event_version = 2 AND stream_id = ${scope.threadId}
+          ${handoffsAfter === undefined ? sql`` : sql`AND (sequence <= ${handoffsAfter} OR event_type <> 'context-handoff.updated')`}`;
   return sql`MAX(
     COALESCE((SELECT MAX(sequence) FROM orchestration_events
       WHERE aggregate_kind = 'project' AND stream_id = ${scope.projectId}), 0),

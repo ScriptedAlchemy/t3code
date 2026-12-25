@@ -28,7 +28,11 @@ import * as Struct from "effect/Struct";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { evidenceRevision, evidenceRevisionSql } from "../persistence/OrchestrationEventStore.ts";
+import {
+  evidenceRevision,
+  evidenceRevisionSequence,
+  evidenceRevisionSql,
+} from "../persistence/OrchestrationEventStore.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -83,6 +87,8 @@ interface ContextEvidenceSourceRevision {
   readonly revision: string;
   /** Another thread of the project. It stays a valid source while archived. */
   readonly projectThread?: true;
+  /** Read for a handoff, whose own record on the thread is not a change to the source. */
+  readonly forHandoff?: true;
 }
 export type ContextSourceRevision =
   | ContextDomainSourceRevision
@@ -953,7 +959,12 @@ export const layer = Layer.effect(
                 workspace_root: string;
                 payload_json: string;
               }>`
-                SELECT ${evidenceRevisionSql(sql, source.scope, kind)} AS revision
+                SELECT ${evidenceRevisionSql(
+                  sql,
+                  source.scope,
+                  kind,
+                  "forHandoff" in source ? evidenceRevisionSequence(source.revision) : undefined,
+                )} AS revision
                   ${kind === "linked-pr" ? sql`, project.workspace_root, thread.payload_json` : sql``}
                 FROM projection_projects AS project
                 JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id

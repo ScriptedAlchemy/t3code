@@ -331,6 +331,7 @@ function unsettledStoppedProviderTurn(
 }
 
 export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
+const isEvidenceChanged = Schema.is(ContextHandoffEvidenceChangedError);
 const isRunExecutionStartError = Schema.is(RunExecutionService.RunExecutionStartError);
 const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
@@ -2311,6 +2312,7 @@ export const layer: Layer.Layer<
           }),
         };
       };
+      const stalePluginIds = new Set<string>();
       const summariesFor =
         (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>, replaysEarlierRuns: boolean) =>
         (itemIds: ReadonlySet<string>) =>
@@ -2338,6 +2340,7 @@ export const layer: Layer.Layer<
                     text: message.text,
                   },
                   itemIds,
+                  stalePluginIds,
                   threadIds: new Set(
                     handoffs.flatMap((handoff) => [
                       handoff.threadId,
@@ -4314,6 +4317,7 @@ export const layer: Layer.Layer<
             const unsentBeforePrompt = (error: unknown) =>
               Predicate.isTagged(error, "ContextPreparationError") ||
               Predicate.isTagged(error, "ContextDeliveryError") ||
+              isEvidenceChanged(error) ||
               refused(error);
             // Keep historical estimation out of the final SQLite transaction. Charge the actual
             // outgoing prompt, including replayed attachments, and count the inline handoffs once.
@@ -4344,25 +4348,35 @@ export const layer: Layer.Layer<
               const available = Math.min(originalBudget, remaining(current));
               return Math.max(0, available - Buffer.byteLength(builtinContext) - 32);
             }).pipe(Effect.orElseSucceed(() => 0));
+            let staleSummaries: ContextHandoffEvidenceChangedError | undefined;
             const operation =
               coordinator === undefined
                 ? sendWithContext("")
-                : coordinator.deliver(
-                    {
-                      turn: featureTurn,
-                      budgetBytes,
-                      ...(transition && { transitionCurrent: transition.isGenerationCurrent }),
-                      isCurrent: Effect.gen(function* () {
-                        if (!(yield* featureTargetIsCurrent(targetThread))) return false;
-                        return transition ? yield* transition.isCurrent(transitionSequence) : true;
-                      }),
-                      onPrepared: (deliveryId) => {
-                        featureDeliveryId = deliveryId;
+                : coordinator
+                    .deliver(
+                      {
+                        turn: featureTurn,
+                        budgetBytes,
+                        ...(transition && { transitionCurrent: transition.isGenerationCurrent }),
+                        isCurrent: Effect.gen(function* () {
+                          if (!(yield* featureTargetIsCurrent(targetThread))) return false;
+                          staleSummaries = yield* delivery.checkPluginSummaries.pipe(
+                            Effect.as(undefined),
+                            Effect.catch((error) => Effect.succeed(error)),
+                          );
+                          if (staleSummaries !== undefined) return false;
+                          return transition
+                            ? yield* transition.isCurrent(transitionSequence)
+                            : true;
+                        }),
+                        onPrepared: (deliveryId) => {
+                          featureDeliveryId = deliveryId;
+                        },
                       },
-                    },
-                    sendWithContext,
-                    (error) => (refused(error) ? "unsent" : "uncertain"),
-                  );
+                      sendWithContext,
+                      (error) => (refused(error) ? "unsent" : "uncertain"),
+                    )
+                    .pipe(Effect.mapError((error) => staleSummaries ?? error));
             yield* operation.pipe(
               // Clear pending handoff markers for refused prompts so the next turn retains the native session.
               Effect.tapError((error) =>
@@ -4428,7 +4442,17 @@ export const layer: Layer.Layer<
               }),
             );
           },
-          Effect.retry({ while: Schema.is(ContextHandoffEvidenceChangedError), times: 1 }),
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (isEvidenceChanged(error))
+                for (const id of error.stalePluginIds ?? []) stalePluginIds.add(id);
+            }),
+          ),
+          // Each retry leaves out at least one more plugin, so a plugin never fails the turn.
+          Effect.retry({
+            while: (error) => isEvidenceChanged(error) && error.stalePluginIds !== undefined,
+          }),
+          Effect.retry({ while: isEvidenceChanged, times: 1 }),
           Effect.mapError((cause) =>
             cause._tag === "ProviderAdapterTurnStartError"
               ? cause

@@ -106,11 +106,14 @@ export class ContextCoordinator extends Context.Service<
     /**
      * Asks each declaring plugin to summarize history that a handoff cannot carry in full. Never
      * fails: a plugin that is not running, fails or cites something else is reported as missing.
+     * Plugins answer one after another, so check each offer's `isCurrent` again before sending it.
      */
     readonly summarizeHandoff: (input: {
       readonly turn: ContextTurn;
       readonly threadIds: ReadonlySet<ThreadId>;
       readonly itemIds: ReadonlySet<string>;
+      /** Plugins whose sources already changed during this turn. Reported missing, not asked. */
+      readonly stalePluginIds: ReadonlySet<string>;
     }) => Effect.Effect<ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary>>;
     readonly hasContributors: (phase: FeatureContextRequest["phase"]) => Effect.Effect<boolean>;
     /** Fails `already-delivered` or `uncertain` when this exact turn message already left the host. */
@@ -909,6 +912,8 @@ export const layer = Layer.effect(
       input: Parameters<ContextCoordinator["Service"]["summarizeHandoff"]>[0],
     ) {
       yield* ready;
+      if (input.stalePluginIds.has(pluginId))
+        return yield* new ContextPreparationError({ reason: "stale", pluginId });
       const registration = registry.get(pluginId, declaration.localId);
       const summarize = registration?.implementation.summarizeHandoff;
       if (!registration || registration.releaseId !== releaseId || !summarize)
@@ -942,10 +947,23 @@ export const layer = Layer.effect(
       // Deleting on use also refuses an item that two summaries cite.
       if (summaries.some(({ itemIds }) => itemIds.some((id) => !citable.delete(id))))
         return yield* new ContextPreparationError({ reason: "invalid-source", pluginId });
-      const changed = yield* deliveries.checkSources([...state.reads.values()]);
-      if (changed.length > 0 || state.inconsistent.value || !registration.isCurrent())
+      const sources = [...state.reads.values()].map((source) =>
+        "evidenceVersion" in source && !source.projectThread
+          ? { ...source, forHandoff: true as const }
+          : source,
+      );
+      const isCurrent = deliveries.checkSources(sources).pipe(
+        Effect.map((changed) => changed.length === 0 && registration.isCurrent()),
+        Effect.orElseSucceed(() => false),
+      );
+      if (state.inconsistent.value || !(yield* isCurrent))
         return yield* new ContextPreparationError({ reason: "stale", pluginId });
-      return summaries.map(({ text, itemIds }) => ({ pluginId, text, coveredItemIds: itemIds }));
+      return summaries.map(({ text, itemIds }) => ({
+        pluginId,
+        text,
+        coveredItemIds: itemIds,
+        isCurrent,
+      }));
     });
 
     return ContextCoordinator.of({

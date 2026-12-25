@@ -31,6 +31,8 @@ export interface PluginHandoffSummary {
   readonly pluginId: string;
   readonly text: string;
   readonly coveredItemIds: ReadonlyArray<TurnItemId>;
+  /** Whether everything the plugin read for it is unchanged. Host database reads only. */
+  readonly isCurrent: Effect.Effect<boolean>;
 }
 /** An enabled plugin declares handoff summaries but could not supply them. */
 export interface MissingHandoffSummary {
@@ -409,6 +411,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       messages: [] as ReadonlyArray<OrchestrationV2HistoricalMessage>,
       summaryFactIds: [] as ReadonlyArray<ProjectFactId>,
       revalidate: Effect.void,
+      checkPluginSummaries: Effect.void,
       delivered: Effect.void,
       unsent: Effect.void,
       uncoveredItems: 0,
@@ -716,6 +719,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           }),
         { discard: true },
       );
+    const checkPluginSummaries = Effect.gen(function* () {
+      // Summaries from one answer share one check.
+      const checks = new Map(
+        chosen.filter(fromPlugin).map(({ isCurrent, pluginId }) => [isCurrent, pluginId]),
+      );
+      const stalePluginIds: string[] = [];
+      for (const [isCurrent, pluginId] of checks)
+        if (!(yield* isCurrent)) stalePluginIds.push(pluginId);
+      if (stalePluginIds.length > 0)
+        return yield* new ContextHandoffEvidenceChangedError({ stalePluginIds });
+    });
     // Summary lookup and persistence may outlive a forget; check again before consumption.
     const revalidate = Effect.fn("orchestrationV2.revalidateHandoffEvidence")(
       function* () {
@@ -738,6 +752,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           )
             return yield* new ContextHandoffEvidenceChangedError();
         }
+        yield* checkPluginSummaries;
       },
       Effect.tapError(() => Effect.forEach(durable, input.persist, { discard: true })),
     );
@@ -770,6 +785,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           messages: selected.messages,
           summaryFactIds,
           revalidate: Effect.void,
+          checkPluginSummaries: Effect.void,
           delivered: Effect.void,
           unsent: Effect.void,
           uncoveredItems,
@@ -790,6 +806,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       messages: selected.messages,
       summaryFactIds,
       revalidate: revalidate(),
+      /** Run last, in the transaction that admits the prompt: plugin work follows `revalidate`. */
+      checkPluginSummaries,
       delivered: persist("inline").pipe(
         Effect.andThen(input.onDelivered?.(selected.messages, summaryFactIds) ?? Effect.void),
       ),
@@ -801,7 +819,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
 
 export class ContextHandoffEvidenceChangedError extends Schema.TaggedError<ContextHandoffEvidenceChangedError>()(
   "ContextHandoffEvidenceChangedError",
-  {},
+  {
+    /** Set when only these plugins' summaries went stale, so a retry can go on without them. */
+    stalePluginIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  },
 ) {
   override get message() {
     return "Historical project knowledge changed before delivery; prepare it again.";

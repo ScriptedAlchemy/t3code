@@ -8327,6 +8327,7 @@ describe("orchestration v2 context restart", () => {
                 pluginId: plugin,
                 text: pluginSummary,
                 coveredItemIds: [...itemIds].map((id) => TurnItemId.make(id)),
+                isCurrent: Effect.succeed(true),
               }
             : { pluginId: plugin, unavailable: true as const },
         ]),
