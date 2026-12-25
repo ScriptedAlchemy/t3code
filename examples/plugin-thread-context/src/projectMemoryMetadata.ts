@@ -16,6 +16,7 @@ export const memoryContext = {
   policy: "optional",
   maxTokens: 256,
   phases: ["start"],
+  handoffSummary: "1",
 } as const satisfies FeatureContextDeclaration;
 
 export const memoryRelease = (entry: string): FeaturePluginRelease => ({

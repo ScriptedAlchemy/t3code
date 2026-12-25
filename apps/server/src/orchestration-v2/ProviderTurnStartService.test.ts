@@ -4150,6 +4150,8 @@ const fakeContextCoordinator = (
   const dropped: Array<string> = [];
   const budgets: number[] = [];
   const service: ContextCoordinator.ContextCoordinator["Service"] = {
+    hasHandoffSummaries: Effect.succeed(false),
+    summarizeHandoff: () => Effect.succeed([]),
     hasSessionTransitions: Effect.succeed(options.transition !== undefined),
     prepareSessionTransition: options.transition ?? (() => Effect.succeedNone),
     hasContributors: () => Effect.succeed(true),

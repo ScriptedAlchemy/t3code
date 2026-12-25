@@ -115,6 +115,7 @@ export const FeatureContextDeclaration = Schema.Struct({
   maxTokens: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_000 })),
   phases: Schema.NonEmptyArray(FeatureContextPhase).check(Schema.isMaxLength(2)),
   sessionTransition: Schema.optionalKey(Schema.Literal("1")),
+  handoffSummary: Schema.optionalKey(Schema.Literal("1")),
 });
 
 export const FeatureEvidenceDeclaration = Schema.Struct({

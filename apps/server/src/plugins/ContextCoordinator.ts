@@ -1,6 +1,7 @@
 import { PluginOperationJson, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import {
   type FeatureContextCoverage,
+  FeatureContextHandoffSummaries,
   FeatureContextTransition,
   FeatureContextInvocation,
   FeatureContextItems,
@@ -26,6 +27,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import type {
+  MissingHandoffSummary,
+  PluginHandoffSummary,
+} from "../orchestration-v2/ContextHandoffDelivery.ts";
 import { evidenceRevision } from "../persistence/OrchestrationEventStore.ts";
 import { canonicalJson } from "./canonicalIdentity.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
@@ -96,6 +101,17 @@ export class ContextCoordinator extends Context.Service<
     readonly prepareSessionTransition: (
       input: ContextTransitionInput,
     ) => Effect.Effect<Option.Option<ContextSessionTransition>, ContextPreparationError>;
+    /** Whether an enabled plugin declares handoff summaries, even if it is not running. */
+    readonly hasHandoffSummaries: Effect.Effect<boolean>;
+    /**
+     * Asks each declaring plugin to summarize history that a handoff cannot carry in full. Never
+     * fails: a plugin that is not running, fails or cites something else is reported as missing.
+     */
+    readonly summarizeHandoff: (input: {
+      readonly turn: ContextTurn;
+      readonly threadIds: ReadonlySet<ThreadId>;
+      readonly itemIds: ReadonlySet<string>;
+    }) => Effect.Effect<ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary>>;
     readonly hasContributors: (phase: FeatureContextRequest["phase"]) => Effect.Effect<boolean>;
     /** Fails `already-delivered` or `uncertain` when this exact turn message already left the host. */
     readonly checkReplay: (turn: ContextTurn) => Effect.Effect<void, ContextDeliveryFailure>;
@@ -137,6 +153,7 @@ const invoke = <Args extends ReadonlyArray<unknown>, A>(
 const decodeItems = Schema.decodeEffect(FeatureContextItems);
 const decodeRequest = Schema.decodeEffect(FeatureContextRequest);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const decodeHandoffSummaries = Schema.decodeEffect(FeatureContextHandoffSummaries);
 const isPreparationError = Schema.is(ContextPreparationError);
 const encodeItem = Schema.encodeSync(Schema.fromJsonString(FeatureContextItem));
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -885,7 +902,69 @@ export const layer = Layer.effect(
       },
     );
 
+    const summarizers = () =>
+      registry.declarations().filter(({ declaration }) => declaration.handoffSummary === "1");
+    const summarizeWith = Effect.fn("ContextCoordinator.summarizeWith")(function* (
+      { pluginId, releaseId, declaration }: ContextRegistry.ContextDeclaration,
+      input: Parameters<ContextCoordinator["Service"]["summarizeHandoff"]>[0],
+    ) {
+      yield* ready;
+      const registration = registry.get(pluginId, declaration.localId);
+      const summarize = registration?.implementation.summarizeHandoff;
+      if (!registration || registration.releaseId !== releaseId || !summarize)
+        return yield* new ContextPreparationError({ reason: "unavailable", pluginId });
+      const request = yield* makeRequest(input.turn);
+      const items = yield* deliveries.handoffItems(
+        input.turn.projectId,
+        input.threadIds,
+        input.itemIds,
+      );
+      const state = {
+        registration,
+        reads: new Map<string, ContextDeliveryStore.ContextSourceRevision>(),
+        inconsistent: { value: false },
+      };
+      const summaries = yield* call(
+        state,
+        request,
+        invoke(
+          summarize.bind(registration.implementation),
+          Object.freeze({
+            turn: request,
+            items: Object.freeze(items.map((item) => Object.freeze({ ...item }))),
+          }),
+        ).pipe(
+          Effect.flatMap(decodeHandoffSummaries),
+          Effect.mapError((cause) => new ContextCallbackError({ cause })),
+        ),
+      );
+      const citable = new Set(items.map(({ itemId }) => itemId));
+      // Deleting on use also refuses an item that two summaries cite.
+      if (summaries.some(({ itemIds }) => itemIds.some((id) => !citable.delete(id))))
+        return yield* new ContextPreparationError({ reason: "invalid-source", pluginId });
+      const changed = yield* deliveries.checkSources([...state.reads.values()]);
+      if (changed.length > 0 || state.inconsistent.value || !registration.isCurrent())
+        return yield* new ContextPreparationError({ reason: "stale", pluginId });
+      return summaries.map(({ text, itemIds }) => ({ pluginId, text, coveredItemIds: itemIds }));
+    });
+
     return ContextCoordinator.of({
+      hasHandoffSummaries: Effect.sync(() => summarizers().length > 0),
+      summarizeHandoff: Effect.fn("ContextCoordinator.summarizeHandoff")((input) =>
+        Effect.forEach(summarizers(), (entry) =>
+          summarizeWith(entry, input).pipe(
+            Effect.catchCause((cause) => {
+              if (Cause.hasInterrupts(cause)) return Effect.interrupt;
+              const { pluginId } = entry;
+              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+              return Effect.logWarning("Handing off without a plugin's summary", {
+                pluginId,
+                reason: error?.reason ?? "internal",
+              }).pipe(Effect.as([{ pluginId, unavailable: true as const }]));
+            }),
+          ),
+        ).pipe(Effect.map((offers) => offers.flat())),
+      ),
       hasSessionTransitions: ready.pipe(
         Effect.map(() =>
           registry

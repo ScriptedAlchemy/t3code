@@ -2314,15 +2314,38 @@ export const layer: Layer.Layer<
       const summariesFor =
         (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>, replaysEarlierRuns: boolean) =>
         (itemIds: ReadonlySet<string>) =>
-          conversationSummaries.forHandoff({
-            projectId: projection.thread.projectId,
-            handoffs,
-            itemIds,
-            // A summary may cite a source this handoff did not carry, for runs the caller names.
-            ...(replaysEarlierRuns && run.ordinal > 1
-              ? { replayed: { threadId: projection.thread.id, from: 1, to: run.ordinal - 1 } }
-              : {}),
-          });
+          Effect.all([
+            conversationSummaries.forHandoff({
+              projectId: projection.thread.projectId,
+              handoffs,
+              itemIds,
+              // A summary may cite a source this handoff did not carry, for runs the caller names.
+              ...(replaysEarlierRuns && run.ordinal > 1
+                ? { replayed: { threadId: projection.thread.id, from: 1, to: run.ordinal - 1 } }
+                : {}),
+            }),
+            Option.isNone(featureContext)
+              ? Effect.succeed([])
+              : featureContext.value.summarizeHandoff({
+                  turn: {
+                    threadId,
+                    projectId: projection.thread.projectId,
+                    runId,
+                    attemptId: attempt.id,
+                    messageId: message.id,
+                    providerThreadId: providerThread.id,
+                    phase: "start",
+                    text: message.text,
+                  },
+                  itemIds,
+                  threadIds: new Set(
+                    handoffs.flatMap((handoff) => [
+                      handoff.threadId,
+                      ...(handoff.history?.messages ?? []).map((item) => item.threadId),
+                    ]),
+                  ),
+                }),
+          ]).pipe(Effect.map(([builtIn, plugins]) => [...builtIn, ...plugins]));
       /** The context restart this turn is large enough for, or undefined. */
       const dueContextRestart = Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings.pipe(
@@ -2335,7 +2358,9 @@ export const layer: Layer.Layer<
         const measured = latestNativeContextUsage(projection, providerThread);
         const due = contextRestartDue({
           aboveTokens: settings.contextRestartAboveTokens,
-          summariesEnabled: settings.enableConversationSummaries,
+          summariesAvailable:
+            settings.enableConversationSummaries ||
+            (Option.isSome(featureContext) && (yield* featureContext.value.hasHandoffSummaries)),
           driver: session.driver,
           usage: measured && {
             usedTokens: measured.usage.usedTokens,

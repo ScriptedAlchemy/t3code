@@ -994,6 +994,8 @@ it.effect.each([
       });
       let retire: Effect.Effect<void, ContextCoordinator.ContextPreparationError> = Effect.void;
       const coordinator = Layer.succeed(ContextCoordinator.ContextCoordinator, {
+        hasHandoffSummaries: Effect.succeed(false),
+        summarizeHandoff: () => Effect.succeed([]),
         hasSessionTransitions: Effect.succeed(false),
         prepareSessionTransition: () => Effect.succeedNone,
         hasContributors: () => Effect.succeed(true),

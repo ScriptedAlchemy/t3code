@@ -1384,6 +1384,8 @@ it.effect.each(pluginSteerCases)(
       const budgets: number[] = [];
       const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
       const coordinator: ContextCoordinator.ContextCoordinator["Service"] = {
+        hasHandoffSummaries: Effect.succeed(false),
+        summarizeHandoff: () => Effect.succeed([]),
         hasSessionTransitions: Effect.succeed(false),
         prepareSessionTransition: () => Effect.succeedNone,
         hasContributors: () => Effect.succeed(true),

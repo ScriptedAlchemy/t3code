@@ -6,6 +6,8 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -34,6 +36,8 @@ export const FeatureContextDeclaration = Schema.Struct({
   maxTokens: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_000 })),
   phases: Schema.NonEmptyArray(FeatureContextPhase).check(Schema.isMaxLength(2)),
   sessionTransition: Schema.optionalKey(Schema.Literal("1")),
+  /** Opts in to `summarizeHandoff`. */
+  handoffSummary: Schema.optionalKey(Schema.Literal("1")),
 });
 export type FeatureContextDeclaration = typeof FeatureContextDeclaration.Type;
 
@@ -72,6 +76,34 @@ export const FeatureContextTransition = Schema.Union([
   }),
 ]);
 export type FeatureContextTransition = typeof FeatureContextTransition.Type;
+
+/** One saved item that the provider's next conversation may not receive in full. */
+export interface FeatureContextHandoffItem {
+  readonly itemId: TurnItemId;
+  /** Differs from the turn's thread for history inherited from a fork. */
+  readonly threadId: ThreadId;
+  readonly runId: RunId | null;
+  /** Set for user and assistant messages. */
+  readonly messageId: MessageId | null;
+  readonly kind: string;
+}
+
+export interface FeatureContextHandoffRequest {
+  /** Names no native thread: the provider may be new to this thread. */
+  readonly turn: FeatureContextRequest;
+  /** Oldest first within each thread. */
+  readonly items: ReadonlyArray<FeatureContextHandoffItem>;
+}
+
+/** Text that stands in for the items it cites. The host names the plugin and the citations beside it. */
+export const FeatureContextHandoffSummary = Schema.Struct({
+  text: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(16_384)),
+  itemIds: Schema.NonEmptyArray(TurnItemId),
+});
+export type FeatureContextHandoffSummary = typeof FeatureContextHandoffSummary.Type;
+export const FeatureContextHandoffSummaries = Schema.Array(FeatureContextHandoffSummary).check(
+  Schema.isMaxLength(64),
+);
 
 const SourceIdentifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048));
 export const FeatureContextItem = Schema.Struct({
@@ -245,6 +277,15 @@ export interface FeatureContextImplementation {
   readonly transition?: (
     request: FeatureContextTransitionRequest,
   ) => Effect.Effect<FeatureContextTransition, unknown, FeatureContextServices>;
+  /**
+   * Offers summaries when a handoff to another provider, a recovery or an automatic restart cannot
+   * carry all history. Each may cite only requested items, and no item twice. The host uses a
+   * summary only when it brings in more items than it displaces, so cover several items with each. A
+   * failure never stops the handoff: it goes ahead without them and says so.
+   */
+  readonly summarizeHandoff?: (
+    request: FeatureContextHandoffRequest,
+  ) => Effect.Effect<ReadonlyArray<FeatureContextHandoffSummary>, unknown, FeatureContextServices>;
   readonly declaration: FeatureContextDeclaration;
   readonly collect: (
     request: FeatureContextRequest,
@@ -261,6 +302,12 @@ const Implementation = Schema.Struct({
   transition: Schema.optionalKey(
     Schema.declare((value): value is NonNullable<FeatureContextImplementation["transition"]> =>
       Predicate.isFunction(value),
+    ),
+  ),
+  summarizeHandoff: Schema.optionalKey(
+    Schema.declare(
+      (value): value is NonNullable<FeatureContextImplementation["summarizeHandoff"]> =>
+        Predicate.isFunction(value),
     ),
   ),
   collect: Schema.declare((value): value is FeatureContextImplementation["collect"] =>
@@ -286,6 +333,9 @@ export function validateFeatureContextImplementation(
     actual.maxTokens !== declaration.maxTokens ||
     actual.sessionTransition !== declaration.sessionTransition ||
     (implementation.transition !== undefined) !== (declaration.sessionTransition !== undefined) ||
+    actual.handoffSummary !== declaration.handoffSummary ||
+    (implementation.summarizeHandoff !== undefined) !==
+      (declaration.handoffSummary !== undefined) ||
     [...actual.phases].sort().join() !== [...declaration.phases].sort().join()
   )
     throw new Error("A feature exported a different context declaration.");

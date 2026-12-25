@@ -582,6 +582,11 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
         throw new Error(
           "Context session transitions require format 25, start phase and canonical evidence.",
         );
+      if (
+        context.handoffSummary !== undefined &&
+        (release.format < 29 || !context.phases.includes("start") || release.evidence === undefined)
+      )
+        throw new Error("Handoff summaries require format 29, start phase and canonical evidence.");
       if (ids.has(context.localId) || new Set(context.phases).size !== context.phases.length)
         throw new Error("A feature declares a duplicate context contributor or phase.");
       ids.add(context.localId);

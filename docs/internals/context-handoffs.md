@@ -15,6 +15,13 @@ Nothing is inferred from a handoff record: it does not name the thread its run o
 describe, and a fork's history spans its ancestors. These transfers do not
 reconstruct native provider session state, tool state, approvals, or attachments.
 
+An installed plugin can offer summaries through a context contributor that declares
+`handoffSummary`. Its offers join the built-in ones and compete under the same rule, so they work
+with built-in summaries off and for a provider that is new to the thread. The host names the plugin
+and the cited range in the text. It asks only when some history does not fit. A plugin that is
+enabled but not running, fails, or cites an item it was not given never stops the handoff: history
+arrives as it would without the plugin, and the receipt says that its summary is missing.
+
 Within a provider handoff payload, selected evidence is stored in `history.messages`. The
 `summaryText` field carries a compact coverage and recovery receipt, which also appears in the
 handoff activity item. It does not repeat the selected message or tool-output bodies. Delivery
@@ -70,7 +77,8 @@ measured context. The estimate is the first usage measured on the current native
 also makes the turn right after a restart ineligible. Restarts are refused, never forced: the turn
 continues natively on any gap (an older item delivered neither verbatim nor beneath a summary), a
 queued summary pass, background work, a control message, a restart continuation, or a group
-discussion. Native forks and threads held by another client never reach the check, because the fork
+discussion. It needs a source of summaries: the built-in setting or a plugin that supplies them.
+Native forks and threads held by another client never reach the check, because the fork
 path returns first and the resume that precedes it fails. Codex is the only driver for now. A
 replacement conversation, from a restart or a recovery, gets the 64,000-byte ceiling at preparation
 and delivery, because it has no native history to protect; switches and forks keep the configured
