@@ -250,8 +250,13 @@ jobs:
               assert(parent.cgroupPath, "the parent's cgroup is unknown");
               assert.equal(child.cgroupPath, parent.cgroupPath, "the child left the measured cgroup");
               assert(cgroup, "cgroup v2 memory is unavailable");
-              for (const [counter, value] of Object.entries(cgroup)) {
-                assert(value > 0, `cgroup ${counter} is unavailable`);
+              for (const counter of ["currentBytes", "peakBytes", "anonBytes", "fileBytes"]) {
+                assert(cgroup[counter] > 0, `cgroup ${counter} is unavailable`);
+              }
+              // A runner can have swap accounting enabled without swapping any pages.
+              for (const counter of ["swapBytes", "peakSwapBytes"]) {
+                const value = cgroup[counter];
+                assert(Number.isSafeInteger(value) && value >= 0, `invalid cgroup ${counter}: ${value}`);
               }
             }
             assert(before.child.startTicks > 0, "child start time is unavailable");
