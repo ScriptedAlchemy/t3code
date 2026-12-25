@@ -4,6 +4,10 @@ import { commands } from "@rstest/browser";
 
 import { randomUUID } from "../src/lib/utils";
 
+// The first request builds the bundle of `realTabFixture`, which takes seconds on a busy machine.
+// Waiting for it while the file loads keeps that out of the first test's time limit.
+await fetch("/test/real-tab/draft.js");
+
 // Test files that run at once share the list of tabs, so a counter would name them alike.
 const newName = () => `tab-${randomUUID()}`;
 const opened = new Set<string>();
