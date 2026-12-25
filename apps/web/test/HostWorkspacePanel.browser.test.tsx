@@ -32,7 +32,7 @@ import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectSelectedRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { closeThreadPopout, openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
@@ -41,6 +41,7 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   PROJECT_ID,
+  publishFakeThread,
   threadWithHistory,
   withRequest,
   type FakeThread,
@@ -399,4 +400,57 @@ it("shows source a panel opens from its own worktree or a child agent's checkout
     await expect.element(dialog).not.toBeAttached();
     await expect.element(opener).toBeFocused();
   }
+});
+
+it("returns to the workspace when the requested question resolves before focus reaches its owner", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("handoff-root", 1);
+  const earlier = withRequest(
+    { ...threadWithHistory("handoff-sibling", 1), olderSettled: true },
+    "user_input",
+    "Earlier question",
+  );
+  const sibling = withRequest(earlier, "user_input");
+  const result = rs.fn();
+  using _workspace = installWorkspace([requestResource(sibling)], result);
+  using _environment = installFakeEnvironment([root, sibling], {
+    featurePlugins: [advertisedPlugin],
+  });
+  using _membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+    Effect.succeed({
+      [root.id]: { title: root.title, projectId: PROJECT_ID },
+      [sibling.id]: { title: sibling.title, projectId: PROJECT_ID },
+    }),
+  );
+  const router = await workspaceRouter(root);
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+  const open = screen.getByRole("button", { name: `Open ${sibling.id}` });
+  await expect.element(open).toBeFocused();
+  let opened = false;
+  using _store = {
+    [Symbol.dispose]: useRightPanelStore.subscribe(({ byThreadKey }) => {
+      const active = selectSelectedRightPanelSurface(
+        byThreadKey,
+        scopeThreadRef(ENVIRONMENT_ID, root.id),
+      );
+      if (opened || active?.kind !== "thread" || active.threadId !== sibling.id) return;
+      opened = true;
+      publishFakeThread(earlier);
+    }),
+  };
+  using failure = rs.spyOn(toastManager, "add").mockReturnValue("request-refused");
+  await pressKeys("{Enter}");
+  await rs.waitFor(() =>
+    expect(result).toHaveBeenCalledExactlyOnceWith({ status: "refused", reason: "unavailable" }),
+  );
+  expect(opened).toBe(true);
+  await rs.waitFor(() =>
+    expect(failure).toHaveBeenCalledWith({ type: "error", title: "Unavailable" }),
+  );
+  await expect.element(open).toBeFocused();
+  await expect.element(screen.getByText("Earlier question")).not.toBeAttached();
+  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
 });
