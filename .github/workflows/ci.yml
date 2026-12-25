@@ -665,7 +665,7 @@ jobs:
     name: Mobile Native Static Analysis
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.mobile_native != 'false' }}
-    runs-on: macos-latest
+    runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -686,7 +686,14 @@ jobs:
               - --filter=@t3tools/scripts...
 
       - name: Install mobile native static analysis tools
-        run: brew bundle install --file apps/mobile/Brewfile
+        run: |
+          if [[ "${{ runner.environment }}" == "github-hosted" ]]; then
+            brew bundle install --file apps/mobile/Brewfile
+          else
+            brew bundle check --no-upgrade --file apps/mobile/Brewfile
+            # SourceKitten needs the standalone Swift toolchain on the MacBook.
+            echo "XCODE_DEFAULT_TOOLCHAIN_OVERRIDE=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
+          fi
 
       - name: Lint mobile native sources
         run: vp run lint:mobile
