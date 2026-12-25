@@ -1,3 +1,7 @@
+import {
+  FEATURE_COMPANION_MANIFEST,
+  isCompanionArchive,
+} from "@t3tools/plugin-api/feature-installation";
 import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import { validateManifestUrl } from "@t3tools/plugin-api/release";
 import type * as Duration from "effect/Duration";
@@ -5,7 +9,10 @@ import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Stream from "effect/Stream";
 
+import { unpackCompanionArchive } from "./companionArchive.ts";
+
 const PLUGIN_FILE_TIMEOUT = "5 minutes";
+const MAX_ARCHIVE_BYTES = 128 * 1024 * 1024;
 
 const failure = (problem: string, cause?: unknown) =>
   new ProviderInstallationError(cause === undefined ? { problem } : { problem, cause });
@@ -103,3 +110,31 @@ export const readRemotePluginFile = Effect.fn("PluginInstaller.readRemoteFile")(
 
 export const readRemoteCompanionFile = (url: URL, maxBytes: number, exactSize?: number) =>
   readRemotePluginFile(url, maxBytes, { exactSize, what: "plugin file" });
+
+/**
+ * Reads files of a companion from its directory, its manifest's address or its npm package. The
+ * caller verifies them. A package is downloaded once, when this opens it.
+ */
+export const openRemoteCompanion = Effect.fn("PluginInstaller.openRemoteCompanion")(function* (
+  source: URL,
+) {
+  if (isCompanionArchive(source)) {
+    const archive = yield* readRemotePluginFile(source, MAX_ARCHIVE_BYTES, {
+      what: "plugin archive",
+    });
+    const files = yield* unpackCompanionArchive(archive);
+    return (file: string, maxBytes: number, exactSize?: number) => {
+      const bytes = files.get(file);
+      if (!bytes) return Effect.fail(failure(`The plugin archive has no ${file}.`));
+      return bytes.length > maxBytes || (exactSize !== undefined && bytes.length !== exactSize)
+        ? Effect.fail(failure(`The plugin archive holds a ${file} of the wrong size.`))
+        : Effect.succeed(bytes);
+    };
+  }
+  const base = new URL(source);
+  if (!base.pathname.endsWith("/") && !base.pathname.endsWith("/" + FEATURE_COMPANION_MANIFEST)) {
+    base.pathname += "/";
+  }
+  return (file: string, maxBytes: number, exactSize?: number) =>
+    readRemoteCompanionFile(new URL(file, base), maxBytes, exactSize);
+});

@@ -15,6 +15,7 @@ import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./PluginCatalog.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 import { featureToolName } from "./canonicalIdentity.ts";
+import { gzip, packTar } from "./companionArchiveFixture.ts";
 import {
   companionPlatform,
   installer,
@@ -89,6 +90,7 @@ const setup = Effect.gen(function* () {
     registries,
     publish,
     publishFiles,
+    files,
     activation: fs.readFileString(path.join(stateDir, "feature-artifacts", "activation.json")),
     installed: path.join(stateDir, "feature-artifacts", "installed"),
     saved: path.join(stateDir, "plugin-registries.json"),
@@ -307,6 +309,70 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       expect(row(offline, "official")?.installed).toMatchObject({ enabled: true });
       const off = yield* change({ action: "setRegistryEnabled", id: "official", enabled: false });
       expect(row(off)?.installed).toMatchObject({ enabled: true, source: { detached: true } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("installs and updates a companion from an npm package for this platform", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { site, publish, publishFiles, files, activation, list, change } = yield* setup;
+      const first = yield* writeCompanion(path.join(site, "v1"), { hosted: true });
+      const second = yield* writeCompanion(path.join(site, "v2"), {
+        hosted: true,
+        releaseId: "companion-v2",
+      });
+      yield* publishFiles;
+      const { pluginId } = first;
+      const host = `${companionPlatform}-arm64`;
+      const pack = (version: string, change: (body: Uint8Array) => Uint8Array = (body) => body) =>
+        gzip(
+          packTar(
+            [...files].flatMap(([name, body]) =>
+              name.startsWith(`/${version}/`)
+                ? [
+                    {
+                      path: name.replace(`/${version}`, "package"),
+                      body: name.endsWith("/node/remoteEntry.js") ? change(body) : body,
+                    },
+                  ]
+                : [],
+            ),
+          ),
+        );
+      const packages = {
+        v1: pack("v1"),
+        v2: pack("v2"),
+        changed: pack("v2", (body) => body.map((byte) => byte ^ 1)),
+        truncated: pack("v2").subarray(0, -20),
+      };
+      files.clear();
+      for (const [name, bytes] of Object.entries(packages)) files.set(`/${name}.tgz`, bytes);
+      // Another host serves the packages, and only they hold the files.
+      const offer = (companion: typeof first, name: string) => {
+        const archives = {
+          [host]: `https://packages.example.test/${name}.tgz`,
+          "linux-x64": "https://packages.example.test/other.tgz",
+        };
+        const entry = listing(companion, "manifest-only");
+        publish(official, [{ ...entry, platforms: [host, "linux-x64"], archives }]);
+        return list(true);
+      };
+      const install = change({ action: "install", registryId: "official", pluginId });
+
+      yield* offer(first, "v1");
+      expect((yield* install).plugins[0]?.installed?.digest).toBe(first.pin);
+      const before = yield* activation;
+      for (const [name, problem] of [
+        ["changed", "differs from inventory"],
+        ["truncated", "damaged or incomplete"],
+        ["v1", "differs from the trusted pin"],
+      ] as const) {
+        yield* offer(second, name);
+        expect((yield* install.pipe(Effect.flip)).message).toContain(problem);
+        expect(yield* activation).toBe(before);
+      }
+      yield* offer(second, "v2");
+      expect((yield* install).plugins[0]?.installed?.digest).toBe(second.pin);
     }).pipe(Effect.scoped),
   );
 
