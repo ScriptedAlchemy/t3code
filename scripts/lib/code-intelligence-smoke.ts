@@ -41,6 +41,7 @@ const SOURCE_FILE = "src/a.ts";
 export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProcess")(function* (
   command: string,
   args: ReadonlyArray<string>,
+  timeoutSeconds = 60,
 ) {
   const fail = (detail: string) => new CodeIntelligenceSmokeError({ command, detail });
   const ask = (message: object) =>
@@ -65,8 +66,8 @@ export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProc
       return Effect.sync(() => child.kill("SIGKILL"));
     }).pipe(
       Effect.timeoutOrElse({
-        duration: "60 seconds",
-        orElse: () => Effect.fail(fail("no answer within 60 seconds")),
+        duration: `${timeoutSeconds} seconds`,
+        orElse: () => Effect.fail(fail(`no answer within ${timeoutSeconds} seconds`)),
       }),
     );
   yield* Effect.acquireUseRelease(
