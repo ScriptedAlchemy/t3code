@@ -242,6 +242,7 @@ interface SourceOptions {
     readonly declareEvidence?: false;
   };
   readonly transition?: FeatureContextImplementation["transition"];
+  readonly summarizeHandoff?: FeatureContextImplementation["summarizeHandoff"];
   readonly version?: "2" | "3";
   readonly pluginId: string;
   readonly policy?: FeatureContextDeclaration["policy"];
@@ -273,10 +274,12 @@ const registrationFor = (
     maxTokens: 4_096,
     phases: ["start"],
     ...(options.transition ? { sessionTransition: "1" as const } : {}),
+    ...(options.summarizeHandoff ? { handoffSummary: "1" as const } : {}),
   };
   const implementation: FeatureContextImplementation = {
     declaration,
     ...(options.transition ? { transition: options.transition } : {}),
+    ...(options.summarizeHandoff ? { summarizeHandoff: options.summarizeHandoff } : {}),
     collect:
       options.collect ??
       (() =>
@@ -1320,7 +1323,10 @@ describe("session transition admission", () => {
       ),
   );
 
-  it.effect("skips an optional transition contributor that fails", () =>
+  it.effect.each([
+    ["fails", Effect.die("callback defect")],
+    ["interrupts itself", Effect.interrupt],
+  ] as const)("skips an optional transition contributor that %s", ([, failure]) =>
     isolated(
       Effect.gen(function* () {
         yield* seedTransitionHistory;
@@ -1328,7 +1334,7 @@ describe("session transition admission", () => {
           {
             pluginId: "example/failing",
             policy: "optional",
-            transition: () => Effect.die("callback defect"),
+            transition: () => failure,
           },
           { pluginId: "example/context", transition: restart },
         ]);
@@ -1400,6 +1406,75 @@ describe("session transition admission", () => {
         // The clock never moves, so only the close can end the callback.
         yield* close("example/context");
         expect((yield* Fiber.join(fiber)).reason).toBe("unavailable");
+      }),
+    ),
+  );
+});
+
+describe("handoff summaries", () => {
+  const summaryInput = {
+    turn: turn(),
+    threadIds: new Set([threadId]),
+    itemIds: new Set(["past-item"]),
+    stalePluginIds: new Set<string>(),
+  };
+  const cite: NonNullable<FeatureContextImplementation["summarizeHandoff"]> = ({ items }) =>
+    Effect.gen(function* () {
+      yield* (yield* FeatureEvidence).readWorkspace;
+      return [{ text: "What happened before.", itemIds: [items[0]!.itemId] }];
+    });
+
+  it.effect("tells a changed source from the handoff the host itself records", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const { coordinator } = yield* boot([
+          { pluginId: "example/memory", summarizeHandoff: cite },
+        ]);
+        const [offer] = yield* coordinator.summarizeHandoff(summaryInput);
+        if (!offer || "unavailable" in offer) return yield* Effect.die("missing summary");
+        yield* appendThreadEvent(threadId, "context-handoff.updated");
+        expect(yield* offer.isCurrent).toBe(true);
+        yield* appendThreadEvent(threadId, "message.updated");
+        yield* appendThreadEvent(threadId, "context-handoff.updated");
+        expect(yield* offer.isCurrent).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("leaves work that ignores its time limit behind, and starts it only once", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+        let calls = 0;
+        const { coordinator } = yield* boot([
+          {
+            pluginId: "example/stuck",
+            summarizeHandoff: () => {
+              calls++;
+              return Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([]),
+                Effect.uninterruptible,
+              );
+            },
+          },
+        ]);
+        const fiber = yield* coordinator.summarizeHandoff(summaryInput).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* TestClock.adjust("3 seconds");
+        const missing = [{ pluginId: "example/stuck", unavailable: true }];
+        // Bounded in real time, so waiting for the plugin fails here instead of hanging.
+        const offers = yield* Fiber.join(fiber).pipe(
+          Effect.timeoutOption("3 seconds"),
+          TestClock.withLive,
+        );
+        expect(Option.getOrUndefined(offers)).toEqual(missing);
+        expect(yield* coordinator.summarizeHandoff(summaryInput)).toEqual(missing);
+        expect(calls).toBe(1);
       }),
     ),
   );

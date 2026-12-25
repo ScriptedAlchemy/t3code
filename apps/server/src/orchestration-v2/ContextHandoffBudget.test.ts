@@ -1678,6 +1678,59 @@ describe("handoff delivery", () => {
     }),
   );
 
+  it.effect("judges a plugin summary by its sources, not by its wording", () =>
+    Effect.gen(function* () {
+      const history = Array.from({ length: 30 }, (_, index) =>
+        message(`item:plugin-${index}`, index % 2 === 0 ? "user" : "assistant", "x".repeat(700)),
+      );
+      const ids = (from: number, to: number) =>
+        history.slice(from, to).map((entry) => entry.itemId);
+      let calls = 0;
+      let current = true;
+      let receipt = "";
+      const delivery = yield* deliverContextHandoffs({
+        handoffs: [
+          { ...handoff, history: { messages: history, coverage: "Coverage.", omittedItems: 0 } },
+        ],
+        providerThread,
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set(),
+        // A saved summary with facts makes the delivery look saved summaries up again.
+        summaries: () =>
+          Effect.succeed([
+            {
+              id: summaryId,
+              ...summaryScope,
+              coveredItemIds: ids(12, 20),
+              text: "SAVED",
+              knowledgeFactIds: [ProjectFactId.make("fact:saved")],
+            },
+          ]),
+        pluginSummaries: () =>
+          Effect.sync(() => [
+            {
+              pluginId: "example/memory",
+              text: `Wording ${++calls}`,
+              coveredItemIds: ids(4, 12),
+              isCurrent: Effect.sync(() => current),
+            },
+          ]),
+        persist: ({ summaryText }) =>
+          Effect.sync(() => {
+            receipt = summaryText;
+          }),
+      });
+      assert.include(delivery.context, "SAVED");
+      assert.include(delivery.context, "Wording 1");
+      assert.include(receipt, "with a summary from the plugin example/memory.");
+      yield* delivery.revalidate;
+      assert.equal(calls, 1);
+      current = false;
+      const error = yield* Effect.flip(delivery.checkPluginSummaries);
+      assert.deepEqual(error.stalePluginIds, ["example/memory"]);
+    }),
+  );
+
   it.effect("points at the summary holding an omitted tool result that was not sent", () =>
     Effect.gen(function* () {
       const omitted: OrchestrationV2HistoricalMessage = {
