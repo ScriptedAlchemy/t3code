@@ -129,14 +129,15 @@ permissions:
 jobs:
   build:
     name: Build ${{ inputs.label }}
-    # Windows cross-compiles on Linux.
+    # Windows cross-compiles on Linux. Under Rosetta on a hosted Mac, the x64 app takes too long to
+    # start for its launch check, so it is built and checked on Intel.
     runs-on: >-
-      ${{ inputs.platform == 'mac' && 'macos-latest' ||
+      ${{ inputs.platform == 'mac' && (inputs.arch == 'x64' && 'macos-26-intel' || 'macos-latest') ||
           inputs.platform == 'linux' && inputs.arch == 'arm64' && 'ubuntu-24.04-arm' ||
           'ubuntu-24.04' }}
     # Windows waits for the Linux CLI archive inside its own budget (see
     # "Wait for Linux CLI archive"), so it gets that wait on top of the usual 30.
-    timeout-minutes: ${{ inputs.platform == 'win' && 210 || 30 }}
+    timeout-minutes: ${{ inputs.platform == 'win' && 210 || (inputs.platform == 'mac' && inputs.arch == 'x64') && 60 || 30 }}
     env:
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key }}
       T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.clerk_jwt_template }}
