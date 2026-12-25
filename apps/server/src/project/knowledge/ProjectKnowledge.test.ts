@@ -4,6 +4,7 @@ import { readKnowledgeDeliveryState } from "./delivery.ts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as FeaturePlanners from "../../plugins/FeaturePlanners.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import { assert, it } from "effect-rstest";
 import {
   ComposerContextId,
@@ -2873,6 +2874,7 @@ it.effect(
       const calls: Array<unknown> = [];
       const planner = FeaturePlanners.FeaturePlanners.of({
         publish: () => Effect.void,
+        bind: () => Effect.die("Unexpected service binding"),
         invoke: (request) =>
           Effect.sync(() => {
             calls.push(request);
@@ -2915,6 +2917,117 @@ it.effect(
         }),
       );
     }),
+);
+
+it.effect("ranks explicit search through the selected memory plugin and fails closed", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("plugin-search");
+    type Batch = { readonly candidates: ReadonlyArray<{ readonly trust: number }> };
+    const batches: Array<Batch> = [];
+    let declared = true;
+    let answer = ({ candidates }: Batch): Effect.Effect<unknown, FeatureServiceError> =>
+      Effect.succeed({ scores: candidates.map(({ trust }) => 1 - trust) });
+    const planner = FeaturePlanners.FeaturePlanners.of({
+      publish: () => Effect.void,
+      invoke: () => Effect.die("Search must bind its own service"),
+      bind: (target) => {
+        assert.deepEqual(target, {
+          id: "t3/project-memory-search",
+          projectId,
+          pluginId: "example/memory",
+        });
+        return Effect.succeed(
+          declared
+            ? (input: unknown) => {
+                batches.push(input as Batch);
+                return answer(input as Batch);
+              }
+            : undefined,
+        );
+      },
+    });
+    yield* Effect.gen(function* () {
+      const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* createProject(projectId);
+      const ids = Array.from({ length: 130 }, (_, index) =>
+        ProjectFactId.make(`fact-${index.toString().padStart(3, "0")}`),
+      );
+      for (const id of ids.toReversed())
+        yield* knowledge.mutate(createFact(projectId, id), { kind: "user" });
+      yield* sql`UPDATE project_knowledge_facts SET trust = 0.75, updated_at = '1970-01-01T00:00:00.000Z' WHERE project_id = ${projectId}`;
+      yield* sql`UPDATE project_knowledge_facts SET trust = 0.5 WHERE project_id = ${projectId} AND id = 'fact-129'`;
+      const search = (key: string, factCursor?: { requestId: CommandId; offset: number }) =>
+        knowledge.search({
+          projectId,
+          query: "tenant cache",
+          requestId: CommandId.make(key),
+          limit: 2,
+          ...(factCursor ? { factCursor } : {}),
+        });
+      const available = (result: ProjectKnowledgeSearchResult) =>
+        result.facts.state === "available" ? result.facts : assert.fail("Search must rank facts");
+      const idsOf = (result: ProjectKnowledgeSearchResult) =>
+        available(result).matches.map(({ fact }) => fact.id);
+
+      const first = yield* search("first");
+      assert.deepEqual(idsOf(first), [ids[129], ids[0]]);
+      assert.equal(available(first).matches[0]!.score.combined, 0.5);
+      assert.deepEqual(
+        batches.map(({ candidates }) => candidates.length),
+        [128, 2],
+      );
+      for (const candidate of batches.flatMap(({ candidates }) => candidates))
+        assert.hasAllKeys(candidate, [
+          "lexical",
+          "holographic",
+          "tokenOverlap",
+          "trust",
+          "temporalDecay",
+          "reinforcement",
+        ]);
+
+      answer = () => Effect.fail(new FeatureServiceError({ reason: "unavailable" }));
+      assert.deepEqual(idsOf(yield* search("first")), idsOf(first));
+      assert.deepEqual(idsOf(yield* search("second", available(first).nextCursor!)), [
+        ids[1],
+        ids[2],
+      ]);
+      assert.lengthOf(batches, 2);
+
+      const scores = (score: unknown) => (batch: Batch) =>
+        Effect.succeed({ scores: batch.candidates.map(() => score) });
+      for (const [name, invalid] of [
+        ["unavailable", answer],
+        ["short", () => Effect.succeed({ scores: [1] })],
+        ["not-finite", scores(Number.NaN)],
+        ["negative", scores(-0.1)],
+        ["too-large", scores(1.6)],
+      ] as const) {
+        answer = invalid;
+        const failure = yield* Effect.flip(search(name));
+        assert.equal(failure.reason, "scoring", name);
+        answer = scores(1);
+        // A refused ranking leaves no receipt, so the same request can be retried.
+        assert.deepEqual(idsOf(yield* search(name)), [ids[0], ids[1]], name);
+      }
+
+      declared = false;
+      const calls = batches.length;
+      const builtIn = available(yield* search("undeclared"));
+      assert.notInclude(
+        builtIn.matches.map(({ fact }) => fact.id),
+        ids[129],
+      );
+      assert.lengthOf(batches, calls);
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provideService(FeaturePlanners.FeaturePlanners, planner),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_PROJECT_MEMORY_PLUGIN: "example/memory",
+      }),
+    );
+  }),
 );
 
 it.effect("recall preserves trust order for equally covered eligible near-duplicates", () =>

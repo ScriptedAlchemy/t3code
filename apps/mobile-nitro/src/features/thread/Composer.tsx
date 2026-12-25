@@ -42,6 +42,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
+  hasUnavailablePluginContext,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -1052,6 +1053,18 @@ export const Composer = memo(function Composer(props: {
     const sending = attachments;
     const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(draftKey, text);
+    // Saving an edit keeps the queued message's own records, which this draft does not hold.
+    const carried = [...(queuedEdit?.context?.records ?? []), ...records];
+    if (
+      hasUnavailablePluginContext(text, carried, {
+        environmentId,
+        projectId: picks.projectId ?? null,
+        threadId: props.threadRef.threadId,
+      })
+    ) {
+      setError(m(msg("Some context is unavailable. Remove it from the draft and try again.")));
+      return;
+    }
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =

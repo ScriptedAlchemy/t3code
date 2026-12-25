@@ -11240,7 +11240,6 @@
     ", um sie zu speichern."
   ],
   "bec1ad1f8e0c8823": "Deine Bearbeitung ist noch im Eingabefeld.",
-  "6523120a122f473a": "Zu viel Kontext",
   "13e193600720c760": "Nebenchat nicht gestartet",
   "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Eine Nebenfrage stellen",
@@ -13519,6 +13518,7 @@
   "af3f008d527296eb": "Spracheingabe stoppen",
   "90a904efa41ed1d8": "Mikrofoneinstellungen öffnen",
   "7b24d6356be51736": "Diktieren starten",
+  "290f5c80b4627e65": "Ein Teil des Kontexts ist nicht verfügbar. Entferne ihn aus dem Entwurf und versuche es erneut.",
   "6cd19936ba9f9f89": "Diktieren wiederholen",
   "136e886dfbe5951a": "Die Sprachaufnahme ist nicht bereit. Versuch es erneut.",
   "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",

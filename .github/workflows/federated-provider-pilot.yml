@@ -25,9 +25,12 @@ on:
       - apps/server/package.json
       - apps/server/tsconfig.json
       - apps/server/vite.config.ts
+      - scripts/check-project-index-search.ts
+      - scripts/mobile-behavior/environment.ts
       - apps/server/scripts/check-live-vault.ts
       - apps/server/scripts/check-feature-services-runtime.ts
       - apps/server/scripts/check-feature-project-reads-runtime.ts
+      - apps/server/scripts/check-feature-project-worker-runtime.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
@@ -126,14 +129,31 @@ on:
       - apps/web/src/main*
       - apps/web/src/federation/**
       - apps/web/src/components/ChatView.tsx
+      - apps/web/src/components/CommandPalette*
+      - apps/web/src/routes/extensions.$.tsx
+      - apps/web/src/components/chat/*Approval*
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ComposerExtension*
       - apps/web/src/components/chat/ComposerPendingUserInputPanel*
       - apps/web/src/components/chat/MessagesTimeline*
+      - apps/web/src/components/chat/timelineRowContext.ts
       - apps/web/src/components/chat/usePendingThreadRequests.ts
       - apps/web/src/components/chat/composerSubmission*
+      - apps/web/src/components/chat/chatViewSend*
+      - apps/web/src/components/chat/useComposerSend*
+      - apps/web/src/components/chat/useComposerResume*
+      - apps/web/src/components/chat/useMultipleModelSend*
+      - apps/web/src/composerDraftStore*
+      - apps/web/src/components/Sidebar*
+      - apps/web/src/components/diffs/StyledDiffCodeView*
+      - apps/web/src/components/files/FileSelectionToolbar*
+      - apps/web/src/components/files/ReadOnlySourcePreview*
+      - apps/web/src/components/files/fileSurfaceChrome*
+      - apps/web/src/components/files/sourceSelection*
       - apps/web/src/components/plugins/**
+      - apps/web/src/components/workflows/WorkflowThreadPane.tsx
+      - apps/web/src/components/workflows/useWorkflowThreadOpen.ts
       - apps/web/src/lib/workspaceFocus.ts
       - apps/web/src/questionAttachments.ts
       - apps/web/src/components/settings/ProviderSettingsPanel*
@@ -147,16 +167,27 @@ on:
       - apps/web/test/federation*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/src/rightPanelStore.ts
+      - apps/web/src/components/RightPanelTabs.tsx
+      - apps/web/src/hooks/useRightPanelSurfaceClose.ts
       - apps/web/test/HostWorkspacePanel*
+      - apps/web/test/plugin-navigation*
       - apps/web/test/browser-toolbar*
       - apps/web/src/components/preview/BrowserExtensionSurface.tsx
       - apps/web/src/components/preview/PreviewChromeRow.tsx
       - apps/web/src/components/preview/previewExtensionActions*
       - apps/web/test/secret-provider-dialog*
       - apps/web/test/feature-*
+      - apps/web/test/fixtures/plugin-host/**
+      - apps/web/test/plugin-host*
+      - apps/web/test/pluginHost*
+      - apps/web/test/browserActions.ts
+      - apps/web/test/fakeEnvironment.ts
+      - apps/web/test/render.tsx
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts
+      - packages/client-runtime/src/operations/commands*
       - packages/client-runtime/src/providerClients*
       - packages/client-runtime/src/providerPlugins*
       - packages/client-runtime/src/secretRequest*
@@ -168,7 +199,9 @@ on:
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/rpc/threadPolicies*
+      - packages/client-runtime/src/state/threadCommands*
       - packages/client-runtime/src/state/threadPolicyRecovery*
+      - packages/client-runtime/src/state/threadRequests*
       - packages/client-runtime/src/platform/threadPolicyRecoveryStore.ts
       - packages/client-runtime/src/rpc/featureCommands*
       - packages/client-runtime/src/rpc/featureSubscriptions*
@@ -357,6 +390,9 @@ jobs:
           src/plugins/FeatureSubscriptions.test.ts
           src/plugins/FeatureTaskResources.test.ts
           src/plugins/DomainStore.test.ts
+          src/plugins/DomainErasure.test.ts
+          src/plugins/ContextProjectSourceErasure.test.ts
+          src/plugins/FeatureHostLayers.test.ts
           src/processRunner.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/ContextCoordinator.test.ts
@@ -381,6 +417,10 @@ jobs:
         run: |
           vp run --filter @t3tools/plugin-thread-context build:project-reads
           node apps/server/scripts/check-feature-project-reads-runtime.ts
+
+      - name: Verify emitted worker crash recovery, unload, restart, project move and process cleanup
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-project-worker-runtime.ts
 
       - name: Test delegated Stop and provider recovery
         working-directory: apps/server
@@ -450,6 +490,10 @@ jobs:
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 
+      - name: Search two projects indexed from their source files in a paired browser
+        timeout-minutes: 5
+        run: node scripts/check-project-index-search.ts
+
       - name: Fill one approved browser field without submitting or replaying it
         timeout-minutes: 3
         run: |
@@ -489,7 +533,7 @@ jobs:
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web
         timeout-minutes: 5
-        run: vp exec rs test run -c test/composer-ui.rstack.config.ts
+        run: vp exec rs test run -c test/composer-ui.rstack.config.ts --pool.maxWorkers=1
 
       - name: Use the host hooks from emitted plugins and a nested remote
         working-directory: apps/web
@@ -717,6 +761,7 @@ jobs:
           vp run --filter @t3tools/plugin-thread-context build:policy-recovery
           vp run --filter @t3tools/plugin-thread-context build:context
           vp run --filter @t3tools/plugin-thread-context build:conversation
+          vp run --filter @t3tools/plugin-thread-context build:request-navigation
           vp run --filter @t3tools/plugin-thread-context build:index
           companion="$PWD/examples/plugin-thread-context/dist/index-companion"
           echo 'T3CODE_DESKTOP_INDEX_FIXTURE=true' >> "$GITHUB_ENV"
@@ -798,7 +843,7 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke \
+              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --preview-origin-rules \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
@@ -831,9 +876,13 @@ jobs:
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --remote-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/remote"
 
-      - name: Recover policy work across launches with and without its code
+      - name: Install Chromium to pair with the packaged server
         if: matrix.variant == 'stock'
-        timeout-minutes: 8
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Recover policy work and open requests from an installed plugin
+        if: matrix.variant == 'stock'
+        timeout-minutes: 12
         env:
           NODE_OPTIONS: ""
         run: |

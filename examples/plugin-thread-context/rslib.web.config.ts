@@ -27,6 +27,7 @@ export default defineConfig({
         "./ui": "./src/client.tsx",
         "./ui-state-v1": "./src/client-state-v1.tsx",
         "./pages": "./src/client-pages.tsx",
+        "./project-worker-search": "./src/projectSearchClient.tsx",
       },
       dts: false,
       shared: threadContextProducerShares(featureClientShareKeys),

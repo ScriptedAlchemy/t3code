@@ -603,6 +603,25 @@ describe("paired feature release admission", () => {
     ).toThrow();
   });
 
+  it("requires format 26 before admitting a sidebar collection", () => {
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    const collection = {
+      ...release,
+      format: 26,
+      contributions: [
+        {
+          localId: "collection",
+          kind: "sidebar.collection",
+          fields: ["visibility", "order"],
+          order: 0,
+        },
+      ],
+    };
+    expect(decode(collection).plugins[0]?.release).toEqual(collection);
+    expect(() => decode({ ...collection, format: 25 })).toThrow("format 26");
+  });
+
   it("requires the manifest format for each evidence version", () => {
     const decode = (value: unknown) =>
       decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });

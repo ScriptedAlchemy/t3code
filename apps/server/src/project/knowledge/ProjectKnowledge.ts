@@ -76,6 +76,7 @@ import {
   type SearchReceipt,
 } from "./persistence.ts";
 import * as HolographicMemory from "./HolographicMemory.ts";
+import { selectedFactSearchScoring } from "./factSearchScoring.ts";
 import { projectMemorySearchTokens } from "./holographicScoring.ts";
 import { RECALL_PLAN_MAX_CANDIDATES, selectedRecallPlan } from "./recallPlan.ts";
 import {
@@ -344,6 +345,7 @@ const make = Effect.gen(function* () {
   const store = yield* makeStore;
   const holographic = yield* HolographicMemory.HolographicMemory;
   const planRecall = yield* selectedRecallPlan;
+  const scoreFactSearch = yield* selectedFactSearchScoring;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadSearch.ThreadSearch;
@@ -1318,15 +1320,36 @@ const make = Effect.gen(function* () {
       if (scored.state === "unavailable")
         return { messages, facts: { state: "unavailable", reason: "kernel_unavailable" } };
       const snapshots = new Map(eligible.map((fact) => [fact.id, fact]));
-      const matches = scored.scores.flatMap((score) => {
+      const selectedScores = scoreFactSearch
+        ? yield* scoreFactSearch(
+            input.projectId,
+            scored.scores.map((score) => ({
+              lexical: score.fts,
+              holographic: score.holographic,
+              tokenOverlap: score.tokenOverlap,
+              trust: snapshots.get(ProjectFactId.make(score.id))!.trust,
+              temporalDecay: score.decay,
+              reinforcement: score.reinforcement,
+            })),
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectKnowledgeError({ reason: "scoring", projectId: input.projectId, cause }),
+            ),
+          )
+        : undefined;
+      const matches = scored.scores.flatMap((score, index) => {
         const fact = snapshots.get(ProjectFactId.make(score.id));
         if (!fact) return [];
+        const combined = selectedScores?.[index] ?? score.score;
         return [
           {
             factId: fact.id,
             revision: fact.revision,
             updatedAt: fact.updatedAt,
-            scoreMillionths: score.scoreMillionths,
+            scoreMillionths: selectedScores
+              ? Math.round(combined * 1_000_000)
+              : score.scoreMillionths,
             score: {
               holographic: score.holographic,
               lexical: score.fts,
@@ -1334,7 +1357,7 @@ const make = Effect.gen(function* () {
               temporalDecay: score.decay,
               reinforcement: score.reinforcement,
               trust: fact.trust,
-              combined: score.score,
+              combined,
             },
           },
         ];

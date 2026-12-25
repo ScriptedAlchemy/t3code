@@ -136,6 +136,11 @@ export type CursorWorkerRequest =
       readonly textGenerateId: number;
     }
   | {
+      readonly id: number;
+      readonly type: "approveTextGenerate";
+      readonly textGenerateId: number;
+    }
+  | {
       /** Closes every session and exits the worker. */
       readonly id: number;
       readonly type: "close";
@@ -156,6 +161,11 @@ export type CursorWorkerResponsePayload =
   | null;
 
 export type CursorWorkerMessage =
+  | {
+      /** A gated generation is ready to send and waits for `approveTextGenerate`. */
+      readonly type: "textGenerateReady";
+      readonly id: number;
+    }
   | {
       readonly type: "response";
       readonly id: number;

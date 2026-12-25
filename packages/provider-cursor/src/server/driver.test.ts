@@ -153,6 +153,12 @@ it.layer(layerTest)("CursorDriver", (it) => {
           },
           setup: { canAuthenticate: true, canInstall: false },
         });
+        const accepts = instance.textGeneration.supportsFeatureGeneration!;
+        const account = (yield* instance.snapshot.getSnapshot).auth;
+        expect(accepts("named", account)).toBe(true);
+        expect(accepts("auto", account)).toBe(false);
+        expect(accepts("default", account)).toBe(false);
+        expect(accepts("named", { status: "authenticated", type: "browser" })).toBe(false);
         const threadId = ThreadId.make("cursor-browser-thread");
         const modelSelection = { instanceId: input.instanceId, model: "auto" };
         const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({

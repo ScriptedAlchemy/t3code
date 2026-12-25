@@ -22,6 +22,7 @@ import {
   isVideoAttachment,
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { PluginContextChip } from "../PluginContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
@@ -40,6 +41,7 @@ import type {
   ComposerContextId,
   KnownComposerContextRecord,
   MessageId,
+  PluginContextPrepared,
   ThreadId,
 } from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
@@ -663,6 +665,8 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
 export function UserMessageContextReferenceChip(props: {
   reference: ChatMarkdownContextReference;
   record: KnownComposerContextRecord | undefined;
+  /** The plugin context this message sent under the reference. */
+  plugin: PluginContextPrepared | null;
   messageId?: MessageId;
   sourceThreadId?: ThreadId | undefined;
   annotationImage: ChatImageAttachment | null;
@@ -678,6 +682,15 @@ export function UserMessageContextReferenceChip(props: {
     contextId: props.reference.contextId as ComposerContextId,
     label: props.reference.label,
   });
+  if (props.plugin)
+    return (
+      <PluginContextChip
+        label={props.reference.label}
+        prepared={props.plugin}
+        sources={props.plugin.sources}
+        copyMarkdown={copyMarkdown}
+      />
+    );
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
     reference: props.reference,
     messageId: props.messageId,

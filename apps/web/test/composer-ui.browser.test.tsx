@@ -1,3 +1,6 @@
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
+import { fileContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform } from "~/lib/utils";
 import { toFeatureUiRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
@@ -42,6 +45,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { draftFanoutSelectionsAtom, draftSendState } from "~/components/chat/chatViewSend";
 import { ComposerControl } from "~/components/chat/ComposerControl";
+import { ComposerExtensionSurface as HostComposerExtensionSurface } from "~/components/chat/ComposerExtensionSurface";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -51,6 +55,7 @@ import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  type ComposerFileAttachment,
   composerTargetKey,
   DraftId,
   readComposerDraftPrompt,
@@ -83,8 +88,13 @@ import { pressKeys, asLocator } from "./browserActions";
 import { commands as commands2 } from "@rstest/browser";
 
 function acceptAttachmentUploads(): Disposable {
+  let upload = 0;
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
-    Effect.succeed({ attachmentId: "composer-ui-image", relativeUrl: "/upload", expiresAt: 0 }),
+    Effect.succeed({
+      attachmentId: ++upload === 1 ? "composer-ui-image" : `composer-ui-image-${upload}`,
+      relativeUrl: "/upload",
+      expiresAt: 0,
+    }),
   );
   const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
     Effect.succeed({ relativeUrl: "/composer-ui-image", expiresAt: 0 }),
@@ -239,6 +249,84 @@ it.each(["pending", "cancelled"] as const)(
     );
   },
 );
+
+it("dispatches only the files left attached after a plugin replaces the draft text", async () => {
+  using plugin = installChoicePlugin();
+  const thread = threadWithHistory("composer-plugin-file-replacement", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+  });
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const target = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const makeFile = (id: string): ComposerFileAttachment => ({
+    type: "file",
+    id,
+    name: `${id}.txt`,
+    mimeType: "text/plain",
+    sizeBytes: 3,
+    file: new File(["abc"], `${id}.txt`, { type: "text/plain" }),
+  });
+  const removed = makeFile("removed");
+  const retained = makeFile("retained");
+  const standalone = makeFile("standalone");
+  const removedReference = formatInlineContextReference(fileContextReference(removed));
+  const retainedReference = formatInlineContextReference(fileContextReference(retained));
+  const store = useComposerDraftStore.getState();
+  store.addFiles(target, [removed, retained, standalone]);
+  store.setPrompt(target, `Read ${removedReference} ${retainedReference} ${retainedReference}`);
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot owns the real router.
+    router: false,
+  });
+  const controller = await plugin.controller(thread.id);
+  await rs.waitFor(() =>
+    expect(controller.getSnapshot()).toMatchObject({ canEdit: true, attachmentCount: 3 }),
+  );
+  const editedText = `Read ${retainedReference}`;
+  await act(() => {
+    expect(controller.actions.replaceText(editedText)).toBe(true);
+  });
+  expect(controller.getSnapshot()).toMatchObject({ text: editedText, attachmentCount: 2 });
+  expect(store.getComposerDraft(target)?.files.map((file) => file.id)).toEqual([
+    retained.id,
+    standalone.id,
+  ]);
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await rs.waitFor(() => {
+    const dispatch = dispatchedCommands().find((command) => command.type === "message.dispatch");
+    expect(dispatch).toMatchObject({ text: editedText });
+    if (dispatch?.type !== "message.dispatch") throw new Error("Expected message dispatch");
+    expect(dispatch.attachments.map((attachment) => attachment.name)).toEqual([
+      retained.name,
+      standalone.name,
+    ]);
+    expect(dispatch.context?.records).toEqual([
+      expect.objectContaining({
+        kind: "file",
+        contextId: fileContextReference(retained).contextId,
+      }),
+      expect.objectContaining({
+        kind: "file",
+        contextId: fileContextReference(standalone).contextId,
+      }),
+    ]);
+    const projected = projectComposerContextForProvider({
+      text: dispatch.text,
+      records: dispatch.context?.records ?? [],
+    });
+    expect(projected).toContain("retained.txt");
+    expect(projected).not.toMatch(/removed\.txt|standalone\.txt|unavailable="true"/);
+  });
+});
 
 it("uses the built-in editor for structured drafts and when the selected editor unloads", async () => {
   createTestFederationHost();
@@ -1269,6 +1357,86 @@ it.each(["thread", "draft"] as const)(
     );
   },
 );
+
+it("refuses a plugin's actions that expect an older draft", async () => {
+  await using composer = await openChoiceComposer("plugin-stale-draft", "thread");
+  const { actions, getSnapshot, target } = composer;
+  expect(actions.supportsExpectedRevision).toBe(true);
+  const read = { expectedRevision: getSnapshot().revision };
+  const store = useComposerDraftStore.getState();
+  await act(() => store.setPrompt(target, "Typed since then"));
+  await rs.waitFor(() => expect(getSnapshot().text).toBe("Typed since then"));
+  expect(actions.replaceText("Rewritten", read)).toBe(false);
+  expect(actions.requestInteractionMode("plan", read)).toBe(false);
+  expect(actions.requestModelSelection(pluginModel, read)).toBe(false);
+  expect(actions.requestSubmit(read)).toBe(false);
+  expect(getSnapshot()).toMatchObject({
+    text: "Typed since then",
+    interactionMode: "default",
+    modelSelection: { model: "gpt-5.4" },
+  });
+  expect(dispatches()).toHaveLength(0);
+
+  await act(() =>
+    expect(actions.replaceText("Rewritten", { expectedRevision: getSnapshot().revision })).toBe(
+      true,
+    ),
+  );
+  await rs.waitFor(() => expect(getSnapshot().text).toBe("Rewritten"));
+});
+
+function ReplaceDuringCommit({
+  revision,
+  record,
+}: {
+  readonly revision: number;
+  readonly record: (result: boolean | void) => void;
+}) {
+  const { actions } = useComposerController();
+  // Runs before the host publishes the snapshot of the same commit.
+  useLayoutEffect(() => {
+    if (revision > 0) record(actions.replaceText("Late", { expectedRevision: revision - 1 }));
+  }, [actions, revision, record]);
+  return null;
+}
+
+it("refuses the previous revision while the host commits the next one", async () => {
+  using _environment = installFakeEnvironment([], { acceptCommands: true });
+  using _plugin = installChoicePlugin();
+  const edit = rs.fn(() => true);
+  const record = rs.fn<(result: boolean | void) => void>();
+  const view = (revision: number) => (
+    <HostComposerExtensionSurface
+      snapshot={{
+        environmentId: ENVIRONMENT_ID,
+        projectId: null,
+        threadId: null,
+        draftKey: "commit-order-draft",
+        revision,
+        text: `Draft ${revision}`,
+        attachmentCount: 0,
+        canEdit: true,
+        canSubmit: true,
+        disabledReason: null,
+        isRunning: false,
+        interactionMode: "default",
+        modelSelection: null,
+        availableModels: [],
+      }}
+      onEdit={edit}
+      onSubmit={() => true}
+      onInteractionMode={() => true}
+      onModel={() => true}
+    >
+      <ReplaceDuringCommit revision={revision} record={record} />
+    </HostComposerExtensionSurface>
+  );
+  // The host surface needs no router.
+  await using screen = await render(view(0), { router: false });
+  await screen.rerender(view(1));
+  expect(record.mock.calls).toEqual([[false]]);
+  expect(edit).not.toHaveBeenCalled();
+});
 
 it("checks plan mode against the provider a plugin just chose", async () => {
   const claude = { instanceId: "claudeAgent", model: "claude-opus-4-6" };

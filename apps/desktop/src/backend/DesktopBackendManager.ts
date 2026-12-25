@@ -21,6 +21,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
   SERVER_EXIT_CODE_MANAGED_POLICY,
+  SERVER_EXIT_CODE_PORT_IN_USE,
   SERVER_EXIT_CODE_RESTART_REQUESTED,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
@@ -262,7 +263,7 @@ export const PRIMARY_INSTANCE_ID: BackendInstanceId = BackendInstanceId(
 
 export interface BackendStartupFailure {
   readonly reason: string;
-  readonly kind: "generic" | "managed-policy" | "incompatible-database";
+  readonly kind: "generic" | "managed-policy" | "incompatible-database" | "port-in-use";
   /** Tail of the last run's stdout and stderr. */
   readonly output: string;
 }
@@ -281,6 +282,8 @@ export interface DesktopBackendInstance {
 export interface BackendInstanceSpec {
   readonly id: BackendInstanceId;
   readonly label: Effect.Effect<string>;
+  /** Set when the instance cannot move to another port, so no other instance takes it. */
+  readonly port?: number;
   readonly configResolve: Effect.Effect<DesktopBackendStartConfig, PlatformError.PlatformError>;
   readonly trackProcess?: TrackBackendProcess;
   /** Receives the ready run's URL and pid; reading current config could race a subsequent restart. */
@@ -291,6 +294,11 @@ export interface BackendInstanceSpec {
   readonly onStateDirOwned?: (
     run: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
   ) => Effect.Effect<void>;
+  /**
+   * Another process holds the run's port. Returns true once the next config uses another port, or
+   * the reason to show the user when it will not.
+   */
+  readonly onPortInUse?: (port: number) => Effect.Effect<true | string>;
   /** The provider plugins this run left out when it started, because the user has to allow them. */
   readonly onHeldProviderPlugins?: (pluginIds: ReadonlyArray<string>) => Effect.Effect<void>;
   /** Someone asked this run to restart. True when the whole app relaunches instead of the backend. */
@@ -736,6 +744,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   }
 
   const exit = yield* handle.exitCode.pipe(
+    Effect.tap((exitCode) => Effect.annotateCurrentSpan("process.exit.code", exitCode)),
     Effect.withSpan("desktop.backendProcess.awaitExit"),
     Effect.map((exitCode) => ({
       code: Option.some(exitCode),
@@ -1100,7 +1109,11 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     }));
                     return;
                   }
-                  yield* scheduleRestart(reason, exitCode);
+                  const port =
+                    exitCode === SERVER_EXIT_CODE_PORT_IN_USE && !stopRequested
+                      ? yield* spec.onPortInUse?.(config.value.bootstrap.port) ?? Effect.undefined
+                      : undefined;
+                  yield* scheduleRestart(reason, exitCode, port);
                 }
               }),
             );
@@ -1130,15 +1143,26 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 details: `pid=${pid} port=${config.value.bootstrap.port} cwd=${config.value.cwd}`,
               });
             }),
-            onExitObserved: () =>
-              updateActiveRun(runId, (run) => ({
-                ...run,
-                exitObserved: true,
-              })),
+            // Another app can take the port from here on, though a leftover child process may hold
+            // the output open for seconds.
+            onExitObserved: Effect.fn("desktop.backendInstance.onExitObserved")(function* () {
+              const wasReady = yield* SubscriptionRef.modify(state, (latest) =>
+                Option.getOrUndefined(latest.active)?.id === runId
+                  ? [
+                      latest.ready,
+                      {
+                        ...withActiveRun(runId, (run) => ({ ...run, exitObserved: true }))(latest),
+                        ready: false,
+                      },
+                    ]
+                  : [false, latest],
+              );
+              if (wasReady) yield* spec.onShutdown?.() ?? Effect.void;
+            }),
             onReady: Effect.fn("desktop.backendInstance.onReady")(function* (pid) {
               const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
                 const activeRun = Option.getOrUndefined(latest.active);
-                if (activeRun?.id !== runId) {
+                if (activeRun?.id !== runId || activeRun.exitObserved) {
                   return [false, latest] as const;
                 }
 
@@ -1240,12 +1264,18 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const scheduleRestart = Effect.fn("desktop.backendInstance.scheduleRestart")(function* (
     reason: string,
     exitCode?: number,
+    port?: true | string,
   ) {
+    const portChanged = port === true;
     const scheduled = yield* SubscriptionRef.modify(state, (latest) => {
       if (!latest.desiredRunning || Option.isSome(latest.restartFiber)) {
         return [Option.none<{ delay: Duration.Duration; attempt: number }>(), latest] as const;
       }
 
+      // Nothing is wrong with the server itself, so a new port needs no backoff.
+      if (portChanged) {
+        return [Option.some({ delay: Duration.zero, attempt: latest.restartAttempt }), latest];
+      }
       const attempt = latest.restartAttempt + 1;
       return [
         Option.some({ delay: calculateRestartDelay(latest.restartAttempt), attempt }),
@@ -1265,7 +1295,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         });
         // Retrying cannot fix a policy refusal, so say so at once; retries still pick up a fix.
         const managedPolicy = exitCode === SERVER_EXIT_CODE_MANAGED_POLICY;
-        if (managedPolicy || attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS) {
+        if (typeof port === "string") {
+          yield* reportStartupFailure(port, "port-in-use");
+        } else if (!portChanged && (managedPolicy || attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS)) {
           yield* reportStartupFailure(
             `The server could not start (${reason}).`,
             managedPolicy ? "managed-policy" : "generic",

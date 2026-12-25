@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -16,6 +17,11 @@ export const warmCompileCache = Effect.gen(function* () {
   const entry = yield* path.fromFileUrl(
     new URL(import.meta.url.endsWith(".ts") ? "./bin.ts" : "./bin.mjs", import.meta.url),
   );
+  // Own the staging folder outside the child so even SIGKILL removes unfinished writes.
+  const fs = yield* FileSystem.FileSystem;
+  const parent = path.dirname(path.dirname(marker));
+  yield* fs.makeDirectory(parent, { recursive: true });
+  const staging = yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: "warm-" });
   const child = yield* spawner.spawn(
     ChildProcess.make(
       yield* HostProcess.ExecutablePath,
@@ -23,6 +29,7 @@ export const warmCompileCache = Effect.gen(function* () {
         // The desktop picks its cache folder in a script it passes with --require.
         ...((yield* HostProcess.IsExecutable) ? [] : [...process.execArgv, entry]),
         "__warm-compile-cache",
+        staging,
       ],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },

@@ -74,7 +74,12 @@ export class ClientPresentation extends Context.Service<
 export class PrimaryEnvironmentAuth extends Context.Service<
   PrimaryEnvironmentAuth,
   {
+    /** Waits until the primary's own server is ready, where the platform can tell. */
     readonly bearerToken: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
+    /** Where the primary is now, for platforms whose server can move to another port. */
+    readonly address?: Effect.Effect<
+      Option.Option<{ readonly httpBaseUrl: string; readonly wsBaseUrl: string }>
+    >;
   }
 >()("@t3tools/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
 

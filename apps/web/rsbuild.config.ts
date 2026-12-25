@@ -18,6 +18,7 @@ import {
   pluginQueryImports,
   pluginWholeCjkFontsOnly,
 } from "./rsbuild/assets";
+import { contextVersions } from "./rsbuild/contextVersions";
 import { devServerConfig } from "./rsbuild/devServer";
 import { pluginHtml } from "./rsbuild/html";
 import { pluginProvideHostShares } from "./rsbuild/hostShares";
@@ -35,7 +36,16 @@ const buildSourceMap = disabled(sourcemapEnv)
   ? false
   : ({ js: sourcemapEnv === "hidden" ? "hidden-source-map" : "source-map" } as const);
 
+const contextShare = (version: string) => ({
+  singleton: true,
+  strictVersion: true,
+  requiredVersion: version,
+  version,
+});
+
 const hostShared = {
+  "@tanstack/react-router": contextShare(contextVersions.reactRouter),
+  "gt-react": contextShare(contextVersions.gtReact),
   "react-dom": {
     singleton: true,
     strictVersion: true,

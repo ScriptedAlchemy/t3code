@@ -296,6 +296,21 @@ export function resolvePrimaryEnvironmentHttpUrl(
   return url.toString();
 }
 
+/** The same request at the primary's current address, which moves when another app takes its port. */
+export function atCurrentPrimaryAddress(requestUrl: string): string {
+  const primaryTarget = readPrimaryEnvironmentTarget();
+  if (!primaryTarget) throw new PrimaryEnvironmentDisabledError();
+  const url = new URL(requestUrl);
+  const current = new URL(primaryTarget.target.httpBaseUrl);
+  if (
+    url.origin === current.origin ||
+    url.origin === new URL(resolveHttpRequestBaseUrl(primaryTarget), window.location.href).origin
+  ) {
+    return requestUrl;
+  }
+  return new URL(`${url.pathname}${url.search}`, current).toString();
+}
+
 /** Null only for desktop with its local environment disabled; other hosts fall back to page origin. */
 export function readPrimaryEnvironmentTarget(
   desktopBootstrap?: DesktopEnvironmentBootstrap | null,

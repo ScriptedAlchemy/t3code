@@ -19,6 +19,8 @@ import {
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
   CommandId,
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
   MessageId,
   AuthSessionId,
   defaultInstanceIdForDriver,
@@ -34,6 +36,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
+  type PluginContextRecord,
   type PreviewAnnotationPayload,
   type ProviderOptionSelection,
   type ScopedThreadRef,
@@ -573,6 +576,68 @@ describe("composerDraftStore context persistence", () => {
 
   beforeEach(resetComposerDraftStore);
 
+  it("restores only referenced plugin chips in the original draft without reinserting their links", () => {
+    const store = useComposerDraftStore.getState();
+    const scope = { ...threadRef, projectId: ProjectId.make("project") };
+    const record: PluginContextRecord = {
+      version: 1,
+      kind: "plugin",
+      contextId: ComposerContextId.make("decision"),
+      pluginId: "example/plugin",
+      codecId: "citation",
+      schemaVersion: 1,
+      required: true,
+      scope,
+      scopePolicy: "block",
+      label: "Decision",
+      sources: [],
+      payload: "private reference",
+    };
+    const restore = { scope, records: new Map([[record.contextId, record]]) };
+    expect(store.addExtensionContext(threadRef, record)).toBe(true);
+    const prompt = store.getComposerDraft(threadRef)!.prompt;
+    store.setPrompt(threadRef, "");
+    expect(store.getComposerDraft(threadRef)?.extensionContexts ?? []).toEqual([]);
+    store.setPrompt(threadRef, prompt, restore);
+    const restored = store.getComposerDraft(threadRef)!;
+    expect(restored).toMatchObject({ prompt, extensionContexts: [record] });
+    store.setPrompt(threadRef, prompt + prompt, restore);
+    expect(store.getComposerDraft(threadRef)?.extensionContexts).toBe(restored.extensionContexts);
+    store.setPrompt(threadRef, prompt.replace("/plugin/", "/thread/"), restore);
+    expect(store.getComposerDraft(threadRef)?.extensionContexts ?? []).toEqual([]);
+    const other = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other"));
+    store.setPrompt(other, prompt, { ...restore, scope: { ...scope, ...other } });
+    expect(store.getComposerDraft(other)?.extensionContexts ?? []).toEqual([]);
+  });
+
+  it("registers pasted plugin chips without a second link, up to the record limit", () => {
+    const store = useComposerDraftStore.getState();
+    const record = (index: number): PluginContextRecord => ({
+      version: 1,
+      kind: "plugin",
+      contextId: ComposerContextId.make(`decision-${index}`),
+      pluginId: "example/plugin",
+      codecId: "citation",
+      schemaVersion: 1,
+      required: true,
+      scope: { ...threadRef, projectId: ProjectId.make("project") },
+      scopePolicy: "block",
+      label: "Decision",
+      sources: [],
+      payload: index,
+    });
+    store.setPrompt(threadRef, "Compare");
+    for (let index = 0; index < COMPOSER_CONTEXT_MAX_RECORDS; index++)
+      expect(store.addExtensionContext(threadRef, record(index), { appendReference: false })).toBe(
+        true,
+      );
+    const overflow = record(COMPOSER_CONTEXT_MAX_RECORDS);
+    expect(store.addExtensionContext(threadRef, overflow, { appendReference: false })).toBe(false);
+    const draft = store.getComposerDraft(threadRef);
+    expect(draft?.prompt).toBe("Compare");
+    expect(draft?.extensionContexts).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS);
+  });
+
   it("keeps cited extension requests scoped across reload, move, removal and send", () => {
     const scope = { ...threadRef, projectId: ProjectId.make("project") };
     const context = {
@@ -1015,6 +1080,78 @@ describe("composerDraftStore project draft thread mapping", () => {
   beforeEach(() => {
     resetComposerDraftStore();
   });
+
+  it.each(["block", "remove", "retain"])(
+    "recovers an inline plugin draft and honors %s on a project move",
+    (scopePolicy) => {
+      const store = useComposerDraftStore.getState();
+      store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+      const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+      const record = {
+        version: 1,
+        kind: "plugin",
+        contextId: "build",
+        pluginId: "example/build",
+        codecId: "excerpt",
+        schemaVersion: 1,
+        required: true,
+        scope: { ...projectRef, threadId },
+        scopePolicy,
+        label: "Build",
+        sources: [{ sourceId: "build", sourceRevision: "r1" }],
+        payload: { lines: ["done"] },
+        prepared: { releaseId: "v1", text: "Previous send", sources: [] },
+      };
+      const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+        {
+          ...saved,
+          draftsByThreadKey: {
+            [draftId]: {
+              prompt: "Review [Private](t3-context://v1/plugin/private)",
+              attachments: [],
+              extensionContexts: [
+                record,
+                ...["private", "unlinked"].map((contextId) => ({
+                  ...record,
+                  contextId,
+                  scope: { ...otherProjectRef, threadId },
+                  scopePolicy: "remove",
+                })),
+              ],
+            },
+          },
+        },
+        useComposerDraftStore.getInitialState(),
+      );
+      useComposerDraftStore.setState(hydrated);
+      const before = store.getComposerDraft(draftId);
+      expect(before?.prompt).toContain("Review");
+      expect(before?.prompt).not.toContain("plugin/private");
+      expect(before?.prompt).not.toContain("plugin/unlinked");
+      expect(before?.prompt).toContain("t3-context://v1/plugin/build");
+      expect(before?.extensionContexts).toEqual([record]);
+      expect(before?.extensionContext).toBeUndefined();
+      store.setProjectDraftThreadId(otherProjectRef, draftId, { threadId });
+      const after = store.getComposerDraft(draftId);
+      if (scopePolicy === "block") {
+        expect(store.getDraftSession(draftId)?.projectId).toBe(projectId);
+        expect(after).toBe(before);
+        return;
+      }
+      expect(store.getDraftSession(draftId)?.projectId).toBe(otherProjectId);
+      if (scopePolicy === "remove") {
+        expect(after?.prompt.trim()).toBe("Review");
+        expect(after?.extensionContexts ?? []).toEqual([]);
+      } else {
+        expect(after?.extensionContexts?.[0]?.payload).toEqual(record.payload);
+        expect(after?.extensionContexts?.[0]?.prepared).toBeUndefined();
+        store.setPrompt(draftId, `${after?.prompt} ![a.png](t3-context://v1/image/a)`);
+        expect(store.getComposerDraft(draftId)?.extensionContexts).toBe(after?.extensionContexts);
+        store.setPrompt(draftId, "Replaced");
+        expect(store.getComposerDraft(draftId)?.extensionContexts ?? []).toEqual([]);
+      }
+    },
+  );
 
   it("clears composer data for one environment without touching another", () => {
     const store = useComposerDraftStore.getState();

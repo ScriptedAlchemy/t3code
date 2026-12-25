@@ -30,6 +30,25 @@ function copiedText(target: Element) {
 }
 
 describe("ReadOnlySourcePreview", () => {
+  it("clears the host selection when another renderer replaces the preview", async () => {
+    const report = rs.fn<(value: string | null) => void>();
+    const source = "Selected source text";
+    await getSyntaxHighlighterPromise("text");
+    await using screen = await render(
+      <div className="flex h-50 flex-col">
+        <ReadOnlySourcePreview name="selected.txt" text={source} onSelectionChange={report} />
+      </div>,
+    );
+    const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
+    await rs.waitFor(() => expect(root.querySelector("[data-line]")?.textContent).toBe(source));
+    await asLocator(root.querySelector("[data-column-number]")!).click();
+    await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
+    await rs.waitFor(() => expect(report).toHaveBeenLastCalledWith(source));
+
+    await screen.rerender(<p>Replacement renderer</p>);
+    expect(report).toHaveBeenLastCalledWith(null);
+  });
+
   it("opens a find field on mod+f after a click in the file, as the editable view does", async () => {
     const source = 'export const needle = "findme";\n';
     await getSyntaxHighlighterPromise("typescript");

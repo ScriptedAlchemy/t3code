@@ -340,6 +340,8 @@ Every launch opens a copied historical thread database, confirms the seeded thre
 
 Screenshots of the saved account and the available Add flow, plus JSON asset, settings, and server-trace evidence, are uploaded as `federated-provider-packaged-linux`. The smoke modes are `--federated-grok`, `--federated-grok --grok-server-unavailable`, `--federated-provider-fixture`, and `--federated-provider-fixture --provider-release-mismatch`. The smoke helper owns the fixture artifact server on port `3102`; keep the Grok server on port `3101` running separately.
 
+The Grok launch that runs `--feature-transaction-smoke` also takes `--preview-origin-rules`. It adds a `browser.navigation.deny` rule at launch, so the renderer's build-time selection does not contain it and the desktop process must enforce it. Two loopback origins that differ only by port serve the pages. The allowed one must load, redirect and open a popup. Direct navigation, a redirect and a popup to the denied one must all fail without a request reaching it. The evidence is `preview-origin-rules.json`.
+
 Build the fixture before running these checks against a stock package. The packaged CLI installs fixture v2 locally in the first check and adds a publisher URL in the second. Each launch uses a new temporary home. The remote check verifies live web requests, desktop script policy and the Plugins page. CI uploads the evidence as `federated-provider-stock-linux`.
 
 ```sh
@@ -356,11 +358,14 @@ vp run --filter @t3tools/provider-fixture build:federation
 vp run --filter @t3tools/plugin-thread-context build:policy-recovery
 vp run --filter @t3tools/plugin-thread-context build:context
 vp run --filter @t3tools/plugin-thread-context build:conversation
+vp run --filter @t3tools/plugin-thread-context build:request-navigation
 vp run --filter @t3tools/plugin-thread-context build:index
 node scripts/smoke-policy-recovery.ts --executable "$APP_EXECUTABLE" --artifacts-dir policy-recovery-check
 ```
 
-A fourth launch runs one conversation through the app's own controls with five other plugins, installed first. Two add context to each prompt, one delegates a review and proposes follow-ups, one adds text to the draft, and one indexes from the composer. Partway through, the index plugin loses its helper; the rest must carry on. The check compares each accepted context plan with the stored user text and the input the provider reports.
+A fourth launch runs one conversation through the app's own controls with five of six other plugins, installed first. Two add context to each prompt, one delegates a review and proposes follow-ups, one adds text to the draft, and one indexes from the composer. Partway through, the index plugin loses its helper; the rest must carry on. The check compares each accepted context plan with the stored user text and the input the provider reports.
+
+The sixth plugin opens pending approvals by keyboard from its project page and its thread panel. The check covers a request in the same project, one owned by a child's child and one in another project, first in the packaged window and then in Chromium paired with the same server. Opening a request must focus it without answering it. A request that another client answers while it is opening must be refused, with focus left on the page. The host's own buttons then answer it, and the held provider turn ends only when that answer arrives. Install Playwright's Chromium first.
 
 The artifacts directory holds the public state compared at each stage, screenshots and the process IDs of each launch. CI includes it in `federated-provider-stock-linux`. The fixture cannot resume a session, so this does not cover turns that continue after a restart.
 
@@ -381,6 +386,8 @@ Only trusted plugins should run here. The browser checks the declared UI API and
 To try the plain-text editor in the staged example, set `selectedEditor` to `t3/composer-layout/plain-editor` in the UI selection. Remove that field to return to the built-in editor. Attachments, inline references and pending answers use the built-in editor. If the remote fails or unloads, the draft stays in the composer.
 
 A composer controller can also choose the model and plan mode for the draft it was given. Its snapshot has `interactionMode`, `modelSelection` and `availableModels`, which lists only the models the user could pick there. `requestInteractionMode` and `requestModelSelection` return `false` when the host refuses. It refuses without `orchestration:operate`, while the user answers a question, while a message waits to send or is being sent, for a model outside `availableModels`, for plan mode when the chosen provider does not support it, and after the draft changes or the plugin unloads. A started thread keeps its usual model restrictions, and a draft set to several models takes no single model choice. `requestSubmit` returns `false` until the snapshot shows the accepted choices.
+
+For asynchronous edits, check `actions.supportsExpectedRevision` before starting. Older hosts ignore revision options. Pass `{ expectedRevision: snapshot.revision }` as the last argument to any composer action to refuse it if the published snapshot has changed. Read the new snapshot before deciding whether to retry. The revision tracks rendered snapshots, so it cannot distinguish edits within a single render.
 
 The synchronous `composer.intent.validate` hook checks new drafts before dispatch, including drafts submitted to the queue and dictation that finishes after navigation. A missing required validator, an exception, or an asynchronous result blocks the send and keeps the draft. A validator that requires a service of another plugin blocks the send until that service has started. It does not wait for services its own plugin provides. Pending answers, Resume with an empty draft, and dispatch of previously queued work stay under host control.
 
@@ -409,7 +416,9 @@ In read-only workspace previews, `file.preview` supplies a checkout-relative `pa
 
 The feature installer also accepts one browser-only release. The [PR Lens instructions](https://scriptedalchemy.github.io/t3-plugins/) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
 
-Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. Use the build-time UI selection to choose a footer replacement.
+Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. To use an installed footer replacement, run `t3 plugins feature footer t3/composer-layout/compact`, or turn it on from the plugin's page in **Settings → Plugins**, then restart and reload. `t3 plugins feature footer default` restores the built-in footer. The editor is a separate choice, and a custom build's explicit `selectedReplacement` takes precedence.
+
+Before downgrading to a host without footer selection, run `t3 plugins feature footer default` on the newer host. Older hosts reject the saved footer field even when its plugin is disabled. Resetting the footer keeps the selected editor. The previous selection still contains the footer, so avoid `t3 plugins feature rollback` on the older host until another feature change replaces that selection.
 
 ### Choose an installed editor
 
@@ -622,7 +631,9 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature status` shows the saved selection and whether a previous one exists.
 - `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
 - `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Whenever a plugin leaves the selection, T3 first removes what the user allowed it: model use and Codex tools allowed for a project. A reinstall starts without them. Updating from the same registry and publisher, or disabling, keeps them. Files from another source count as a new plugin. Removing the last feature also clears the rollback selection.
-- `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
+- `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version. It uses the copy T3 saved at installation, so it works after the publisher removes that release. Uninstalling deletes the copy.
+
+[t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) keeps only the three newest published builds of each companion. A rebuild for a new plugin API or Effect version counts as a build. Peekaboo v2 therefore goes offline after two more Peekaboo builds. A host that already has v2 can still roll back to it, but no other host can install it. `apps/server/scripts/check-peekaboo-companion.ts` downloads both the current release and the one before it. After a Peekaboo release, move both pins forward before the older build is removed, or the check fails with a 404.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
 
@@ -758,9 +769,11 @@ vp run --filter @t3tools/plugin-thread-context build:thread-routing
 node apps/server/scripts/check-thread-routing-runtime.ts
 ```
 
-The review policy uses `after-message-plan` to add a `related-work.create` intent. Its domain declares no public commands. The host commits both start requests with the domain event and receipts. The child uses built-in chat. The check leaves provider and continuation workers off.
+The review policy uses `after-message-plan` to add a `related-work.create` intent. Its domain declares no public commands. The host commits both start requests with the domain event and receipts. The child uses built-in chat. This part leaves provider and continuation workers off.
 
-Expect an unavailable-plugin warning when the check reopens the database without the remote. The accepted command still replays and Stop remains available. The host skips routing for a stale follow-up. The next release records a new review. Look for `Thread routing passed` at the end.
+Expect an unavailable-plugin warning when the check reopens the database without the remote. The accepted command still replays and Stop remains available. The host skips routing for a stale follow-up. The next release records a new review.
+
+A second database checks replacement, where one owned child runs the message instead of its own thread. The child waits while the plugin is missing, and Stop still cancels it. When the plugin returns, a scripted provider sees exactly one start, and another reopen adds none. The check moves its own clock past the 30-second wait. Look for `Thread routing passed` at the end.
 
 ### Check a thread continuation after restart
 
@@ -831,7 +844,7 @@ The packaged Linux job builds with both `--transaction` and `--scoring`. Its tra
 
 #### Keep records for a project
 
-A format 23 or later release can declare `projectStorage` collections. The host stores their records per plugin and project, so every thread in the project reads the same ones. They remain in the host database when the plugin is disabled. Deleting the project blocks access without erasing them.
+A format 23 or later release can declare `projectStorage` collections. The host stores their records per plugin and project, so every thread in the project reads the same ones. Disabling a plugin keeps its records. Deleting a project blocks access immediately and schedules removal of its collections, records and commit history, even for disabled or uninstalled plugins.
 
 Every write names the collection revision it read, and a stale revision is refused. A command returns its writes in `projectWrites`. They commit with its state and receipt, or not at all. A task can also write through `FeatureProjectStorageWriter` while it holds its lease. That write commits before the task finishes, so a retry must reuse the same mutation ID and changes. The example's `settled` collection uses a task and `notes` uses a command.
 
@@ -1043,7 +1056,15 @@ Selected pages appear in Settings and, when declared, in the thread composer's E
 
 The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies. The fixture shows no server read by default. To exercise the bridge, build its remote with `EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and add `--server-read` to its selection command. That variant takes the Thread Context example's identity and gains a **Read server thread context** action, so run the server with that example's Node release from [Install a paired release](#install-a-paired-release). Opened from a thread's composer, the action shows the project and thread titles. Settings and project pages without a thread cannot read.
 
-A native release at format 2 can also share services with other native plugins. It declares `providedServices`, `requiredServices` and `optionalServices` with `native`-target tokens, and passes its implementations as the fourth argument of `defineNativePlugin`. A release that only provides services needs no pages. Any declaration implies the `services.scoped.v1` capability, so an installed binary without it refuses that release before fetching it and logs the missing capability. Format 1 releases cannot declare services and otherwise work as before. A binary that predates format 2 cannot read the format at all. Any format 2 entry, even a disabled one, makes it drop the whole selection, so send it only format 1 releases. Before you ship a format 2 release, build the Metro host bundle below and open the page on a device: no automated check covers either yet.
+To prove that bridge in the real app, build the Node release and run the device check against a disposable booted device with a freshly installed dev client. It starts its own server, reads from threads in two projects, then stops the server and expects the open page to report `unavailable`.
+
+```sh
+(cd examples/plugin-thread-context && vp exec rslib build --config rslib.node.config.ts)
+node scripts/check-native-federation-device.ts --server-read \
+  --platform ios --device SIMULATOR_UDID --out /tmp/t3-native-server-read
+```
+
+A native release at format 2 can also share services with other native plugins. It declares `providedServices`, `requiredServices` and `optionalServices` with `native`-target tokens, and passes its implementations as the fourth argument of `defineNativePlugin`. A release that only provides services needs no pages. Any declaration implies the `services.scoped.v1` capability, so an installed binary without it refuses that release before fetching it and logs the missing capability. Format 1 releases cannot declare services and otherwise work as before. A binary that predates format 2 cannot read the format at all. Any format 2 entry, even a disabled one, makes it drop the whole selection, so send it only format 1 releases. The native federation workflow compiles the format 2 fixture’s page, service provider and selected production host with Hermes on both platforms. A separate device check opens the page and calls the scoped service through development Metro. Before shipping, verify your own artifacts on a device with the intended host binary.
 
 A page calls `useNativePage().service(localId, definition, input, { signal })`. The host supplies the environment, project and thread from the route; a call can narrow that scope but never widen it. Pages open on the same scope share one provider instance, which closes with the last of them. Closing the page, going Back or withdrawing the release cancels its calls. Aborting one call leaves the others running. A page whose required provider is missing, disabled or incompatible shows the unavailable view, and the host logs why. If a provider fails while starting, or an optional one is absent, the call returns `unavailable`. Services run on the device, without project storage, feature state or an authenticated server session.
 
@@ -1066,6 +1087,8 @@ vp run bundle:federation --platform ios \
   --bundle-output ../../artifacts/native-host/main.jsbundle \
   --assets-dest ../../artifacts/native-host/assets
 ```
+
+The command then compiles the bundle with the Hermes compiler React Native ships and fails if the bundle does not compile or lacks the selected releases or its stamped runtime version. Native builds skip this check because they compile the bundle themselves.
 
 `expo export` rejects a selected build because the pinned adapter disables federation there. The Metro adapter is pinned to a Module Federation Core preview until a release supports Metro 0.87; keep the Metro peer pins aligned with Expo.
 

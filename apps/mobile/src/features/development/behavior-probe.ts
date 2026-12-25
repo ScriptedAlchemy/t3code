@@ -327,6 +327,59 @@ Object.assign(globalThis, {
       return true;
     },
     state: () => JSON.stringify(snapshot()),
+    /** The app's connection phase for an environment; null until a mounted screen reads it. */
+    connectionPhase(environmentId: import("@t3tools/contracts").EnvironmentId) {
+      const { environmentConnectionAtom } =
+        require("@t3tools/client-runtime/state/runtime") as typeof import("@t3tools/client-runtime/state/runtime");
+      const { connectionAtomRuntime } =
+        require("../../connection/runtime") as typeof import("../../connection/runtime");
+      const { AsyncResult } = require("effect/reactivity") as typeof import("effect/reactivity");
+      const { appAtomRegistry } =
+        require("../../state/atom-registry") as typeof import("../../state/atom-registry");
+      const connection = appAtomRegistry.get(
+        environmentConnectionAtom(connectionAtomRuntime, environmentId),
+      );
+      return AsyncResult.getOrElse(connection, () => null)?.[0].phase ?? null;
+    },
+    /** Read-only receipts for the real-app native federation acceptance run. */
+    async nativeFederation() {
+      const { currentNativePluginRegistry, nativePluginRuntimeVersion } =
+        require("../../federation/nativePlugins") as typeof import("../../federation/nativePlugins");
+      const { composerDraftsAtom } = require("../../state/use-composer-drafts") as {
+        composerDraftsAtom: Atom;
+      };
+      const { loadPreferences } =
+        require("../../persistence/imperative") as typeof import("../../persistence/imperative");
+      const { Linking } = require("react-native") as typeof import("react-native");
+      const drafts =
+        readAtom<Record<string, import("../../state/use-composer-drafts").ComposerDraft>>(
+          composerDraftsAtom,
+        );
+      return JSON.stringify({
+        route: route(),
+        initialURL: await Linking.getInitialURL(),
+        runtimeVersion: nativePluginRuntimeVersion,
+        pages: currentNativePluginRegistry()
+          .getSnapshot()
+          .map((entry) => ({
+            pluginId: entry.release.pluginId,
+            releaseId: entry.release.releaseId,
+            pageId: entry.declaration.localId,
+            status: entry.status,
+          })),
+        savedPage: (await loadPreferences()).nativePluginPage ?? null,
+        drafts: Object.fromEntries(
+          Object.entries(drafts).map(([key, draft]) => [
+            key,
+            {
+              text: draft.text,
+              context: draft.context ?? null,
+              attachmentCount: draft.attachments.length,
+            },
+          ]),
+        ),
+      });
+    },
     /** Removes these saved environments (and their cached threads) through the app's own command. */
     async forgetEnvironments(ids: ReadonlyArray<string>) {
       const { runAtomCommand } = require("@t3tools/client-runtime/state/runtime") as {

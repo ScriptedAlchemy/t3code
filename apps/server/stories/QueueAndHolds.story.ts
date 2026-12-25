@@ -1,5 +1,5 @@
 import { assert, describe, it } from "effect-rstest";
-import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import { ComposerContextId, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -45,6 +45,31 @@ describe("Spec: Queue and Holds", () => {
       );
     },
   );
+
+  it.effect("refuses to queue plugin context that was read for an immediate turn", () => {
+    const t1 = Thread.ref("queued-plugin-context");
+    return Story.make({ name: "queued-plugin-context" })(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "Compare [Build](t3-context://v1/plugin/build)", {
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                kind: "plugin",
+                contextId: ComposerContextId.make("build"),
+                label: "Build",
+                payload: { prepared: { releaseId: "v1", text: "Build passed", sources: [] } },
+              },
+            ],
+          },
+        }),
+      ),
+      Story.rejected("OrchestratorDispatchError", /cannot wait in the queue/),
+      Story.runs(t1, ["running"]),
+    );
+  });
 
   it.effect("releases held agent messages once a later run completes, not the user's", () => {
     const story = Story.make({ name: "queue-release-held-agent" });

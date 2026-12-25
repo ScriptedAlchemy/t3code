@@ -72,10 +72,11 @@ const run = (operation: Operation, output: unknown, limit = 2, inputRoots = root
       FeaturePlanners.FeaturePlanners,
       FeaturePlanners.FeaturePlanners.of({
         publish: () => Effect.void,
+        bind: () => Effect.die("Unexpected service binding"),
         invoke: (request) => {
           inputs.push(request.input);
-          return output === "unavailable"
-            ? Effect.fail(new FeatureServiceError({ reason: "unavailable" }))
+          return output === "unavailable" || output === "invalid-output"
+            ? Effect.fail(new FeatureServiceError({ reason: output }))
             : Effect.succeed(output);
         },
       }),
@@ -159,6 +160,7 @@ it.effect.each([
     output: { leaves: [{ start: -1, end: 1 }], rollups: [] },
   },
   { name: "unavailable planner", operation: "plan", output: "unavailable", reason: "unavailable" },
+  { name: "output its service rejected", operation: "search", output: "invalid-output" },
   {
     name: "scores",
     operation: "search",

@@ -62,6 +62,7 @@ export const FEATURE_SELECTION_PATH = "/federation/feature-plugins.json";
 export const BrowserFeatureSelection = Schema.Struct({
   format: Schema.Literal(1),
   selectedEditor: UiPluginSelection.fields.selectedEditor,
+  selectedReplacement: UiPluginSelection.fields.selectedReplacement,
   plugins: Schema.Array(
     Schema.Struct({
       enabled: Schema.Boolean,
@@ -81,6 +82,9 @@ export function projectBrowserFeatures(selection: ActiveFeatureSelection): Brows
   return {
     format: 1,
     ...(selection.selectedEditor === undefined ? {} : { selectedEditor: selection.selectedEditor }),
+    ...(selection.selectedReplacement === undefined
+      ? {}
+      : { selectedReplacement: selection.selectedReplacement }),
     plugins: selection.plugins.flatMap(({ enabled, release }) => {
       if ("operations" in release && !isHostedFeatureRelease(release)) return [];
       const browser = projectFeatureUiRelease(release);

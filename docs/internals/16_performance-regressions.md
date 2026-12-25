@@ -80,6 +80,34 @@ Anthropic API and the real `claude` CLI:
 - Test macOS, Windows, and Linux with `--no-agent-scope`: Linux systemd agent scopes mask
   per-process polling paths that other platforms run.
 
+On Linux, the last run’s `memorySamples` separate the server, each descendant and the server’s
+cgroup. Reading them wrongly is easy:
+
+- Compare `working.active` with `working.completed` at the same thread count. The client stays
+  connected for both, but only the completed sample waits for the idle time before its forced GC.
+  Threads outside that window sit idle, so their providers can exit between the two samples.
+- Compare `soak.beforeRetire` with the next `soak.retired`, using the matching `soakRetirements`
+  entry. Providers exit after a while idle, so the retiring thread runs one more turn first to keep
+  its process live. Other threads’ providers can still exit between the samples: subtract the
+  processes in `unrelatedExits` from the first sample. Leave `unattributedExits` out of the
+  comparison because their thread is unknown. Older reports include them in `unrelatedExits`.
+  A missing comparison means the server changed or a process identity could not be verified.
+  An empty `retiring` list means no process
+  could be tied to the thread (an older checkout, or an unreadable environment), so do not credit
+  that pair’s savings to retirement.
+- Match processes by pid and `startTicks`, since the kernel reuses pids. Missing counters are null.
+- Subtracting exits corrects process memory, not everything. The server’s own heap also drops when
+  an unrelated provider ends, PSS moves to the remaining sharers when one exits, and processes that
+  start or live entirely between two samples are not listed.
+- Cgroup counters cover the server’s `cgroupPath` and every group below it. That can include
+  unrelated processes and file cache, and exits cannot be subtracted from it. Agent scopes put
+  descendants under another path, outside those counters; `--no-agent-scope` keeps them inside.
+- Check `swapBytes` alongside RSS. A drop in resident pages can reflect swapping. Process
+  `VmSwap` excludes shared memory. The cgroup reports current swap and, where available,
+  `peakSwapBytes`. Older reports omit these fields.
+- A cgroup peak covers the group’s entire lifetime. Never add it to process memory, or sum process
+  high-water marks as a simultaneous peak. Heap snapshots also raise RSS.
+
 ## Client switch metrics
 
 `report:client` builds the web app for production, seeds a server with replayed threads (no paid

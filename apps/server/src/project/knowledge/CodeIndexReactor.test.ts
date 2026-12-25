@@ -308,6 +308,8 @@ interface Harness {
   /** Resolves once the sweep asks whether a worktree has an index. */
   readonly indexChecked: Effect.Effect<void>;
   readonly settings: PubSub.PubSub<ServerSettings>;
+  /** Events sent that the reactor has not taken. */
+  readonly unreadEvents: Effect.Effect<number>;
   /** The next effect the reactor asks for, waiting for it if needed. */
   readonly next: Effect.Effect<string>;
   /** Sends a sentinel and returns every effect recorded before it. */
@@ -436,6 +438,7 @@ function reactorHarness(options: {
       finishMaintenanceRun: Queue.offer(reports, null).pipe(Effect.asVoid),
       indexChecked: Deferred.await(indexChecked),
       settings,
+      unreadEvents: Queue.size(events),
       next: Queue.take(effects),
       // Events process in order, so the sentinel's effect proves every earlier one finished.
       effectsBeforeSentinel: Queue.offer(events, sentinelEvent(SENTINEL)).pipe(
@@ -452,12 +455,24 @@ describe("CodeIndexReactor", () => {
     "keeps orphan cleanup without watching agent runs when a project plugin owns indexing",
     () =>
       Effect.gen(function* () {
+        const settled = shell({ settledOverride: "settled", settledAt: at(-60_000) });
+        const running = shell({ id: ThreadId.make("thread-root"), worktreePath: null });
         const harness = yield* reactorHarness({
-          threads: [],
+          threads: [settled, running],
+          projectRoots: ["/projects/app"],
           projectPlugin: true,
-          orphanOwners: [WORKTREE],
+          indexed: ["/projects/app", WORKTREE],
+          orphanOwners: ["/projects/app", "/worktrees/gone"],
         });
-        assert.deepEqual(yield* harness.orphansRejected, [WORKTREE]);
+        yield* harness.send(sentinelEvent(PROJECT_ID));
+        yield* harness.send(runEvent(RunId.make("run-1"), "running"));
+        yield* harness.send(settledEvent(settled));
+        // The project's own index from before the plugin stays for switching back.
+        assert.deepEqual(yield* harness.orphansRejected, ["/worktrees/gone"]);
+        assert.equal(yield* harness.next, `remove:${WORKTREE}`);
+        yield* harness.finishMaintenanceRun;
+        assert.equal(yield* harness.next, `remove:${WORKTREE}`);
+        assert.equal(yield* harness.unreadEvents, 3);
       }),
   );
 

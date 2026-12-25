@@ -11207,7 +11207,6 @@
     " para guardarlo."
   ],
   "bec1ad1f8e0c8823": "Tu edición sigue en el cuadro de mensaje.",
-  "6523120a122f473a": "Demasiado contexto",
   "13e193600720c760": "Chat lateral no iniciado",
   "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Haz una pregunta aparte",
@@ -13478,6 +13477,7 @@
   "af3f008d527296eb": "Detener la entrada de voz",
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
+  "290f5c80b4627e65": "Parte del contexto no está disponible. Elimínala del borrador y vuelve a intentarlo.",
   "6cd19936ba9f9f89": "Reintentar dictado",
   "136e886dfbe5951a": "La grabadora de voz no está lista. Inténtalo de nuevo.",
   "8aa3e3ac3bbc5255": "Actualiza T3 Code para transcribir en un entorno.",

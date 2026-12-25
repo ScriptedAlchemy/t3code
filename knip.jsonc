@@ -48,6 +48,7 @@
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
+        "check-native-federation-device.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
         "prove-scenario.ts",
@@ -126,6 +127,8 @@
         "src/preview-pip-preload.ts!",
         "src/mac-permission-preload.ts!",
         "src/preview/Annotation.css!",
+        // Models for the TLA-ts command line.
+        "src/**/*.tla.ts",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.
@@ -138,7 +141,7 @@
         "src/epubPreviewMain.tsx!",
         "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
-        "test/fixtures/plugin-host/{alpha,beta,child}.tsx",
+        "test/fixtures/plugin-host/{alpha,beta,child,context}.tsx",
         "test/*.renders.tsx",
         "test/*.rstack.config.ts",
         "rstack.config.ts",
@@ -176,6 +179,7 @@
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
         "scripts/federation-cli.cjs",
+        "scripts/check-federation-bundles.mjs",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
       ],
@@ -191,10 +195,12 @@
       "entry": [
         "index.js!",
         "native.js!",
+        "services.js!",
         "label.js",
         "metro.config.js",
         "babel.config.js",
         "selection.mjs",
+        "serve.mjs",
       ],
       // The generated remote entry imports the runtime; Babel and Expo resolve these producer peers by path.
       "ignoreDependencies": ["@module-federation/metro", "@module-federation/runtime", "expo"],
@@ -255,13 +261,18 @@
         "src/conversationServer.ts!",
         "src/draftClient.tsx!",
         "src/policyRecoveryServer.ts!",
+        "src/requestNavigation{Client,Server}.{ts,tsx}!",
         "src/threadPolicyServer.ts!",
         "src/projectReadsServer.ts!",
+        "src/projectSearchClient.tsx!",
+        "src/projectSearchServer.ts!",
         "src/threadRoutingServer*.ts!",
         "src/threadContinuationServer.ts!",
         "src/threadPolicyControls.tsx!",
         "src/context{Notes,Policy}Server.ts!",
         "resources/index.mjs!",
+        "resources/project-worker.mjs!",
+        "resources/project-search-worker.mjs!",
         "resources/worktree-marker.mjs!",
       ],
       "ignoreIssues": {
@@ -271,8 +282,11 @@
         "src/conversationServer.ts": ["exports"],
         "src/draftClient.tsx": ["exports"],
         "src/policyRecoveryServer.ts": ["exports"],
+        "src/requestNavigation{Client,Server}.{ts,tsx}": ["exports"],
         "src/threadPolicyServer.ts": ["exports"],
         "src/projectReadsServer.ts": ["exports"],
+        "src/projectSearchClient.tsx": ["exports"],
+        "src/projectSearchServer.ts": ["exports"],
         "src/threadRoutingServer*.ts": ["exports"],
         "src/threadContinuationServer.ts": ["exports"],
         "src/threadPolicyControls.tsx": ["exports"],
@@ -301,7 +315,7 @@
       "entry": [
         "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!",
         // rstack.shared.ts names these setup files by path.
-        "src/testing/{i18n,providerEnv}.ts",
+        "src/testing/{i18n,processProbe,providerEnv}.ts",
       ],
     },
     "packages/effect-acp": {

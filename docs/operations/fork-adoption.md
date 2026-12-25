@@ -8,6 +8,8 @@ Use this offline command to prepare one `t3-project-adoption-v1` capture. It doe
    - `9f2b4fa64bfb7222973145fb1f636056766c34d0` for the stock fork.
    - `f43faaadad01125a4b1466add2f7025c2d688ef9` for the later fork with the combined feature ledger.
    - `831d177bb14e742d355c10727a2d9efe43c54286` for Nightly `0.1.17-nightly.20261223.407`.
+   - `3f551820a0e6bf1a2b34ab8f96241fccff5fa32b` for Nightly `0.1.17-nightly.20261224.431`.
+   - `54831c7a768c46c92e1764487b6fb6be0c63f62f` for Nightly `0.1.17-nightly.20261224.441`.
    - `f5756dadd589deab5ee6422b9b7ecea91de496c6` and `c21c66557f50829c4da1bfc79f03c32a365c880f` for the December 23 fork builds.
 2. Stop writes on the source. Obtain a consistent, closed SQLite backup in a private directory. Use a standalone file, not the live profile or the main file from a running WAL database. Never discard journals to make the check pass.
 3. Confirm the original environment and project IDs from trusted source records. SQLite alone cannot attest to the build, environment, or freshness. Pick a separate target environment with the same project ID. Preserve the original thread, message, run, and tool item IDs there. Names and checkout paths do not establish identity.
@@ -29,7 +31,7 @@ Keep the JSON receipt from stdout in a separate trusted channel with the source 
 
 Treat the raw capture as sensitive. It contains saved facts, surviving history and reasons, command receipts, and the source's historical content digests, even for forgotten facts. It excludes summary prose, delivery excerpts, and transcript bodies. Do not attach it to a ticket or send it to a model.
 
-The command compares the ordered migration IDs and names and the full non-SQLite schema against the selected build. The December 23 builds require both the core and federation ledgers. They accept the exact fresh schema and the upgrade variant that predates the JSON check on the slash command index. The command rejects the pilot ledger, partial histories and other schema changes. It never runs migrations. Do not edit receipts or try another build ID to bypass a refusal. A capture over 64 MiB or a single row over 256 KiB fails as a unit. Keep the capture intact. The converter also checks the size of each decision with its history and each summary before storage.
+The command compares the ordered migration IDs and names and the full non-SQLite schema against the selected build. The December 23 and 24 builds require both the core and federation ledgers. Nightly 441 also requires federation migration 158, which the earlier builds refuse. These builds accept the exact fresh schema and the upgrade variant that predates the JSON check on the slash command index. The command rejects the pilot ledger, partial histories and other schema changes. It never runs migrations. Do not edit receipts or try another build ID to bypass a refusal. A capture over 64 MiB or a single row over 256 KiB fails as a unit. Keep the capture intact. The converter also checks the size of each decision with its history and each summary before storage.
 
 A curator can retire several facts in favor of the same existing fact. The exporter checks the final curator event, the reviewed facts and the replacement ID before accepting a one-way link. An ordinary replacement still needs a reciprocal link.
 

@@ -1,5 +1,12 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+// oxlint-disable effecttsgo/node-builtin-import -- Answers a login challenge from a real local server.
+import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+import * as NodeProcess from "node:process";
+import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import {
+  lanDiscoveryProofMessage,
+  SERVER_EXIT_CODE_PORT_IN_USE,
   SERVER_EXIT_CODE_RESTART_REQUESTED,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
 } from "@t3tools/contracts";
@@ -18,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import { rs } from "@rstest/core";
@@ -38,6 +46,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
+import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
 
@@ -143,8 +152,11 @@ function layerPool(
     readonly state?: DesktopState.DesktopState["Service"];
     readonly relaunch?: DesktopLifecycle.DesktopLifecycle["Service"]["relaunch"];
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
+    readonly configuredPort?: string;
+    readonly serverExposure?: Partial<DesktopServerExposure.DesktopServerExposure["Service"]>;
+    readonly net?: Partial<NetService.NetServiceShape>;
   } = {},
-): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
+): Layer.Layer<DesktopBackendPool.DesktopBackendPool | DesktopState.DesktopState> {
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -159,7 +171,12 @@ function layerPool(
           resourcesPath: "/missing/resources",
           runningUnderArm64Translation: false,
         }).pipe(
-          Layer.provide(DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+          Layer.provide(
+            DesktopConfig.layerTest({
+              T3CODE_HOME: "/test-home",
+              ...(options.configuredPort && { T3CODE_PORT: options.configuredPort }),
+            }),
+          ),
           Layer.provideMerge(
             Layer.merge(
               Path.layer,
@@ -207,7 +224,8 @@ function layerPool(
           updateCancellations: Stream.empty,
         }),
         DesktopBrowserHost.layer,
-        Layer.mock(NetService.NetService, {}),
+        Layer.mock(NetService.NetService, options.net ?? {}),
+        Layer.mock(DesktopServerExposure.DesktopServerExposure, options.serverExposure ?? {}),
         Layer.succeed(DesktopBackendConfiguration.DesktopBackendConfiguration, {
           resolvePrimary:
             options.resolvePrimary ??
@@ -220,7 +238,7 @@ function layerPool(
         } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"]),
         DesktopAppSettings.layerTest(),
         DesktopManagedPolicy.layerTest(),
-        NodeCrypto.layer,
+        NodeCryptoServices.layer,
         options.state
           ? Layer.succeed(DesktopState.DesktopState, options.state)
           : DesktopState.layer,
@@ -411,6 +429,300 @@ describe("DesktopBackendPool", () => {
           assert.deepEqual(fixture.removed, [markerPath]);
         }).pipe(Effect.provide(fixture.layer));
       }),
+  );
+
+  it.effect.each([
+    { name: "moves to the next free port", configured: undefined, taken: 1, used: [3774, 3776] },
+    {
+      name: "leaves the WSL backend's port alone",
+      configured: undefined,
+      taken: 1,
+      reserved: 3776,
+      used: [3774, 3777],
+    },
+    { name: "gives up after five moves", configured: undefined, taken: Infinity, used: 6 },
+    { name: "keeps a configured port and says it is taken", configured: "3774", taken: 1, used: 1 },
+  ])("when another app takes its port, $name", ({ configured, taken, reserved, used }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const portRef = yield* Ref.make(3774);
+        const started: number[] = [];
+        const reloaded = yield* Deferred.make<void>();
+        const layer = layerPool(Ref.makeUnsafe("Local"), {
+          ...(configured && { configuredPort: configured }),
+          resolvePrimary: Ref.get(portRef).pipe(
+            Effect.map((port) => ({
+              ...runningConfig,
+              // Only the app's own server can write to this pipe.
+              bootstrap: { ...runningConfig.bootstrap, port, desktopTelemetryControlFd: 5 },
+              httpBaseUrl: new URL(`http://127.0.0.1:${port}`),
+            })),
+          ),
+          serverExposure: {
+            backendConfig: Ref.get(portRef).pipe(
+              Effect.map((port) => ({
+                port,
+                bindHost: "127.0.0.1",
+                httpBaseUrl: new URL(`http://127.0.0.1:${port}`),
+                tailscaleServeEnabled: false,
+                tailscaleServePort: 443,
+              })),
+            ),
+            configureFromSettings: ({ port }) =>
+              Ref.set(portRef, port).pipe(
+                Effect.as({
+                  mode: "local-only" as const,
+                  endpointUrl: null,
+                  advertisedHost: null,
+                  tailscaleServeEnabled: false,
+                  tailscaleServePort: 443,
+                }),
+              ),
+          },
+          // Something else already listens on 3775.
+          net: { canListenOnHost: (port) => Effect.succeed(port !== 3775) },
+          // Another app's server answers on the taken port, so nothing may be asked there.
+          httpClient: HttpClient.make(() => Effect.die("a request to another app's server")),
+          onMainContentsCommand: () => Deferred.succeed(reloaded, undefined).pipe(Effect.asVoid),
+          spawner: ChildProcessSpawner.make(() =>
+            Effect.gen(function* () {
+              started.push(yield* Ref.get(portRef));
+              const exitCode =
+                started.length <= taken
+                  ? Effect.succeed(ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_PORT_IN_USE))
+                  : Effect.never;
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(started.length),
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                exitCode,
+                exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+                isRunning: Effect.succeed(true),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () =>
+                  started.length <= taken
+                    ? Stream.empty
+                    : Stream.make(new TextEncoder().encode('{"version":1,"type":"serverReady"}\n')),
+                unref: Effect.succeed(Effect.void),
+              });
+            }),
+          ),
+        });
+        yield* Effect.gen(function* () {
+          const pool = yield* DesktopBackendPool.DesktopBackendPool;
+          const primary = yield* pool.primary;
+          if (reserved !== undefined) {
+            yield* pool.register({
+              id: DesktopBackendPool.BackendInstanceId("wsl:Ubuntu"),
+              label: Effect.succeed("WSL"),
+              port: reserved,
+              configResolve: Effect.never,
+            });
+          }
+          const { primaryBackendStartup } = yield* DesktopState.DesktopState;
+          yield* primary.start;
+          assert.isFalse((yield* primary.snapshot).ready);
+          if (Array.isArray(used)) {
+            assert.isTrue(yield* primary.waitForReady(Duration.infinity));
+            assert.deepStrictEqual(started, used);
+            // The main window read the old address while it loaded.
+            yield* Deferred.await(reloaded);
+            const config = Option.getOrThrow(yield* primary.currentConfig);
+            assert.equal(config.httpBaseUrl.port, String(used.at(-1)));
+            return;
+          }
+          const failure = yield* SubscriptionRef.changes(primaryBackendStartup).pipe(
+            Stream.filter((startup) => startup._tag === "Failing"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust(Duration.millis(100));
+          const report = Option.getOrThrow(yield* Fiber.join(failure));
+          assert.equal(report.kind, "port-in-use");
+          assert.include(report.reason, String(started.at(-1)));
+          assert.equal(new Set(started).size, used);
+          assert.equal(started[0], 3774);
+        }).pipe(Effect.provide(layer));
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each([
+    { name: "waits for the owner of its home to publish itself", publishes: true },
+    { name: "reports an owner that never does", publishes: false },
+  ])("a backend refused by a shared home $name", ({ publishes }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const errorBox = yield* Deferred.make<string>();
+        const looked = yield* Queue.unbounded<void>();
+        let looks = 0;
+        const exitCode = Effect.succeed(
+          ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+        );
+        const layer = layerPool(Ref.makeUnsafe("Local"), {
+          config: {
+            ...runningConfig,
+            bootstrap: { ...runningConfig.bootstrap, desktopTelemetryControlFd: 5 },
+          },
+          fileSystem: {
+            exists: () => Effect.succeed(true),
+            // The owner holds the lock for seconds before its server is ready and writes this.
+            readFileString: (path) =>
+              path !== runtimePath
+                ? Effect.succeed("")
+                : Queue.offer(looked, undefined).pipe(
+                    Effect.map(() =>
+                      publishes && ++looks > 2
+                        ? JSON.stringify({ pid: NodeProcess.pid, port: 3773 })
+                        : "",
+                    ),
+                  ),
+          },
+          spawner: ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(123),
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                exitCode,
+                exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              }),
+            ),
+          ),
+          onErrorBox: (_title, content) => Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
+        });
+        yield* Effect.gen(function* () {
+          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+          yield* primary.start;
+          yield* Queue.take(looked);
+          assert.isFalse(yield* Deferred.isDone(errorBox));
+          // Quitting must not wait for the owner.
+          yield* primary.stop();
+          yield* TestClock.adjust(Duration.seconds(30));
+          const message = yield* Deferred.await(errorBox);
+          // This owner cannot be connected to, but it was found.
+          assert.equal(message.includes(`PID ${NodeProcess.pid}`), publishes, message);
+        }).pipe(Effect.provide(layer));
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("logs in to the server that replaced a shared home's owner, and revokes the old", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const environmentId = "bde15824-93d9-4339-a70a-599fcbe36b27";
+        const key = Buffer.alloc(32, 1);
+        const startOwner = Effect.gen(function* () {
+          const server = NodeHttp.createServer(async (request, response) => {
+            const chunks = [];
+            for await (const chunk of request) chunks.push(chunk);
+            const { nonce } = JSON.parse(Buffer.concat(chunks).toString());
+            const { port } = server.address() as NodeNet.AddressInfo;
+            const proof = NodeCrypto.createHmac("sha256", key)
+              .update(lanDiscoveryProofMessage(nonce, environmentId, "127.0.0.1", port))
+              .digest("base64url");
+            response.end(JSON.stringify({ proof }));
+          });
+          yield* Effect.acquireRelease(
+            Effect.promise(
+              () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+            ),
+            () =>
+              Effect.sync(() => {
+                server.close();
+                server.closeAllConnections();
+              }),
+          );
+          return (server.address() as NodeNet.AddressInfo).port;
+        });
+        let port = yield* startOwner;
+        const movedPort = yield* startOwner;
+        const sessionIds = [
+          "9f907b0c-c099-47b3-8568-eb4594cf5ef1",
+          "9f907b0c-c099-47b3-8568-eb4594cf5ef2",
+        ];
+        let ownerPid = NodeProcess.pid;
+        const commands: string[] = [];
+        const layer = layerPool(Ref.makeUnsafe("Local"), {
+          fileSystem: {
+            exists: () => Effect.succeed(true),
+            readFileString: (path) =>
+              Effect.sync(() =>
+                path === runtimePath
+                  ? JSON.stringify({ pid: ownerPid, port, managedPolicy: null })
+                  : path.endsWith("environment-id")
+                    ? environmentId
+                    : "",
+              ),
+          },
+          spawner: ChildProcessSpawner.make((command) =>
+            Effect.sync(() => {
+              const args = command._tag === "StandardCommand" ? command.args : [];
+              const issued = commands.filter((entry) => entry.startsWith("issue")).length;
+              const issue = args.includes("issue");
+              commands.push(
+                issue
+                  ? `issue ${args[args.indexOf("--subject") + 1]}`
+                  : `revoke ${args[args.indexOf("revoke") + 1]}`,
+              );
+              const output = issue
+                ? JSON.stringify({
+                    sessionId: sessionIds[issued],
+                    token: `${issued}.${key.toString("base64url")}`,
+                  })
+                : "";
+              const stdout = Stream.make(new TextEncoder().encode(output));
+              const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0));
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                stdout,
+                stderr: Stream.empty,
+                all: stdout,
+                exitCode,
+                exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              });
+            }),
+          ),
+        });
+        yield* Effect.gen(function* () {
+          const pool = yield* DesktopBackendPool.DesktopBackendPool;
+          const readToken = pool.attachedHomeOwner.pipe(
+            Effect.map((session) => Option.getOrThrow(session).token.split(".")[0]),
+          );
+          assert.isTrue(yield* pool.connectToHomeOwner);
+          assert.isFalse(yield* pool.followHomeOwner);
+          assert.equal(yield* readToken, "0");
+          ownerPid = NodeProcess.ppid;
+          port = movedPort;
+          assert.isTrue(yield* pool.followHomeOwner);
+          assert.equal(yield* readToken, "1");
+          // Pages read the owner's address from the session.
+          assert.equal(Option.getOrThrow(yield* pool.attachedHomeOwner).port, movedPort);
+          assert.isFalse(yield* pool.followHomeOwner);
+          assert.deepStrictEqual(commands, [
+            "issue desktop-shared-home",
+            "issue desktop-shared-home",
+            `revoke ${sessionIds[0]}`,
+          ]);
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
   );
 
   it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>

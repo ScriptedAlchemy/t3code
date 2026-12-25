@@ -76,6 +76,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   const pendingClosedSessionIds = new Set<number>();
   // Other sessions keep the worker alive, so an abandoned generation must be interrupted here.
   const textGenerations = new Map<number, Fiber.Fiber<unknown, unknown>>();
+  const textGenerateApprovals = new Map<number, Deferred.Deferred<void>>();
   const activeRuns = new Map<
     number,
     { readonly sessionId: number; readonly run: CursorAgentSdk.CursorAgentSdkRun }
@@ -474,8 +475,15 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       }
 
       case "textGenerate": {
+        const approval = yield* Deferred.make<void>();
+        if (req.awaitDispatch) textGenerateApprovals.set(req.id, approval);
+        const beforeSend = req.awaitDispatch
+          ? Effect.sync(() => writeMessage({ type: "textGenerateReady", id: req.id })).pipe(
+              Effect.andThen(Deferred.await(approval)),
+            )
+          : undefined;
         const fiber = yield* Effect.forkIn(
-          runCursorTextGenerationInProcess(req).pipe(
+          runCursorTextGenerationInProcess(req, beforeSend).pipe(
             Effect.provideService(CursorSdk.CursorSdk, cursorSdk),
           ),
           workerScope,
@@ -485,6 +493,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           Effect.ensuring(
             Effect.sync(() => {
               textGenerations.delete(req.id);
+              textGenerateApprovals.delete(req.id);
             }),
           ),
         );
@@ -503,6 +512,13 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           ok: true,
           result: serializeRunResult(exit.value),
         });
+        return;
+      }
+
+      case "approveTextGenerate": {
+        const approval = textGenerateApprovals.get(req.textGenerateId);
+        if (approval !== undefined) yield* Deferred.succeed(approval, undefined);
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
         return;
       }
 

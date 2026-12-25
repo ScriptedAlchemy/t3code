@@ -6,6 +6,7 @@ import type {
   ModelEvaluationVerdict,
   ProjectFactVerdict,
   ProjectId,
+  ServerProviderAuth,
   PullRequestReviewGuide,
   TextGenerationError,
   TextGenerationOperation,
@@ -258,6 +259,8 @@ export interface FeatureGenerationInput {
 /** A provider declares the operations it implements; the application facade validates each call. */
 export interface ProviderTextGenerationRuntime extends ProviderTextGeneration {
   readonly supportedOperations: ReadonlyArray<TextGenerationOperation>;
+  /** Filter the choices shown for consent and recheck the same restriction before dispatch. */
+  readonly supportsFeatureGeneration?: (model: string, auth: ServerProviderAuth) => boolean;
   /** Opt in only when one fresh, noninteractive, tool-less invocation runs the exact selected
    * model on this instance's own login, without model fallback or transport retries. Feature
    * providers call it directly; the application text generation facade never routes to it. */

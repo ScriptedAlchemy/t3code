@@ -3,6 +3,7 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
 } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -28,7 +29,9 @@ import { ChildProcessSpawner } from "effect/process";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
+import * as DesktopBackendPort from "./DesktopBackendPort.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
+import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../app/DesktopLifecycle.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -45,6 +48,9 @@ import { m } from "../i18n/messages.ts";
 
 const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-pool");
+
+const MAX_PORT_MOVES = 5;
+const HOME_OWNER_LOGIN_RETRY_MS = 15_000;
 
 const makeRecovery = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -107,6 +113,8 @@ export class DesktopBackendPool extends Context.Service<
     readonly primary: Effect.Effect<DesktopBackendInstance>;
     readonly attachedHomeOwner: Effect.Effect<Option.Option<DesktopHomeOwner.HomeOwnerSession>>;
     readonly connectToHomeOwner: Effect.Effect<boolean>;
+    /** Logs in again if another server owns the home by now. True when the session was replaced. */
+    readonly followHomeOwner: Effect.Effect<boolean>;
     readonly register: (
       spec: BackendInstanceSpec,
     ) => Effect.Effect<DesktopBackendInstance, DesktopBackendPoolInstanceAlreadyRegisteredError>;
@@ -128,6 +136,7 @@ export type BackendInstanceFactoryRequirements =
 
 interface ActiveRegisteredInstance {
   readonly _tag: "Active";
+  readonly port?: number;
   readonly instance: DesktopBackendInstance;
   readonly scope: Option.Option<Scope.Closeable>;
 }
@@ -158,7 +167,8 @@ export const layer = Layer.effect(
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const { primaryBackendStartup, databaseMigrationProgress, heldProviderPlugins } =
+    const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+    const { primaryBackendStartup, databaseMigrationProgress, heldProviderPlugins, quitting } =
       yield* DesktopState.DesktopState;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const lifecycleContext =
@@ -212,11 +222,12 @@ export const layer = Layer.effect(
     const updateMarkerWait = yield* FiberHandle.make<void>();
 
     // The main window loads during startup and reads the primary endpoint once; a Windows fallback
-    // before the first readiness replaces the WSL endpoint it read.
+    // before the first readiness, or a new port, replaces the endpoint it read.
     let primaryWasReady = false;
     let reloadMainOnReady = false;
     const reloadStaleMain = Effect.suspend(() => {
       primaryWasReady = true;
+      portMoves = 0;
       if (!reloadMainOnReady) return Effect.void;
       reloadMainOnReady = false;
       return desktopWindow.runMainContentsCommand("reload");
@@ -264,11 +275,55 @@ export const layer = Layer.effect(
     );
 
     const attachedHomeOwner = yield* Ref.make(Option.none<DesktopHomeOwner.HomeOwnerSession>());
-    const connectToHomeOwner = Effect.gen(function* () {
+    // Closing a session's scope revokes it.
+    let homeSessionScope: Scope.Closeable | undefined;
+    const logInToHomeOwner = Effect.fn("desktop.backendPool.logInToHomeOwner")(function* (
+      owner: DesktopHomeOwner.HomeOwner,
+    ) {
+      const previous = homeSessionScope;
+      const scope = yield* Scope.fork(layerScope);
+      const session = yield* DesktopHomeOwner.authenticateHomeOwner(owner).pipe(
+        Scope.provide(scope),
+      );
+      if (Option.isNone(session)) {
+        yield* Scope.close(scope, Exit.void);
+        return session;
+      }
+      homeSessionScope = scope;
+      yield* Ref.set(attachedHomeOwner, session);
+      if (previous !== undefined) yield* Scope.close(previous, Exit.void);
+      return session;
+    });
+    let refused = { pid: 0, until: 0 };
+    const followHomeOwner = Effect.gen(function* () {
+      const attached = yield* Ref.get(attachedHomeOwner);
       const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
-      const session = Option.isSome(owner)
-        ? yield* DesktopHomeOwner.authenticateHomeOwner(owner.value)
-        : Option.none();
+      if (
+        Option.isNone(attached) ||
+        Option.isNone(owner) ||
+        (owner.value.pid === attached.value.pid && owner.value.port === attached.value.port)
+      ) {
+        return false;
+      }
+      // Each login starts two processes.
+      const now = yield* Clock.currentTimeMillis;
+      if (refused.pid === owner.value.pid && now < refused.until) return false;
+      const replaced = Option.isSome(yield* logInToHomeOwner(owner.value));
+      if (!replaced) {
+        refused = {
+          pid: owner.value.pid,
+          until: (yield* Clock.currentTimeMillis) + HOME_OWNER_LOGIN_RETRY_MS,
+        };
+      }
+      return replaced;
+    }).pipe(
+      Effect.provideContext(homeOwnerContext),
+      Effect.withSpan("desktop.backendPool.followHomeOwner"),
+    );
+    const connectToHomeOwner = Effect.gen(function* () {
+      const owner = yield* DesktopHomeOwner.awaitLiveHomeOwner();
+      const session = Option.isSome(owner) ? yield* logInToHomeOwner(owner.value) : Option.none();
+      if (yield* Ref.get(quitting)) return false;
       if (Option.isNone(session)) {
         yield* electronDialog.showErrorBox(
           m(msg("This T3 home is unavailable")),
@@ -277,17 +332,47 @@ export const layer = Layer.effect(
         yield* electronApp.quit;
         return false;
       }
-      yield* Ref.set(attachedHomeOwner, session);
       yield* reloadStaleMain;
       yield* desktopWindow.handleBackendReady(new URL(`http://127.0.0.1:${session.value.port}/`));
       yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" });
       return true;
     }).pipe(
-      Scope.provide(layerScope),
       Effect.provideContext(homeOwnerContext),
       Effect.orDie,
       Effect.withSpan("desktop.backendPool.connectToHomeOwner"),
     );
+
+    let portMoves = 0;
+    const handlePrimaryPortInUse = Effect.fn("desktop.backendPool.primaryPortInUse")(function* (
+      port: number,
+    ) {
+      if (Option.isSome(environment.configuredBackendPort)) {
+        return m(
+          msg`Port ${{ port: String(port) }} is already in use. Close the app that uses it, or set T3CODE_PORT to a free port.`,
+        );
+      }
+      // Two apps that find they share a port both leave it, so they must not try the same one next.
+      const step = (yield* serverExposure.backendConfig).bindHost === "127.0.0.1" ? 1 : 2;
+      const next =
+        portMoves < MAX_PORT_MOVES
+          ? yield* DesktopBackendPort.findFreePort(port + step, yield* reservedPorts).pipe(
+              Effect.option,
+            )
+          : Option.none();
+      if (Option.isNone(next)) {
+        return m(
+          msg`Other apps keep taking the ports T3 Code tries. The last one was ${{ port: String(port) }}. Close some of them, or restart T3 Code.`,
+        );
+      }
+      portMoves += 1;
+      yield* serverExposure.configureFromSettings({ port: next.value });
+      reloadMainOnReady = true;
+      yield* logBackendPoolWarning("backend port was taken; using another", {
+        port,
+        nextPort: next.value,
+      });
+      return true;
+    });
 
     const primary = yield* DesktopBackendManager.makeBackendInstance({
       id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
@@ -327,6 +412,8 @@ export const layer = Layer.effect(
       onHeldProviderPlugins: (pluginIds) =>
         Ref.update(heldProviderPlugins, (held) => held.union(new Set(pluginIds))),
       onPreflightFailed: handlePrimaryPreflightFailure,
+      onPortInUse: (port) =>
+        handlePrimaryPortInUse(port).pipe(Effect.provideContext(factoryContext)),
       // The window and this backend share the selections read at launch, so only a relaunch may
       // change them. A backend that got none (WSL, development) reads its own when it starts.
       onRestartRequested: ({ bootstrap }) =>
@@ -338,7 +425,8 @@ export const layer = Layer.effect(
       onStateDirOwned: (run) => {
         if (run.runningDistro === undefined) {
           reloadMainOnReady = true;
-          return connectToHomeOwner.pipe(Effect.asVoid);
+          // The backend's lock is held here, and quitting needs it before the owner is ready.
+          return connectToHomeOwner.pipe(Effect.forkIn(layerScope), Effect.asVoid);
         }
         return electronDialog
           .showErrorBox(
@@ -358,6 +446,20 @@ export const layer = Layer.effect(
           { _tag: "Active", instance: primary, scope: Option.none() },
         ],
       ]),
+    );
+
+    // A WSL backend keeps the port it was given, and does not listen on it at once.
+    const reservedPorts: Effect.Effect<ReadonlySet<number>> = SynchronizedRef.get(
+      instancesRef,
+    ).pipe(
+      Effect.map(
+        (instances) =>
+          new Set(
+            [...instances.values()].flatMap((entry) =>
+              entry._tag === "Active" && entry.port !== undefined ? [entry.port] : [],
+            ),
+          ),
+      ),
     );
 
     const register: DesktopBackendPool["Service"]["register"] = (spec) =>
@@ -393,6 +495,7 @@ export const layer = Layer.effect(
               next.set(spec.id, {
                 _tag: "Active",
                 instance,
+                ...(spec.port !== undefined && { port: spec.port }),
                 scope: Option.some(instanceScope),
               });
               return [
@@ -483,6 +586,7 @@ export const layer = Layer.effect(
       primary: Effect.succeed(primary),
       attachedHomeOwner: Ref.get(attachedHomeOwner),
       connectToHomeOwner,
+      followHomeOwner,
       register,
       unregister,
     });
@@ -510,6 +614,7 @@ export const layerTest = (
         primary: Effect.succeed(primary),
         attachedHomeOwner: Effect.succeedNone,
         connectToHomeOwner: Effect.die("unexpected home owner"),
+        followHomeOwner: Effect.succeed(false),
         register: Effect.fn("DesktopBackendPool.register")(function () {
           return Effect.die("DesktopBackendPool.layerTest does not support register");
         }),

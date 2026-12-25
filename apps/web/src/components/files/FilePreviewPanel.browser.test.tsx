@@ -1052,21 +1052,23 @@ describe("rendered Markdown keyboard scrolling", () => {
       return first!;
     });
     await asLocator(heading).click();
-    // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
-    const scrollEnd = () =>
-      new Promise((resolve) => scroller().addEventListener("scrollend", resolve, { once: true }));
-    const settled = scrollEnd();
-    await pressKeys(" ");
-    await settled;
-    expect(typed).toEqual([]);
-    const paged = await rs.waitFor(() => {
-      const position = scroller().scrollTop;
-      expect(position).toBeGreaterThan(0);
-      return position;
+    // Clicking the heading can queue its own scrollend. Ignore it until
+    // Space has moved the preview by at least half a page.
+    const list = scroller();
+    const start = list.scrollTop;
+    const settled = new Promise<number>((resolve) => {
+      const onEnd = () => {
+        if (list.scrollTop - start < list.clientHeight / 2) return;
+        list.removeEventListener("scrollend", onEnd);
+        resolve(list.scrollTop);
+      };
+      list.addEventListener("scrollend", onEnd);
     });
+    await pressKeys(" ");
+    const paged = await settled;
+    expect(typed).toEqual([]);
     await pressKeys("{Shift>} {/Shift}");
-    // The smooth scroll back can end a few pixels short of the top under load.
-    await rs.waitFor(() => expect(scroller().scrollTop).toBeLessThan(paged));
+    await rs.waitFor(() => expect(list.scrollTop).toBeLessThan(paged));
     expect(typed).toEqual([]);
   });
 

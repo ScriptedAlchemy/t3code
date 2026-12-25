@@ -10,11 +10,13 @@ export interface SidebarCollectionThread {
   readonly threadId: string;
   readonly title: string;
   readonly parentThreadId: string | null;
+  /** Null when the server did not report enough information to identify the thread kind. */
+  readonly policy: { readonly pluginId: string; readonly localId: string } | null;
 }
 
 export interface SidebarCollectionInput {
   readonly threads: ReadonlyArray<SidebarCollectionThread>;
-  /** The routed row stays reachable even when a policy hides it. */
+  /** The routed thread and its listed ancestor stay reachable even when a policy hides it. */
   readonly protectedKeys: ReadonlyArray<string>;
   /** Policies only see loaded rows. Their ordering and counts cannot describe unloaded history. */
   readonly hasUnloadedSettledThreads: boolean;
@@ -58,20 +60,26 @@ const EMPTY_RESULT: SidebarCollectionResult = Object.freeze({
 
 /**
  * Runs policies in contribution order. A policy that throws, answers asynchronously, or names a
- * field or row it did not declare is skipped; the others still apply.
+ * field or row it did not declare is skipped; the others still apply. Filters combine, but only the
+ * first policy declaring `order` orders rows. If it fails, rows keep the host order.
  */
 export function selectSidebarCollection(
   input: SidebarCollectionInput,
   policies: ReadonlyArray<SidebarCollectionPolicy>,
 ): SidebarCollectionResult {
   if (policies.length === 0) return EMPTY_RESULT;
+  const orderOwner = policies.find((policy) => policy.fields.includes("order"));
   const keys = new Set(input.threads.map(({ key }) => key));
   const protectedKeys = new Set(input.protectedKeys);
   const hiddenKeys = new Set<string>();
   let orderedKeys: ReadonlyArray<string> = [];
   const failedPolicies: string[] = [];
   const captured: SidebarCollectionInput = Object.freeze({
-    threads: Object.freeze(input.threads.map((thread) => Object.freeze({ ...thread }))),
+    threads: Object.freeze(
+      input.threads.map((thread) =>
+        Object.freeze({ ...thread, policy: thread.policy && Object.freeze({ ...thread.policy }) }),
+      ),
+    ),
     protectedKeys: Object.freeze([...input.protectedKeys]),
     hasUnloadedSettledThreads: input.hasUnloadedSettledThreads,
   });
@@ -101,7 +109,8 @@ export function selectSidebarCollection(
       for (const key of patch.hiddenKeys ?? []) {
         if (!protectedKeys.has(key)) hiddenKeys.add(key);
       }
-      if (patch.orderedKeys !== undefined) orderedKeys = Object.freeze([...patch.orderedKeys]);
+      if (patch.orderedKeys !== undefined && policy === orderOwner)
+        orderedKeys = Object.freeze([...patch.orderedKeys]);
     } catch {
       failedPolicies.push(policy.id);
     }

@@ -4,7 +4,7 @@
   "private": true,
   "main": "index.ts",
   "scripts": {
-    "bundle:federation": "node scripts/federation-cli.cjs bundle-mf-host --dev false --max-workers 2",
+    "bundle:federation": "node scripts/federation-cli.cjs bundle-mf-host --dev false --max-workers 2 --check-bytecode",
     "dev": "expo start",
     "dev:client": "APP_VARIANT=development expo start --dev-client --scheme t3code-dev --lan",
     "dev:client:reset": "APP_VARIANT=development expo start --dev-client --scheme t3code-dev --clear --lan",

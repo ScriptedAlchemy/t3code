@@ -120,6 +120,15 @@ describe("native release admission", () => {
     );
   });
 
+  it("rejects duplicate page IDs within a native release", () => {
+    const page = release().pages[0]!;
+    expect(() =>
+      decodeNativePluginSelection(
+        selection(release({ pages: [page, { ...page, title: "Other" }] })),
+      ),
+    ).toThrow(/page more than once/);
+  });
+
   it("reserves plugin and container identities even when a conflicting release is disabled", () => {
     const selected = release();
     for (const other of [

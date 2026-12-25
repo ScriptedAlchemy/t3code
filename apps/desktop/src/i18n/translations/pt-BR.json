@@ -1,6 +1,16 @@
 {
   "eb8939d7f18bd058": "O T3 Code não conseguiu iniciar",
   "eb7a98801da6a8d7": "Este T3 home não está disponível",
+  "4e7ca2d345a64ffc": [
+    "A porta ",
+    ["port"],
+    " já está em uso. Feche o aplicativo que a usa ou defina T3CODE_PORT como uma porta livre."
+  ],
+  "45e77c462d3907c1": [
+    "Outros aplicativos continuam ocupando as portas que o T3 Code tenta usar. A última foi a ",
+    ["port"],
+    ". Feche alguns deles ou reinicie o T3 Code."
+  ],
   "f4946be9184fcf76": [
     "Outro servidor do T3 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use uma CLI atual de ",
     ["releaseUrl"],
@@ -92,6 +102,11 @@
     ", porta ",
     ["port"],
     "). Se um app do T3 Code em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
+  "4202f181cdc0730b": [
+    "O T3 Code não consegue acessar o próprio servidor na porta ",
+    ["port"],
+    ". Outro aplicativo pode estar usando essa porta. Reinicie o T3 Code se o problema continuar."
   ],
   "90ccaf218f2b1927": "Configurar Gravação de Tela",
   "bec9cd92b8557fb9": "Configurar Acessibilidade",

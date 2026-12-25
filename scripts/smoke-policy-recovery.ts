@@ -2,7 +2,8 @@
 // Launches a packaged desktop app three times over one T3 home: with a thread's routing plugin
 // available, with its code missing, and with it restored. Work and approvals the first launch
 // leaves unfinished must survive exactly, and Stop and Decline must work without the plugin.
-// A fourth launch installs five other plugins and runs one conversation that uses them all.
+// A fourth launch installs six other plugins. One conversation uses five of them, and the sixth
+// opens pending approvals by keyboard in this app and in a browser paired with its server.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -59,6 +60,8 @@ import {
   readContextDeliveries,
   runPluginConversation,
 } from "./lib/pluginConversation.ts";
+
+import { checkRequestNavigation } from "./lib/requestNavigation.ts";
 
 const STEP_TIMEOUT_MS = 60_000;
 const { values } = NodeUtil.parseArgs({
@@ -608,6 +611,60 @@ const converse = async (app: Launch, indexHelper: string) => {
   });
 };
 
+/** The same journey in the packaged window, then in Chromium on the web app its server hosts. */
+const navigateRequests = async (app: Launch) => {
+  const runtime = launches.at(-1)?.runtime;
+  NodeAssert.ok(runtime, "The app is running.");
+  const otherWorkspace = NodePath.join(home, "other-workspace");
+  NodeFS.mkdirSync(otherWorkspace);
+  const otherProjectId = ProjectId.make("request-navigation-other");
+  await Effect.runPromise(
+    app.client.rpc[WS_METHODS.projectsMutate]({
+      type: "project.create",
+      commandId: CommandId.make("request-navigation:project"),
+      projectId: otherProjectId,
+      title: "Other requests",
+      workspaceRoot: otherWorkspace,
+    }),
+  );
+  const check = (surface: "electron" | "web", target: Page, base: string) =>
+    checkRequestNavigation({
+      surface,
+      page: target,
+      base,
+      client: app.client,
+      projectId,
+      otherProjectId,
+      providerInstanceId,
+      enter,
+      waitForThread: (threadId, select) => waitForThread(app.client, threadId, select),
+      capture: (name) => target.screenshot({ path: NodePath.join(artifactsDir, `${name}.png`) }),
+    });
+  await check("electron", app.page, "t3code://app/#");
+
+  enter("pairing Chromium with the packaged server");
+  const { pairUrl } = JSON.parse(
+    await runPackagedCli("auth", "pairing", "create", "--json", "--base-url", runtime.origin),
+  ) as { pairUrl: string };
+  const web = await chromium.launch();
+  try {
+    const target = await web.newPage({ viewport: { width: 1360, height: 900 } });
+    target.setDefaultTimeout(STEP_TIMEOUT_MS);
+    try {
+      await target.goto(pairUrl);
+      await target.locator("li[data-thread-item]").first().waitFor();
+      await check("web", target, runtime.origin);
+    } catch (error) {
+      await target
+        .screenshot({ path: NodePath.join(artifactsDir, "failure-web.png"), timeout: 10_000 })
+        .catch(() => {});
+      throw error;
+    }
+  } finally {
+    await web.close();
+  }
+};
+
 let provider: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 let routing: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 try {
@@ -638,7 +695,9 @@ try {
 
   enter("installing the conversation's plugins");
   const indexHelper = await installConversationPlugins(NodePath.join(t3Home, "userdata"));
-  const inputs = await converse(await launch("conversation"), indexHelper);
+  const conversation = await launch("conversation");
+  const inputs = await converse(conversation, indexHelper);
+  await navigateRequests(conversation);
   await closeApp();
   enter("comparing accepted context with the provider's inputs");
   const accepted = readContextDeliveries(NodePath.join(t3Home, "userdata/statev2.sqlite"), inputs);
@@ -648,6 +707,7 @@ try {
   );
   checkContextDeliveries(inputs, accepted);
   console.log("Plugin conversation check passed in a packaged launch.");
+  console.log("Request navigation check passed in the packaged window and in paired Chromium.");
 } catch (error) {
   console.error(`Policy recovery check failed while ${step}.`);
   console.error(error);

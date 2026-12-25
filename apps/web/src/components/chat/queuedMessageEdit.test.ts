@@ -1,4 +1,5 @@
 import {
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -115,6 +116,53 @@ describe("queued message file edits", () => {
     });
     expect(error).toBeNull();
     expect(editQueuedRun.mock.calls[0]?.[0].input.edit.context.records).toEqual([record]);
+  });
+
+  it("does not save a plugin receipt back through a link in backticks", async () => {
+    const editQueuedRun = rs.fn().mockResolvedValue({ _tag: "Success", value: undefined });
+    const save = (contextId: string) =>
+      submitQueuedRunEdit({
+        environmentId,
+        draftTarget: editTarget,
+        editing: {
+          threadId: threadTarget.threadId,
+          runId: RunId.make("run"),
+          messageId: MessageId.make("message"),
+          originalText: "Check [Build](t3-context://v1/plugin/build)",
+          followsThreadSelection: true,
+          originalAttachments: [],
+          existingAttachments: [],
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                kind: "plugin",
+                contextId: ComposerContextId.make("build"),
+                label: "Build",
+                payload: { prepared: { releaseId: "v1", text: "Old build", sources: [] } },
+              },
+            ],
+          },
+        },
+        content: {
+          prompt: `Check \`[Build](t3-context://v1/plugin/${contextId})\``,
+          modelSelection: originalModelSelection,
+          images: [],
+          files: [],
+          terminalContexts: [],
+          reviewComments: [],
+          previewAnnotations: [],
+          threadContexts: [],
+          environmentContexts: [],
+        },
+        editQueuedRun,
+        draftChanged: () => false,
+      });
+    expect(await save("build")).toMatch(/no longer available/);
+    expect(editQueuedRun).not.toHaveBeenCalled();
+    expect(await save("example")).toBeNull();
+    expect(editQueuedRun).toHaveBeenCalledOnce();
   });
 
   beforeEach(() => {

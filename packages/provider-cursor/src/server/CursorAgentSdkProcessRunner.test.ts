@@ -147,6 +147,15 @@ rl.on("line", (line) => {
     send({ type: "response", id: req.id, ok: true, result: null });
     return;
   }
+  if (req.type === "approveTextGenerate") {
+    send({ type: "response", id: req.id, ok: true, result: null });
+    send({ type: "response", id: req.textGenerateId, ok: true, result: { id: "run-gated", status: "finished", result: "approved" } });
+    return;
+  }
+  if (req.type === "textGenerate" && req.awaitDispatch) {
+    send({ type: "textGenerateReady", id: req.id });
+    return;
+  }
   if (req.type === "textGenerate") {
     if (mode === "rate-limit-text") {
       send({
@@ -477,6 +486,45 @@ describe("CursorAgentSdkProcessRunner", () => {
         assert.equal(textResult.status, "error");
         assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(textResult.error));
         assert.isTrue(textGenUnregistered);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("sends a gated text generation only after the parent approves it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scriptPath = yield* writeFakeWorker;
+        const executable = yield* HostProcess.ExecutablePath;
+        const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+          resolveLaunch: Effect.succeed({ command: executable, args: [scriptPath] }),
+          protocolLoggerFor: () => undefined,
+        });
+        const input = {
+          prompt: "feature",
+          apiKey: "key",
+          model: { id: "composer-2" },
+          cwd: "/tmp",
+          stateRoot: "/tmp",
+        };
+        let checks = 0;
+        const approved = yield* runner.textGenerate!({
+          ...input,
+          beforeDispatch: Effect.sync(() => {
+            checks += 1;
+          }),
+        });
+        assert.equal(approved.result, "approved");
+        assert.equal(checks, 1);
+
+        const refusal = new CursorAgentSdk.CursorAgentSdkRunnerError({
+          method: "textGenerate.dispatch",
+          cause: new Error("refused"),
+        });
+        const refused = yield* runner.textGenerate!({
+          ...input,
+          beforeDispatch: Effect.fail(refusal),
+        }).pipe(Effect.flip);
+        assert.strictEqual(refused, refusal);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

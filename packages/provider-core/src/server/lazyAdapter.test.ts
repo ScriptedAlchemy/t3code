@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "./lazyAdapter.ts";
@@ -22,7 +23,7 @@ import {
   type ProviderAdapterSessionRuntime,
 } from "./ProviderAdapter.ts";
 import { turnScopedSelectionTransition } from "./selectionTransition.ts";
-import type { ProviderTextGeneration } from "./textGeneration.ts";
+import type { FeatureGenerationInput } from "./textGeneration.ts";
 
 class TestDependency extends Context.Service<TestDependency, { readonly label: string }>()(
   "@t3tools/provider-core/server/lazyAdapter.test/TestDependency",
@@ -277,6 +278,7 @@ it.effect(
 
       const textGen = yield* makeLazyProviderTextGeneration({
         supportsInvestigation: false,
+        supportsFeatureGeneration: () => true,
         driver: DRIVER,
         load: Effect.gen(function* () {
           loadAttempts += 1;
@@ -306,7 +308,9 @@ it.effect(
             generateReviewGuide: () => unsupported("generateReviewGuide"),
             generateTranscriptionPostProcessing: () =>
               unsupported("generateTranscriptionPostProcessing"),
-          } satisfies ProviderTextGeneration;
+            generateFeature: (request: FeatureGenerationInput) =>
+              Effect.as(request.beforeDispatch, request.prompt),
+          };
         }),
       }).pipe(
         Effect.provideService(TestDependency, { label: "tg-service" }),
@@ -338,6 +342,27 @@ it.effect(
       assert.strictEqual(loadAttempts, 2);
       assert.deepStrictEqual(r1, { title: "title:tg-service" });
       assert.deepStrictEqual(r2, { title: "title:tg-service" });
+
+      const refused = new TextGenerationError({ operation: "generateFeature", detail: "refused" });
+      const feature = {
+        cwd: "/tmp",
+        modelSelection: OPEN_INPUT.modelSelection,
+        prompt: "feature",
+        outputSchema: Schema.Unknown,
+      };
+      assert.strictEqual(
+        yield* textGen.generateFeature!({ ...feature, beforeDispatch: Effect.void }),
+        "feature",
+      );
+      assert.strictEqual(
+        yield* Effect.flip(
+          textGen.generateFeature!({ ...feature, beforeDispatch: Effect.fail(refused) }).pipe(
+            Effect.asVoid,
+          ),
+        ),
+        refused,
+      );
+      assert.strictEqual(loadAttempts, 2);
       assert.deepStrictEqual(finalized, ["attempt-1"]);
 
       yield* Scope.close(ownerScope, Exit.void);

@@ -61,8 +61,11 @@ the version.
 
 ## Fork desktop releases
 
-`fork-release.yml` packages macOS, Windows, and Linux for x64 and arm64 on
-GitHub-hosted runners. A push to `main` requests a `v<version>-nightly.<date>.<run>`
+`fork-release.yml` packages macOS, Windows, and Linux for x64 and arm64.
+In `ScriptedAlchemy/t3code`, owner-triggered Apple silicon builds use the
+`macbook-pro` runner. PR validation also requires the owner's PR from this
+repository. Intel builds run on `macos-26-intel`. Other forks use GitHub-hosted
+runners. A push to `main` requests a `v<version>-nightly.<date>.<run>`
 prerelease in the fork. The running release finishes while newer pushes replace
 the pending run. The bundled updater follows that repository's Nightly feed.
 Manual dispatch defaults to packaging only. Select `main` and enable `publish` to

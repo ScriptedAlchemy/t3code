@@ -159,6 +159,9 @@ const decodeLegacyRead = Schema.decodeUnknownSync(Schema.toCodecJson(LegacySumma
 const decodeLegacyList = Schema.decodeUnknownSync(Schema.toCodecJson(LegacySummaryList));
 const decodeLegacyExpansion = Schema.decodeUnknownSync(Schema.toCodecJson(LegacySummaryExpansion));
 const encodeSummaryErrorWire = Schema.encodeSync(Schema.toCodecJson(ConversationSummaryError));
+const decodeSummaryErrorWire = Schema.decodeUnknownSync(
+  Schema.toCodecJson(ConversationSummaryError),
+);
 const decodeLegacyError = Schema.decodeUnknownSync(Schema.toCodecJson(LegacySummaryError));
 const assertLegacyUpgradeError = (error: ConversationSummaryError) => {
   const decoded = decodeLegacyError(encodeSummaryErrorWire(error));
@@ -3702,6 +3705,7 @@ const summaryPlugin = () => {
           FeaturePlanners.FeaturePlanners,
           FeaturePlanners.FeaturePlanners.of({
             publish: () => Effect.void,
+            bind: () => Effect.die("Unexpected service binding"),
             invoke: (request) => {
               requests.push(request);
               return answer(request);
@@ -3803,7 +3807,44 @@ it.effect("scores, expands and offers summaries with the selected plugin", () =>
 
     plugin.answer(() => Effect.fail(new FeatureServiceError({ reason: "unavailable" })));
     assert.deepEqual(yield* service.forHandoff(handoff), []);
-    const failed = yield* Effect.flip(service.search({ projectId, query: "exact" }));
-    assert.equal(failed.reason, "storage");
+
+    const rpc = conversationSummariesRpcHandlers(service);
+    const target = { ...scope, summaryId: first.id };
+    for (const [planner, message, answer] of [
+      [
+        "unavailable",
+        "plugin is unavailable",
+        () => Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+      ],
+      ["invalid-output", "invalid result", () => Effect.succeed({ operation: "plugin-secret" })],
+    ] as const) {
+      plugin.answer(answer);
+      for (const failed of [
+        yield* Effect.flip(service.search({ projectId, query: "exact" })),
+        yield* Effect.flip(service.expand(target)),
+      ]) {
+        assert.equal(failed.planner, planner);
+        assert.include(failed.message, message);
+      }
+      for (const input of [target, { ...target, sourceFormat: 3 as const }]) {
+        const wire = encodeSummaryErrorWire(
+          yield* Effect.flip(rpc[WS_METHODS.conversationSummariesExpand](input)),
+        );
+        assert.notInclude(JSON.stringify(wire), "plugin-secret");
+        assert.include(decodeSummaryErrorWire(wire).message, message);
+        const older = decodeLegacyError(wire);
+        assert.equal(older.reason, "storage");
+        assert.include(String(older.cause), message);
+      }
+    }
+
+    plugin.answer((request) => Effect.succeed(contrarian(request)));
+    assert.equal((yield* service.expand(target)).sources.length, 1);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE conversation_summary_search_ids`;
+    const unreadable = yield* Effect.flip(service.search({ projectId, query: "exact" }));
+    assert.equal(unreadable.reason, "storage");
+    assert.isUndefined(unreadable.planner);
+    assert.equal(unreadable.message, "Conversation summaries could not be read.");
   }).pipe(Effect.provide(makeLayer(model.generate, optedIn)), plugin.provide);
 });

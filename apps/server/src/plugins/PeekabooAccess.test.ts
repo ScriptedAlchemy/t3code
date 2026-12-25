@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
 import { boot } from "./PeekabooAccess.testkit.ts";
@@ -53,6 +54,11 @@ it.layer(layer)("Peekaboo access", (it) => {
           (yield* boot(baseDir, { uuid: "0A0A0A0A-0000-4000-8000-000000000B0B" })).current(),
         ).toBeUndefined();
         expect((yield* boot(baseDir, { userId: 502 })).current()).toBeUndefined();
+        expect(
+          (yield* boot(baseDir, {
+            environmentId: EnvironmentId.make("environment:other"),
+          })).current(),
+        ).toBeUndefined();
 
         const raise = {
           action: "set-level",
@@ -77,6 +83,54 @@ it.layer(layer)("Peekaboo access", (it) => {
         expect(again).toMatchObject({ level: "full" });
         expect(again.id).not.toBe(full.id);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("binds the saved grant to the persisted environment on the same Mac", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const start = (baseDir: string) =>
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+          const id = yield* identity.getEnvironmentId;
+          const access = yield* boot(baseDir, { environmentId: id });
+          return { access, id, config };
+        }).pipe(
+          Effect.provide(
+            ServerEnvironment.layerIdentity.pipe(
+              Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+            ),
+          ),
+        );
+
+      const base = yield* fs.makeTempDirectoryScoped();
+      const first = yield* start(base);
+      const full = yield* first.access.enable((yield* first.access.executionHost)!, Effect.void);
+      const restarted = yield* start(base);
+      expect(restarted.id).toBe(first.id);
+      expect(restarted.access.current()).toEqual(full);
+
+      const other = yield* fs.makeTempDirectoryScoped();
+      const initialized = yield* start(other);
+      expect(initialized.id).not.toBe(first.id);
+      yield* fs.copyFile(
+        first.config.stateDir + "/" + PEEKABOO_ACCESS_FILE,
+        initialized.config.stateDir + "/" + PEEKABOO_ACCESS_FILE,
+      );
+      const separate = yield* start(other);
+      expect(separate.id).toBe(initialized.id);
+      expect(separate.access.current()).toBeUndefined();
+
+      // Copying the complete state also preserves the environment's identity.
+      const copy = yield* fs.makeTempDirectoryScoped();
+      const target = yield* ServerConfig.ServerConfig.pipe(
+        Effect.provide(ServerConfig.layerTest(copy, copy)),
+      );
+      yield* fs.copy(first.config.stateDir, target.stateDir, { overwrite: true });
+      const restored = yield* start(copy);
+      expect(restored.id).toBe(first.id);
+      expect(restored.access.current()).toEqual(full);
+    }).pipe(Effect.scoped),
   );
 
   it.effect.each([

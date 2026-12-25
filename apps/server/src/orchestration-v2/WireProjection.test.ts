@@ -97,6 +97,11 @@ describe("orchestration V2 wire projection", () => {
         id: threadId,
         projectId: ProjectId.make("project-shell-budget"),
         title: "Shell payload budget",
+        policy: {
+          kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+          revision: 3,
+          configVersion: 1,
+        },
         providerInstanceId: ProviderInstanceId.make("codex"),
         modelSelection: null,
         runtimeMode: "full-access",
@@ -138,6 +143,8 @@ describe("orchestration V2 wire projection", () => {
 
     const shell = threadShellFromProjection(projection);
 
+    expect(shell.policyKind).toEqual(projection.thread.policy?.kind);
+    expect(shell).not.toHaveProperty("policy");
     expect(shell.latestVisibleMessage).toBeNull();
     expect(JSON.stringify(shell).length).toBeLessThan(2_000);
   });

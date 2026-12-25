@@ -1,6 +1,16 @@
 {
   "eb8939d7f18bd058": "Nie udało się uruchomić T3 Code",
   "eb7a98801da6a8d7": "Ten katalog domowy T3 jest niedostępny",
+  "4e7ca2d345a64ffc": [
+    "Port ",
+    ["port"],
+    " jest już używany. Zamknij aplikację, która go używa, albo ustaw T3CODE_PORT na wolny port."
+  ],
+  "45e77c462d3907c1": [
+    "Inne aplikacje zajmują porty, których próbuje T3 Code. Ostatni to ",
+    ["port"],
+    ". Zamknij niektóre z nich albo uruchom T3 Code ponownie."
+  ],
   "f4946be9184fcf76": [
     "Inny serwer T3 Code, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj aktualnego interfejsu CLI z ",
     ["releaseUrl"],
@@ -92,6 +102,11 @@
     ", port ",
     ["port"],
     "). Jeśli aplikacja T3 Code na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+  ],
+  "4202f181cdc0730b": [
+    "T3 Code nie może połączyć się z własnym serwerem na porcie ",
+    ["port"],
+    ". Możliwe, że inna aplikacja używa tego portu. Jeśli problem nie ustąpi, uruchom T3 Code ponownie."
   ],
   "90ccaf218f2b1927": "Skonfiguruj nagrywanie ekranu",
   "bec9cd92b8557fb9": "Skonfiguruj dostępność",

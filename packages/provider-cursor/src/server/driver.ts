@@ -43,6 +43,7 @@ import { probeCursorSkills } from "./skills.ts";
 import { makeCursorAuth } from "./auth.ts";
 import * as CursorCredentialStore from "./credentialStore.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { isExplicitCursorModel } from "./sdkModel.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as CursorUsageAccounts from "./CursorUsageAccounts.ts";
 
@@ -219,6 +220,12 @@ export const CursorDriver: ProviderDriver<
     const textGeneration = yield* makeLazyProviderTextGeneration({
       supportsInvestigation: false,
       supportsBlindEvaluation: true,
+      // Browser sign-in can switch accounts without replacing this instance. The
+      // host needs an account in its consent revision before offering a model.
+      supportsFeatureGeneration: (model, account) =>
+        account.status === "authenticated" &&
+        (account.type === "api-key" || (account.type === "browser" && !!account.email?.trim())) &&
+        isExplicitCursorModel(model),
       driver: DRIVER_KIND,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(
         Effect.flatMap(({ makeCursorTextGeneration }) =>

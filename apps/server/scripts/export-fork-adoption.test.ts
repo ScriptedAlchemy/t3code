@@ -223,40 +223,98 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { input, fs, layer } = yield* fixture();
-      const current = { ...input, sourceCommit: "831d177bb14e742d355c10727a2d9efe43c54286" };
-      const change = (statement: string) =>
-        SqlClient.SqlClient.use((sql) => sql.unsafe(statement)).pipe(Effect.provide(layer));
-      yield* Effect.flip(exportForkAdoption(current));
-      // The captured builds stop here even after the host adds more migrations.
-      yield* runMigrations({ toMigrationInclusive: 173 }).pipe(Effect.provide(layer));
-      const loader: Migrator.Loader<never> = Effect.succeed(
-        federationEntries
-          .filter(([id]) => id <= 157)
-          .map(([id, name, load]) => [id, name, Effect.promise(load)] as const),
-      );
-      yield* Migrator.make({})({ table: federationTable, loader }).pipe(Effect.provide(layer));
-      for (const sourceCommit of [
-        current.sourceCommit,
+      const through157 = [
+        "831d177bb14e742d355c10727a2d9efe43c54286",
+        "3f551820a0e6bf1a2b34ab8f96241fccff5fa32b",
         "f5756dadd589deab5ee6422b9b7ecea91de496c6",
         "c21c66557f50829c4da1bfc79f03c32a365c880f",
-      ]) {
-        assert.equal(
-          (yield* exportForkAdoption({ ...current, sourceCommit })).sha256,
-          reviewedCaptureSha256,
-        );
-        yield* fs.remove(input.output);
-      }
-      yield* change("DROP INDEX orchestration_v2_projection_messages_deferred_command_idx");
-      yield* change(`CREATE INDEX orchestration_v2_projection_messages_deferred_command_idx
+      ];
+      const through158 = ["54831c7a768c46c92e1764487b6fb6be0c63f62f"];
+      const change = (statement: string) =>
+        SqlClient.SqlClient.use((sql) => sql.unsafe(statement)).pipe(Effect.provide(layer));
+      const upgrade = (last: number) =>
+        Migrator.make({})({
+          table: federationTable,
+          loader: Effect.succeed(
+            federationEntries
+              .filter(([id]) => id <= last)
+              .map(([id, name, load]) => [id, name, Effect.promise(load)] as const),
+          ),
+        }).pipe(Effect.provide(layer));
+      const accept = Effect.fnUntraced(function* (commits: ReadonlyArray<string>) {
+        const before = yield* fs.readFile(input.database);
+        for (const sourceCommit of commits) {
+          const receipt = yield* exportForkAdoption({ ...input, sourceCommit });
+          assert.equal(receipt.sha256, reviewedCaptureSha256, sourceCommit);
+          yield* fs.remove(input.output);
+        }
+        assert.deepEqual(yield* fs.readFile(input.database), before);
+      });
+      const refuse = Effect.fnUntraced(function* (commits: ReadonlyArray<string>) {
+        for (const sourceCommit of commits) {
+          const failure = yield* Effect.flip(exportForkAdoption({ ...input, sourceCommit }));
+          assert.equal(
+            failure._tag === "ForkExportError" && failure.reason,
+            "unsupported-fork",
+            sourceCommit,
+          );
+          assert.isFalse(yield* fs.exists(input.output));
+        }
+      });
+      const index = "orchestration_v2_projection_messages_deferred_command_idx";
+      const useIndex = Effect.fnUntraced(function* (statement: string) {
+        yield* change(`DROP INDEX ${index}`);
+        yield* change(statement);
+      });
+      const oldIndex = `CREATE INDEX ${index}
     ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
     WHERE role = 'user' AND trim(json_extract(payload_json, '$.text'), '${JAVASCRIPT_TRIM_WHITESPACE}') GLOB '/*'
-  `);
-      assert.equal((yield* exportForkAdoption(current)).sha256, reviewedCaptureSha256);
-      yield* fs.remove(input.output);
-      yield* change("DELETE FROM federation_sql_migrations WHERE migration_id = 147");
-      const failure = yield* Effect.flip(exportForkAdoption(current));
-      assert.equal(failure._tag === "ForkExportError" && failure.reason, "unsupported-fork");
-      assert.isFalse(yield* fs.exists(input.output));
+  `;
+
+      yield* refuse([...through157, ...through158]);
+      // The captured builds stop here even after the host adds more migrations.
+      yield* runMigrations({ toMigrationInclusive: 173 }).pipe(Effect.provide(layer));
+      const [fresh] = yield* SqlClient.SqlClient.use(
+        (sql) => sql<{ sql: string }>`SELECT sql FROM sqlite_schema WHERE name = ${index}`,
+      ).pipe(Effect.provide(layer));
+      assert.isDefined(fresh);
+      yield* upgrade(157);
+      yield* accept(through157);
+      yield* refuse(through158);
+      yield* useIndex(oldIndex);
+      yield* accept(through157);
+      yield* refuse(through158);
+
+      yield* upgrade(158);
+      yield* accept(through158);
+      yield* refuse(through157);
+      yield* useIndex(fresh.sql);
+      yield* accept(through158);
+      yield* refuse(through157);
+
+      const exceptions = "plugin_thread_policy_stop_exceptions";
+      for (const [corrupt, restore] of [
+        [`CREATE INDEX unknown_idx ON ${exceptions}(run_ordinal)`, "DROP INDEX unknown_idx"],
+        [
+          "UPDATE federation_sql_migrations SET name = 'Unknown' WHERE migration_id = 158",
+          "UPDATE federation_sql_migrations SET name = 'ThreadPolicyStopExceptions' WHERE migration_id = 158",
+        ],
+        [
+          "INSERT INTO federation_sql_migrations (migration_id, name) VALUES (777, 'Unknown')",
+          "DELETE FROM federation_sql_migrations WHERE migration_id = 777",
+        ],
+        [
+          "DELETE FROM federation_sql_migrations WHERE migration_id = 158",
+          "INSERT INTO federation_sql_migrations (migration_id, name) VALUES (158, 'ThreadPolicyStopExceptions')",
+        ],
+        [`DROP TABLE ${exceptions}`, ""],
+      ] as const) {
+        yield* change(corrupt);
+        yield* refuse([...through157, ...through158]);
+        if (!restore) continue;
+        yield* change(restore);
+        yield* accept(through158);
+      }
     }).pipe(Effect.provide(services)),
 );
 

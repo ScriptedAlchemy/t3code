@@ -87,7 +87,13 @@ const GeneratorSelection = Schema.Struct({
   options: Schema.optionalKey(ProviderOptionSelections),
 });
 const decodeProviderRequest = Schema.decodeUnknownEffect(
-  Schema.Struct({ ...Request.fields, modelSelection: FeatureProviderSelection }),
+  Schema.Struct({
+    ...Request.fields,
+    modelSelection: Schema.Struct({
+      ...FeatureProviderSelection.fields,
+      revision: Schema.optionalKey(FeatureProviderSelection.fields.revision),
+    }),
+  }),
   { onExcessProperty: "error" },
 );
 const decodeGeneratorRequest = Schema.decodeUnknownEffect(

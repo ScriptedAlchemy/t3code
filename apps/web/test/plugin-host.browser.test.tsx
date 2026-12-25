@@ -1,11 +1,13 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
+  ProviderSessionId,
   RuntimeRequestId,
   TurnItemId,
   WS_METHODS,
@@ -24,8 +26,10 @@ import {
 } from "@t3tools/plugin-api/ui";
 import type { BrowserUiPluginSelection } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
+import { setLocale } from "gt-react";
 import { use } from "react";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
@@ -171,7 +175,8 @@ const advertised = names.map((name) => ({
 }));
 const other = { id: ProjectId.make("project-other"), title: "Other project" };
 const pageId = "example/alpha/page";
-const checkoutDigest = "a".repeat(64);
+const projectDigest = "a".repeat(64);
+const worktreeDigest = "d".repeat(64);
 const refused = (reason: string) => ({ status: "refused", reason });
 
 function withRequest(
@@ -193,12 +198,12 @@ function withRequest(
   } satisfies OrchestrationV2RuntimeRequest;
   return {
     ...thread,
-    runtimeRequests: [request],
+    runtimeRequests: [...(thread.runtimeRequests ?? []), request],
     items: [
       ...thread.items,
       {
         ...source,
-        id: TurnItemId.make(`${thread.id}-approval`),
+        id: TurnItemId.make(`${request.id}-approval`),
         nodeId: request.nodeId,
         ordinal: source.ordinal + 1,
         status: "waiting",
@@ -245,6 +250,7 @@ async function openHost(
   at: "page" | "thread" = "page",
   requestKind: "command" | "user_input" = "command",
   requestProject: ProjectId = other.id,
+  answerable = false,
 ) {
   await using stack = new AsyncDisposableStack();
   await page.viewport(1360, 900);
@@ -255,7 +261,7 @@ async function openHost(
   gates.dialogPane = undefined;
   gates.sidePane = undefined;
   const own = threadWithHistory(`own-${foreignThreads + 1}`, 1);
-  const foreign = withRequest(
+  const initial = withRequest(
     // T3 keeps a thread's details between tests, so each test has its own thread.
     {
       ...threadWithHistory(`foreign-${++foreignThreads}`, 1),
@@ -263,9 +269,27 @@ async function openHost(
     },
     requestKind,
   );
+  const asking = answerable ? withRequest(initial, "command", "second") : initial;
+  const foreign: FakeThread = answerable
+    ? {
+        ...asking,
+        worktreePath: `/worktrees/${asking.id}`,
+        runtimeRequests: asking.runtimeRequests!.map((request) => ({
+          ...request,
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make(`${asking.id}-session`),
+          },
+        })),
+      }
+    : asking;
   const threads = [own, foreign];
   stack.use(
-    installFakeEnvironment(threads, { featurePlugins: advertised, extraProjects: [other] }),
+    installFakeEnvironment(threads, {
+      acceptCommands: answerable,
+      featurePlugins: advertised,
+      extraProjects: [other],
+    }),
   );
   const members = { gate: Promise.resolve(), started: 0, answered: 0 };
   const projectOf = (id: ThreadId) =>
@@ -294,7 +318,7 @@ async function openHost(
           thread: {
             id: threadId,
             projectId: projectOf(threadId),
-            worktreePath: null,
+            worktreePath: threads.find((thread) => thread.id === threadId)?.worktreePath ?? null,
             deletedAt: null,
           },
         }),
@@ -314,7 +338,10 @@ async function openHost(
           contents,
           byteLength: contents.length,
           truncated: false,
-          sourceIdentity: { checkoutDigest, sha256: "b".repeat(64) },
+          sourceIdentity: {
+            checkoutDigest: input.cwd === foreign.worktreePath ? worktreeDigest : projectDigest,
+            sha256: "b".repeat(64),
+          },
         }),
         Effect.uninterruptible,
       );
@@ -365,12 +392,14 @@ async function openHost(
     expect(reading("alpha:child").presentation).toBeDefined();
     expect(reading("alpha:nested").navigation?.getSnapshot()).toHaveLength(2);
   }, 10_000);
-  const source = (projectId: string = other.id): WorkspaceSourceLocation => ({
+  const source = (
+    projectId: string = other.id,
+  ): Extract<WorkspaceSourceLocation, { kind: "workspace" }> => ({
     kind: "workspace",
     environmentId: ENVIRONMENT_ID,
     projectId,
     threadId: projectId === PROJECT_ID ? own.id : foreign.id,
-    checkoutDigest,
+    checkoutDigest: projectId === other.id && foreign.worktreePath ? worktreeDigest : projectDigest,
     path: "src/main.ts",
   });
   const request = (projectId: string = other.id) =>
@@ -400,7 +429,7 @@ async function openHost(
     },
     /** Answers the pending approval and asks a question in the same thread. */
     askNext: async (answered: FakeThread) => {
-      const next = withRequest(answered, "user_input", "next");
+      const next = withRequest({ ...answered, runtimeRequests: [] }, "user_input", "next");
       const requests = [
         { ...answered.runtimeRequests![0]!, status: "resolved" as const },
         ...next.runtimeRequests!,
@@ -489,6 +518,112 @@ it("opens another project's request over the page and returns focus to the contr
   await expect.element(host.visits).toBeFocused();
   await expect.element(host.visits).toContainText("alpha visits 1");
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
+
+it("sends only the user's approval to its owner, then opens the exact source from the same page", async () => {
+  const host = await openHost("page", "command", other.id, true);
+  await using _app = host.app;
+  await host.visits.click();
+  const path = host.router.history.location.href;
+  const responses = () =>
+    dispatchedCommands().filter((command) => command.type === "runtime-request.respond");
+  const { actions } = host.reading("alpha:child");
+  const first = host.request();
+  const resource = { ...first, requestId: host.foreign.runtimeRequests![1]!.id };
+  await expect(actions!.openRuntimeRequest(resource)).resolves.toEqual({ status: "completed" });
+  const dialog = page.getByRole("dialog", {
+    name: `${host.foreign.title} · ${other.title}`,
+    exact: true,
+  });
+  const row = (id: RuntimeRequestId) => dialog.locator(`[data-runtime-request-id="${id}"]`);
+  const approval = row(resource.requestId);
+  await expect.element(approval).toBeFocused();
+  const approve = approval.getByRole("button", { name: "Approve", exact: true });
+  await expect.element(approve).toBeEnabled();
+  expect(responses()).toEqual([]);
+
+  // Reading a request never implies answering it.
+  await act(() =>
+    grant(AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationOperateScope)),
+  );
+  await expect.element(approve).toBeDisabled();
+  await act(() => grant(AuthStandardClientScopes));
+  await expect.element(approve).toBeEnabled();
+  await approve.click();
+  await rs.waitFor(() => expect(responses()).toHaveLength(1));
+  const response = responses()[0]!;
+  expect(response).toMatchObject({
+    threadId: host.foreign.id,
+    requestId: resource.requestId,
+    decision: "accept",
+  });
+
+  const answeredAt = DateTime.makeUnsafe("2026-03-17T19:13:00.000Z");
+  await act(() =>
+    publishFakeThread({
+      ...host.foreign,
+      runtimeRequests: host.foreign.runtimeRequests!.map((request) =>
+        request.id === response.requestId
+          ? {
+              ...request,
+              status: "resolved",
+              resolvedAt: answeredAt,
+              decision: response.decision,
+            }
+          : request,
+      ),
+      items: host.foreign.items.map((item) =>
+        item.type === "approval_request" && item.requestId === response.requestId
+          ? { ...item, status: "completed", completedAt: answeredAt, updatedAt: answeredAt }
+          : item,
+      ),
+    }),
+  );
+  await expect.element(approval).not.toBeAttached();
+  await expect
+    .element(row(first.requestId).getByRole("button", { name: "Approve", exact: true }))
+    .toBeEnabled();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(dialog).not.toBeAttached();
+  await expect.element(host.visits).toBeFocused();
+  await expect(actions!.openRuntimeRequest(resource)).resolves.toEqual(refused("unavailable"));
+
+  const cited = { ...host.source(), line: 1, sha256: "b".repeat(64) };
+  await expect(actions!.openSource!({ ...cited, checkoutDigest: projectDigest })).resolves.toEqual(
+    refused("source-changed"),
+  );
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  await expect(actions!.openSource!({ ...cited, sha256: "c".repeat(64) })).resolves.toEqual(
+    refused("source-changed"),
+  );
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  await expect(actions!.openSource!(cited)).resolves.toEqual({ status: "completed" });
+  const fileName = `Read-only · src/main.ts:1 · ${other.title}`;
+  const file = page.getByRole("dialog", { name: fileName, exact: true });
+  await expect.element(file).toBeVisible();
+  await expect.element(file).toContainText(`bytes of ${host.foreign.worktreePath}`);
+  await rs.waitFor(() =>
+    expect(
+      within(document.body)
+        .getByRole("dialog", { name: accessibleName(fileName, true) })
+        .contains(document.activeElement),
+    ).toBe(true),
+  );
+  expect(
+    host.reads.map(({ input }) => input).filter(({ relativePath }) => relativePath === cited.path),
+  ).toEqual(
+    Array.from({ length: 3 }, () => ({
+      cwd: host.foreign.worktreePath,
+      relativePath: cited.path,
+      includeSourceIdentity: true,
+    })),
+  );
+  await pressKeys("{Escape}");
+  await expect.element(file).not.toBeAttached();
+  await expect.element(host.visits).toBeFocused();
+  await expect.element(host.visits).toContainText("alpha visits 1");
+  expect(host.router.history.location.href).toBe(path);
+  expect(responses()).toHaveLength(1);
 });
 
 it("opens another project's question over the page", async () => {
@@ -1074,4 +1209,29 @@ it("gives two plugins on screen their own scope and actions", async () => {
   await act(dispose);
   await expect(alpha.openRuntimeRequest(request)).resolves.toEqual(refused("inactive"));
   expect(opened).toEqual(["alpha", "beta"]);
+});
+
+it("shares the host router and locale with an independently emitted remote", async () => {
+  const host = createTestFederationHost();
+  host.registerRemotes([
+    {
+      name: "example_context",
+      entry: new URL("/federation/installed/context/mf-manifest.json", window.location.origin).href,
+    },
+  ]);
+  const remote =
+    await host.loadRemote<typeof import("./fixtures/plugin-host/context")>("example_context/probe");
+  if (!remote) throw new Error("Missing context remote");
+  await using screen = await render(<remote.ContextProbe />, { locale: "en" });
+  const readout = screen.getByTestId("plugin-context");
+  await expect.element(readout).toContainText("· en");
+  await screen.getByRole("link", { name: "Open plugin target" }).click();
+  await expect.element(readout).toContainText("from-plugin · en");
+  expect(screen.router?.history.location.href).toBe("/#from-plugin");
+  try {
+    await act(() => setLocale("de"));
+    await expect.element(readout).toContainText("from-plugin · de");
+  } finally {
+    await act(() => setLocale("en"));
+  }
 });

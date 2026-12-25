@@ -4,6 +4,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ConversationMessage,
@@ -68,12 +69,12 @@ const capabilities = {
     supportsDynamicToolCallbacks: false,
   },
   approvals: {
-    supportsCommandApproval: false,
+    supportsCommandApproval: true,
     supportsFileReadApproval: false,
     supportsFileChangeApproval: false,
     supportsApplyPatchApproval: false,
     approvalsHaveNativeRequestIds: false,
-    approvalCallbacksAreLiveOnly: false,
+    approvalCallbacksAreLiveOnly: true,
     approvalsCanOriginateFromSubagents: false,
   },
   planning: {
@@ -133,6 +134,7 @@ interface ActiveTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   readonly turn: OrchestrationV2ProviderTurn;
   itemOrdinal: number;
+  approval?: RuntimeRequestId;
 }
 
 export const makeConformanceAdapter = (
@@ -284,6 +286,79 @@ export const makeConformanceAdapter = (
       });
       yield* emit({ type: "message.updated", driver, message: assistant });
     });
+    /** Holds the turn on a command approval until the user answers it. */
+    const requestApproval = Effect.fn("FixtureAdapter.requestApproval")(function* (
+      execution: ActiveTurn,
+    ) {
+      const { input, turn } = execution;
+      const createdAt = yield* DateTime.now;
+      const nativeId = `${turn.id}:approval`;
+      const requestId = RuntimeRequestId.make(`request:${nativeId}`);
+      const nodeId = NodeId.make(`node:${nativeId}`);
+      const nativeItemRef = { driver, nativeId, strength: "strong" as const };
+      execution.approval = requestId;
+      yield* emit({
+        type: "node.updated",
+        driver,
+        node: {
+          id: nodeId,
+          threadId: input.threadId,
+          runId: input.runId,
+          parentNodeId: input.rootNodeId,
+          rootNodeId: input.rootNodeId,
+          kind: "approval_request",
+          status: "waiting",
+          countsForRun: false,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          nativeItemRef,
+          runtimeRequestId: requestId,
+          checkpointScopeId: null,
+          startedAt: createdAt,
+          completedAt: null,
+        },
+      });
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        turnItem: {
+          id: TurnItemId.make(`item:${nativeId}`),
+          threadId: input.threadId,
+          runId: input.runId,
+          nodeId,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          nativeItemRef,
+          parentItemId: null,
+          ordinal: ++execution.itemOrdinal,
+          status: "waiting",
+          title: null,
+          startedAt: createdAt,
+          completedAt: null,
+          updatedAt: createdAt,
+          type: "approval_request",
+          requestId,
+          requestKind: "command",
+          prompt: "fixture --check",
+        },
+      });
+      yield* emit({
+        type: "runtime_request.updated",
+        driver,
+        threadId: input.threadId,
+        runtimeRequest: {
+          id: requestId,
+          nodeId,
+          providerTurnId: turn.id,
+          nativeRequestRef: nativeItemRef,
+          kind: "command",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: opened.providerSessionId },
+          createdAt,
+          resolvedAt: null,
+        },
+      });
+    });
     const finish = Effect.fn("FixtureAdapter.finish")(function* (
       execution: ActiveTurn,
       status: "completed" | "interrupted",
@@ -430,8 +505,9 @@ export const makeConformanceAdapter = (
         });
         yield* reply(execution, "start", input.message);
         // Earlier context can quote this control, so only the end of the message counts.
-        if (!input.message.text.trimEnd().endsWith("[fixture:hold]"))
-          yield* finish(execution, "completed");
+        const text = input.message.text.trimEnd();
+        if (text.endsWith("[fixture:approve]")) yield* requestApproval(execution);
+        else if (!text.endsWith("[fixture:hold]")) yield* finish(execution, "completed");
       }, useSession),
       steerTurn: Effect.fn("FixtureAdapter.steerTurn")(function* (
         input: ProviderAdapter.ProviderAdapterSteerInput,
@@ -481,10 +557,18 @@ export const makeConformanceAdapter = (
           });
         return { providerThread: thread, messages: [], runtimeRequests: [] };
       }, useSession),
-      respondToRuntimeRequest: ({ requestId }) =>
-        Effect.fail(
-          new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({ driver, requestId }),
-        ),
+      // The host records the answer. The turn ends only once that answer arrives here.
+      respondToRuntimeRequest: Effect.fn("FixtureAdapter.respondToRuntimeRequest")(function* ({
+        requestId,
+        decision,
+      }: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["respondToRuntimeRequest"]>[0]) {
+        if (active === undefined || active.approval !== requestId || decision === undefined)
+          return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+            driver,
+            requestId,
+          });
+        yield* finish(active, "completed");
+      }, useSession),
       rollbackThread: ({ providerThread, target }) =>
         Effect.fail(
           new ProviderAdapter.ProviderAdapterRollbackThreadError({

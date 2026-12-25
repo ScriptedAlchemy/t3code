@@ -50,9 +50,11 @@ export const stageDirectory = Effect.fn("FeatureWorkerStaging.stageDirectory")(
     const root = path.join(yield* TemporaryDirectory, workerStagingRootName);
     yield* fs.makeDirectory(root, { recursive: true, mode: 0o700 });
     const info = yield* fs.lstat(root);
+    // Linux can inherit setgid from the parent even when mkdir requests 0700.
+    const mode = info.mode & 0o7777;
     if (
       info.type !== "Directory" ||
-      (!windows && ((info.mode & 0o7777) !== 0o700 || Option.getOrUndefined(info.uid) !== uid))
+      (!windows && ((mode !== 0o700 && mode !== 0o2700) || Option.getOrUndefined(info.uid) !== uid))
     ) {
       return yield* new FeatureResourceError({ code: "unavailable" });
     }

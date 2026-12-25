@@ -27,6 +27,8 @@ export class ConversationSummaryPlanError extends Schema.TaggedError<Conversatio
   }
 }
 
+export const isConversationSummaryPlanError = Schema.is(ConversationSummaryPlanError);
+
 // The retrieval service accepts at most this many documents, terms and handoff groups per call.
 const RETRIEVAL_BATCH = 256;
 // UTF-8 bytes are never fewer than UTF-16 units, so a byte budget also bounds prompt characters.
@@ -79,7 +81,12 @@ export const selectedConversationSummaryPlanner = Effect.gen(function* () {
   const call = (operation: Operation, plan: Parameters<typeof invoke>[0]) =>
     invoke(plan).pipe(
       Effect.mapError(
-        (cause) => new ConversationSummaryPlanError({ operation, reason: "unavailable", cause }),
+        (cause) =>
+          new ConversationSummaryPlanError({
+            operation,
+            reason: cause.reason === "invalid-output" ? "invalid-output" : "unavailable",
+            cause,
+          }),
       ),
     );
   const retrieve = (operation: Exclude<Operation, "plan">, projectId: ProjectId, input: unknown) =>

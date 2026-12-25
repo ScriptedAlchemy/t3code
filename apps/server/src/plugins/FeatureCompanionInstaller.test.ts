@@ -20,12 +20,21 @@ import * as Schema from "effect/Schema";
 
 import { packFeaturePlugin } from "../../../../scripts/pack-feature-plugin.ts";
 import { featureToolName } from "./canonicalIdentity.ts";
-import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+import {
+  companionPlatform,
+  installer,
+  onCompanionHost,
+  writeCompanion,
+} from "./featureCompanionFixture.ts";
+import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as PluginCatalog from "./PluginCatalog.ts";
+import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeActivation = Schema.decodeEffect(DesktopBackendBootstrap.fields.featureActivation);
 
 const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -42,7 +51,10 @@ const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: strin
     releaseId: "editor-v1",
     hostApiVersion: featureHostCompatibility.hostApiVersion,
     reactVersion: featureHostCompatibility.reactVersion,
-    contributions: [{ kind: "composer.editor", localId: "write", order: 0 }],
+    contributions: [
+      { kind: "composer.editor", localId: "write", order: 0 },
+      { kind: "replacement", localId: "compact", order: 1, slots: ["controls", "toolbar"] },
+    ],
     artifacts: { web: { entry: "web/mf-manifest.json", expose: "./ui" } },
   };
   yield* fs.writeFileString(
@@ -215,6 +227,109 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           yield* service.disable("example/editor");
           expect((yield* service.enableInstalled("example/editor")).selectedEditor).toBe(id);
         }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps the footer and editor choices independent until their plugin is removed", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const source = yield* fs.makeTempDirectoryScoped();
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const companion = yield* writeCompanion(source, { hosted: true });
+        const layout = yield* packageEditor(companion.artifact);
+        const selectedEditor = "example/editor/write";
+        const selectedReplacement = "example/editor/compact";
+        // Each read starts from disk, as the server and the desktop window do after a restart.
+        const restarted = Effect.gen(function* () {
+          const { selection } = (yield* onCompanionHost(readFeatureInstallation(stateDir)))!;
+          const { plugins: _, format: _format, ...choices } = projectBrowserFeatures(selection);
+          return choices;
+        });
+        yield* (yield* installer(stateDir)).add(layout.source, layout.pin);
+        const original = yield* readFeaturePin(stateDir);
+        const service = yield* installer(stateDir);
+        yield* service.selectFooter(selectedEditor).pipe(Effect.flip);
+        yield* service.selectFooter("example/absent/compact").pipe(Effect.flip);
+        expect(yield* readFeaturePin(stateDir)).toEqual(original);
+
+        yield* service.selectFooter(selectedReplacement);
+        expect(yield* restarted).toEqual({ selectedReplacement });
+        const pin = yield* readFeaturePin(stateDir);
+        expect(yield* decodeActivation(pin)).toEqual(pin);
+        yield* service.selectEditor(selectedEditor);
+        yield* service.enable(source, companion.pin);
+        expect(yield* restarted).toEqual({ selectedEditor, selectedReplacement });
+        yield* service.selectEditor(undefined);
+        expect(yield* restarted).toEqual({ selectedReplacement });
+        yield* service.rollback();
+        expect(yield* restarted).toEqual({ selectedEditor, selectedReplacement });
+
+        yield* service.disable("example/editor");
+        expect(yield* restarted).toEqual({});
+        yield* service.enableInstalled("example/editor");
+        expect(yield* restarted).toEqual({ selectedEditor, selectedReplacement });
+        yield* service.disable("example/editor");
+        yield* service.selectFooter(undefined);
+        yield* service.enableInstalled("example/editor");
+        expect(yield* restarted).toEqual({ selectedEditor });
+
+        yield* service.selectFooter(selectedReplacement);
+        yield* service.uninstall("example/editor");
+        expect(yield* restarted).toEqual({});
+        yield* service.add(layout.source, layout.pin);
+        expect(yield* restarted).toEqual({});
+
+        yield* service.uninstall(companion.pluginId);
+        yield* service.selectFooter(selectedReplacement);
+        yield* service.selectFooter(undefined);
+        expect(yield* readFeaturePin(stateDir)).toEqual(original);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("offers a footer in the catalog and names it in a rollback", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const source = yield* fs.makeTempDirectoryScoped();
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const { artifact } = yield* writeCompanion(source, { hosted: true });
+        const layout = yield* packageEditor(artifact);
+        yield* (yield* installer(stateDir)).add(layout.source, layout.pin);
+        const open = (environment: NodeJS.ProcessEnv = {}) =>
+          PluginCatalog.PluginCatalog.pipe(
+            Effect.provide(
+              PluginCatalog.layer(stateDir).pipe(
+                Layer.provide(
+                  Layer.merge(
+                    ProviderPluginInstaller.layer(stateDir),
+                    FeaturePluginInstaller.layer(stateDir),
+                  ),
+                ),
+              ),
+            ),
+            Effect.provideService(HostProcess.Environment, {
+              T3CODE_PLUGIN_REGISTRY_URL: "",
+              ...environment,
+            }),
+            onCompanionHost,
+          );
+        const id = "example/editor/compact";
+        const catalog = yield* open();
+        const select = { action: "setComposerFooter", id } as const;
+        const selected = yield* catalog.change(select);
+        expect(selected.restartRequired).toBe(true);
+        expect(selected.plugins[0]).toMatchObject({
+          composerEditors: [{ id: "example/editor/write", selected: false }],
+          composerFooters: [{ id, selected: true }],
+        });
+        const restarted = yield* open();
+        expect((yield* restarted.list()).restartRequired).toBe(false);
+        const reset = yield* restarted.change({ ...select, id: null });
+        expect(reset.restartRequired).toBe(true);
+        expect(reset.plugins[0]?.composerFooters).toEqual([{ id, selected: false }]);
+        const preview = yield* restarted.change({ action: "previewRollback", kind: "feature" });
+        expect(preview.rollback?.selectedReplacement).toBe(id);
+        const overridden = yield* open({ T3CODE_FEATURE_PLUGINS: '{"format":1,"plugins":[]}' });
+        yield* overridden.change(select).pipe(Effect.flip);
+      }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
     );
 
     it.effect("reuses the verified lock when repeating a healthy local install or add", () =>
@@ -455,7 +570,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const problem = "Invalid feature release in the companion manifest.";
           expect((yield* select().pipe(Effect.flip)).problem).toBe(problem);
           foreign.release.projectWorkers[0].resources[0].platforms = ["linux"];
-          expect((yield* select()).platform).toBe("darwin");
+          expect((yield* select()).platform).toBe(companionPlatform);
           foreign.release.operations.push(foreign.release.operations[0]);
           expect((yield* select().pipe(Effect.flip)).problem).toBe(problem);
         }).pipe(Effect.scoped),
@@ -495,6 +610,21 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         ["a modified file", "file", "Artifact file size or SHA-256 differs from inventory."],
         ["an undeclared file", "extra", "Artifact contains an undeclared entry."],
         [
+          "a duplicate file",
+          "node/remoteEntry.js",
+          "Invalid feature inventory or worker resources.",
+        ],
+        [
+          "a case-only alias",
+          "node/RemoteEntry.js",
+          "Invalid feature inventory or worker resources.",
+        ],
+        [
+          "a file used as a directory",
+          "node/remoteEntry.js/child",
+          "Invalid feature inventory or worker resources.",
+        ],
+        [
           "a worker resource with the wrong mode",
           "mode",
           "Invalid feature inventory or worker resources.",
@@ -507,7 +637,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         [
           "a host below the Node-API minimum",
           "napi",
-          "No companion variant supports darwin/arm64 with Node-API 7.",
+          `No companion variant supports ${companionPlatform}/arm64 with Node-API 7.`,
         ],
       ] as const)("refuses %s and keeps the previous selection", ([, fault, problem]) =>
         Effect.gen(function* () {
@@ -524,6 +654,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const candidate = yield* writeCompanion(bad, {
             releaseId: "companion-v2",
             nativeWorker: fault === "mode",
+            ...(fault.startsWith("node/") && { conflictingPath: fault }),
             ...(fault === "resource-target" && { resourceTarget: "resources/other-release" }),
           });
           if (fault === "inventory") {
@@ -614,7 +745,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
                   path: "engine.mjs",
                   size: bytes.length,
                   sha256: yield* digest.digestHex(Digest.sha256, bytes),
-                  platforms: ["darwin"],
+                  platforms: [companionPlatform],
                   architectures: ["arm64"],
                   maxInputBytes: 1024,
                   maxFrameBytes: 1024,

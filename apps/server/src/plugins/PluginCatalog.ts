@@ -93,6 +93,7 @@ interface Installed {
   readonly builtFor: BuiltFor;
   readonly capabilities?: ReadonlyArray<PluginIntelligenceCapability>;
   readonly editors: ReadonlyArray<string>;
+  readonly footers: ReadonlyArray<string>;
 }
 
 const fail = (problem: string) => new ProviderInstallationError({ problem });
@@ -113,7 +114,12 @@ function selectionKey(
   }
   if ("remotes" in pin)
     return canonicalizeJson([pin.local && selectionKey(pin.local), pin.remotes]);
-  if (pin.entries) return canonicalizeJson([pin.entries.map(selectionKey), pin.selectedEditor]);
+  if (pin.entries)
+    return canonicalizeJson([
+      pin.entries.map(selectionKey),
+      pin.selectedEditor,
+      pin.selectedReplacement,
+    ]);
   return canonicalizeJson(pin);
 }
 
@@ -313,11 +319,18 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           provider: release,
           builtFor: release,
           editors: [],
+          footers: [],
         };
       }),
       ...(feature?.plugins ?? []).map(({ enabled, release, lockSha256 }): Installed => {
         const unavailable = featureProblem(reason(feature!, release.pluginId));
         const companion = feature!.companions.find(({ pluginId }) => pluginId === release.pluginId);
+        const provided = (kind: "composer.editor" | "replacement") =>
+          unavailable === undefined
+            ? (release.contributions ?? [])
+                .filter((contribution) => contribution.kind === kind)
+                .map(({ localId }) => uiContributionId(release.pluginId, localId))
+            : [];
         return {
           kind: "feature",
           pluginId: release.pluginId,
@@ -334,18 +347,14 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           capabilities: PluginIntelligenceCapability.literals.filter((capability) =>
             IntelligencePlugins.supports(release, capability),
           ),
-          editors:
-            unavailable === undefined
-              ? (release.contributions ?? [])
-                  .filter(({ kind }) => kind === "composer.editor")
-                  .map(({ localId }) => uiContributionId(release.pluginId, localId))
-              : [],
+          editors: provided("composer.editor"),
+          footers: provided("replacement"),
         };
       }),
     ];
     return {
       plugins,
-      savedEditor: feature?.savedEditor,
+      savedComposer: feature?.savedComposer ?? {},
       canRollback: {
         provider: provider?.canRollback ?? false,
         feature: feature?.canRollback ?? false,
@@ -514,7 +523,15 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ? {
               composerEditors: plugin.editors.map((id) => ({
                 id,
-                selected: id === installed.savedEditor,
+                selected: id === installed.savedComposer.selectedEditor,
+              })),
+            }
+          : {}),
+        ...(plugin.footers.length > 0
+          ? {
+              composerFooters: plugin.footers.map((id) => ({
+                id,
+                selected: id === installed.savedComposer.selectedReplacement,
               })),
             }
           : {}),
@@ -740,7 +757,10 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const rollbackTarget = Effect.fn("PluginCatalog.rollbackTarget")(function* (kind: PluginKind) {
     yield* requireEditable(kind);
     const revision = yield* rollbackRevision(kind);
-    const { plugins, savedEditor } = yield* readInstalled(kind);
+    const {
+      plugins,
+      savedComposer: { selectedEditor, selectedReplacement },
+    } = yield* readInstalled(kind);
     if (!plugins.length) return yield* fail("There is no earlier setup to go back to.");
     const records = yield* registries.installs;
     return {
@@ -754,7 +774,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ...(digest ? { digest } : {}),
         };
       }),
-      ...(savedEditor ? { selectedEditor: savedEditor } : {}),
+      ...(selectedEditor ? { selectedEditor } : {}),
+      ...(selectedReplacement ? { selectedReplacement } : {}),
     };
   });
 
@@ -823,6 +844,10 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       case "setComposerEditor":
         yield* requireEditable("feature");
         yield* features.selectEditor(input.id ?? undefined);
+        return;
+      case "setComposerFooter":
+        yield* requireEditable("feature");
+        yield* features.selectFooter(input.id ?? undefined);
         return;
     }
   });

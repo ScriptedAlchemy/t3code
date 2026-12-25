@@ -2322,6 +2322,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const {
     needsLoadBalancing,
+    balancedMoveRefused,
     loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,
@@ -3759,6 +3760,7 @@ export default function ChatView(props: ChatViewProps) {
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
+    balancedMoveRefused,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,

@@ -20,11 +20,8 @@ export const runtimeIdentity = () =>
 
 // Node 24's portable key is CRC32 of a one-byte type (CommonJS 0, ESM 1) and the relative filename.
 // Generation verifies this against files produced by the packaged engine before shipping them.
-export const cacheKey = (active: string, filename: string) =>
-  NodeZlib.crc32(
-    NodePath.relative(active, filename),
-    NodeZlib.crc32(Buffer.from([filename.endsWith(".mjs") ? 1 : 0])),
-  )
+export const cacheKey = (active: string, filename: string, esm = filename.endsWith(".mjs")) =>
+  NodeZlib.crc32(NodePath.relative(active, filename), NodeZlib.crc32(Buffer.from([esm ? 1 : 0])))
     .toString(16)
     .padStart(8, "0");
 
@@ -34,6 +31,10 @@ export const cacheKey = (active: string, filename: string) =>
  */
 const portableCacheFolder = () =>
   `${process.version}-${process.arch}-${NodeV8.cachedDataVersionTag().toString(16).padStart(8, "0")}`;
+
+/** Keeps different installations and builds separate without reading or copying their source files. */
+export const preparedCacheDirectory = (resources: string, cacheRoot: string) =>
+  NodePath.join(cacheRoot, "server", NodeZlib.crc32(resources).toString(16));
 
 export function seedPreparedCache(prepared: string, active: string, runtime: string): boolean {
   try {
@@ -56,8 +57,9 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       if (
         typeof entry?.module !== "string" ||
         typeof entry?.file !== "string" ||
+        (entry.esm !== undefined && entry.esm !== true) ||
         !/^[a-f0-9]{8}$/.test(entry.file) ||
-        !/^(app|server)\.asar\/(apps\/server\/dist\/[^/\\]+\.mjs|node_modules\/undici\/[\w/-]+\.js)$/.test(
+        !/^(app|server)\.asar\/(apps\/server\/dist\/[^/\\]+\.mjs|node_modules\/(?:undici|node-pty|ffi-rs|@ff-labs\/fff-node)\/[\w/-]+\.js)$/.test(
           entry.module,
         )
       )
@@ -65,7 +67,7 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       const source = NodePath.join(prepared, entry.file);
       const destination = NodePath.join(
         active,
-        cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module)),
+        cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module), entry.esm),
       );
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
@@ -85,11 +87,9 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     const archive = entry.match(/^(.*[\\/](?:app|server)\.asar)[\\/]/)?.[1];
     if (!archive) return false;
     const resources = NodeFS.realpathSync(NodePath.dirname(archive));
-    // Keep different installations and builds separate without reading or copying their source files.
     const prepared = NodePath.join(resources, "server-compile-cache");
     if (process.env.APPIMAGE && !NodeFS.existsSync(NodePath.join(prepared, "manifest.json")))
       return false;
-    const identity = NodeZlib.crc32(resources).toString(16);
     NodeFS.mkdirSync(NodePath.join(cacheRoot, "server"), { recursive: true });
     if (process.env.APPIMAGE) {
       try {
@@ -132,7 +132,7 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     }
     const directory = process.env.APPIMAGE
       ? NodeFS.mkdtempSync(NodePath.join(cacheRoot, "server", "appimage-"))
-      : NodePath.join(cacheRoot, "server", identity);
+      : preparedCacheDirectory(resources, cacheRoot);
     if (process.env.APPIMAGE) {
       // Each mount has different module paths; discard its links rather than accumulating caches.
       process.once("exit", () => {
@@ -182,15 +182,37 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
     .filter((file) => file !== cli && file !== server && file.endsWith(".mjs"))
     .sort()
     .map((file) => `apps/server/dist/${file}`);
-  // Every start loads undici, and Node writes what the cache lacks while the server quits.
-  // Windows ends the server without that, and limits how many files the package may hold.
+  // Windows terminates the server without flushing and caps the number of packaged files.
   if (process.platform !== "win32") {
+    // Importing the CLI and server alone skips the launcher, serve command and first-run migrations.
+    const startupChunk =
+      /^(binMain|outboundHttp|consoleStdin|serverCommand|MigrationPrograms)-.+\.mjs$/;
+    // The Mac desktop loads provider adapters and their shared SDKs on first launch.
+    const macStartupChunk = /^(CodexAdapter|providerShares|sdk|client|dist)-.+\.mjs$/;
+    for (const file of files) {
+      if (
+        file === "bin.mjs" ||
+        startupChunk.test(file) ||
+        (process.platform === "darwin" && macStartupChunk.test(file))
+      ) {
+        await import(NodeURL.pathToFileURL(NodePath.join(dist, file)).href);
+      }
+    }
     const require = NodeModule.createRequire(NodePath.join(dist, server));
-    require("undici");
+    const packages =
+      process.platform === "darwin"
+        ? ["undici", "node-pty", "ffi-rs", "@ff-labs/fff-node"]
+        : ["undici"];
+    for (const name of packages) require(name);
     const root = NodePath.join(resources, archive);
     for (const file of Object.keys(require.cache)) {
       const module = NodePath.relative(root, file);
-      if (module.startsWith("node_modules/undici/")) modules.push(module);
+      // Only JavaScript wrappers have bytecode. Leave native bindings in place.
+      if (
+        module.endsWith(".js") &&
+        packages.some((name) => module.startsWith(`node_modules/${name}/`))
+      )
+        modules.push(module);
     }
   }
   NodeModule.flushCompileCache();
@@ -198,12 +220,21 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (NodePath.basename(active) !== portableCacheFolder())
     throw new Error("Packaged engine cache folder format is unsupported");
   const candidates = [`apps/server/dist/${cli}`, `apps/server/dist/${server}`, ...modules];
-  const entries: Array<{ module: string; file: string }> = [];
+  const entries: Array<{ module: string; file: string; esm?: true }> = [];
   for (const module of candidates) {
-    const key = cacheKey(active, NodePath.join(resources, archive, module));
+    // Some packages export ES modules as .js even through require(). Use the
+    // key the packaged engine actually wrote and preserve its type on relocation.
+    const filename = NodePath.join(resources, archive, module);
+    const defaultKey = cacheKey(active, filename);
+    const esm = module.endsWith(".js") && !NodeFS.existsSync(NodePath.join(active, defaultKey));
+    const key = esm ? cacheKey(active, filename, true) : defaultKey;
     if (!NodeFS.existsSync(NodePath.join(active, key))) continue;
     NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
-    entries.push({ module: `${archive}/${module}`, file: key });
+    entries.push({
+      module: `${archive}/${module}`,
+      file: key,
+      ...(esm ? { esm: true as const } : {}),
+    });
     if (process.platform === "win32" && entries.length === MAX_WINDOWS_CACHE_MODULES) break;
   }
   if (![cli, server].every((file) => entries.some((entry) => entry.module.endsWith(`/${file}`))))

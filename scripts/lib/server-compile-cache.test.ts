@@ -34,7 +34,20 @@ it.each([
   },
 );
 
-const writeUndiciFixture = (archive: string) => {
+const writePackageFixtures = (archive: string) => {
+  for (const name of ["node-pty", "ffi-rs", "@ff-labs/fff-node"]) {
+    const folder = NodePath.join(archive, "node_modules", name);
+    NodeFS.mkdirSync(folder, { recursive: true });
+    if (name === "@ff-labs/fff-node") {
+      NodeFS.writeFileSync(
+        NodePath.join(folder, "package.json"),
+        JSON.stringify({ type: "module", main: "index.js" }),
+      );
+      NodeFS.writeFileSync(NodePath.join(folder, "index.js"), "export const answer = 45;");
+    } else {
+      NodeFS.writeFileSync(NodePath.join(folder, "index.js"), "module.exports = {};");
+    }
+  }
   const undici = NodePath.join(archive, "node_modules/undici");
   NodeFS.mkdirSync(NodePath.join(undici, "lib"), { recursive: true });
   NodeFS.writeFileSync(NodePath.join(undici, "index.js"), "module.exports = require('./lib/api');");
@@ -65,10 +78,19 @@ it.each([
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 42;");
     NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
-    writeUndiciFixture(archive);
+    NodeFS.writeFileSync(
+      NodePath.join(dist, "MigrationPrograms-fixture.mjs"),
+      "export default 44;",
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(dist, "CodexAdapter-fixture.mjs"),
+      "export const provider = 1;",
+    );
+    writePackageFixtures(archive);
     NodeFS.writeFileSync(
       helper,
-      `module.exports = require(${JSON.stringify(NodeURL.fileURLToPath(new URL("./server-compile-cache.ts", import.meta.url)))});`,
+      `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
+      module.exports = require(${JSON.stringify(NodeURL.fileURLToPath(new URL("./server-compile-cache.ts", import.meta.url)))});`,
     );
     const hook = NodeURL.fileURLToPath(
       new URL("../prepare-server-compile-cache.cjs", import.meta.url),
@@ -99,28 +121,39 @@ it.each([
     const manifest = JSON.parse(
       NodeFS.readFileSync(NodePath.join(resources, "server-compile-cache/manifest.json"), "utf8"),
     );
+    const expected = [
+      "apps/server/dist/binCli-fixture.mjs",
+      "apps/server/dist/MigrationPrograms-fixture.mjs",
+      "apps/server/dist/server-fixture.mjs",
+      "node_modules/undici/index.js",
+      "node_modules/undici/lib/api.js",
+    ];
+    if (platform === "darwin") {
+      expected.push(
+        "apps/server/dist/CodexAdapter-fixture.mjs",
+        "node_modules/node-pty/index.js",
+        "node_modules/ffi-rs/index.js",
+        "node_modules/@ff-labs/fff-node/index.js",
+      );
+    }
+    expect(manifest.entries).toHaveLength(expected.length);
+    for (const module of expected) {
+      expect(manifest.entries).toContainEqual({
+        module: `app.asar/${module}`,
+        ...(module.includes("@ff-labs/") ? { esm: true } : {}),
+        file: expect.stringMatching(/^[a-f0-9]{8}$/),
+      });
+    }
+    const active = NodePath.join(root, "active");
+    NodeFS.mkdirSync(active);
     expect(
-      manifest.entries.sort((a: { module: string }, b: { module: string }) =>
-        a.module.localeCompare(b.module),
-      ),
-    ).toEqual([
-      {
-        module: "app.asar/apps/server/dist/binCli-fixture.mjs",
-        file: expect.stringMatching(/^[a-f0-9]{8}$/),
-      },
-      {
-        module: "app.asar/apps/server/dist/server-fixture.mjs",
-        file: expect.stringMatching(/^[a-f0-9]{8}$/),
-      },
-      {
-        module: "app.asar/node_modules/undici/index.js",
-        file: expect.stringMatching(/^[a-f0-9]{8}$/),
-      },
-      {
-        module: "app.asar/node_modules/undici/lib/api.js",
-        file: expect.stringMatching(/^[a-f0-9]{8}$/),
-      },
-    ]);
+      seedPreparedCache(NodePath.join(resources, "server-compile-cache"), active, manifest.runtime),
+    ).toBe(true);
+    if (platform === "darwin") {
+      const file = NodePath.join(archive, "node_modules/@ff-labs/fff-node/index.js");
+      expect(NodeFS.existsSync(NodePath.join(active, cacheKey(active, file, true)))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(active, cacheKey(active, file, false)))).toBe(false);
+    }
     expect(
       NodeFS.statSync(NodePath.join(resources, "server-compile-cache", manifest.entries[0].file))
         .size,
@@ -264,7 +297,7 @@ it.each(["app"])(
         NodePath.join(producer, `${archive}.asar/apps/server/dist/server-fixture.mjs`),
         "export const answer = 43;",
       );
-      writeUndiciFixture(NodePath.join(producer, `${archive}.asar`));
+      writePackageFixtures(NodePath.join(producer, `${archive}.asar`));
       run(
         `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
       );

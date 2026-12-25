@@ -1209,20 +1209,27 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
     const requestedSelection = yield* decodeMetadata("Invalid combined feature selection.", () =>
       decodeInstalledFeatureSelection({ format: 1, plugins: requested }),
     );
-    const editor = pointer.format === 2 ? pointer.selectedEditor : undefined;
-    const hasEditor =
-      editor !== undefined &&
+    const provided = (
+      kind: "composer.editor" | "replacement",
+      id: string | undefined,
+    ): id is string =>
+      id !== undefined &&
       plugins.some(
         ({ enabled, release }) =>
           enabled &&
           release.contributions.some(
-            (item) =>
-              item.kind === "composer.editor" &&
-              uiContributionId(release.pluginId, item.localId) === editor,
+            (item) => item.kind === kind && uiContributionId(release.pluginId, item.localId) === id,
           ),
       );
+    const selectedEditor = pointer.format === 2 ? pointer.selectedEditor : undefined;
+    const selectedReplacement = pointer.format === 2 ? pointer.selectedReplacement : undefined;
     const installation: FeatureInstallation = {
-      selection: { format: 1, plugins, ...(hasEditor ? { selectedEditor: editor } : {}) },
+      selection: {
+        format: 1,
+        plugins,
+        ...(provided("composer.editor", selectedEditor) ? { selectedEditor } : {}),
+        ...(provided("replacement", selectedReplacement) ? { selectedReplacement } : {}),
+      },
       unavailable,
       webFiles,
       nodeFiles,

@@ -2641,10 +2641,23 @@ async function renderNewThreadSend(name: string, options: { readonly elsewhere?:
       app = await render(<AppRoot router={router} />, { router: false });
     },
     async [Symbol.asyncDispose]() {
-      await app[Symbol.asyncDispose]();
-      launch[Symbol.dispose]();
-      environment[Symbol.dispose]();
-      await resized[Symbol.asyncDispose]();
+      try {
+        // Some cases finish as soon as a retry starts. Settle it while this app still
+        // owns the toast provider, or its failure can appear on the next test's page.
+        await fail("The page is gone.");
+        await rs.waitFor(() => {
+          for (const { threadId } of launches) {
+            const ref = threadId ? scopeThreadRef(ENVIRONMENT_ID, threadId) : threadRef;
+            expect(draftSendState(scopedThreadKey(ref)).sendInFlight.current).toBe(false);
+          }
+        });
+        toastManager.close();
+      } finally {
+        await app[Symbol.asyncDispose]();
+        launch[Symbol.dispose]();
+        environment[Symbol.dispose]();
+        await resized[Symbol.asyncDispose]();
+      }
     },
   };
 }
@@ -2828,8 +2841,12 @@ it("signing out during a send forgets the message with the machine's drafts", as
   await rs.waitFor(() => expect(sendInFlight.current).toBe(false));
   expect(send.saved()).toEqual([]);
   // The notice has the only copy left.
-  await expect.element(page.getByRole("button", { name: "Copy message" })).toBeVisible();
+  const copy = page.getByRole("button", { name: "Copy message", exact: true });
+  await expect.element(copy).toBeVisible();
   await expect.element(page.getByText(/new draft was kept/)).not.toBeAttached();
+  using write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await copy.click();
+  await rs.waitFor(() => expect(write).toHaveBeenCalledWith(send.text));
   window.dispatchEvent(new Event("beforeunload"));
   expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain(send.text);
 });

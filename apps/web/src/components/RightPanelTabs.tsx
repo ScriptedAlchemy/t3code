@@ -16,7 +16,8 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
 import { useProjects, useServerConfigs } from "~/state/entities";
-import { environmentThreadShells } from "~/state/threads";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadShells, threadFamilies } from "~/state/threads";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -1146,6 +1147,7 @@ function RightPanelTab(
   const messages = useMessages();
   const {
     surface,
+    environmentId,
     audio,
     audioRuntimeTabId,
     onActivate,
@@ -1175,15 +1177,21 @@ function RightPanelTab(
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
+  const tabThreadId = surface.kind === "thread" ? surface.threadId : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an inactive tab still needs its title and status after the thread pane unmounts
+  useEffect(() => {
+    if (environmentId === null || tabThreadId === undefined) return;
+    return threadFamilies.mount(appAtomRegistry, environmentId, tabThreadId, {
+      onlyWhenMissing: true,
+    });
+  }, [environmentId, tabThreadId]);
   const sideChatShellAtom =
-    surface.kind === "thread" && props.environmentId !== null
-      ? environmentThreadShells.quietThreadShellAtom(
-          scopeThreadRef(props.environmentId, surface.threadId),
-        )
+    tabThreadId !== undefined && environmentId !== null
+      ? environmentThreadShells.quietThreadShellAtom(scopeThreadRef(environmentId, tabThreadId))
       : NO_THREAD_SHELL;
   const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
   const projectName = useOtherProjectName(
-    props.environmentId,
+    environmentId,
     useAtomValue(sideChatShellAtom, selectProjectId),
     props.ownerProjectId,
   );
@@ -1201,8 +1209,7 @@ function RightPanelTab(
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
   const isSubagentTab = useAtomValue(sideChatShellAtom, selectIsSubagentTab);
-  const subagentThreadId =
-    surface.kind === "thread" && isSubagentTab ? surface.threadId : undefined;
+  const subagentThreadId = isSubagentTab ? tabThreadId : undefined;
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
@@ -1211,7 +1218,7 @@ function RightPanelTab(
           previewUrl={props.previewUrl}
           previewCapturedUrl={props.previewCapturedUrl}
           theme={props.theme}
-          environmentId={props.environmentId}
+          environmentId={environmentId}
           pullRequestStatusSeed={props.pullRequestStatusSeed}
           subagentsStatus={props.subagentsStatus}
         />
@@ -1303,11 +1310,7 @@ function RightPanelTab(
           }
           label={
             surface.kind === "device" ? (
-              <DeviceTabTooltip
-                surface={surface}
-                environmentId={props.environmentId}
-                title={title}
-              />
+              <DeviceTabTooltip surface={surface} environmentId={environmentId} title={title} />
             ) : sideChatTitle === null ? (
               title
             ) : (

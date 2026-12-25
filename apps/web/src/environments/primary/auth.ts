@@ -23,6 +23,7 @@ import {
   stripPairingTokenFromUrl as stripPairingTokenUrl,
 } from "@t3tools/shared/remote";
 
+import { DesktopPrimaryTokenError } from "./desktopAuth";
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";
 import { getMessages, msg } from "gt-react";
@@ -39,6 +40,12 @@ const PrimaryEnvironmentRequestOperation = Schema.Literals([
   "revoke-other-client-sessions",
 ]);
 type PrimaryEnvironmentRequestOperation = typeof PrimaryEnvironmentRequestOperation.Type;
+
+const isDesktopPrimaryTokenError = Schema.is(DesktopPrimaryTokenError);
+const readDesktopTokenError = (error: unknown): DesktopPrimaryTokenError | undefined =>
+  HttpClientError.isHttpClientError(error) && isDesktopPrimaryTokenError(error.reason.cause)
+    ? error.reason.cause
+    : undefined;
 
 export class PrimaryEnvironmentRequestError extends Schema.TaggedError<PrimaryEnvironmentRequestError>()(
   "PrimaryEnvironmentRequestError",
@@ -67,10 +74,12 @@ export class PrimaryEnvironmentRequestError extends Schema.TaggedError<PrimaryEn
   }
 
   override get message(): string {
-    return markedTextEnglish(this.i18nMessage);
+    return readDesktopTokenError(this.cause)?.message ?? markedTextEnglish(this.i18nMessage ?? []);
   }
 
-  get i18nMessage(): MarkedText {
+  /** Undefined when `message` is the desktop app's own explanation. */
+  get i18nMessage(): MarkedText | undefined {
+    if (readDesktopTokenError(this.cause) !== undefined) return undefined;
     return [
       msg`Primary environment request failed during ${{ operation: this.operation }} (HTTP ${{ status: this.status }}).`,
     ];

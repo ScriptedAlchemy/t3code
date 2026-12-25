@@ -45,6 +45,12 @@ import {
 } from "./provider-plugin-smoke-selection.ts";
 
 import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
+import { watchServerQuitCache } from "./lib/server-quit-cache-report.ts";
+import {
+  checkPreviewOriginRules,
+  denyPreviewOrigin,
+  servePreviewOrigins,
+} from "./lib/previewOriginSmoke.ts";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
 // does for every upgrading user. It holds one project and two threads, nothing else.
@@ -81,12 +87,13 @@ const { values } = NodeUtil.parseArgs({
     "feature-scoring-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
+    "preview-origin-rules": { type: "boolean", default: false },
   },
 });
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--rosetta] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--rosetta] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke [--preview-origin-rules] | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
       "--isolated gives the app a mock keychain and a temporary home. This is the default on macOS and outside CI. A test build using the login keychain can block on a macOS password prompt. --no-isolated tests the real keychain. The installed and remote provider fixtures are always isolated.",
   );
 const installedFixture = values["installed-provider-fixture"];
@@ -113,6 +120,10 @@ if (
   throw new Error(
     "--feature-transaction-smoke requires --composer-plugins and --feature-plugins with matching pilot releases.",
   );
+}
+const checksPreviewOrigins = values["preview-origin-rules"];
+if (checksPreviewOrigins && !checksTransaction) {
+  throw new Error("--preview-origin-rules requires --feature-transaction-smoke.");
 }
 // Both flows settle a domain task, and the transaction trace expects exactly one.
 if (checksTransaction && checksScoring) {
@@ -217,11 +228,22 @@ const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
     child.once("error", onError);
   });
 
+const packagedResources = (file: string) => {
+  const directory = NodePath.dirname(NodePath.resolve(file));
+  return NodePath.join(
+    directory,
+    NodePath.basename(directory) === "MacOS" ? "../Resources" : "resources",
+  );
+};
+
 let step = "launching the app";
+let smokePassed = false;
+let quitCache: ReturnType<typeof watchServerQuitCache> | undefined;
 let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
+let previewOrigins: Awaited<ReturnType<typeof servePreviewOrigins>> | undefined;
 const rendererErrors: string[] = [];
 const scoringScope = checksScoring ? await Effect.runPromise(Scope.make()) : undefined;
 const isolatedHome =
@@ -252,7 +274,8 @@ try {
       }),
     );
   }
-  const featureSelection = checksFeature
+  if (checksPreviewOrigins) previewOrigins = await servePreviewOrigins();
+  const pilotFeatures = checksFeature
     ? featurePluginSmokeSelection(
         values["feature-server-unavailable"]
           ? "http://127.0.0.1:3103/missing.json"
@@ -264,6 +287,10 @@ try {
         },
       )
     : undefined;
+  const featureSelection =
+    pilotFeatures && previewOrigins
+      ? denyPreviewOrigin(pilotFeatures, transactionIdentity.pluginId, previewOrigins.denied)
+      : pilotFeatures;
   let scoringSeed: FeatureScoringSmokeSeed | undefined;
   if (scoringModel) {
     const scoring = featureSelection?.plugins.find(
@@ -304,11 +331,7 @@ try {
       installedEntry = distribution.release.artifacts.web.entry;
     }
     step = "registering the fixture with the packaged CLI";
-    const executableDir = NodePath.dirname(NodePath.resolve(executable));
-    const resourcesDir = NodePath.join(
-      executableDir,
-      NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
-    );
+    const resourcesDir = packagedResources(executable);
     // Windows packages keep the server in its own archive.
     const archive = NodeFS.existsSync(NodePath.join(resourcesDir, "server.asar"))
       ? "server.asar"
@@ -363,6 +386,20 @@ try {
     );
   }
   step = "launching the app";
+  const platform = HostProcess.Platform.defaultValue();
+  const resources = packagedResources(executable);
+  // Windows ends the server without letting it write, and an unpackaged app has no prepared cache.
+  if (!values.app && platform !== "win32" && NodeFS.existsSync(resources)) {
+    const cacheHome =
+      platform === "linux"
+        ? process.env.XDG_CACHE_HOME ||
+          NodePath.join(isolatedHome.env.HOME ?? NodeOS.homedir(), ".cache")
+        : NodeOS.tmpdir();
+    quitCache = watchServerQuitCache(
+      resources,
+      NodePath.join(cacheHome, "t3code", "compile-cache"),
+    );
+  }
   child = NodeChildProcess.spawn(
     executable,
     [
@@ -425,6 +462,7 @@ try {
     step = "opening the thread";
     await thread.click({ timeout: threadTimeout });
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: threadTimeout });
+    const threadUrl = page.url();
 
     if (indexPin) {
       step = "running the packaged index helper";
@@ -1140,6 +1178,18 @@ ${scoringSeed.resultText}
       console.log(
         `Packaged ${providerName} check passed: real browser artifacts and saved account verified; ${expectedAvailable ? "matching release usable in Settings" : "unavailable release safely retained"}.`,
       );
+
+      if (previewOrigins) {
+        step = "enforcing the selected origin rule in the packaged preview";
+        await page.goto(threadUrl, { timeout: STEP_TIMEOUT_MS });
+        // Settings keeps its open dialog across a hash change.
+        await page.reload({ waitUntil: "domcontentloaded", timeout: STEP_TIMEOUT_MS });
+        await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+        await checkPreviewOriginRules(page, previewOrigins, artifactsDir, STEP_TIMEOUT_MS);
+        console.log(
+          "Packaged preview origin check passed: the allowed origin loaded; direct, redirect and popup navigation to the denied origin were blocked.",
+        );
+      }
     }
   } catch (error) {
     console.error(`Renderer URL: ${page.url()}`);
@@ -1151,6 +1201,7 @@ ${scoringSeed.resultText}
     }
     throw error;
   }
+  smokePassed = true;
   console.log("Desktop launch check passed: the app opened and showed the seeded thread.");
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
@@ -1178,16 +1229,48 @@ ${scoringSeed.resultText}
   }
   process.exitCode = 1;
 } finally {
+  try {
+    quitCache?.quitting();
+  } catch (error) {
+    console.error("Could not read the server's compile cache before quitting.", error);
+  }
   await browser?.close().catch(() => {});
+  let quitMs: number | null = null;
   if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
     const exited = new Promise((resolve) => child?.once("exit", resolve));
+    const quitAt = performance.now();
     child.kill("SIGTERM");
     await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
+    quitMs = performance.now() - quitAt;
     child.kill("SIGKILL");
+  }
+  if (child?.pid !== undefined) {
+    try {
+      const report = quitCache?.report({
+        logs: NodePath.join(t3Home, "userdata/logs"),
+        smokePassed,
+        quitMs,
+        exitCode: child.exitCode,
+      });
+      if (report) {
+        NodeFS.mkdirSync(artifactsDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "server-quit-cache.json"),
+          JSON.stringify(report, null, 2),
+        );
+        const summary = JSON.stringify(report, (key, value) =>
+          key === "modules" ? undefined : value,
+        );
+        console.log(`Server compile cache at quit: ${summary}`);
+      }
+    } catch (error) {
+      console.error("Could not measure the server's compile cache at quit.", error);
+    }
   }
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();
+  await previewOrigins?.close();
   if (scoringScope) await Effect.runPromise(Scope.close(scoringScope, Exit.void));
 }

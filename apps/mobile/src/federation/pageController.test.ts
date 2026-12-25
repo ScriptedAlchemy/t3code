@@ -53,7 +53,10 @@ function fixture(release: NativePluginRelease = nativeRelease) {
       release.pages.map(({ localId }) => ({
         localId,
         Component: () => null,
-        decodeParameters: (parameters) => ({ note: parameters.note ?? "New note" }),
+        decodeParameters(parameters) {
+          if (localId === "note" && parameters.note === "") throw new Error("Empty note");
+          return { note: parameters.note ?? "New note" };
+        },
       })),
       identity,
     ),
@@ -86,6 +89,28 @@ function fixture(release: NativePluginRelease = nativeRelease) {
 }
 
 describe("native page controllers", () => {
+  it("keeps the release and retained sibling controller usable after route-local decoder failure", () => {
+    const { input } = fixture();
+    const notes = createNativePageSession(input);
+    const entry = input.registry.getSnapshot().find((page) => page.declaration.localId === "note")!;
+    const target = { ...input.target, pageId: "note" };
+    expect(() =>
+      createNativePageSession({ ...input, entry, target: { ...target, parameters: { note: "" } } }),
+    ).toThrow("Empty note");
+    expect(input.registry.getSnapshot().map(({ status }) => status)).toEqual([
+      "available",
+      "available",
+    ]);
+    expect(notes.controller.openPage("note", { note: "Recovered" })).toBe(true);
+    const recovered = createNativePageSession({ ...input, entry, target });
+    expect(recovered.controller.insertComposerToken({ kind: "text", text: "Recovered" })).toBe(
+      true,
+    );
+    recovered.dispose();
+    notes.dispose();
+    input.registry.dispose();
+  });
+
   it("restores validated parameters and preserves its environment/project/thread when opening a sheet", () => {
     const { input } = fixture();
     const session = createNativePageSession(input);
@@ -208,6 +233,10 @@ describe("native page controllers", () => {
       target: { ...target, pageId: "note" },
     });
     expect(session.controller.canInsertComposerToken).toBe(true);
+    input.composer.canInsert = false;
+    expect(session.controller.canInsertComposerToken).toBe(false);
+    expect(session.controller.insertComposerToken({ kind: "text", text: "Blocked" })).toBe(false);
+    input.composer.canInsert = true;
     expect(session.controller.insertComposerToken({ kind: "text", text: "First" })).toBe(true);
     expect(input.composer.insert).toHaveBeenCalledOnce();
     session.dispose();

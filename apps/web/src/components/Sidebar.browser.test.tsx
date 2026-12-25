@@ -899,6 +899,7 @@ describe("sidebar settled pagination", () => {
         [
           environmentId,
           {
+            environment: { capabilities: { threadShellPolicyKind: true } },
             scratchWorkspaceRoot: null,
             shellThreadFamilies: true,
           } as unknown as EnvironmentServerConfig,
@@ -985,7 +986,12 @@ describe("sidebar settled pagination", () => {
     expect(settledRows()).toBe(10);
 
     // A policy that hides nothing still leaves 200 older threads to page in.
-    const noop = await act(() => installPolicy(() => ({})));
+    const observe = rs.fn((_input: SidebarCollectionInput) => ({}));
+    const noop = await act(() => installPolicy(observe));
+    expect(observe.mock.lastCall?.[0].threads[0]?.policy).toEqual({
+      pluginId: "t3.chat",
+      localId: "chat",
+    });
     expect(more()?.textContent).toBe("Show more");
     expect(headerCount()).toBeNull();
     expect(settledRows()).toBe(10);
@@ -1032,25 +1038,36 @@ describe("sidebar settled pagination", () => {
   it("applies a sidebar collection policy's order before it pages settled threads", async () => {
     using stack = new DisposableStack();
     const activeProject = project("ordered");
-    const threads = Array.from({ length: 70 }, (_, index) =>
-      makeThreadFixture({
+    const threads = Array.from({ length: 70 }, (_, index) => {
+      const thread = makeThreadFixture({
         environmentId: activeProject.environmentId,
         projectId: activeProject.id,
         id: ThreadId.make(`ordered-${String(index).padStart(2, "0")}`),
         title: `Ordered thread ${index}`,
         settledOverride: "settled",
         settledAt: "2026-01-01T00:00:00.000Z",
-      }),
-    );
-    const isHidden = (id: string) => Number(id.split("-")[1]) % 2 === 1;
-    // Hidden by the policy, but open.
+      });
+      if (index % 2 === 0) return thread;
+      const policyKind = { pluginId: "example/tools", localId: "worker", contractVersion: "1" };
+      return { ...thread, source: { ...thread.source, policyKind } };
+    });
     const routed = threads[69]!;
+    const child = makeThreadFixture({
+      environmentId: routed.environmentId,
+      projectId: routed.projectId,
+      id: ThreadId.make("child"),
+      lineage: {
+        parentThreadId: routed.id,
+        rootThreadId: routed.id,
+        relationshipToParent: "subagent",
+      },
+    });
     rs.mocked(useProjects).mockReturnValue([activeProject]);
-    rs.mocked(useQuietThreadShells).mockReturnValue(threads);
+    rs.mocked(useQuietThreadShells).mockReturnValue([...threads, child]);
     rs.mocked(useServerConfigs).mockReturnValue(new Map());
     rs.mocked(useThreadRouteTarget).mockReturnValue({
       kind: "server",
-      threadRef: scopeThreadRef(routed.environmentId, routed.id),
+      threadRef: scopeThreadRef(child.environmentId, child.id),
     });
     stack.defer(() => {
       rs.mocked(useQuietThreadShells).mockReset();
@@ -1072,12 +1089,12 @@ describe("sidebar settled pagination", () => {
       artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
     } as const;
     const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
-    const select = ({ threads: listed }: SidebarCollectionInput): SidebarCollectionPatch => ({
-      hiddenKeys: listed.filter(({ threadId }) => isHidden(threadId)).map(({ key }) => key),
+    const select = rs.fn(({ threads: listed }: SidebarCollectionInput): SidebarCollectionPatch => ({
+      hiddenKeys: listed.filter(({ policy }) => policy?.localId === "worker").map(({ key }) => key),
       orderedKeys: listed
         .toSorted((left, right) => right.threadId.localeCompare(left.threadId))
         .map(({ key }) => key),
-    });
+    }));
     registry.register(release, {
       uiPlugin: { ...release, target: "web", contributions: [{ ...collection, select }] },
     });
@@ -1098,8 +1115,22 @@ describe("sidebar settled pagination", () => {
         ),
         (row) => row.dataset.sidebarRow,
       );
+    expect(select).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threads: expect.arrayContaining([
+          expect.objectContaining({ threadId: threads[0]!.id, policy: null }),
+          expect.objectContaining({
+            threadId: routed.id,
+            policy: { pluginId: "example/tools", localId: "worker" },
+          }),
+        ]),
+        protectedKeys: [child, routed].map((thread) =>
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        ),
+      }),
+    );
     const expected = threads
-      .filter((thread) => thread === routed || !isHidden(thread.id))
+      .filter((thread, index) => thread === routed || index % 2 === 0)
       .toReversed()
       .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
     await expect.poll(rows).toEqual(expected.slice(0, 10));

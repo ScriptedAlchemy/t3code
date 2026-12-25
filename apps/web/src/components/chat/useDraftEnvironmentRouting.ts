@@ -31,7 +31,7 @@ import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
+import { canMoveDraftToProject, useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
@@ -41,6 +41,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { reportRefusedDraftMove } from "../../lib/reportRefusedDraftMove";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
@@ -194,6 +195,23 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,
   );
+  const balancedProjectId = logicalProjectEnvironments.find(
+    (environment) => environment.environmentId === loadBalancing.environmentId,
+  )?.projectId;
+  // Subscribed, so removing the context that blocked the move lets automatic routing retry.
+  const balancedMoveRefused = useComposerDraftStore(
+    (store) =>
+      needsLoadBalancing &&
+      draftId !== null &&
+      loadBalancing.environmentId !== null &&
+      balancedProjectId != null &&
+      !canMoveDraftToProject(
+        store,
+        draftId,
+        scopeProjectRef(loadBalancing.environmentId, balancedProjectId),
+      ),
+  );
+  const reportRefusedMove = () => reportRefusedDraftMove(m(msg("Could not switch machine")), m);
   const mountedRoutingScope = useRef<object | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
   useLayoutEffect(() => {
@@ -300,6 +318,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         return false;
       }
       const projectRef = scopeProjectRef(target.environmentId, target.projectId);
+      if (!canMoveDraftToProject(useComposerDraftStore.getState(), draftId, projectRef)) {
+        reportRefusedMove();
+        return false;
+      }
       const moved = changesProject(originalDraft, projectRef);
       const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
       const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
@@ -344,6 +366,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   useEffect(() => {
     if (
       !needsLoadBalancing ||
+      balancedMoveRefused ||
       loadBalancing.pending ||
       !draftId ||
       isEnvironmentChanging ||
@@ -357,6 +380,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const draft = getDraftSession(draftId);
     if (!draft) return;
     const projectRef = scopeProjectRef(target.environmentId, target.projectId);
+    if (!canMoveDraftToProject(useComposerDraftStore.getState(), draftId, projectRef)) return;
     const base = worktreeBase(draft);
     carryFanoutSelections(draft, target.environmentId);
     setDraftThreadContext(draftId, {
@@ -399,6 +423,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     }
   }, [
     needsLoadBalancing,
+    balancedMoveRefused,
     loadBalancing.pending,
     loadBalancing.environmentId,
     isEnvironmentChanging,
@@ -475,7 +500,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       ? gt`Auto balance`
       : loadBalancing.pending
         ? gt`Checking machines…`
-        : loadBalancing.failed
+        : loadBalancing.failed || balancedMoveRefused
           ? gt`Auto balance unavailable`
           : gt`Auto balance`
     : undefined;
@@ -488,6 +513,17 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (env) => env.environmentId === nextEnvironmentId,
     );
     if (!target) return;
+    const canMoveTo = (projectId: DraftSessionState["projectId"]) =>
+      canMoveDraftToProject(
+        useComposerDraftStore.getState(),
+        draftId,
+        scopeProjectRef(target.environmentId, projectId),
+      );
+    // Refused here, the target machine never prepares a triage session or scratch project.
+    if (!canMoveTo(target.projectId ?? originalDraft.projectId)) {
+      reportRefusedMove();
+      return;
+    }
     environmentChangeRef.current?.controller.abort();
     const request = {
       controller: new AbortController(),
@@ -558,6 +594,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       }
       if (controller.signal.aborted || destination.workspaceRoot !== workspaceRoot) {
         return retarget(destination, triagePrompt);
+      }
+      // The draft can gain context while the target machine is read.
+      if (!canMoveTo(projectRef.projectId)) {
+        reportRefusedMove();
+        return;
       }
       const workspace: Partial<Pick<DraftSessionState, "envMode" | "startFromOrigin">> =
         currentDraft.workspaceExplicit || currentDraft.worktreePath !== null
@@ -648,6 +689,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
 
   return {
     needsLoadBalancing,
+    balancedMoveRefused,
     loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,

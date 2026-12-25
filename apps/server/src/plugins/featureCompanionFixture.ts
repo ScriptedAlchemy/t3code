@@ -14,6 +14,10 @@ import * as Path from "effect/Path";
 
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 
+// Windows file opens cannot use the no-follow flag selected by a simulated Unix host.
+export const companionPlatform =
+  HostProcess.Platform.defaultValue() === "win32" ? "win32" : "darwin";
+
 const encoder = new TextEncoder();
 const manifest = (expose: string) =>
   JSON.stringify({
@@ -33,6 +37,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly hosted?: boolean;
     readonly incompatible?: boolean;
     readonly invalidExpansion?: boolean;
+    readonly conflictingPath?: string;
     readonly nodeOnly?: boolean;
     readonly resourceTarget?: string;
     readonly providedServices?: FeaturePluginRelease["providedServices"];
@@ -73,12 +78,19 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     const mode = options.executableWorker && file.endsWith("/engine.mjs") ? 0o555 : 0o444;
     files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode });
   }
+  // Hash the conflicting inventory without asking the host filesystem to create the conflict.
+  if (options.conflictingPath) {
+    files.push({
+      ...files.find((file) => file.path === "node/remoteEntry.js")!,
+      path: options.conflictingPath,
+    });
+  }
   const inventoryBytes = encoder.encode(
     canonicalizeJson({
       format: 1,
       pluginId,
       releaseId,
-      platforms: ["darwin"],
+      platforms: [companionPlatform],
       architectures: ["arm64"],
       targets: {
         node: "node/mf-manifest.json",
@@ -131,7 +143,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
                 path: "engine.mjs",
                 sha256: engine.sha256,
                 size: engine.size,
-                platforms: ["darwin"],
+                platforms: [companionPlatform],
                 architectures: ["arm64"],
                 maxInputBytes: 1024,
                 maxFrameBytes: 1024,
@@ -145,7 +157,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
                       sha256: data.sha256,
                       size: data.size,
                       gzip: { size: "compiled addon".length, sha256: "f".repeat(64) },
-                      platforms: ["darwin"],
+                      platforms: [companionPlatform],
                       architectures: ["arm64"],
                       maxInputBytes: 1024,
                       maxFrameBytes: 1024,
@@ -169,7 +181,13 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       variants: [
-        { platform: "darwin", architecture: "arm64", minNapi: 8, release, inventorySha256 },
+        {
+          platform: companionPlatform,
+          architecture: "arm64",
+          minNapi: 8,
+          release,
+          inventorySha256,
+        },
       ],
     }),
   );
@@ -186,7 +204,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
 
 export const onCompanionHost = <A, E, R>(effect: Effect.Effect<A, E, R>, napi = 10) =>
   effect.pipe(
-    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Platform, companionPlatform),
     Effect.provideService(HostProcess.Architecture, "arm64"),
     Effect.provideService(NodeApiVersion, napi),
   );

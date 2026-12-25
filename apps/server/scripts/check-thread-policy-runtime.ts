@@ -21,6 +21,7 @@ import {
   ThreadPolicyRefusal,
   type OrchestrationV2Command,
   type ServerFeaturePlugin,
+  type ServerSettingsPatch,
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -65,6 +66,7 @@ const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const environmentId = EnvironmentId.make("policy-environment");
 const projectId = ProjectId.make("policy-project");
+const overridingProjectId = ProjectId.make("policy-overriding-project");
 const threadId = ThreadId.make("policy-thread");
 const ordinaryId = ThreadId.make("ordinary-thread");
 const forkId = ThreadId.make("policy-fork");
@@ -78,7 +80,11 @@ const selection = (label: string): ThreadPolicySelection => ({
   configVersion: threadPolicyDeclaration.configVersion,
   config: { label },
 });
-const scope = (id: ThreadId) => ({ environmentId, projectId, threadId: id });
+const scope = (id: ThreadId, project = projectId) => ({
+  environmentId,
+  projectId: project,
+  threadId: id,
+});
 const read = [AuthOrchestrationReadScope];
 const operate = [AuthOrchestrationOperateScope];
 const rebind = {
@@ -170,12 +176,12 @@ function host(
   );
 }
 
-const create = (id: ThreadId, policySelection?: ThreadPolicySelection) =>
+const create = (id: ThreadId, policySelection?: ThreadPolicySelection, project = projectId) =>
   ({
     type: "thread.create",
     commandId: CommandId.make(id + ":create"),
     threadId: id,
-    projectId,
+    projectId: project,
     createdBy: "user",
     creationSource: "web",
     title: "Policy check",
@@ -186,19 +192,19 @@ const create = (id: ThreadId, policySelection?: ThreadPolicySelection) =>
     worktreePath: null,
     ...(policySelection && { policySelection }),
   }) satisfies OrchestrationV2Command;
-const createProject = Effect.gen(function* () {
+const createProject = Effect.fn("createProject")(function* (id: ProjectId) {
   const sink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
-  const commandId = CommandId.make("thread-policy-proof:create-project");
+  const commandId = CommandId.make(id + ":create");
   yield* sink.commitProjectCommand({
     commandId,
-    projectId,
+    projectId: id,
     commandType: "project.create",
     acceptedAt: now,
     event: {
-      eventId: EventId.make("thread-policy-proof:project-created"),
+      eventId: EventId.make(id + ":created"),
       aggregateKind: "project",
-      aggregateId: projectId,
+      aggregateId: id,
       commandId,
       causationEventId: null,
       correlationId: null,
@@ -206,7 +212,7 @@ const createProject = Effect.gen(function* () {
       occurredAt: DateTime.formatIso(now),
       type: "project.created",
       payload: {
-        projectId,
+        projectId: id,
         title: "Thread policy proof",
         workspaceRoot: "/fixture",
         defaultModelSelection: null,
@@ -276,31 +282,75 @@ const checkDeclaredDefault = Effect.fn("checkDeclaredDefault")(function* (
   const start = (label: string, loader?: FeatureRuntime.FeatureRemoteLoader) =>
     host(filename, release, loader, { policy: selection(label), settingsRoot });
   const first = ThreadId.make("inherits-first");
-  const bindingOf = (id: ThreadId) =>
+  const policyOf = (id: ThreadId, project = projectId) =>
     Orchestrator.OrchestratorV2.use((api) =>
-      api.getScopedThreadPolicy({ scope: scope(id) }, read),
-    ).pipe(Effect.map(({ binding }) => binding));
+      api.getScopedThreadPolicy({ scope: scope(id, project) }, read),
+    );
   const reportsAvailable = FeatureRuntime.FeatureRuntime.use(
     (runtime) => runtime.distributionThreadPolicyDefaultAvailable,
   );
-
-  yield* Effect.gen(function* () {
+  const accepted: Array<{ id: ThreadId; project: ProjectId; label: string }> = [];
+  const accepts = Effect.fn("accepts")(function* (
+    command: ReturnType<typeof create>,
+    label: string,
+  ) {
+    yield* Orchestrator.OrchestratorV2.use((api) => api.dispatch(command));
+    accepted.push({ id: command.threadId, project: command.projectId, label });
+    const { binding } = yield* policyOf(command.threadId, command.projectId);
+    NodeAssert.deepStrictEqual(binding, { ...selection(label), revision: 1 });
+  });
+  const refusesUnavailable = Effect.fn("refusesUnavailable")(function* (
+    command: ReturnType<typeof create>,
+  ) {
     const api = yield* Orchestrator.OrchestratorV2;
-    yield* createProject;
-    yield* ServerSettings.ServerSettingsService.use((settings) =>
-      settings.updateSettings({ defaultThreadPolicySelection: "distribution" }),
-    );
-    NodeAssert.equal(yield* reportsAvailable, true);
-    yield* api.dispatch(create(first));
-    NodeAssert.deepStrictEqual(yield* bindingOf(first), { ...selection("Declared"), revision: 1 });
-  }).pipe(Effect.provide(Layer.merge(start("Declared"), settingsIn(settingsRoot))), Effect.scoped);
-
-  yield* Effect.gen(function* () {
-    const api = yield* Orchestrator.OrchestratorV2;
-    NodeAssert.equal(yield* reportsAvailable, false);
-    const refused = yield* api.dispatch(create(ThreadId.make("inherits-none"))).pipe(Effect.flip);
+    const refused = yield* api.dispatch(command).pipe(Effect.flip);
     NodeAssert.equal(refused._tag === "ThreadPolicyRefusal" && refused.reason, "unavailable");
-    NodeAssert.deepStrictEqual(yield* bindingOf(first), { ...selection("Declared"), revision: 1 });
+    NodeAssert.equal(yield* api.getThreadShell(command.threadId), null);
+  });
+  /** Every accepted thread still has only the binding it was created with. */
+  const verifyKept = Effect.fn("verifyKept")(function* (available: boolean) {
+    for (const { id, project, label } of accepted) {
+      const state = yield* policyOf(id, project);
+      NodeAssert.deepStrictEqual(
+        state.history.entries.map(({ binding }) => binding),
+        [{ ...selection(label), revision: 1 }],
+      );
+      NodeAssert.equal(state.availability.available, available);
+    }
+  });
+  /** One new thread for each place a policy can come from. */
+  const createEach = (phase: string) => {
+    const id = (source: string) => ThreadId.make(`${phase}-${source}`);
+    return {
+      inherited: create(id("inherited")),
+      project: create(id("project"), undefined, overridingProjectId),
+      explicit: create(id("explicit"), selection("Explicit"), overridingProjectId),
+    };
+  };
+  const settingsFile = settingsIn(settingsRoot);
+  const updateSettings = (patch: ServerSettingsPatch) =>
+    ServerSettings.ServerSettingsService.use((settings) => settings.updateSettings(patch));
+
+  yield* Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createProject(overridingProjectId);
+    yield* updateSettings({
+      defaultThreadPolicySelection: "distribution",
+      projectSettingsOverrides: {
+        [overridingProjectId]: { defaultThreadPolicySelection: selection("Project") },
+      },
+    });
+    NodeAssert.equal(yield* reportsAvailable, true);
+    yield* accepts(create(first), "Declared");
+    const { project, explicit } = createEach("declared");
+    yield* accepts(project, "Project");
+    yield* accepts(explicit, "Explicit");
+  }).pipe(Effect.provide(Layer.merge(start("Declared"), settingsFile)), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    NodeAssert.equal(yield* reportsAvailable, false);
+    yield* refusesUnavailable(create(ThreadId.make("inherits-none")));
+    yield* verifyKept(false);
     const { catalogChanges, retry } = yield* FeatureRuntime.FeatureRuntime;
     const settled = (matches: (plugin: ServerFeaturePlugin) => boolean) =>
       catalogChanges.pipe(
@@ -311,20 +361,36 @@ const checkDeclaredDefault = Effect.fn("checkDeclaredDefault")(function* (
     NodeAssert.equal(yield* retry(release.pluginId), "started");
     yield* settled(({ available }) => available);
     NodeAssert.equal(yield* reportsAvailable, true);
-    const retried = ThreadId.make("inherits-retried");
-    yield* api.dispatch(create(retried));
-    NodeAssert.deepStrictEqual(yield* bindingOf(retried), {
-      ...selection("Declared"),
-      revision: 1,
-    });
+    yield* accepts(create(ThreadId.make("inherits-retried")), "Declared");
+    yield* verifyKept(true);
   }).pipe(Effect.provide(start("Declared", failsOnce)), Effect.scoped);
 
   yield* Effect.gen(function* () {
-    const api = yield* Orchestrator.OrchestratorV2;
-    const second = ThreadId.make("inherits-second");
-    yield* api.dispatch(create(second));
-    NodeAssert.deepStrictEqual(yield* bindingOf(second), { ...selection("Changed"), revision: 1 });
-    NodeAssert.deepStrictEqual(yield* bindingOf(first), { ...selection("Declared"), revision: 1 });
+    const changed = createEach("changed");
+    yield* accepts(changed.inherited, "Changed");
+    yield* accepts(changed.project, "Project");
+    yield* accepts(changed.explicit, "Explicit");
+    yield* updateSettings({ defaultThreadPolicySelection: selection("Environment") });
+    const environment = createEach("environment");
+    yield* accepts(environment.inherited, "Environment");
+    yield* accepts(environment.project, "Project");
+    yield* accepts(environment.explicit, "Explicit");
+    yield* verifyKept(true);
+  }).pipe(Effect.provide(Layer.merge(start("Changed"), settingsFile)), Effect.scoped);
+
+  const interrupted = createEach("interrupted");
+  yield* Effect.gen(function* () {
+    NodeAssert.equal(yield* reportsAvailable, false);
+    yield* verifyKept(false);
+    yield* Effect.forEach(Object.values(interrupted), refusesUnavailable);
+  }).pipe(Effect.provide(start("Changed", offline)), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    NodeAssert.equal(yield* reportsAvailable, true);
+    yield* verifyKept(true);
+    yield* accepts(interrupted.inherited, "Environment");
+    yield* accepts(interrupted.project, "Project");
+    yield* accepts(interrupted.explicit, "Explicit");
   }).pipe(Effect.provide(start("Changed")), Effect.scoped);
 });
 
@@ -341,7 +407,7 @@ export const checkThreadPolicyRuntime = Effect.gen(function* () {
     const api = yield* Orchestrator.OrchestratorV2;
     NodeAssert.equal(runtime.catalog[0]?.available, true);
     NodeAssert.deepStrictEqual(runtime.catalog[0]?.threadKinds, [threadPolicyDeclaration]);
-    yield* createProject;
+    yield* createProject(projectId);
     yield* api.dispatch(create(ordinaryId));
     const ordinary = yield* api.getScopedThreadPolicy({ scope: scope(ordinaryId) }, read);
     NodeAssert.deepStrictEqual(ordinary.binding, BUILTIN_CHAT_POLICY_BINDING);
@@ -472,7 +538,7 @@ export const checkThreadPolicyRuntime = Effect.gen(function* () {
   yield* checkDeclaredDefault(root, release);
 
   yield* Console.log(
-    "Thread policy passed. Verified emitted SDK identity, binding, fork, history, replay without code, restored activation and a declared default across SQLite reopen.",
+    "Thread policy passed. Verified emitted SDK identity, binding, fork, history, replay without code, restored activation, and explicit, project, environment and declared defaults across restart, a missing artifact and its return.",
   );
 });
 

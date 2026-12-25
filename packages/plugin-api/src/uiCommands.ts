@@ -96,6 +96,7 @@ export async function runUiCommand(
     signal,
     ...(actions && {
       actions: Object.freeze({
+        supportsExpectedRevision: actions.supportsExpectedRevision === true,
         appendText: guard(actions.appendText),
         replaceText: guard(actions.replaceText),
         requestSubmit: guard(actions.requestSubmit),

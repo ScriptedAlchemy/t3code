@@ -107,7 +107,12 @@ describe("getLocalEnvironmentBootstraps", () => {
         Effect.provide([
           Layer.mock(DesktopBackendPool.DesktopBackendPool, {
             list: Effect.succeed([primary]),
-            attachedHomeOwner: Effect.succeedSome({ port: 3782, token: "private-session" }),
+            attachedHomeOwner: Effect.succeedSome({
+              pid: 1,
+              port: 3782,
+              token: "private-session",
+              environmentId: "environment",
+            }),
           }),
           backendConfigurationLayer,
         ]),
@@ -136,6 +141,7 @@ describe("getLocalEnvironmentBootstraps", () => {
           httpBaseUrl: "http://127.0.0.1:3774/",
           wsBaseUrl: "ws://127.0.0.1:3774/",
           bootstrapToken: "current-window-token",
+          serverPid: 123,
         },
       ]);
     }).pipe(

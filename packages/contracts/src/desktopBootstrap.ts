@@ -8,6 +8,8 @@ export const SERVER_EXIT_CODE_STATE_DIR_OWNED = 78;
 export const SERVER_EXIT_CODE_MANAGED_POLICY = 77;
 // The bundled server rejected the database's migration history. Retrying the same build cannot help.
 export const SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE = 76;
+// Another process took the port after the desktop app chose it.
+export const SERVER_EXIT_CODE_PORT_IN_USE = 75;
 // Someone pressed Restart. A crash or a database repair never exits with it, so the desktop app can
 // load new plugin selections on request and keep the ones it started with otherwise.
 export const SERVER_EXIT_CODE_RESTART_REQUESTED = 79;
@@ -36,6 +38,7 @@ export const LocalFeatureInstallPointer = Schema.Union([
     enabled: Schema.Boolean,
     entries: Schema.optionalKey(Schema.Never),
     selectedEditor: Schema.optionalKey(Schema.Never),
+    selectedReplacement: Schema.optionalKey(Schema.Never),
   }),
 ]);
 export type LocalFeatureInstallPointer = typeof LocalFeatureInstallPointer.Type;
@@ -49,6 +52,7 @@ export const FeatureInstallPointer = Schema.Union([
     enabled: Schema.optionalKey(Schema.Never),
     entries: Schema.NonEmptyArray(LocalFeatureInstallPointer).check(Schema.isMaxLength(128)),
     selectedEditor: Schema.optionalKey(TrimmedNonEmptyString),
+    selectedReplacement: Schema.optionalKey(TrimmedNonEmptyString),
   }),
 ]);
 export type FeatureInstallPointer = typeof FeatureInstallPointer.Type;
@@ -110,6 +114,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
 });
 
 export type DesktopBackendBootstrap = typeof DesktopBackendBootstrap.Type;
+
+/** Subject of the session a desktop app uses on a T3 home that another app's server owns. */
+export const DESKTOP_SHARED_HOME_SUBJECT = "desktop-shared-home";
 
 /** Written to `<t3Home>/runtime` before update shutdown so the backend retains its managed tunnel. */
 export const DESKTOP_UPDATE_RESTART_MARKER_FILE = "desktop-update-restart";

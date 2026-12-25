@@ -44,6 +44,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
   "project-knowledge": () => <BookOpenIcon />,
+  plugin: () => <BookOpenIcon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.
@@ -108,7 +109,9 @@ function renderSegments(
         return entry ? (
           <ContextChipShell
             key={key}
-            {...(entry.kind === "project-knowledge" ? {} : { kind: entry.kind })}
+            {...(entry.kind === "project-knowledge" || entry.kind === "plugin"
+              ? {}
+              : { kind: entry.kind })}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
             label={
               entry.kind === "file" && voiceMessageDuration(entry.record) !== null

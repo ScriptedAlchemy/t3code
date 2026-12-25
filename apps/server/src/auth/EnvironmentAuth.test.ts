@@ -660,6 +660,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect("a new server refuses desktop apps' tokens and keeps every other session", () =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const issue = (subject: string, method: "bearer-access-token" | "browser-session-cookie") =>
+          sessions.issue({ subject, method });
+        const leaked = yield* Effect.all([
+          issue("desktop-bootstrap", "bearer-access-token"),
+          issue("desktop-shared-home", "bearer-access-token"),
+        ]);
+        const ticket = yield* sessions.issueWebSocketToken(leaked[0].sessionId);
+        const kept = yield* Effect.all([
+          issue("one-time-token", "bearer-access-token"),
+          issue("one-time-token", "browser-session-cookie"),
+          issue("cloud-connect", "bearer-access-token"),
+          issue("cli-issued-session", "bearer-access-token"),
+          issue("desktop-bootstrap", "browser-session-cookie"),
+        ]);
+
+        yield* EnvironmentAuth.revokeDesktopSessions;
+
+        for (const { token } of leaked) {
+          const error = yield* sessions.verify(token).pipe(Effect.flip);
+          expect(error._tag).toBe("SessionTokenRevokedError");
+        }
+        const ticketError = yield* sessions.verifyWebSocketToken(ticket.token).pipe(Effect.flip);
+        expect(ticketError._tag).toBe("WebSocketSessionRevokedError");
+        for (const { sessionId, token } of kept) {
+          expect((yield* sessions.verify(token)).sessionId).toBe(sessionId);
+        }
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("rotates desktop bearer sessions without accumulating authorized clients", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

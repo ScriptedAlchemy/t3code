@@ -2,8 +2,10 @@ import { useMessages, msg, plural, part } from "gt-react";
 
 import type { ChatComposerProps } from "./ChatComposer";
 import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   type EnvironmentId,
+  type PluginContextScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type PreviewAnnotationPayload,
   type ThreadContextRecord,
@@ -18,6 +20,7 @@ import {
   composerFileNeedsReattach,
   composerTargetKey,
   hydrateImagesFromPersisted,
+  isPluginContextRecord,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
@@ -60,6 +63,7 @@ import {
 import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
+  pluginContextMatchesScope,
   replaceComposerContextReferences,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -99,6 +103,7 @@ export interface QueuedMessageStashMove {
  */
 export function useComposerStash(input: {
   readonly environmentId: EnvironmentId;
+  readonly extensionScope?: PluginContextScope | null;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -141,6 +146,7 @@ export function useComposerStash(input: {
   const m = useMessages();
   const {
     environmentId,
+    extensionScope,
     linkedEnvironments,
     composerDraftTarget,
     promptRef,
@@ -214,6 +220,8 @@ export function useComposerStash(input: {
   const pulseStashBadge = () => {
     setStashPulseKey((key) => key + 1);
   };
+
+  const readExtensionScope = useStableCallback(() => extensionScope);
 
   // Stable, so the check after the verify await sees a question that opened during it.
   const refuseRestoreDuringQuestion = useStableCallback((menuEntry: PromptStashEntry) => {
@@ -304,6 +312,28 @@ export function useComposerStash(input: {
       return;
     }
 
+    const plugins = menuEntry.records?.filter(isPluginContextRecord) ?? [];
+    const scope = readExtensionScope();
+    if (plugins.length > 0) {
+      const draft = getComposerDraft(composerDraftTarget);
+      const current = draft?.extensionContexts ?? [];
+      if (
+        !scope ||
+        draft?.extensionContext ||
+        current.length + plugins.length > COMPOSER_CONTEXT_MAX_RECORDS ||
+        plugins.some(
+          (record) =>
+            !pluginContextMatchesScope(record.scope, scope) ||
+            current.some((held) => held.contextId === record.contextId),
+        )
+      ) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Restore this prompt in an empty composer in its original thread.")),
+        });
+        return;
+      }
+    }
     const { entry, durable } = takeStashEntry(menuEntry.id);
     if (!entry) return;
     if (!durable) {
@@ -353,7 +383,13 @@ export function useComposerStash(input: {
     let promptChanged = nextPrompt !== currentPrompt;
     if (promptChanged) {
       promptRef.current = nextPrompt;
-      setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+      setComposerDraftPrompt(
+        composerDraftTarget,
+        nextPrompt,
+        scope && plugins.length > 0
+          ? { scope, records: new Map(plugins.map((record) => [record.contextId, record])) }
+          : undefined,
+      );
       setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
       setComposerTrigger(null);
     }
@@ -632,7 +668,8 @@ export function useComposerStash(input: {
       });
       return;
     }
-    const replyTo = getComposerDraft(composerDraftTarget)?.replyTo;
+    const draft = getComposerDraft(composerDraftTarget);
+    const replyTo = draft?.replyTo;
     // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
     const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
@@ -643,7 +680,8 @@ export function useComposerStash(input: {
     const stashedRecords: ComposerContextRecord[] = [
       ...(replyTo ? [replyTo] : []),
       ...composerThreadContexts,
-      ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
+      ...(draft?.environmentContexts ?? []),
+      ...(draft?.extensionContexts ?? []),
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
       ...composerPreviewAnnotations.map((annotation) =>

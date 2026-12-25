@@ -11,6 +11,10 @@ on:
       - scripts/build-desktop-artifact.ts
       - scripts/prepare-server-compile-cache.cjs
       - scripts/lib/server-compile-cache.ts
+      - apps/server/src/desktopPort.ts
+      - apps/server/src/desktopPort.test.ts
+      - scripts/lib/server-quit-cache-report.ts
+      - apps/desktop/src/compileCache.ts
       - apps/server/src/cliCompileCache.ts
       - apps/server/src/compileCache.test.ts
       - scripts/provider-plugin-smoke-selection.ts
@@ -49,7 +53,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-latest
+          - runner: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
             platform: mac
             arch: arm64
             rust: aarch64-apple-darwin
@@ -90,6 +94,10 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.rust }}
+
+      - name: Verify server port ownership on this platform
+        working-directory: apps/server
+        run: vp exec rs test run src/desktopPort.test.ts
 
       - name: Prepare Electron and both provider releases
         run: |

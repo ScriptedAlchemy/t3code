@@ -7,6 +7,8 @@ import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import {
   BrowserExtensionSurface,
+  BrowserParts,
+  useBrowserController,
   createBrowserController,
   type BrowserActionButtonProps,
 } from "@t3tools/plugin-api/ui";
@@ -226,4 +228,103 @@ it("revokes a withdrawn browser contribution's retained feature client before Re
   void call(fresh, primary);
   await rs.waitFor(() => expect(pending).toHaveLength(3));
   expect(pending[2]!.input).toMatchObject({ pluginId: primary.pluginId, scope });
+});
+
+function ControllerSwapAction() {
+  const { snapshot, actions } = useBrowserController();
+  return (
+    <BrowserParts.ActionButton
+      disabled={!snapshot.canReload}
+      onClick={() => {
+        void actions.reload();
+      }}
+    >
+      {snapshot.title}
+    </BrowserParts.ActionButton>
+  );
+}
+
+it("follows a replacement controller on the same public browser surface", async () => {
+  const release = browserRelease("example/controller-swap");
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  registry.register(release, {
+    uiPlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "web",
+      contributions: [
+        { localId: "probe", kind: "browser.toolbar", Component: ControllerSwapAction },
+      ],
+    },
+  });
+  const firstReload = rs.fn(async () => ({ status: "dispatched" }) as const);
+  const secondReload = rs.fn(async () => ({ status: "dispatched" }) as const);
+  const first = createBrowserController(
+    {
+      target: {
+        environmentId: "swap-environment",
+        threadId: "swap-thread",
+        tabId: "swap-tab",
+        generation: "swap-surface",
+      },
+      renderer: "native",
+      displayUrl: "https://example.com/",
+      title: "First target",
+      loading: false,
+      control: "human",
+      canNavigate: true,
+      canReload: true,
+      disabledReason: null,
+    },
+    { navigate: firstReload, reload: firstReload },
+  );
+  // The target and registry stay the same; only the controller prop changes.
+  const second = createBrowserController(
+    { ...first.controller.getSnapshot(), title: "Second target" },
+    { navigate: secondReload, reload: secondReload },
+  );
+  using _resources = {
+    [Symbol.dispose]: () => {
+      first.dispose();
+      second.dispose();
+      registry.dispose();
+    },
+  };
+  await using screen = await render(
+    <BrowserExtensionSurface
+      registry={registry}
+      controller={first.controller}
+      ActionButton={ActionButton}
+    />,
+    { router: false },
+  );
+  await screen.getByRole("button", { name: "First target", exact: true }).click();
+  expect(firstReload).toHaveBeenCalledTimes(1);
+  await act(() => first.dispose());
+  await expect
+    .element(screen.getByRole("button", { name: "First target", exact: true }))
+    .toBeDisabled();
+  await screen.rerender(
+    <BrowserExtensionSurface
+      registry={registry}
+      controller={second.controller}
+      ActionButton={ActionButton}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Second target", exact: true }))
+    .toBeEnabled();
+  await screen.getByRole("button", { name: "Second target", exact: true }).click();
+  expect(secondReload).toHaveBeenCalledTimes(1);
+  expect(firstReload).toHaveBeenCalledTimes(1);
+  await act(() =>
+    second.publish({ ...second.controller.getSnapshot(), title: "Updated second target" }),
+  );
+  await act(() =>
+    first.publish({ ...first.controller.getSnapshot(), title: "Detached first target" }),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Updated second target", exact: true }))
+    .toBeEnabled();
 });

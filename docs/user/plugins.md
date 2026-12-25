@@ -16,10 +16,33 @@ A plugin runs with full access to that machine. Install plugins only from publis
    nothing starts it again, so the reminder tells you what to do on that machine instead. If the
    plugin's page then asks you to reload, select **Reload**.
 3. Open the plugin and add any options it needs, such as a server and its key. These apply without
-   another restart. Choosing a plugin's message editor does need one.
+   another restart. Choosing a plugin's message editor or composer footer
+   does need one.
 
 If the plugin connects provider accounts, select **Connect an account** on its page. T3 Code opens
 that account in **Settings → Providers**, at the setting to change.
+
+## Attach context from a plugin
+
+Some plugins add a search button to the composer on web and desktop. In an empty draft, your pick
+becomes a request of its own. In a draft that already has text or files, it becomes a chip you can
+write around. Select the chip to see its text and sources.
+
+T3 Code reads the context again when you send, so it can't wait in the queue or for an approval. If
+its source changed, the message returns to the composer. Select **Attach again** to accept the
+current version.
+
+## Choose Peekaboo access
+
+Open Peekaboo in the environment that runs your threads and select **Manage access**.
+Check the Mac name before you turn on **Full access**. Agents can list apps and windows,
+capture a window and click in it. Choose **Observe only** to prevent clicks. Thread permissions,
+host policy and macOS privacy settings still apply.
+
+The choice covers all threads in that environment for your macOS user. It survives restarts.
+Restoring a complete backup on the same Mac under the same user can also restore that choice.
+After restoring a backup, check **Manage access** before starting an agent. To end access for
+all threads, select **Turn off Peekaboo access**.
 
 ## Change a plugin
 
