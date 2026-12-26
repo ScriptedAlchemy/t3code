@@ -2,6 +2,7 @@ import { expect, it } from "effect-rstest";
 import {
   EnvironmentId,
   OrchestratorMcpFailure,
+  ProjectCodeQueryResult,
   ThreadId,
   type ProjectKnowledgeContext,
 } from "@t3tools/contracts";
@@ -189,70 +190,98 @@ it.effect.each([undefined, here, there])(
     }),
 );
 
-it.effect.each([{ target: "thread", threadId: "thread" }, { target: "project" }] as const)(
-  "refuses linked callers of a $target plugin code query",
-  (row) =>
-    Effect.gen(function* () {
-      const scope = caller();
-      const result = yield* call(
-        "t3_project_code_query",
-        {
-          projectId: "project",
-          ...("threadId" in row && { threadId: row.threadId }),
-          query: { operation: "status" },
-        },
-        { ...scope, client: { ...scope.client!, linked: true } },
-      ).pipe(
-        Effect.provide(server([])),
-        Effect.provideService(HostProcess.Environment, {
-          T3CODE_PROJECT_CODE_PLUGIN: "example/code",
-        }),
-      );
-      expect(result).toContain("capability_denied");
-    }),
-);
+const pluginAnswer: ProjectCodeQueryResult = {
+  operation: "status",
+  checkoutPath: "/checkout",
+  matches: [],
+  nodes: [],
+  edges: [],
+  files: [{ path: "src/from-selected-plugin.ts" }],
+  unresolvedReferences: [],
+  selection: { state: "not-required", candidates: [] },
+  sourceDigests: [],
+  stats: null,
+  coverage: {
+    state: "complete",
+    catalogRevision: "test",
+    relationSemantics: "static-candidates",
+    columnEncoding: "utf16-code-units",
+    languages: [],
+    filesListed: 1,
+    filesIndexed: 1,
+    filesSkipped: 0,
+    filesUnsupported: 0,
+    filesFailed: 0,
+    pendingReferences: 0,
+    resultLimitReached: false,
+    limitations: [],
+  },
+};
 
-it.effect("refuses a project worker read outside the calling provider's project", () =>
-  Effect.gen(function* () {
-    const shell = liveThreadShell(ThreadId.make("thread"));
-    const result = yield* call(
-      "t3_project_code_query",
-      { projectId: "another-project", query: { operation: "status" } },
-      {
-        ...caller(),
-        client: undefined,
-        thread: {
-          threadId: shell.id,
-          providerSessionId: "session",
-          providerInstanceId: shell.providerInstanceId,
-        },
-      },
-    ).pipe(
-      Effect.provide(server([])),
-      Effect.provideService(HostProcess.Environment, {
-        T3CODE_PROJECT_CODE_PLUGIN: "example/code",
-      }),
-    );
-    expect(result).toContain("capability_denied");
-    expect(result).toContain("own active project");
-  }),
-);
+const decodePluginAnswer = Schema.decodeUnknownSync(ProjectCodeQueryResult);
 
 it.effect.each([
-  { change: "none", disclosed: true },
-  { change: "no orchestration access", disclosed: false },
-  { change: "session revoked during the read", disclosed: false },
-  { change: "plugin replaced during the read", disclosed: false },
-] as const)("discloses a plugin code answer only to a current caller: $change", (row) =>
+  { name: "full-access project", access: "full-access", dispatches: true },
+  { name: "read-only worktree", access: "read-only", threadId: "thread", dispatches: true },
+  {
+    name: "no filesystem grant",
+    access: "read-only",
+    capabilities: ["orchestration"],
+    dispatches: false,
+    failure: { code: "capability_denied", message: "does not have filesystem:read" },
+  },
+  {
+    name: "no orchestration grant",
+    access: "read-only",
+    capabilities: ["project-code"],
+    dispatches: false,
+    failure: { code: "capability_denied", message: "cannot control threads" },
+  },
+  {
+    name: "revoked before dispatch",
+    access: "full-access",
+    revoked: true,
+    dispatches: false,
+    failure: { code: "capability_denied", message: "Plugin code queries need filesystem:read" },
+  },
+  {
+    name: "revoked during dispatch",
+    access: "read-only",
+    threadId: "thread",
+    revokeOnRead: true,
+    dispatches: true,
+    failure: { code: "capability_denied", message: "Plugin code queries need filesystem:read" },
+  },
+  {
+    name: "plugin replaced during dispatch",
+    access: "read-only",
+    threadId: "thread",
+    replaceOnRead: true,
+    dispatches: true,
+    failure: { code: "orchestration_error", message: "installed but not running" },
+  },
+  {
+    name: "no selected plugin",
+    access: "read-only",
+    unconfigured: true,
+    dispatches: false,
+    failure: { code: "orchestration_error", message: "Install it on this server" },
+  },
+] as const)("checks the receiving environment for linked code queries: $name", (row) =>
   Effect.gen(function* () {
-    let sessionCurrent = true;
+    let sessionCurrent = !("revoked" in row);
     let pluginCurrent = true;
-    const answers: Array<unknown> = [];
+    let reads = 0;
+    const answer = Effect.sync(() => {
+      reads += 1;
+      if ("revokeOnRead" in row) sessionCurrent = false;
+      if ("replaceOnRead" in row) pluginCurrent = false;
+      return pluginAnswer;
+    });
     const code = Layer.mock(CodeIntelligence.CodeIntelligence)({
-      query: (input, readThread) =>
-        readThread({ ...input, threadId: input.threadId!, checkoutPath: "/checkout" }).pipe(
-          Effect.tap((answer) => Effect.sync(() => answers.push(answer))),
-          Effect.andThen(Effect.die("answered")),
+      query: (input, read) =>
+        read({ ...input, checkoutPath: "/checkout", threadId: input.threadId }).pipe(
+          Effect.map(decodePluginAnswer),
         ),
     });
     const runtime = Layer.mock(FeatureRuntime.FeatureRuntime)({
@@ -278,32 +307,66 @@ it.effect.each([
           isCurrent: () => pluginCurrent,
         },
       ],
-      invokeTool: ({ requestId }) =>
-        Effect.sync(() => {
-          if (row.change === "session revoked during the read") sessionCurrent = false;
-          if (row.change === "plugin replaced during the read") pluginCurrent = false;
-          return { requestId, value: "private source" };
-        }),
+      queryProjectRoot: () => answer,
+      invokeTool: ({ requestId }) => Effect.map(answer, (value) => ({ requestId, value })),
     });
-    const scope = caller();
-    yield* call(
+    const scope = caller(row.access);
+    const result = yield* call(
       "t3_project_code_query",
-      { projectId: "project", threadId: "thread", query: { operation: "status" } },
+      {
+        projectId: "project",
+        ...("threadId" in row && { threadId: row.threadId }),
+        query: { operation: "status" },
+      },
       {
         ...scope,
-        ...(row.change === "no orchestration access" && {
-          capabilities: new Set(["project-code"] as const),
-        }),
+        client: { ...scope.client!, linked: true },
         isSessionCurrent: Effect.sync(() => sessionCurrent),
+        ...("capabilities" in row && { capabilities: new Set(row.capabilities) }),
       },
     ).pipe(
-      Effect.exit,
       Effect.provide(server([], undefined, code).pipe(Layer.provide(runtime))),
+      Effect.provideService(
+        HostProcess.Environment,
+        "unconfigured" in row ? {} : { T3CODE_PROJECT_CODE_PLUGIN: "example/code" },
+      ),
+    );
+    if ("failure" in row) {
+      expect(JSON.parse(result)).toMatchObject({
+        code: row.failure.code,
+        message: expect.stringContaining(row.failure.message),
+      });
+      expect(result).not.toContain("src/from-selected-plugin.ts");
+    } else {
+      expect(JSON.parse(result)).toEqual(pluginAnswer);
+    }
+    expect(reads).toBe(row.dispatches ? 1 : 0);
+  }),
+);
+
+it.effect("refuses a project worker read outside the calling provider's project", () =>
+  Effect.gen(function* () {
+    const shell = liveThreadShell(ThreadId.make("thread"));
+    const result = yield* call(
+      "t3_project_code_query",
+      { projectId: "another-project", query: { operation: "status" } },
+      {
+        ...caller(),
+        client: undefined,
+        thread: {
+          threadId: shell.id,
+          providerSessionId: "session",
+          providerInstanceId: shell.providerInstanceId,
+        },
+      },
+    ).pipe(
+      Effect.provide(server([])),
       Effect.provideService(HostProcess.Environment, {
         T3CODE_PROJECT_CODE_PLUGIN: "example/code",
       }),
     );
-    expect(answers).toEqual(row.disclosed ? ["private source"] : []);
+    expect(result).toContain("capability_denied");
+    expect(result).toContain("own active project");
   }),
 );
 

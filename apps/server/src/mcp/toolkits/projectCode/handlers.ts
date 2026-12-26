@@ -83,10 +83,10 @@ const handlers = (
           });
         }
         const sessionId = scope.client?.sessionId ?? scope.thread?.providerSessionId;
-        if (!sessionId || scope.client?.linked) {
+        if (!sessionId || (scope.client?.linked === true && scope.isSessionCurrent === undefined)) {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
-            message: "A plugin code query requires a directly authenticated caller.",
+            message: "A plugin code query requires an authenticated caller.",
           });
         }
         const readThread = reader.bind(
