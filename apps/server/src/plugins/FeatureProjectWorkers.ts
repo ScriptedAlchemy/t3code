@@ -564,8 +564,10 @@ const make = Effect.gen(function* () {
                               .workspaceAccess(project.projectId, worktreePath)
                               .pipe(Effect.mapError(unavailable))
                           : undefined;
-                      if (grant && !grant.checkout) return yield* unavailable();
-                      yield* admitted;
+                      if (grant) {
+                        if (!grant.checkout) return yield* unavailable();
+                        yield* admitted;
+                      }
                       const result = yield* channel(
                         resourceId,
                         worktreePath,
