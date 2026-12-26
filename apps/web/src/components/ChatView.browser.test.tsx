@@ -3435,6 +3435,7 @@ it.each([
   await rs.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));
   expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
   window.dispatchEvent(new Event("beforeunload"));
+  await using _tabs = closesTabs();
   const reloaded = await openDraftTab(threadRef);
   await reloaded.run(
     "for (const [name, value] of arg) sessionStorage.setItem(name, value);",
@@ -3474,8 +3475,11 @@ it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", a
   ]);
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
-  const hydrated = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
-  expect(hydrated && composerFileNeedsReattach(hydrated)).toBe(true);
+  // Draft sync can defer showing the saved version while the page has recent input.
+  await rs.waitFor(() => {
+    const hydrated = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+    expect(hydrated && composerFileNeedsReattach(hydrated)).toBe(true);
+  });
 
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   using _uploads = acceptAttachmentUploads();
@@ -3570,6 +3574,7 @@ it("Send in a tab whose draft was sent elsewhere sends nothing and says so", asy
   await asLocator(editor).click();
   await insertText("Fix the build");
   window.dispatchEvent(new Event("beforeunload"));
+  await using _tabs = closesTabs();
   const other = await openDraftTab(threadRef);
   expect(await other.text()).toBe("Fix the build");
   // Nothing changes here while a menu is open, so this tab still shows the text, like one that slept.
@@ -3620,6 +3625,7 @@ it("a draft that two tabs changed shows both texts, to use or to discard", async
   await using _app = await render(<AppRoot router={router} />, { router: false });
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await using _tabs = closesTabs();
   const first = await openDraftTab(threadRef);
   const second = await openDraftTab(threadRef);
 

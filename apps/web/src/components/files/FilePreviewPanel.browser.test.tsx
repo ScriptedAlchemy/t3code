@@ -542,7 +542,14 @@ describe("source file line selection", () => {
       byteLength: 39,
       truncated: false,
     };
-    await using screen = await render(filePreview("server.ts"), { container });
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={frame.contentWindow!}>
+          {filePreview("server.ts")}
+        </OwnerWindowContext>,
+        container,
+      ),
+    );
     const lineNumber = (line: number) =>
       container
         .querySelector("diffs-container")
@@ -570,7 +577,7 @@ describe("source file line selection", () => {
     await point("pointerup", 3);
 
     await rs.waitFor(() =>
-      expect(screen.container.querySelector("textarea")?.getAttribute("aria-label")).toBe(
+      expect(container.querySelector("textarea")?.getAttribute("aria-label")).toBe(
         "Comment on lines L1 to L3",
       ),
     );

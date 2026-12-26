@@ -5800,7 +5800,10 @@ function showDraftVersion(key: string, version: SavedDraftVersion | undefined): 
 const draftContents = (drafts: PersistedComposerDraftStoreState["draftsByThreadKey"]) =>
   Object.fromEntries(
     Object.entries(drafts)
-      .filter(([, draft]) => persistedComposerDraftHasUserContent(draft))
+      // An image-only send can start before its image has been encoded for storage.
+      .filter(
+        ([, draft]) => draft.sent !== undefined || persistedComposerDraftHasUserContent(draft),
+      )
       .map(([key, draft]) => {
         const content = draftFields(draft, (field) => !isChoiceField(field));
         return [key, content as PersistedComposerThreadDraftState];
