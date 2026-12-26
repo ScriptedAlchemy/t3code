@@ -3624,7 +3624,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const firstInstructions = instructions[0] as { value: string };
         assert.include(
           firstInstructions.value,
-          "Use `delegate_task` for child work using conversation summaries",
+          "Use `delegate_task` for child work using code graph",
         );
         assert.include(firstInstructions.value, "native OpenCode subagents do not inherit");
         assert.include(firstInstructions.value, T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim());

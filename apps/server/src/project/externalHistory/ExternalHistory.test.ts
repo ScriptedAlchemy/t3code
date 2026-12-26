@@ -129,7 +129,6 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
       generateThreadTitle: unused,
       generateReviewGuide: unused,
       generateTranscriptionPostProcessing: unused,
-      generateConversationSummary: unused,
       generateModelEvaluation: unused,
     },
   };

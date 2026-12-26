@@ -13,69 +13,36 @@ When you switch providers mid-thread, continue after a portable restart, or fork
 
 The handoff includes references to omitted history. The agent can use T3 Code's thread-reading tool
 to retrieve saved messages and activity, including the remainder of a long item. For an important
-constraint, you can still repeat it in your next message. Unless the project has conversation
-summaries turned on, a handoff is a budgeted selection, not a summary.
+constraint, you can still repeat it in your next message. Unless an installed plugin supplies
+summaries, a handoff is a budgeted selection, not a summary.
 
 ## Conversation summaries
 
-With conversation summaries on, older history that would not fit in a handoff can arrive as short
-summaries instead of being left out. T3 Code also summarizes its summaries, four at a time, so a few
-summaries can carry the gist of a whole long thread. A handoff uses the broadest summaries for old
-history and finer ones near the newest messages, and uses one only when more history arrives with it
-than without it. The newest messages still arrive word for word, but a tool result near the end can
-give way to a summary. Each summary is labelled as model-written and names what it was written from:
-messages and tool evidence, or the summaries it combines. The agent can open those, and from a
-combined summary follow its sources down to the exact originals. Long messages and command output are
-covered in sections, including the text at the end.
-
-Turn on **Summarize older messages** in **Settings → Labs → Zack**, for one project or every project,
-or from **Conversation summaries** in a thread's details on web and desktop. It is off by default
-because each summary costs one call to your text generation model, and combining four summaries
-costs one more. After a turn completes, T3 Code summarizes settled older history in small batches,
-combines summaries, and continues in the background until it catches up. You do not need to send more messages to finish an existing backlog.
-The most recent messages are never summarized.
-Summaries use the model selected in **Settings → Threads → Text generation**. If its provider cannot
-keep workspace and personal instructions out of summaries, the pass reports that it cannot run.
-Choose a supported provider there; T3 Code does not switch your summary model automatically.
-Turning summaries off stops both generation and their use in new handoffs. Existing summaries stay
-available to inspect and can be used again if you turn the setting back on.
-
-**Conversation summaries** in a thread's details (or thread actions on mobile) lists the thread's
-summaries and lets you search their statements and open the evidence behind each one. Large sources
-open in bounded pages that can be continued without skipping the rest of the current source. It
-also shows what the last pass did, including why it wrote nothing or failed and how many older
-sources are still waiting. If a summarized source is edited or removed,
-or the thread is deleted or archived, that summary is marked outdated, its text is hidden, and agents
-no longer receive it; the changed stretch is summarized again from the current history. Summaries
-do not replace a provider's own compaction.
-
-For remote connections, update both the client and server to inspect tool evidence and the complete
-text of long sources. Search is available when the server supports it. Older clients can still read compatible
-message summaries, but may report that summaries could not be read when an update is needed.
-
-To search conversations created outside T3, open **External history** from this view or from
-**Settings → Labs → Zack**. [External history](./external-history.md) can read the selected server's
-Claude Code, Codex, Pi, and OpenCode conversations without importing another transcript copy.
+T3 Code does not summarize conversations itself. An installed plugin can supply summaries, so older
+history that would not fit in a handoff arrives as a short summary instead of being left out. T3 Code
+uses a summary only when more history arrives with it than without it, and the newest messages still
+arrive word for word. The handoff names the plugin and says when its summary is missing. Without
+such a plugin, handoffs still work: they carry the history that fits and point to the rest.
 
 ## Restart large threads from summaries
 
-A long thread sends its whole history to the provider on every request. With conversation summaries
-on, T3 Code can instead continue a large Codex thread in a fresh provider conversation that starts
+A long thread sends its whole history to the provider on every request. With a plugin
+that supplies summaries, T3 Code can instead continue a large Codex thread in a fresh provider conversation that starts
 from the newest messages, word for word, and summaries of everything older. Later requests then
 carry far less context.
 
 Set **Restart large threads from summaries** in **Settings → Labs → Zack** to a number of tokens,
 for one project or every project. Leave it empty to turn it off, which is the default. It needs
-**Summarize older messages** on. When a Codex thread's measured context reaches the number, the next
+an installed plugin that supplies summaries; without one, threads continue as they are. When a Codex thread's measured context reaches the number, the next
 message you send starts the fresh conversation. A divider in the thread shows that it happened and
 how many tokens the old conversation held.
 
 A restart rebuilds the provider's prompt cache once, so T3 Code keeps restarts rare. It restarts only
 when the fresh conversation would be at most half the old one, and never twice in a row. It keeps the
-current conversation when background work is still running, when summaries have not caught up, for
+current conversation when background work is still running, for
 `/compact` and `/goal`, and whenever any older message would arrive neither
 word for word nor in a summary. The provider's own reasoning and tool state do not carry over. The
-agent can open a summary's sources to read the exact original text. Rolling back to a turn before a
+agent can read the original messages with T3 Code's thread-reading tool. Rolling back to a turn before a
 restart returns to the earlier provider conversation.
 
 Other providers are not affected. Claude keeps its own [idle compaction](./providers-claude.md#compact-long-conversations).

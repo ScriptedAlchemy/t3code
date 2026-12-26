@@ -308,7 +308,6 @@ export const TextGenerationOperation = Schema.Literals([
   "generateThreadTitle",
   "generateReviewGuide",
   "generateTranscriptionPostProcessing",
-  "generateConversationSummary",
   "generateModelEvaluation",
 ]);
 export type TextGenerationOperation = typeof TextGenerationOperation.Type;

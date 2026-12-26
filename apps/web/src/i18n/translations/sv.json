@@ -24009,36 +24009,9 @@
   ],
   "65d55fb46e72d3e8": "For a LAN connection on macOS, open System Settings > Privacy & Security > Local Network and allow T3 Code (or your browser). Return here and retry; you do not need to pair again.",
   "1d5628897052f209": "Discovered endpoint could not prove its identity.",
-  "822606f4825c19d8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " older source waits for a summary."],
-        "other": [["count"], " older sources wait for a summary."]
-      }
-    ]
-  ],
-  "a826ce66a11b5237": [
-    "Last pass wrote ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " summary"],
-        "other": [["count"], " summaries"]
-      }
-    ],
-    "."
-  ],
-  "9d7d23da81bf98fb": "Last pass wrote nothing.",
-  "48db15170b086f06": "Last pass failed.",
-  "8c459cec2836515b": ["Agent: ", ["title"], " (", ["environment"], ")"],
-  "911acc70f6c678a6": ["Agent (", ["thread"], ")"],
   "6d9e35f578d63286": "User",
   "9e7efc7aa9e65225": "Assistant",
   "19b5de43dfdebc14": "Tool",
-  "1c8d815da2ff7a15": ["Summary ", ["id"]],
   "062c8ac9b4b2c90f": [
     "Characters ",
     ["start", "number"],
@@ -24082,12 +24055,6 @@
   "85af5a165188d20b": "En annan kodfråga indexerar den här utcheckningen.",
   "602895fa8be50fe2": "Inte indexerat",
   "d23f60ac53510265": "Den här utcheckningen har inte indexerats än. Den första kodfrågan indexerar den.",
-  "de31dde245490f9b": "Source missing",
-  "c109bf1ccee0788e": "Source deleted",
-  "2f2b18e2a80b7f48": "Source archived",
-  "7e4fff8d85297d31": "Source moved",
-  "c730c9b2861b2e88": "Source still streaming",
-  "c0b2949d359e1d66": "Source changed",
   "81e64f12fe6f658a": [
     [
       "status",
@@ -24201,7 +24168,6 @@
   ],
   "04a989ea33654f1c": "Återuppta efter omgången",
   "077ec446d7cd1a4c": "Kodindex",
-  "18ade595c88e8fc6": "Conversation summaries",
   "229317c0629b6961": "Usage reset",
   "0e23e678febad6df": "Could not reset usage",
   "ff90a19fd9cf5719": "Send a message to continue.",
@@ -24319,43 +24285,6 @@
   "ea77097dfb4735fe": "Kodutforskare",
   "1d636c9e8d8b6823": "Statiska anropare och anropade funktioner runt en symbol, lästa från den här arbetskopians kodindex.",
   "5bff7662be1c7a67": "Öppnar kodutforskaren…",
-  "95ef6d44c836d051": "Summarize older messages",
-  "8cac190638e6feb5": "After turns complete in this project, your text generation model summarizes settled stretches of older messages and tool output. Each summary costs one model call.",
-  "8fc5121873d3929e": "This connection cannot change project settings.",
-  "84d1a0842c7127d3": "Previous sources",
-  "a8c917be8af0dc15": "Next sources",
-  "50892e988fe7f28c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " source"],
-        "other": [["count"], " sources"]
-      }
-    ],
-    " · written ",
-    ["date"]
-  ],
-  "452d0d777faf777d": "Summary unavailable until its sources can be checked.",
-  "d485b20afcbc49fb": "Checking sources…",
-  "3cac09f5b062f879": [
-    "Outdated: ",
-    ["reason"],
-    ". The summary text is hidden and agents no longer receive it."
-  ],
-  "2976fb94746481e9": "Hide sources",
-  "c0b39e7bf67c6a9c": "Show sources",
-  "bc3c91075ef2434b": "Loading sources…",
-  "6cb5d5d09a2a98f8": "Search summaries",
-  "f7574697dade9f24": "Search summary text",
-  "3ec5fb24a1d31358": "Clear",
-  "89e1af6f5741f42e": "Update this server to search summaries.",
-  "1891667289c7071b": "Loading summaries…",
-  "93685ce967c84a18": "The first summary is written after a turn completes and enough older messages have settled.",
-  "f5344ad026a66da3": "No summaries match your search.",
-  "ff8822cc1634c4de": "This thread has no summaries yet.",
-  "6df1ea6bc820ea5f": "Earlier",
-  "b51b07269e3eed3b": "Model-written summaries of this thread's older messages and tool output. When the thread moves to another provider or is forked, agents receive them in place of messages that no longer fit, and can open the exact sources behind each one.",
   "91dfbd10157dd3cd": [
     "The ",
     ["platform"],
@@ -24695,11 +24624,6 @@
   "4e74ea5f57a0048f": "Reset cleanup model to default",
   "8c03a66ace346ff7": "Zack",
   "eb56b0ff3d131f6e": "LCM (lossless context management)",
-  "1994772dfc7649ad": "After turns complete in this project, your text model summarizes older messages so switches and forks keep the gist of history that no longer fits. Each summary costs one model call.",
-  "56f43e39d11e010f": "After turns complete, your text model summarizes older messages so switches and forks keep the gist of history that no longer fits. Each summary costs one model call. Projects can override it.",
-  "49011fc85a2f114a": "Reset conversation summaries to default",
-  "99aea4bd5b396ce6": "Reset conversation summaries to off",
-  "9d5d3169a9bcb164": "When a Codex thread's context reaches this many tokens, continue in a fresh conversation built from summaries and the newest messages. Needs summaries. Empty is off.",
   "7dd91f450e0c6fa7": "Reset restart from summaries to default",
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
@@ -24722,7 +24646,6 @@
   "a77078af66fc4b27": "thread titles",
   "789da2fb875f5af8": "review guides",
   "bfb23520dc180ae0": "dictation cleanup",
-  "d0b39885386d1e6b": "conversation summaries",
   "ac0505bfb0a0cf3b": "model evaluations",
   "87b509b351313757": "Choose a coding agent for this setting.",
   "8dcdce24ae0cb818": ["This model is unavailable on ", ["environment"], ". Choose another model."],
@@ -25019,7 +24942,6 @@
   "29f5104462190c5a": "Projektintelligens",
   "3f687a40d4eca48a": "Ändringarna gäller för alla projekt efter omstart. Om du inaktiverar det här tillägget blir funktionerna du väljer här otillgängliga.",
   "3a70b91683d91c33": "Kodsökning i utkast och trådar",
-  "33985120a8c4db8c": "Planera och söka efter sammanfattningar",
   "4dccbb243405f8e1": "En miljövariabel styr den här inställningen.",
   "57cd4c3d3a5351c0": "Leverantörsanslutning",
   "9366c706e6e4abde": "leverantörskonto rutt profil slutpunkt modellkatalog förberedelse proxy",
@@ -25187,5 +25109,6 @@
   "7c2f0511b1d21503": "T3 Code kan inte avgöra var den här kopian kommer ifrån.",
   "8a453b75f11d5817": ["Konton: ", ["names"]],
   "30e424362d6f310e": "Tillåt konton",
-  "7463f235e8461310": "Behöver bekräftas"
+  "7463f235e8461310": "Behöver bekräftas",
+  "12bae72da99ee5a2": "När en Codex-tråds kontext når det här antalet token fortsätter arbetet i en ny konversation som byggs av sammanfattningar och de senaste meddelandena. Kräver ett plugin som tillhandahåller sammanfattningar. Tomt betyder av."
 }

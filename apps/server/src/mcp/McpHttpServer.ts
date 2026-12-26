@@ -1,5 +1,3 @@
-import { ConversationSummariesToolkit } from "./toolkits/conversationSummaries/tools.ts";
-import * as ConversationSummariesHandlers from "./toolkits/conversationSummaries/handlers.ts";
 import { ExternalHistoryToolkit } from "./toolkits/externalHistory/tools.ts";
 import * as ExternalHistoryHandlers from "./toolkits/externalHistory/handlers.ts";
 import { ProjectCodeToolkit } from "./toolkits/projectCode/tools.ts";
@@ -1763,10 +1761,6 @@ const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
 
-const layerConversationSummariesRegistration = servedToolkitRegistration(
-  ConversationSummariesToolkit,
-  ConversationSummariesHandlers.layer,
-);
 const layerExternalHistoryRegistration = servedToolkitRegistration(
   ExternalHistoryToolkit,
   ExternalHistoryHandlers.layer,
@@ -1884,7 +1878,6 @@ const layerBuiltinTools = Layer.mergeAll(
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,
-  layerConversationSummariesRegistration,
   layerExternalHistoryRegistration,
   layerProjectCodeToolkit,
   layerFeedbackToolkit,

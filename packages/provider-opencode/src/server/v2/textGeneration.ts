@@ -316,18 +316,19 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
     return yield* TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw);
   }, Effect.scoped);
   const run: TextGenerationOperations.Runner = (input) => {
-    const generated = BlindEvaluation.runsIsolated(input.operation)
-      ? BlindEvaluation.validateBlindEvaluationSelection(
-          input.modelSelection,
-          input.operation,
-        ).pipe(Effect.andThen(runIsolated(input)))
-      : server
-          .withConnection((connection) => runOnServer(connection, input))
-          .pipe(
-            Effect.flatMap((raw) =>
-              TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw),
-            ),
-          );
+    const generated =
+      input.operation === "generateModelEvaluation"
+        ? BlindEvaluation.validateBlindEvaluationSelection(
+            input.modelSelection,
+            input.operation,
+          ).pipe(Effect.andThen(runIsolated(input)))
+        : server
+            .withConnection((connection) => runOnServer(connection, input))
+            .pipe(
+              Effect.flatMap((raw) =>
+                TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw),
+              ),
+            );
     return generated.pipe(
       Effect.provideService(ProviderHost.ProviderHost, host),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -349,6 +350,5 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
   return TextGenerationOperations.fromRunner("OpenCode2TextGeneration", run, {
     supportsInvestigation: false,
     supportsBlindEvaluation: ownsServer,
-    supportsConversationSummary: ownsServer,
   });
 });

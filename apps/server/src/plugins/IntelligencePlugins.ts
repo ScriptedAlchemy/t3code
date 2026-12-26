@@ -10,14 +10,14 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 const id = Schema.optionalKey(PluginOperationInput.fields.pluginId);
-const Choices = Schema.Struct({ code: id, summaries: id });
+const Choices = Schema.Struct({ code: id });
 type Choices = typeof Choices.Type;
 const file = Schema.fromJsonString(Schema.Struct({ format: Schema.Literal(1), choices: Choices }));
 const decode = Schema.decodeUnknownEffect(file);
 const encode = Schema.encodeEffect(file);
 
 export const unreadable = "(unreadable)";
-export const unavailableChoices = { code: unreadable, summaries: unreadable };
+export const unavailableChoices = { code: unreadable };
 
 export class AtStartup extends Context.Reference<Choices | undefined>(
   "t3/plugins/IntelligencePlugins.AtStartup",
@@ -27,16 +27,14 @@ export class AtStartup extends Context.Reference<Choices | undefined>(
 export const read = Effect.fn("IntelligencePlugins.read")(function* (root: string) {
   const path = (yield* Path.Path).join(root, "intelligence.json");
   return yield* readPluginFile(path, 4096).pipe(
-    Effect.flatMap((bytes) =>
-      decode(new TextDecoder().decode(bytes), { onExcessProperty: "error" }),
-    ),
+    Effect.flatMap((bytes) => decode(new TextDecoder().decode(bytes))),
     Effect.map(({ choices }) => choices),
     Effect.catch((cause) =>
       cause._tag === "PlatformError" && cause.reason._tag === "NotFound"
         ? Effect.succeed<Choices>({})
         : Effect.fail(
             new ProviderInstallationError({
-              problem: `Cannot read ${path}. Restore the file or remove it to reset the code and summary choices.`,
+              problem: `Cannot read ${path}. Restore the file or remove it to reset the code choice.`,
               cause,
             }),
           ),
@@ -100,18 +98,16 @@ export const forget = Effect.fn("IntelligencePlugins.forget")(function* (
 
 export function resolve(environment: NodeJS.ProcessEnv, saved: Choices = {}) {
   const project = environment.T3CODE_PROJECT_CODE_PLUGIN?.trim();
-  const summaries = environment.T3CODE_CONVERSATION_SUMMARY_PLUGIN?.trim();
   const installed = environment.T3CODE_FEATURE_PLUGINS === undefined ? saved : {};
   return {
     code: {
       pluginId: project || installed.code,
       overridden: Boolean(project),
     },
-    summaries: { pluginId: summaries || installed.summaries, overridden: Boolean(summaries) },
   };
 }
 
-export const selected = Effect.gen(function* () {
+const selected = Effect.gen(function* () {
   return resolve(yield* HostProcess.Environment, yield* AtStartup);
 });
 
@@ -122,20 +118,7 @@ export function supports(
   capability: PluginIntelligenceCapability,
 ) {
   if (!("operations" in release)) return false;
-  const provides = (id: string, scope: "project" | "thread") =>
-    release.providedServices?.filter(
-      ({ token }) =>
-        token.id === id &&
-        token.version === "1" &&
-        token.target === "node" &&
-        token.scope === scope,
-    ).length === 1;
   switch (capability) {
-    case "summaries":
-      return (
-        provides("t3/conversation-summary-plan", "thread") &&
-        provides("t3/conversation-summary-retrieval", "project")
-      );
     case "code":
       return Boolean(
         release.tools?.some(

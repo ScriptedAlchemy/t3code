@@ -29,7 +29,6 @@ const OPERATION_LABELS: Record<TextGenerationOperation, string> = {
   generateThreadTitle: msg("thread titles"),
   generateReviewGuide: msg("review guides"),
   generateTranscriptionPostProcessing: msg("dictation cleanup"),
-  generateConversationSummary: msg("conversation summaries"),
   generateModelEvaluation: msg("model evaluations"),
 };
 

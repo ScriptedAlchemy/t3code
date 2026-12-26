@@ -215,7 +215,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`zack`,
     msg({ context: "settings search keyword" })`lcm`,
     msg({ context: "settings search keyword" })`lossless context`,
-    msg({ context: "settings search keyword" })`conversation summaries`,
     msg({ context: "settings search keyword" })`restart from summaries`,
     msg({ context: "settings search keyword" })`context restart`,
     msg({ context: "settings search keyword" })`external history`,

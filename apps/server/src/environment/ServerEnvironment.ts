@@ -243,8 +243,6 @@ export const make = Effect.gen(function* () {
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,
-      conversationSummaries: true,
-      conversationSummarySourceFormat: 2,
       externalHistory: 1,
       projectCode: true,
       projectCodeFreshness: true,

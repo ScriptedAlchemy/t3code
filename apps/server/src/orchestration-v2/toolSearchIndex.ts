@@ -20,7 +20,7 @@ function collectLeaves(value: unknown, out: Array<string>): void {
     for (const entry of Object.values(value)) collectLeaves(entry, out);
 }
 
-const QUERY_ECHOING_TOOL = /(?:^|[_.])t3_(?:thread_search|thread_read|conversation_summary_\w+)$/;
+const QUERY_ECHOING_TOOL = /(?:^|[_.])t3_(?:thread_search|thread_read)$/;
 
 // SQLite unicode61 treats JSON-escaped "\nFAILED" as the token "nfailed".
 export function toolSearchText(item: OrchestrationV2TurnItem): string | null {

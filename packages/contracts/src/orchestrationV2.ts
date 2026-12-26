@@ -1,5 +1,4 @@
 import { BrowserCredentialBinding } from "./browserCredential.ts";
-import { ConversationSummaryId } from "./conversationSummaries.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
@@ -1564,8 +1563,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       /** Conservative batch occupancy, recorded once when several handoffs share a delivery. */
       estimatedTokens: Schema.optional(NonNegativeInt),
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
-      /** Conversation summaries delivered in place of the items in summarizedItemIds. */
-      summaryIds: Schema.optional(Schema.Array(ConversationSummaryId)),
+      /** Older items a plugin's summary stood in for. */
       summarizedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),

@@ -313,7 +313,6 @@ function createTextGeneration(
       Effect.succeed({
         branch: "update-workflow",
       }),
-    generateConversationSummary: () => Effect.succeed({ statements: [] }),
     supportsOperation: () => Effect.succeed(true),
     generateModelEvaluation: () => Effect.die("Unused evaluation fixture"),
     generateThreadTitle: () =>
@@ -372,7 +371,6 @@ function createTextGeneration(
         ),
       ),
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
-    generateConversationSummary: (input) => implementation.generateConversationSummary(input),
     generateModelEvaluation: (input) => implementation.generateModelEvaluation(input),
     supportsOperation: (operation, instanceId) =>
       implementation.supportsOperation(operation, instanceId),

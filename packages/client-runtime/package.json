@@ -871,10 +871,6 @@
       "types": "./src/projectCode/index.ts",
       "default": "./src/projectCode/index.ts"
     },
-    "./conversationSummaries": {
-      "types": "./src/conversationSummaries/index.ts",
-      "default": "./src/conversationSummaries/index.ts"
-    },
     "./composerModelMentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"

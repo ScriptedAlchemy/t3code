@@ -494,22 +494,6 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "project-code-query",
   ),
   t3_project_file_history: tool(["Read", "Reading", "Read", "file history"], "project-read"),
-  t3_conversation_summary_search: tool(
-    ["Search", "Searching", "Searched", "conversation summaries"],
-    "thread-search",
-  ),
-  t3_conversation_summary_list: tool(
-    ["List", "Listing", "Listed", "conversation summaries"],
-    "thread-read",
-  ),
-  t3_conversation_summary_describe: tool(
-    ["Read", "Reading", "Read", "a conversation summary"],
-    "thread-read",
-  ),
-  t3_conversation_summary_expand: tool(
-    ["Expand", "Expanding", "Expanded", "a conversation summary"],
-    "thread-read",
-  ),
   t3_external_history: tool(["Read", "Reading", "Read", "external history"], "thread-read"),
   pull_request_status: tool(
     ["Check", "Checking", "Checked", "pull request status"],

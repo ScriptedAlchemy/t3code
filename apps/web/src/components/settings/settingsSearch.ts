@@ -1085,15 +1085,6 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "conversation-summaries",
-    title: msg("Summarize older messages"),
-    to: "/settings/labs",
-    scope: "project-defaults",
-    searchTerms: [
-      "zack lcm lossless context conversation summaries history handoff fork provider switch model",
-    ],
-  },
-  {
     id: "context-restart",
     title: msg("Restart large threads from summaries"),
     to: "/settings/labs",

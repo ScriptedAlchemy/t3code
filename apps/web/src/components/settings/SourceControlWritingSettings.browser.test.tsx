@@ -184,7 +184,6 @@ it.each([false, true])(
         "generatePrContent",
         "generateBranchName",
         "generateThreadTitle",
-        "generateConversationSummary",
       ],
       models: [{ slug: "writer-model", name: "Writer model", isCustom: false, capabilities: {} }],
       slashCommands: [],

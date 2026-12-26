@@ -48,11 +48,6 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import { modelEvaluationEffects } from "../modelEvaluations/modelEvaluationSchedule.ts";
-import {
-  ConversationSummaryPassError,
-  ConversationSummaryRuntime,
-  conversationSummaryEffect,
-} from "../project/conversationSummaries/conversationSummarySchedule.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 
@@ -99,317 +94,6 @@ it.effect("finishes project memory work that an earlier version left queued", ()
       ])
         assert.equal(Option.getOrThrow(yield* outbox.get(id)).status, "succeeded");
       assert.deepEqual(yield* Ref.get(events), []);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect(
-  "continues bounded summary passes without a new turn and resumes after process loss",
-  () =>
-    Effect.gen(function* () {
-      const calls = yield* Ref.make(0);
-      const root = {
-        id: "effect:conversation-summary.generate:run:summary-pages",
-        commandId: CommandId.make("command:effect:conversation-summary.generate:run:summary-pages"),
-        threadId,
-        request: {
-          type: "conversation-summary.generate",
-          runId: RunId.make("run:summary-pages"),
-        },
-      } as const;
-      const runner = Layer.succeed(ConversationSummaryRuntime, {
-        stalledThreads: () => Effect.succeed([]),
-        hasPendingPass: () => Effect.succeed(false),
-        summarizeThread: () =>
-          Ref.updateAndGet(calls, (count) => count + 1).pipe(
-            Effect.map((count) => ({ hasMore: count < 3 })),
-          ),
-        forHandoff: () => Effect.succeed([]),
-      });
-      const dependencies = Layer.merge(
-        EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-        Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, { execute: () => Effect.void }),
-      );
-      const layer = Layer.fresh(EffectWorker.layer).pipe(
-        Layer.provideMerge(dependencies),
-        Layer.provide(runner),
-      );
-      yield* Effect.gen(function* () {
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        yield* outbox.enqueue([root, root]);
-        assert.isTrue(yield* worker.runOnce({ lane: "maintenance" }));
-        const continuation = yield* outbox.get(`${root.id}:pass:1`);
-        assert.isTrue(Option.isSome(continuation));
-        const claimed = yield* outbox.claimNext({ workerId: "lost-worker", lane: "maintenance" });
-        assert.isTrue(Option.isSome(claimed));
-        assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, { requeued: 1, cancelled: 0 });
-        assert.equal(yield* worker.drain(), 2);
-        assert.equal(yield* Ref.get(calls), 3);
-        assert.isTrue(Option.isNone(yield* outbox.get(`${root.id}:pass:3`)));
-        yield* outbox.enqueue([root]);
-        assert.equal(yield* worker.drain(), 0);
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect("retries a failed summary pass before scheduling its continuation", () =>
-  Effect.gen(function* () {
-    const calls = yield* Ref.make(0);
-    const root = {
-      id: "effect:conversation-summary.generate:run:summary-retry",
-      commandId: CommandId.make("command:effect:conversation-summary.generate:run:summary-retry"),
-      threadId,
-      request: {
-        type: "conversation-summary.generate",
-        runId: RunId.make("run:summary-retry"),
-      },
-    } as const;
-    const runner = Layer.succeed(ConversationSummaryRuntime, {
-      stalledThreads: () => Effect.succeed([]),
-      hasPendingPass: () => Effect.succeed(false),
-      summarizeThread: ({ runId }) =>
-        Ref.updateAndGet(calls, (count) => count + 1).pipe(
-          Effect.flatMap((count) =>
-            count === 1
-              ? Effect.fail(new ConversationSummaryPassError({ runId, cause: "model unavailable" }))
-              : Effect.succeed({ hasMore: count === 2 }),
-          ),
-        ),
-      forHandoff: () => Effect.succeed([]),
-    });
-    const dependencies = Layer.merge(
-      EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-      Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, { execute: () => Effect.void }),
-    );
-    const layer = Layer.fresh(EffectWorker.layer).pipe(
-      Layer.provideMerge(dependencies),
-      Layer.provide(runner),
-    );
-    yield* Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      yield* outbox.enqueue([root]);
-      assert.isTrue(yield* worker.runOnce({ lane: "maintenance" }));
-      const retrying = yield* outbox.get(root.id);
-      assert.isTrue(Option.isSome(retrying));
-      if (Option.isSome(retrying)) {
-        assert.equal(retrying.value.status, "pending");
-        assert.equal(retrying.value.attemptCount, 1);
-      }
-      assert.isTrue(Option.isNone(yield* outbox.get(`${root.id}:pass:1`)));
-      assert.equal(yield* worker.drain(), 0);
-      yield* TestClock.adjust(100);
-      assert.equal(yield* worker.drain(), 2);
-      assert.equal(yield* Ref.get(calls), 3);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("a pass that recovers its model retries threads that model left stalled", () =>
-  Effect.gen(function* () {
-    const stalledA = ThreadId.make("thread:stalled-a");
-    const stalledB = ThreadId.make("thread:stalled-b");
-    let failedAt = "2026-01-01T00:00:00.000Z";
-    const seen = yield* Ref.make<ReadonlyArray<unknown>>([]);
-    const asked = yield* Ref.make<ReadonlyArray<string>>([]);
-    const runner = Layer.succeed(ConversationSummaryRuntime, {
-      hasPendingPass: () => Effect.succeed(false),
-      summarizeThread: (input) =>
-        Ref.update(seen, (calls) => [...calls, input]).pipe(
-          Effect.as(
-            input.threadId === threadId
-              ? { hasMore: false, summarizedWithModelKey: "model:kimi" }
-              : { hasMore: false },
-          ),
-        ),
-      stalledThreads: ({ modelKey }) =>
-        Ref.update(asked, (keys) => [...keys, modelKey]).pipe(
-          Effect.as([
-            { threadId, runId: RunId.make("run:self"), retry: 1, retryAt: failedAt },
-            { threadId: stalledA, runId: RunId.make("run:stalled-a"), retry: 1, retryAt: failedAt },
-            { threadId: stalledB, runId: RunId.make("run:stalled-b"), retry: 3, retryAt: failedAt },
-          ]),
-        ),
-      forHandoff: () => Effect.succeed([]),
-    });
-    const dependencies = Layer.merge(
-      EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-      Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, { execute: () => Effect.void }),
-    );
-    const layer = Layer.fresh(EffectWorker.layer).pipe(
-      Layer.provideMerge(dependencies),
-      Layer.provide(runner),
-    );
-    yield* Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      yield* outbox.enqueue([
-        conversationSummaryEffect({ threadId, runId: RunId.make("run:recovered") }),
-      ]);
-      assert.equal(yield* worker.drain(), 3);
-      assert.deepEqual(yield* Ref.get(asked), ["model:kimi"]);
-      const retryB = conversationSummaryEffect({
-        threadId: stalledB,
-        runId: RunId.make("run:stalled-b"),
-        retry: 3,
-        retryAt: failedAt,
-      });
-      assert.equal(
-        retryB.id,
-        `effect:conversation-summary.generate:run:stalled-b:retry:3:${failedAt}`,
-      );
-      assert.deepEqual(
-        (yield* Ref.get(seen)).map((call) => call),
-        [
-          { threadId, runId: RunId.make("run:recovered"), retry: undefined },
-          { threadId: stalledA, runId: RunId.make("run:stalled-a"), retry: 1 },
-          { threadId: stalledB, runId: RunId.make("run:stalled-b"), retry: 3 },
-        ],
-      );
-      failedAt = "2026-01-02T00:00:00.000Z";
-      yield* outbox.enqueue([
-        conversationSummaryEffect({ threadId, runId: RunId.make("run:recovered-again") }),
-      ]);
-      assert.equal(yield* worker.drain(), 3);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("keeps at most one pending summary pass per thread", () =>
-  Effect.gen(function* () {
-    const threadA = ThreadId.make("thread:summary-one-pending");
-    const threadB = ThreadId.make("thread:summary-other");
-    const first = conversationSummaryEffect({
-      threadId: threadA,
-      runId: RunId.make("run:summary-one-pending-a"),
-    });
-    const second = conversationSummaryEffect({
-      threadId: threadA,
-      runId: RunId.make("run:summary-one-pending-b"),
-    });
-    const other = conversationSummaryEffect({
-      threadId: threadB,
-      runId: RunId.make("run:summary-one-pending-c"),
-    });
-    const layer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
-    yield* Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      yield* outbox.enqueue([first, second, other]);
-      assert.isTrue(Option.isSome(yield* outbox.get(first.id)));
-      assert.isTrue(Option.isNone(yield* outbox.get(second.id)));
-      assert.isTrue(Option.isSome(yield* outbox.get(other.id)));
-
-      const workerId = "summary-dedupe";
-      const claimed = yield* outbox.claimNext({ workerId, lane: "maintenance" });
-      assert.deepEqual(
-        Option.map(claimed, (effect) => effect.id),
-        Option.some(first.id),
-      );
-      const otherClaimed = yield* outbox.claimNext({ workerId, lane: "maintenance" });
-      assert.deepEqual(
-        Option.map(otherClaimed, (effect) => effect.id),
-        Option.some(other.id),
-      );
-      assert.isTrue(yield* outbox.succeed({ effectId: other.id, workerId }));
-
-      const continuation = conversationSummaryEffect({
-        threadId: threadA,
-        runId: RunId.make("run:summary-one-pending-a"),
-        pass: 1,
-      });
-      const third = conversationSummaryEffect({
-        threadId: threadA,
-        runId: RunId.make("run:summary-one-pending-d"),
-      });
-      yield* outbox.enqueue([continuation, third]);
-      assert.isTrue(Option.isSome(yield* outbox.get(continuation.id)));
-      assert.isTrue(Option.isNone(yield* outbox.get(third.id)));
-
-      const retried = yield* outbox.retry({
-        effectId: first.id,
-        workerId,
-        error: "OpenCode did not finish generating in time.",
-        delayMs: 0,
-      });
-      assert.isTrue(retried);
-      assert.equal(
-        Option.map(yield* outbox.get(first.id), (row) => row.status).pipe(Option.getOrNull),
-        "cancelled",
-      );
-      const pendingContinuation = yield* outbox.get(continuation.id);
-      assert.isTrue(Option.isSome(pendingContinuation));
-      if (Option.isSome(pendingContinuation))
-        assert.equal(pendingContinuation.value.status, "pending");
-
-      const resumed = yield* outbox.claimNext({ workerId, lane: "maintenance" });
-      assert.deepEqual(
-        Option.map(resumed, (effect) => effect.id),
-        Option.some(continuation.id),
-      );
-      const successor = conversationSummaryEffect({
-        threadId: threadA,
-        runId: RunId.make("run:summary-one-pending-a"),
-        pass: 2,
-      });
-      yield* outbox.enqueue([successor]);
-      assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, { requeued: 0, cancelled: 1 });
-      assert.equal(
-        Option.map(yield* outbox.get(continuation.id), (row) => row.status).pipe(Option.getOrNull),
-        "cancelled",
-      );
-      const pendingSuccessor = yield* outbox.get(successor.id);
-      assert.isTrue(Option.isSome(pendingSuccessor));
-      if (Option.isSome(pendingSuccessor)) assert.equal(pendingSuccessor.value.status, "pending");
-
-      yield* TestClock.adjust(
-        Duration.sum(EffectOutbox.SETTLED_EFFECT_RETENTION, Duration.days(1)),
-      );
-      yield* outbox.pruneSettled;
-      assert.isTrue(Option.isNone(yield* outbox.get(first.id)));
-      assert.isTrue(Option.isNone(yield* outbox.get(continuation.id)));
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("hands a later run's summary pass to a fresh row when the queued pass is retrying", () =>
-  Effect.gen(function* () {
-    const threadId = ThreadId.make("thread:summary-retrying");
-    const first = conversationSummaryEffect({
-      threadId,
-      runId: RunId.make("run:summary-retrying-a"),
-    });
-    const later = conversationSummaryEffect({
-      threadId,
-      runId: RunId.make("run:summary-retrying-b"),
-    });
-    const layer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
-    yield* Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const workerId = "summary-retrying";
-      yield* outbox.enqueue([first]);
-      yield* outbox.claimNext({ workerId, lane: "maintenance" });
-      assert.isTrue(
-        yield* outbox.retry({ effectId: first.id, workerId, error: "Timed out.", delayMs: 0 }),
-      );
-
-      // The retrying row may exhaust its attempts, so it cannot stand in for this run's pass.
-      yield* outbox.enqueue([later]);
-      assert.isTrue(Option.isSome(yield* outbox.get(later.id)));
-
-      const retried = yield* outbox.claimNext({ workerId, lane: "maintenance" });
-      assert.deepEqual(
-        Option.map(retried, (effect) => effect.id),
-        Option.some(first.id),
-      );
-      assert.isTrue(
-        yield* outbox.retry({ effectId: first.id, workerId, error: "Timed out.", delayMs: 0 }),
-      );
-      const next = yield* outbox.claimNext({ workerId, lane: "maintenance" });
-      assert.deepEqual(
-        Option.map(next, (effect) => effect.id),
-        Option.some(later.id),
-      );
     }).pipe(Effect.provide(layer));
   }),
 );
@@ -538,50 +222,39 @@ it.effect(
     }),
 );
 
-it.effect("starts a follow-up turn while a conversation summary is held", () =>
+it.effect("settles summary work an earlier server queued, without running anything", () =>
   Effect.gen(function* () {
-    const entered = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
     const events = yield* Ref.make<ReadonlyArray<string>>([]);
     const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
-    const hold = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)));
-    const runners = Layer.succeed(ConversationSummaryRuntime, {
-      stalledThreads: () => Effect.succeed([]),
-      hasPendingPass: () => Effect.succeed(false),
-      summarizeThread: () => hold.pipe(Effect.as({ hasMore: false })),
-      forHandoff: () => Effect.succeed([]),
-    });
-    const dependencies = Layer.merge(outboxLayer, layerExecutorFor({ events }));
     const layer = Layer.fresh(EffectWorker.layer).pipe(
-      Layer.provideMerge(dependencies),
-      Layer.provide(runners),
+      Layer.provideMerge(Layer.merge(outboxLayer, layerExecutorFor({ events }))),
     );
     yield* Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      yield* outbox.enqueue([
-        {
-          id: "effect:held-maintenance",
-          commandId: CommandId.make("command:held-maintenance"),
+      const queued = [{}, { pass: 2 }, { retry: 3, retryAt: "2026-01-01T00:00:00.000Z" }].map(
+        (extra, index) => ({
+          id: `effect:conversation-summary.generate:run:old-${index}`,
+          commandId: CommandId.make(`command:old-summary-${index}`),
           threadId,
-          request: { type: "conversation-summary.generate", runId },
-        },
-      ]);
-      yield* worker.runOnce({ lane: "maintenance" }).pipe(Effect.forkScoped);
-      yield* Deferred.await(entered);
-      yield* outbox.enqueue([
-        {
-          id: "effect:follow-up",
-          commandId: CommandId.make("command:follow-up"),
-          threadId,
-          request: { type: "provider-turn.start", runId: RunId.make("run:follow-up") },
-        },
-      ]);
-      assert.isTrue(yield* worker.runOnce({ lane: "turns" }));
-      assert.deepEqual(yield* Ref.get(events), ["start"]);
-      assert.isFalse(yield* Deferred.isDone(release));
-      yield* Deferred.succeed(release, undefined);
-      yield* outbox.awaitSettled("effect:held-maintenance");
+          request: {
+            type: "conversation-summary.generate" as const,
+            runId: RunId.make(`run:old-${index}`),
+            ...extra,
+          },
+        }),
+      );
+      yield* outbox.enqueue(queued);
+      // The earlier server stopped while it was writing the first summary.
+      yield* outbox.claimNext({ workerId: "earlier-server", lane: "maintenance" });
+      yield* outbox.reconcileAfterProcessLoss;
+      assert.equal(yield* worker.drain(), queued.length);
+      for (const { id } of queued)
+        assert.equal(
+          Option.map(yield* outbox.get(id), (row) => row.status).pipe(Option.getOrNull),
+          "succeeded",
+        );
+      assert.deepEqual(yield* Ref.get(events), []);
     }).pipe(Effect.provide(layer));
   }),
 );

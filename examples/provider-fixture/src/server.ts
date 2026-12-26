@@ -113,7 +113,6 @@ export const FixtureDriver: ProviderDriver<FixtureSettings, ProviderHost.Provide
         generateReviewGuide: unsupportedGeneration,
         generateModelEvaluation: unsupportedGeneration,
         generateKnowledgeCandidates: unsupportedGeneration,
-        generateConversationSummary: unsupportedGeneration,
         checkFactStanding: unsupportedGeneration,
         curateProjectMemory: unsupportedGeneration,
       },

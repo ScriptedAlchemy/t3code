@@ -29,8 +29,6 @@ import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 export type {
-  ConversationSummaryGenerationInput,
-  ConversationSummaryGenerationResult,
   BranchNameGenerationInput,
   BranchNameGenerationResult,
   CommitMessageGenerationInput,
@@ -74,10 +72,7 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
   if (!supports(instance, operation)) {
     return yield* new TextGenerationError({
       operation,
-      detail:
-        operation === "generateConversationSummary"
-          ? `Provider '${instanceId}' does not support isolated conversation summaries. Choose another model in Settings → Threads → Text generation.`
-          : `Provider '${instanceId}' does not support this text generation operation. Choose a model from a provider that supports it.`,
+      detail: `Provider '${instanceId}' does not support this text generation operation. Choose a model from a provider that supports it.`,
     });
   }
   if (operation === "generateModelEvaluation") {
@@ -273,17 +268,6 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generateReviewGuide({ ...input, modelSelection }),
       );
     }),
-    generateConversationSummary: Effect.fn("TextGeneration.generateConversationSummary")(
-      function (input) {
-        return resolveInstance(
-          registry,
-          "generateConversationSummary",
-          input.modelSelection.instanceId,
-        ).pipe(
-          Effect.flatMap((textGeneration) => textGeneration.generateConversationSummary(input)),
-        );
-      },
-    ),
     generateTranscriptionPostProcessing: Effect.fn(
       "TextGeneration.generateTranscriptionPostProcessing",
     )(function (input) {

@@ -57,12 +57,6 @@ const providerSnapshot = decodeProvider({
   skills: [],
   textGenerationOperations: ["generateModelEvaluation"],
 });
-const input = {
-  cwd: "/project",
-  messages: [{ ref: "M1", role: "user" as const, text: "Keep the existing API." }],
-  modelSelection: { instanceId: selected, model: "chosen-model" },
-};
-
 const make = (
   textGeneration: ProviderInstance["textGeneration"],
   snapshot: ServerProvider = providerSnapshot,
@@ -99,42 +93,6 @@ const make = (
     ),
   };
 };
-
-it.effect("rejects an unsupported selected operation before invoking a provider", () =>
-  Effect.gen(function* () {
-    const generateConversationSummary = rs.fn(() => Effect.succeed({ statements: [] }));
-    const test = make({
-      ...fromRunner("Fixture", () => Effect.die("Unexpected generation operation")),
-      supportedOperations: ["generateThreadTitle"],
-      generateConversationSummary,
-    });
-    const service = yield* test.service;
-    const failure = yield* service.generateConversationSummary(input).pipe(Effect.flip);
-    expect(failure).toBeInstanceOf(TextGenerationError);
-    expect(failure.operation).toBe("generateConversationSummary");
-    expect(failure.detail).toContain("does not support");
-    expect(generateConversationSummary).not.toHaveBeenCalled();
-    expect(test.getInstance.mock.calls).toEqual([[selected]]);
-    expect(yield* service.supportsOperation("generateConversationSummary", selected)).toBe(false);
-  }),
-);
-
-it.effect("uses the exact selected instance and model for a supported operation", () =>
-  Effect.gen(function* () {
-    const result = { statements: [{ text: "Keep the existing API.", citations: ["M1"] }] };
-    const generateConversationSummary = rs.fn(() => Effect.succeed(result));
-    const test = make({
-      ...fromRunner("Fixture", () => Effect.die("Unexpected generation operation")),
-      supportedOperations: ["generateConversationSummary"],
-      generateConversationSummary,
-    });
-    const service = yield* test.service;
-    expect(yield* service.generateConversationSummary(input)).toEqual(result);
-    expect(generateConversationSummary).toHaveBeenCalledExactlyOnceWith(input);
-    expect(test.getInstance.mock.calls).toEqual([[selected]]);
-    expect(yield* service.supportsOperation("generateConversationSummary", selected)).toBe(true);
-  }),
-);
 
 const evaluationInput = {
   cwd: "/empty-evaluator-directory",

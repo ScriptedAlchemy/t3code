@@ -14493,40 +14493,12 @@
   ],
   "65d55fb46e72d3e8": "For a LAN connection on macOS, open System Settings > Privacy & Security > Local Network and allow T3 Code (or your browser). Return here and retry; you do not need to pair again.",
   "1d5628897052f209": "Discovered endpoint could not prove its identity.",
-  "822606f4825c19d8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " older source waits for a summary."],
-        "other": [["count"], " older sources wait for a summary."]
-      }
-    ]
-  ],
-  "a826ce66a11b5237": [
-    "Last pass wrote ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " summary"],
-        "other": [["count"], " summaries"]
-      }
-    ],
-    "."
-  ],
-  "9d7d23da81bf98fb": "Last pass wrote nothing.",
-  "48db15170b086f06": "Last pass failed.",
-  "8c459cec2836515b": ["Agent: ", ["title"], " (", ["environment"], ")"],
-  "911acc70f6c678a6": ["Agent (", ["thread"], ")"],
-  "0462710704f77d56": "System",
   "6d9e35f578d63286": "User",
   "9e7efc7aa9e65225": "Assistant",
   "15166c1be00d83be": "Unavailable",
   "d8798672f3fb2cf2": ["Använder adress ", ["number"], ". Modeller: ", ["count"]],
   "b413ee25ac506f75": "Det gick inte att spara anslutningen.",
   "19b5de43dfdebc14": "Tool",
-  "1c8d815da2ff7a15": ["Summary ", ["id"]],
   "062c8ac9b4b2c90f": [
     "Characters ",
     ["start", "number"],
@@ -14570,12 +14542,6 @@
   "85af5a165188d20b": "En annan kodfråga indexerar den här utcheckningen.",
   "602895fa8be50fe2": "Inte indexerat",
   "d23f60ac53510265": "Den här utcheckningen har inte indexerats än. Den första kodfrågan indexerar den.",
-  "de31dde245490f9b": "Source missing",
-  "c109bf1ccee0788e": "Source deleted",
-  "2f2b18e2a80b7f48": "Source archived",
-  "7e4fff8d85297d31": "Source moved",
-  "c730c9b2861b2e88": "Source still streaming",
-  "c0b2949d359e1d66": "Source changed",
   "81e64f12fe6f658a": [
     [
       "status",
@@ -14590,7 +14556,6 @@
       }
     ]
   ],
-  "18ade595c88e8fc6": "Conversation summaries",
   "5df49d8528af5061": [["provider"], " legacy models"],
   "bdff98982fc1f335": "Retry linked environments",
   "135dc50eb50cd920": "Could not forget the link",
@@ -14604,40 +14569,6 @@
     "’s Connections to end the session there too."
   ],
   "fe2704928c9f0189": "Forget",
-  "d79b0383d55aa89e": "This environment does not support conversation summaries. Update the server to use them.",
-  "3cac09f5b062f879": [
-    "Outdated: ",
-    ["reason"],
-    ". The summary text is hidden and agents no longer receive it."
-  ],
-  "6826d63a8da42668": "Back to summaries",
-  "6cb5d5d09a2a98f8": "Search summaries",
-  "f7574697dade9f24": "Search summary text",
-  "89e1af6f5741f42e": "Update this server to search summaries.",
-  "1891667289c7071b": "Loading summaries…",
-  "5337cc8fe6a51b2e": "Model-written summaries of older messages and tool output. They can replace history that would not fit in a handoff; sources are kept unchanged.",
-  "993556b75459746a": "Summarize older messages is off for this project. You can turn it on in Settings.",
-  "625667ee88fb23eb": "No summary pass has run yet. Summaries are written after a turn completes and enough older messages have settled.",
-  "f5344ad026a66da3": "No summaries match your search.",
-  "ff8822cc1634c4de": "This thread has no summaries yet.",
-  "50892e988fe7f28c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " source"],
-        "other": [["count"], " sources"]
-      }
-    ],
-    " · written ",
-    ["date"]
-  ],
-  "c0b39e7bf67c6a9c": "Show sources",
-  "1e8dd5204d789a8f": "Earlier summaries",
-  "57098b85c8dbe1eb": "Later summaries",
-  "bc3c91075ef2434b": "Loading sources…",
-  "84d1a0842c7127d3": "Previous sources",
-  "a8c917be8af0dc15": "Next sources",
   "a34b2e00ca43cc15": "External history",
   "b28b5a683f08a4d1": "Search agent conversations found on this environment. Open the original evidence behind each match.",
   "e7bf39da4f99b6bd": "External history search is off for this environment.",
@@ -14791,11 +14722,7 @@
   "8c03a66ace346ff7": "Zack",
   "4879127f0e80fe9e": "Hide offline environments",
   "5b6f1f7d4ab12ec8": "Hide threads from offline environments on this device.",
-  "aa897dc8f57b1245": "LCM: conversation summaries",
-  "95ef6d44c836d051": "Summarize older messages",
-  "94bac7cc23b82fb6": "After turns complete, your text generation model summarizes older messages so provider switches and forks keep their gist. Each summary costs one model call.",
   "b9ceb03bd43f49e2": "LCM: restart large threads",
-  "01abb29a31d9a92b": "When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs summaries.",
   "60493c31e2a8039c": ["Above ", ["count"], " tokens"],
   "1ffdf863970808a6": "LCM: external history",
   "99a992f94b07cabe": "Erbjuder pstack-pluginets arbetsflöden som skills hos alla leverantörer. Installera pstack och välj dess modeller i Inställningar → Plugins på webben eller datorn.",
@@ -14830,7 +14757,6 @@
   "60ad652f22ef4e9c": "zack",
   "b3ef4494201a3f54": "lcm",
   "4586560fbb0cc46a": "lossless context",
-  "97eb52ec5507076b": "conversation summaries",
   "1b93594d914daa40": "restart from summaries",
   "dfb3852c4cce47c0": "context restart",
   "cd274d117c7cb352": "external history",
@@ -14854,7 +14780,6 @@
   ],
   "f5797c28e7d6cd99": "Resume after turn",
   "3bc13a296658e856": "Resume goal after turn",
-  "48d13bc9ce37be5e": "Thread actions",
   "caeb14bee0a314df": "No visible threads. Turn off Hide offline environments in Settings → Labs → Zack settings, or choose another filter.",
   "aaaf73309545746c": "Could not resume goal",
   "1aac222c9e6eb9a5": "Resetting…",
@@ -14892,5 +14817,6 @@
     ]
   ],
   "d4c04d023c4ba0cf": "Förhandsvisningssessioner",
-  "00ea67059da272e6": "Skickat till webbplatsen, men det kanske inte togs emot"
+  "00ea67059da272e6": "Skickat till webbplatsen, men det kanske inte togs emot",
+  "b6952d8be39e8550": "När en Codex-tråds kontext når gränsen fortsätter arbetet i en ny konversation som byggs av sammanfattningar och de senaste meddelandena. Kräver ett plugin som tillhandahåller sammanfattningar."
 }

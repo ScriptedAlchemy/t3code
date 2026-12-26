@@ -973,7 +973,6 @@ describe("providerMaintenanceRunner", () => {
           generateReviewGuide: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateModelEvaluation: () => Effect.die("unused"),
-          generateConversationSummary: () => Effect.die("unused"),
           generateThreadTitle: () =>
             Effect.sync(() => {
               log.push("text generation spawned provider");

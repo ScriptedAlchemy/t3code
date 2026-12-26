@@ -23,7 +23,7 @@ type ContextRestartNotDue =
 /** The restart a thread is large enough for, or why it is not. */
 export function contextRestartDue(input: {
   readonly aboveTokens: number | null;
-  /** Built-in summaries are on, or an installed plugin supplies them. */
+  /** An installed plugin supplies summaries. */
   readonly summariesAvailable: boolean;
   readonly driver: string;
   readonly usage: ContextRestartUsage | undefined;
@@ -42,7 +42,6 @@ export function contextRestartDue(input: {
 export type ContextRestartRefusal =
   | "control_message"
   | "restart_continuation"
-  | "summary_pass_pending"
   | "background_work"
   | "history_gap";
 
@@ -50,14 +49,12 @@ export type ContextRestartRefusal =
 export function contextRestartRefusal(input: {
   readonly controlMessage: boolean;
   readonly restartContinuation: boolean;
-  readonly summaryPassPending: boolean;
   readonly pendingBackgroundWork: boolean;
   /** Older items that would reach the fresh conversation neither verbatim nor summarized. */
   readonly uncoveredItems: number;
 }): ContextRestartRefusal | null {
   if (input.controlMessage) return "control_message";
   if (input.restartContinuation) return "restart_continuation";
-  if (input.summaryPassPending) return "summary_pass_pending";
   if (input.pendingBackgroundWork) return "background_work";
   if (input.uncoveredItems > 0) return "history_gap";
   return null;

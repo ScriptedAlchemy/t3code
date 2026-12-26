@@ -110,31 +110,6 @@ const finish =
   };
 
 it.layer(NodeServices.layer)("Muse text generation", (it) => {
-  it.effect("refuses conversation summaries without launching Muse", () =>
-    Effect.gen(function* () {
-      const test = fixture(
-        finish(
-          JSON.stringify({
-            statements: [{ text: "The user requested an auth fix.", citations: ["M1"] }],
-          }),
-        ),
-      );
-      const service = yield* test.make;
-      const error = yield* service
-        .generateConversationSummary({
-          cwd: titleInput.cwd,
-          modelSelection,
-          messages: [{ ref: "M1", role: "user", text: "Fix the login form." }],
-        })
-        .pipe(Effect.flip);
-      expect(error.detail).toContain("cannot isolate a conversation summary");
-      expect(test.createHost).not.toHaveBeenCalled();
-      expect(service.supportedOperations).not.toContain("generateConversationSummary");
-      expect(service.supportedOperations).toContain("generateThreadTitle");
-      expect(service.supportedOperations).not.toContain("generateReviewGuide");
-    }),
-  );
-
   it.effect("validates the final item once and closes an isolated restrictive host", () =>
     Effect.gen(function* () {
       const test = fixture(finish('{"title":"Fix login form"}'));

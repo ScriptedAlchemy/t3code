@@ -95,7 +95,5 @@ export * from "./secretProvider.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 
-export * from "./conversationSummaries.ts";
-
 export * from "./ssh.ts";
 export * from "./readAloud.ts";

@@ -96,7 +96,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "branchNameInstructions",
   ],
   maintenance: ["continueThreadsAfterServerUpdate"],
-  zack: ["enableConversationSummaries", "contextRestartAboveTokens"],
+  zack: ["contextRestartAboveTokens"],
 };
 
 const SUBMODULE_CHOICES: ReadonlyArray<{
@@ -603,19 +603,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "zack" ? (
               <>
-                <SettingsSection title={gt`LCM: conversation summaries`}>
-                  <SettingsSwitchRow
-                    icon="doc.text"
-                    label={gt`Summarize older messages`}
-                    subtitle={gt`After turns complete, your text generation model summarizes older messages so provider switches and forks keep their gist. Each summary costs one model call.`}
-                    value={uniform("enableConversationSummaries")}
-                    disabled={disabledFor("enableConversationSummaries")}
-                    onValueChange={(value) => write({ enableConversationSummaries: value })}
-                  />
-                </SettingsSection>
                 <SettingsSection
                   title={gt`LCM: restart large threads`}
-                  footer={gt`When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs summaries.`}
+                  footer={gt`When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs a plugin that supplies summaries.`}
                   trailing={
                     pendingWrites === 0 && isMixed("contextRestartAboveTokens") ? (
                       <MixedValuesLabel projectSelected={projectSelected} />

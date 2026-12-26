@@ -757,6 +757,19 @@ const writeThread = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
       yield* sink.write({
         events: [itemEvent(thread.id, now, itemSpecs[0], 0, `event:purge:${thread.id}:item`)],
       });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO conversation_summaries (
+          summary_id, project_id, thread_id, position, created_at, payload_json
+        ) VALUES (
+          ${`summary:${thread.id}`}, ${thread.projectId}, ${thread.id}, '1',
+          '2026-11-01T00:00:00.000Z', '{"statements":[{"text":"secret summary","citations":[]}]}'
+        )
+      `;
+      yield* sql`
+        INSERT INTO conversation_summary_passes (thread_id, project_id, payload_json)
+        VALUES (${thread.id}, ${thread.projectId}, '{}')
+      `;
     }),
   );
 
@@ -778,8 +791,13 @@ const deleteThread = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
 
 const contentRowCount = (threadId: ThreadId) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.forEach(ProjectionMaintenance.DELETED_THREAD_CONTENT_TABLES, (table) =>
-      sql<{ readonly count: number }>`
+    Effect.forEach(
+      [
+        ...ProjectionMaintenance.DELETED_THREAD_CONTENT_TABLES,
+        ...ProjectionMaintenance.DELETED_THREAD_SUMMARY_TABLES,
+      ],
+      (table) =>
+        sql<{ readonly count: number }>`
           SELECT COUNT(*) AS count FROM ${sql(table)} WHERE thread_id = ${threadId}
         `.pipe(Effect.map((rows) => rows[0]?.count ?? 0)),
     ),
@@ -838,6 +856,100 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     assert.equal(leaked[0]?.count, 0);
     assert.deepEqual(yield* projections.getThreadProjection(live.id), liveProjection);
     assert.equal(yield* maintenance.purgeDeletedThread(deleted.id), 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("deleting a thread or project blanks old memory excerpts and keeps every fact", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const at = DateTime.formatIso(now);
+    const cited = makeThread(ThreadId.make("thread:memory-cited"), now);
+    const reader = makeThread(ThreadId.make("thread:memory-reader"), now);
+    yield* writeThread(cited, now);
+    yield* writeThread(reader, now);
+    const addProject = (id: string, deletedAt: string | null) => sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at
+      ) VALUES (${id}, ${id}, ${`/tmp/${id}`}, '[]', ${at}, ${at}, ${deletedAt})
+    `;
+    yield* addProject("project:live", null);
+    yield* addProject("project:doomed", null);
+    const from = (threadId: string) =>
+      `[{"kind":"message","threadId":"${threadId}","messageId":"message","digest":"${"a".repeat(64)}"}]`;
+    // Revision 1 cited the deleted thread. Revision 2 cites only the live one.
+    yield* sql`
+      INSERT INTO project_knowledge_facts (
+        id, project_id, status, revision, content, entities_json, tags_json, kind, trust,
+        created_at, updated_at, sources_json, origin_json
+      ) VALUES (
+        'fact', 'project:live', 'saved', 2, 'Saved fact', '[]', '[]', 'fact', 0.5, ${at}, ${at},
+        ${from(reader.id)}, '{"kind":"user"}'
+      )
+    `;
+    yield* sql`
+      INSERT INTO project_knowledge_fact_history (
+        project_id, fact_id, revision, event, actor_json, content, sources_json, trust_after,
+        created_at
+      ) VALUES (
+        'project:live', 'fact', 1, 'created', '{"kind":"user"}', 'Saved fact', ${from(cited.id)},
+        0.5, ${at}
+      )
+    `;
+    const item = (contextId: string, selection: object) => ({
+      contextId,
+      label: contextId,
+      context: { selections: [selection] },
+      text: `excerpt of ${contextId}`,
+    });
+    const deliver = (attemptId: string, projectId: string, items: ReadonlyArray<object>) => sql`
+      INSERT INTO project_knowledge_deliveries (
+        attempt_id, run_id, thread_id, message_id, project_id, provider_instance_id, status,
+        items_json, omissions_json, created_at, updated_at
+      ) VALUES (
+        ${attemptId}, 'run', ${reader.id}, 'message', ${projectId}, 'codex', 'sent',
+        ${JSON.stringify(items)}, '[]', ${at}, ${at}
+      )
+    `;
+    yield* deliver("attempt:live", "project:live", [
+      item("message of the deleted thread", { kind: "message", threadId: cited.id }),
+      item("message of the live thread", { kind: "message", threadId: reader.id }),
+      item("old revision", { kind: "fact", factId: "fact", revision: 1 }),
+      item("current revision", { kind: "fact", factId: "fact", revision: 2 }),
+    ]);
+    yield* deliver("attempt:doomed", "project:doomed", [
+      item("other project", { kind: "message", threadId: reader.id }),
+    ]);
+    const texts = (attemptId: string) =>
+      sql<{ readonly text: string }>`
+        SELECT json_extract(item.value, '$.text') AS text
+        FROM project_knowledge_deliveries, json_each(items_json) AS item
+        WHERE attempt_id = ${attemptId} ORDER BY item.key
+      `.pipe(Effect.map((rows) => rows.map((row) => row.text)));
+    const facts = Effect.all([
+      sql`SELECT * FROM project_knowledge_facts`,
+      sql`SELECT * FROM project_knowledge_fact_history`,
+    ]);
+    const saved = yield* facts;
+    const removed = "[Source unavailable: removed or changed.]";
+
+    yield* deleteThread(cited, now);
+    yield* maintenance.purgeDeletedThread(cited.id);
+    const afterThread = [
+      removed,
+      "excerpt of message of the live thread",
+      removed,
+      "excerpt of current revision",
+    ];
+    assert.deepEqual(yield* texts("attempt:live"), afterThread);
+    assert.deepEqual(yield* texts("attempt:doomed"), ["excerpt of other project"]);
+
+    yield* sql`UPDATE projection_projects SET deleted_at = ${at} WHERE project_id = 'project:doomed'`;
+    yield* maintenance.purgeProjectPluginData(ProjectId.make("project:doomed"));
+    assert.deepEqual(yield* texts("attempt:doomed"), [removed]);
+    assert.deepEqual(yield* texts("attempt:live"), afterThread);
+    assert.deepEqual(yield* facts, saved);
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -48,7 +48,6 @@ export function ThreadHeader(props: {
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
-  readonly onOpenConversationSummaries?: () => void;
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
   readonly cwd: string | null;
@@ -158,26 +157,11 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const actionsMenu: AppBarMenu | null = props.onOpenConversationSummaries
-    ? {
-        title: gt`Thread actions`,
-        icon: "ellipsis",
-        items: [
-          {
-            id: "conversation-summaries",
-            title: gt`Conversation summaries`,
-            onPress: props.onOpenConversationSummaries,
-          },
-        ],
-      }
-    : null;
   const threadMenu =
     gitMenu && props.activityMenu
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
       : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu, actionsMenu].filter(
-    (menu): menu is AppBarMenu => menu != null,
-  );
+  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
 
   const bar = (
     <AppBar

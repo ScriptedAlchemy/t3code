@@ -39,6 +39,8 @@ import {
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -870,6 +872,65 @@ it.effect.each(["configuration", "unidentified account"] as const)(
       assert.isEmpty(yield* rows);
     }).pipe(Effect.scoped, Effect.provide(transport));
   },
+);
+
+it.effect("keeps consent across restart only for the same pinned route and credential", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const secretStore = ServerSecretStore.layer.pipe(
+      Layer.provide(Layer.succeed(ServerConfig.ServerConfig, config)),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(NodeCrypto.layer),
+      Layer.orDie,
+    );
+    const route = { endpoint: "https://fixture.invalid/api", credential: "fixture-token" };
+    const run = <A, E, R>(
+      effect: Effect.Effect<A, E, R>,
+      options: Parameters<typeof layerTransport>[0] = {},
+    ) =>
+      effect.pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerTransport({
+            account: Effect.undefined,
+            route,
+            secretStore,
+            ...options,
+          }),
+        ),
+      );
+    const [modelSelection] = yield* run(
+      Effect.gen(function* () {
+        const { generation } = yield* bindTransport();
+        return yield* generation.provider!.models;
+      }),
+    );
+    assert.isDefined(modelSelection);
+    const generate = Effect.gen(function* () {
+      const { generation } = yield* bindTransport();
+      return yield* generation.provider!.generate({ ...providerRequest, modelSelection });
+    });
+    const restarted = yield* run(generate, {
+      native: ({ beforeDispatch }) => beforeDispatch.pipe(Effect.as({ answer: "ok" })),
+    });
+    assert.deepEqual(restarted, { answer: "ok" });
+    for (const options of [
+      { route: { ...route, endpoint: "https://fixture.invalid/other" } },
+      { route: { ...route, credential: "replacement-token" } },
+      { account: Effect.succeed("new@example.invalid") },
+    ]) {
+      assert.include(yield* run(generate, options).pipe(Effect.flip), {
+        _tag: "FeatureGenerationError",
+        code: "stale",
+      });
+    }
+  }).pipe(
+    Effect.provide(
+      ServerConfig.ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3-feature-consent-",
+      }).pipe(Layer.provide(NodeServices.layer)),
+    ),
+  ),
 );
 
 it.effect("an interrupted native send retains partial usage and blocks a configured retry", () =>

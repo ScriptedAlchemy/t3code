@@ -22,7 +22,6 @@ import { buildModelEvaluationPrompt, validateModelEvaluationVerdict } from "./mo
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
-  buildConversationSummaryPrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
@@ -396,23 +395,6 @@ export function fromRunner(
     });
   });
 
-  const generateConversationSummary: ProviderTextGeneration["generateConversationSummary"] =
-    Effect.fn(`${name}.generateConversationSummary`)(function* (input) {
-      if (options.supportsConversationSummary === false) {
-        return yield* new TextGenerationError({
-          operation: "generateConversationSummary",
-          detail:
-            "This provider cannot isolate a conversation summary from workspace and user instructions. Choose another summary model.",
-        });
-      }
-      return yield* run({
-        operation: "generateConversationSummary",
-        cwd: input.cwd,
-        modelSelection: input.modelSelection,
-        ...buildConversationSummaryPrompt(input),
-      });
-    });
-
   return {
     supportedOperations: supportedTextGenerationOperations(options),
     generateCommitMessage,
@@ -420,7 +402,6 @@ export function fromRunner(
     generateBranchName,
     generateThreadTitle,
     generateReviewGuide,
-    generateConversationSummary,
     generateModelEvaluation,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGenerationRuntime;

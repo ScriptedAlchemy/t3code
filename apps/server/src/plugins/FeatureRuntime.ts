@@ -122,7 +122,6 @@ import {
   unavailableProjectEvidence,
 } from "./FeatureEvidenceHost.ts";
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
-import * as FeaturePlanners from "./FeaturePlanners.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import * as PluginDataTools from "./PluginDataTools.ts";
 import {
@@ -1152,9 +1151,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   if (Option.isSome(contexts)) yield* contexts.value.finish;
   if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
   published = !closed;
-  const planners = yield* Effect.serviceOption(FeaturePlanners.FeaturePlanners);
-  if (published && Option.isSome(planners))
-    yield* planners.value.publish({ environmentId, activations });
   const dataTools = yield* Effect.serviceOption(PluginDataTools.PluginDataTools);
   if (published && Option.isSome(dataTools)) yield* dataTools.value.publish(tools);
   yield* publishCatalog;
@@ -1656,6 +1652,16 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       );
       const invocation = FeatureServiceInvocation.of({
         scope,
+        ...(activation.hasGenerationTasks &&
+          peer?.mode !== "incoming" &&
+          !descendant &&
+          providers && {
+            generationModels: readGenerationModels(
+              project.projectId,
+              providers,
+              Effect.isSuccess(verifyAdmittedProject(project, projects, invocationCurrent)),
+            ).pipe(Effect.mapError(serviceUnavailable)),
+          }),
         ...(activation.openIssues &&
           peer?.mode !== "incoming" &&
           issues && {
@@ -2359,7 +2365,7 @@ const layerIntelligence = Layer.effect(
     const root = yield* featureInstallationRoot((yield* ServerConfig.ServerConfig).stateDir);
     return yield* IntelligencePlugins.read(root).pipe(
       Effect.catch(({ problem }) =>
-        // An unreadable selection must not silently restart the built-in index or planners.
+        // An unreadable selection must not silently restart as if none were chosen.
         Effect.logWarning(problem).pipe(Effect.as(IntelligencePlugins.unavailableChoices)),
       ),
     );

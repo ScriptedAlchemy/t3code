@@ -787,49 +787,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect.each(["file login", "keyring login"] as const)(
-    "isolates conversation summaries without changing their model (%s)",
-    (login) => {
-      const summary = { statements: [{ text: "The user asked for a rename.", citations: ["M1"] }] };
-      return withFakeCodexEnv(
-        {
-          output: JSON.stringify(summary),
-          models: ["other-default-model"],
-          defaultModel: "other-default-model",
-          configToml: `${login === "keyring login" ? 'cli_auth_credentials_store = "keyring"\n' : ""}model_provider = "private"\ndeveloper_instructions = "Do not inherit"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
-          requireIsolatedHome: login === "file login",
-          requireArg: "--model gpt-6-luna",
-          requiredArgs: ["--config project_doc_max_bytes=0"],
-          disabledFeatures: ["plugins", "apps", "shell_tool", "unified_exec", "skill_search"],
-          events: [
-            {
-              type: "item.completed",
-              item: { type: "agent_message", text: JSON.stringify(summary) },
-            },
-          ],
-        },
-        (textGeneration) =>
-          Effect.gen(function* () {
-            const result = yield* textGeneration
-              .generateConversationSummary({
-                cwd: process.cwd(),
-                modelSelection: createModelSelection(
-                  ProviderInstanceId.make("codex"),
-                  "gpt-6-luna",
-                ),
-                messages: [{ ref: "M1", role: "user", text: "Rename parseDate." }],
-              })
-              .pipe(Effect.exit);
-            if (login === "keyring login")
-              expect(Exit.isFailure(result) ? Cause.pretty(result.cause) : "").toContain(
-                "Keyring login cannot be isolated",
-              );
-            else expect(Exit.isSuccess(result) ? result.value : result).toEqual(summary);
-          }),
-      );
-    },
-  );
-
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>
     withFakeCodexEnv(
       {

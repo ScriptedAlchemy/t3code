@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 
@@ -133,9 +134,13 @@ export const make = Effect.gen(function* () {
       accentColor: undefined,
       usageAccess: undefined,
     };
-    // Several accounts can share a workspace. Only a reported account keeps a revision valid
-    // across instance replacement or restart; otherwise it binds to this live instance.
     const account = auth.email ?? auth.profileId;
+    const pinnedRoute =
+      entry?.driver === instance.driverKind
+        ? instance.textGeneration.featureGenerationRoute
+        : undefined;
+    // A saved, pinned route can identify its credentials even when the endpoint reports no account.
+    // For unproven routes, an absent account still binds consent to this live instance.
     const binding = [
       "feature-provider-revision/v1",
       instanceId,
@@ -147,7 +152,10 @@ export const make = Effect.gen(function* () {
       auth.workspaceId,
       auth.endpoint,
       auth.subscriptionSharing,
-      account === undefined ? yield* liveInstanceNonce(instance) : null,
+      account === undefined && pinnedRoute === undefined
+        ? yield* liveInstanceNonce(instance)
+        : null,
+      ...(pinnedRoute === undefined ? [] : [Redacted.value(pinnedRoute)]),
     ];
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     return yield* Effect.forEach(

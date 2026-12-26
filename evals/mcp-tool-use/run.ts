@@ -75,7 +75,6 @@ import {
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
-import { ConversationSummariesToolkit } from "../../apps/server/src/mcp/toolkits/conversationSummaries/tools.ts";
 import { ExternalHistoryToolkit } from "../../apps/server/src/mcp/toolkits/externalHistory/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
@@ -125,7 +124,6 @@ import {
   NATIVE_COMPUTER_USE_TOOL,
 } from "./native-computer-use.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
-import { ContextHandoffFixture, contextHandoffPrompt } from "./contextHandoff.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import {
   FeatureFixture,
@@ -472,8 +470,6 @@ export const McpToolUseCase = Schema.Struct({
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
     ),
-    /** The first turn after a context restart: T3 puts the delivered history ahead of `prompt`. */
-    contextHandoff: Schema.optional(ContextHandoffFixture),
     /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
     sideChat: Schema.optional(
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
@@ -601,7 +597,6 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   ThreadToolkit,
   AttachmentToolkit,
   ProjectToolkit,
-  ConversationSummariesToolkit,
   ExternalHistoryToolkit,
   ProjectCodeToolkit,
   EnvironmentToolkit,
@@ -1442,15 +1437,9 @@ export const buildMessages = (sample: Sample) => {
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
-  const handoff = testCase.setup.contextHandoff;
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
-    sideChatContext ??
-      (handoff !== undefined
-        ? contextHandoffPrompt(handoff)
-        : scheduled === undefined
-          ? ""
-          : scheduledResponseContext(scheduled)),
+    sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
     userText,
   );
   const childPrompt = () =>

@@ -26,7 +26,6 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateBranchName",
   "generateThreadTitle",
   "generateReviewGuide",
-  "generateConversationSummary",
   "generateModelEvaluation",
   "generateTranscriptionPostProcessing",
 ]);
@@ -201,8 +200,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     input: TextGenerationOperations.Request<S>,
   ) {
     const blindEvaluation = input.operation === "generateModelEvaluation";
-    const isolated = BlindEvaluation.runsIsolated(input.operation);
-    if (isolated) {
+    if (blindEvaluation) {
       yield* BlindEvaluation.validateBlindEvaluationSelection(
         input.modelSelection,
         input.operation,
@@ -251,7 +249,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
                 title: `T3 Code ${input.operation}`,
                 permission: [
                   { permission: "*", pattern: "*", action: "deny" },
-                  ...(!isolated
+                  ...(!blindEvaluation
                     ? [{ permission: "read", pattern: "*", action: "allow" as const }]
                     : []),
                 ],
@@ -434,7 +432,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       });
       return yield* runAgainstServer(server, directory);
     }).pipe(Effect.scoped);
-    const serverOutput = isolated
+    const serverOutput = blindEvaluation
       ? isolatedOutput
       : openCodeSettings.serverUrl.length > 0
         ? openCodeRuntime
@@ -478,6 +476,5 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   return TextGenerationOperations.fromRunner("OpenCodeTextGeneration", runOpenCodeJson, {
     supportsInvestigation: false,
     supportsBlindEvaluation: ownsServer,
-    supportsConversationSummary: ownsServer,
   });
 });

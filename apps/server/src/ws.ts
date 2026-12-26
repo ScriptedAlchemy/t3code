@@ -1,9 +1,7 @@
 import * as PstackPack from "./pstack/PstackPack.ts";
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
-import * as ConversationSummaries from "./project/conversationSummaries/ConversationSummaries.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
-import { conversationSummariesRpcHandlers } from "./conversationSummariesRpc.ts";
 import * as CodeIntelligence from "./project/knowledge/CodeIntelligence.ts";
 import { selectedThreadCodeReader } from "./project/knowledge/threadCodeReader.ts";
 import * as FileHistory from "./project/knowledge/FileHistory.ts";
@@ -166,7 +164,6 @@ import {
   type WorkspaceListFoldersResult,
   WS_METHODS,
   WsRpcGroup,
-  WsConversationSummariesRpcGroup,
   WsModelEvaluationsRpcGroup,
   WsExternalHistoryRpcGroup,
   WsProjectCodeRpcGroup,
@@ -1302,20 +1299,9 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumenta
 const ServerCoreWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.projectCodeQuery,
   WS_METHODS.projectCodeFileHistory,
-  WS_METHODS.conversationSummariesList,
-  WS_METHODS.conversationSummariesDescribe,
-  WS_METHODS.conversationSummariesExpand,
   WS_METHODS.modelEvaluationsList,
   WS_METHODS.modelEvaluationsClear,
   WS_METHODS.externalHistoryQuery,
-);
-const layerConversationSummariesRpc = WsConversationSummariesRpcGroup.middleware(
-  RpcInstrumentation.RpcInstrumentation,
-).toLayer(
-  Effect.gen(function* () {
-    const summaries = yield* ConversationSummaries.ConversationSummaries;
-    return conversationSummariesRpcHandlers(summaries);
-  }),
 );
 const layerExternalHistoryRpc = WsExternalHistoryRpcGroup.middleware(
   RpcInstrumentation.RpcInstrumentation,
@@ -3693,7 +3679,6 @@ const layerWsRpc = (
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
   Layer.mergeAll(
-    layerConversationSummariesRpc,
     layerModelEvaluationsRpc,
     layerExternalHistoryRpc,
     layerProjectCodeRpc(currentSession),

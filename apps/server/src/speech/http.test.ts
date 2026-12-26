@@ -617,7 +617,6 @@ effectIt.effect("tells the client why transcript cleanup failed", () =>
           generateBranchName: () => Effect.die("not used"),
           generateThreadTitle: () => Effect.die("not used"),
           generateReviewGuide: () => Effect.die("not used"),
-          generateConversationSummary: () => Effect.die("not used"),
           generateModelEvaluation: () => Effect.die("not used"),
           supportsOperation: () => Effect.die("not used"),
           generateTranscriptionPostProcessing: () =>

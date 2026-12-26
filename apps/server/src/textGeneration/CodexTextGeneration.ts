@@ -246,7 +246,6 @@ const CODEX_THREAD_SOURCE = {
   generateBranchName: "branch_name",
   generateReviewGuide: "review_guide",
   generateTranscriptionPostProcessing: "transcription_post_processing",
-  generateConversationSummary: "conversation_summary",
   generateModelEvaluation: "model_evaluation",
   generateFeature: "feature_generation",
 } as const satisfies Record<TextGenerationOperations.Operation, string>;
@@ -678,10 +677,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         )?.slug ??
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
       const model =
-        preparedModelIds !== undefined ||
-        feature ||
-        operation === "generateModelEvaluation" ||
-        operation === "generateConversationSummary"
+        preparedModelIds !== undefined || feature || operation === "generateModelEvaluation"
           ? requestedModel
           : (matchedModel ??
             listed.find((candidate) => candidate.isDefault)?.slug ??
@@ -715,9 +711,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       };
       const originalHome = env.CODEX_HOME ?? path.join(yield* HostProcess.HomeDirectory, ".codex");
       const isolatedConfiguration =
-        feature ||
-        operation === "generateModelEvaluation" ||
-        operation === "generateConversationSummary"
+        feature || operation === "generateModelEvaluation"
           ? yield* readIsolatedConfiguration(originalHome, launchArgs, operation).pipe(
               Effect.mapError(
                 (cause) =>

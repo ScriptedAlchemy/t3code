@@ -1,6 +1,5 @@
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
-import { conversationSummariesSupportedAtom } from "../../state/conversationSummaries";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -1533,7 +1532,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     [gt, hostPressure, issueBadgeLabel, pendingSync, prBadgeLabel, props.preview, showsWoke],
   );
 
-  const summariesSupported = useAtomValue(conversationSummariesSupportedAtom(thread.environmentId));
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
   const { canOperateThread, triageOnly, canShareWithGuest } = props;
@@ -1806,15 +1804,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             },
           ]
         : []),
-      ...(summariesSupported
-        ? [
-            {
-              id: "conversation-summaries",
-              title: gt`Conversation summaries`,
-              image: "text.alignleft",
-            },
-          ]
-        : []),
     ];
     const handOffActions: MenuAction[] = [
       ...(canContinueElsewhere
@@ -1923,7 +1912,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     secondaryMetaItems,
     snoozePresetActions,
     snoozedRow,
-    summariesSupported,
     gt,
     m,
     swipeActions.secondary,
@@ -1934,13 +1922,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "select") {
         onStartMultiSelect?.(thread);
         return;
-      }
-      if (nativeEvent.event === "conversation-summaries") {
-        navigation.navigate("ThreadConversationSummaries", {
-          environmentId: thread.environmentId,
-          projectId: thread.projectId,
-          threadId: thread.id,
-        });
       }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);

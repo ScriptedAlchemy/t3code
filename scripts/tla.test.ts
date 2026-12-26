@@ -279,18 +279,6 @@ const guards = [
     ],
   },
   {
-    model: "summary-opt-out.tla.ts",
-    off: ["CHECKS_BEFORE_CALL"],
-    property: "callsOnlyWhileOn",
-    steps: ["startPass", "setSummaries(FALSE)", "callModel"],
-  },
-  {
-    model: "summary-opt-out.tla.ts",
-    off: ["CHECKS_BEFORE_SAVE"],
-    property: "savesOnlyWhileOn",
-    steps: ["startPass", "callModel", "setSummaries(FALSE)", "receiveReply(TRUE)", "saveSummary"],
-  },
-  {
     model: "task-cancel.tla.ts",
     off: ["KEEPS_PERSONS_MESSAGES"],
     property: "personsMessageIsKept",

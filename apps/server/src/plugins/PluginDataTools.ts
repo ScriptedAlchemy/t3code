@@ -24,7 +24,7 @@ export class PluginDataTools extends Context.Service<
   }
 >()("t3/plugins/PluginDataTools") {}
 
-// Provider sessions are built before plugins activate, as for FeaturePlanners.
+// Provider sessions are built before plugins activate.
 export const layer = Layer.sync(PluginDataTools, () => {
   let published: ReadonlyArray<FeatureToolBinding> = [];
   return PluginDataTools.of({

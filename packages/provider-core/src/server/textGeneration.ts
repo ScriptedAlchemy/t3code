@@ -12,14 +12,11 @@ import type {
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type * as Schema from "effect/Schema";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
-import type {
-  ConversationSummaryPromptMessage,
-  ChangeProducer,
-  ThreadTitleForkSource,
-} from "./textGenerationPrompts.ts";
+import type { ChangeProducer, ThreadTitleForkSource } from "./textGenerationPrompts.ts";
 
 export interface CommitMessageGenerationInput {
   cwd: string;
@@ -120,23 +117,6 @@ export type ReviewGuideGenerationResult = Omit<
   "headSha" | "generatedAt" | "modelSelection"
 >;
 
-export interface ConversationSummaryGenerationInput {
-  cwd: string;
-  /**
-   * Consecutive finalized source ranges, or consecutive summaries for a roll-up, oldest first;
-   * `ref` is what citations name.
-   */
-  messages: ReadonlyArray<ConversationSummaryPromptMessage>;
-  modelSelection: ModelSelection;
-}
-
-export interface ConversationSummaryGenerationResult {
-  statements: ReadonlyArray<{
-    readonly text: string;
-    readonly citations: ReadonlyArray<string>;
-  }>;
-}
-
 export interface TranscriptionPostProcessingInput {
   cwd: string;
   prompt: string;
@@ -177,10 +157,6 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
-
-  readonly generateConversationSummary: (
-    input: ConversationSummaryGenerationInput,
-  ) => Effect.Effect<ConversationSummaryGenerationResult, TextGenerationError>;
 }
 
 export interface FeatureGenerationInput {
@@ -197,6 +173,9 @@ export interface ProviderTextGenerationRuntime extends ProviderTextGeneration {
   readonly supportedOperations: ReadonlyArray<TextGenerationOperation>;
   /** Filter the choices shown for consent and recheck the same restriction before dispatch. */
   readonly supportsFeatureGeneration?: (model: string, auth: ServerProviderAuth) => boolean;
+  /** Effective route and credential material, only when the driver can pin both at dispatch.
+   * The host signs this server-only value before including it in a consent revision. */
+  readonly featureGenerationRoute?: Redacted.Redacted<string>;
   /** Opt in only when one fresh, noninteractive, tool-less invocation runs the exact selected
    * model on this instance's own login, without model fallback or transport retries. Feature
    * providers call it directly; the application text generation facade never routes to it. */

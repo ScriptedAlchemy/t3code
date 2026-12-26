@@ -8,7 +8,6 @@ import { useGT } from "gt-react";
 
 import { ExternalHistoryButton } from "../externalHistory/ExternalHistoryDialog";
 import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
 import { PluginGenerationSettings } from "./PluginGenerationSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -29,7 +28,6 @@ export function ZackSettings() {
     <SettingsSection id="zack" title={gt`Zack`} variant="plain">
       <div className="space-y-6">
         <SettingsSection title={gt`LCM (lossless context management)`}>
-          <ConversationSummariesRow />
           <ContextRestartRow />
           <ExternalHistoryRow />
         </SettingsSection>
@@ -52,45 +50,6 @@ function useIsProjectScope() {
   return scope.kind === "project" || scope.kind === "checkout";
 }
 
-function ConversationSummariesRow() {
-  const gt = useGT();
-  const setting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["enableConversationSummaries"]);
-  const isProjectScope = useIsProjectScope();
-  return (
-    <SettingsRow
-      serverScoped
-      settingKeys={["enableConversationSummaries"]}
-      mixed={mixed}
-      {...setting("conversation-summaries")}
-      description={
-        isProjectScope
-          ? gt`After turns complete in this project, your text model summarizes older messages so switches and forks keep the gist of history that no longer fits. Each summary costs one model call.`
-          : gt`After turns complete, your text model summarizes older messages so switches and forks keep the gist of history that no longer fits. Each summary costs one model call. Projects can override it.`
-      }
-      resetAction={
-        settings.enableConversationSummaries ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset conversation summaries to default`}
-            tooltip={gt`Reset conversation summaries to off`}
-            onClick={() => updateSettings({ enableConversationSummaries: false })}
-          />
-        ) : null
-      }
-      control={
-        <Switch
-          aria-label={gt`Summarize older messages`}
-          mixed={mixed}
-          checked={mixed ? false : settings.enableConversationSummaries}
-          onCheckedChange={(enabled) => updateSettings({ enableConversationSummaries: enabled })}
-        />
-      }
-    />
-  );
-}
-
 function ContextRestartRow() {
   const gt = useGT();
   const setting = useSearchableSetting();
@@ -104,7 +63,7 @@ function ContextRestartRow() {
       settingKeys={["contextRestartAboveTokens"]}
       mixed={mixed}
       {...setting("context-restart")}
-      description={gt`When a Codex thread's context reaches this many tokens, continue in a fresh conversation built from summaries and the newest messages. Needs summaries. Empty is off.`}
+      description={gt`When a Codex thread's context reaches this many tokens, continue in a fresh conversation built from summaries and the newest messages. Needs a plugin that supplies summaries. Empty is off.`}
       resetAction={
         current !== null ? (
           <SettingResetButton

@@ -72,7 +72,6 @@ import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
-import { ConversationSummariesRouteScreen } from "./features/conversation-summaries/ConversationSummariesRouteScreen";
 import { ExternalHistoryRouteScreen } from "./features/external-history/ExternalHistoryRouteScreen";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
@@ -862,11 +861,6 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,
       options: sheetRoute({ detent: 0.82, androidMaxDetent: 0.95 }),
-    }),
-    ThreadConversationSummaries: createNativeStackScreen({
-      screen: ConversationSummariesRouteScreen,
-      linking: `${THREAD_LINKING_PREFIX}/conversation-summaries`,
-      options: pageRoute({ title: msg("Conversation summaries") }),
     }),
     ThreadAgents: createNativeStackScreen({
       screen: ThreadAgentsSheet,

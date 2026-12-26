@@ -12,7 +12,6 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { isBuiltinChatPolicy, sameThreadPolicy, threadPolicyOf } from "@t3tools/contracts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
-import { ConversationSummaryRuntime } from "../project/conversationSummaries/conversationSummarySchedule.ts";
 import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -617,7 +616,6 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
-    const conversationSummaries = yield* ConversationSummaryRuntime;
 
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -2293,20 +2291,7 @@ export const layer: Layer.Layer<
         };
       };
       const stalePluginIds = new Set<string>();
-      const summariesFor = (
-        handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
-        replaysEarlierRuns: boolean,
-      ) => ({
-        summaries: (itemIds: ReadonlySet<string>) =>
-          conversationSummaries.forHandoff({
-            projectId: projection.thread.projectId,
-            handoffs,
-            itemIds,
-            // A summary may cite a source this handoff did not carry, for runs the caller names.
-            ...(replaysEarlierRuns && run.ordinal > 1
-              ? { replayed: { threadId: projection.thread.id, from: 1, to: run.ordinal - 1 } }
-              : {}),
-          }),
+      const summariesFor = (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>) => ({
         pluginSummaries: (itemIds: ReadonlySet<string>) =>
           Option.isNone(featureContext)
             ? Effect.succeed([])
@@ -2344,8 +2329,7 @@ export const layer: Layer.Layer<
         const due = contextRestartDue({
           aboveTokens: settings.contextRestartAboveTokens,
           summariesAvailable:
-            settings.enableConversationSummaries ||
-            (Option.isSome(featureContext) && (yield* featureContext.value.hasHandoffSummaries)),
+            Option.isSome(featureContext) && (yield* featureContext.value.hasHandoffSummaries),
           driver: session.driver,
           usage: measured && {
             usedTokens: measured.usage.usedTokens,
@@ -3219,11 +3203,7 @@ export const layer: Layer.Layer<
               phase: "start",
               text: message.text,
             };
-            if (
-              !transitionCoverage(projection, turn) ||
-              (yield* hasPendingWork(resumed.success)) ||
-              (yield* conversationSummaries.hasPendingPass({ threadId }))
-            )
+            if (!transitionCoverage(projection, turn) || (yield* hasPendingWork(resumed.success)))
               return resumed.success;
             const proposed = yield* featureContext.value.prepareSessionTransition({
               turn,
@@ -3250,7 +3230,7 @@ export const layer: Layer.Layer<
             providerThread: freshThread,
             budget: freshContext.budget,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
-            ...summariesFor(withRecoveryHandoff(handoff), true),
+            ...summariesFor(withRecoveryHandoff(handoff)),
             persist: () => Effect.void,
           }).pipe(
             Effect.asSome,
@@ -3268,9 +3248,6 @@ export const layer: Layer.Layer<
                 parseNativeGoalCommand(providerMessage) !== null,
               restartContinuation:
                 run.restartContinuationOfRunId !== undefined || turnContext !== "",
-              summaryPassPending: yield* conversationSummaries.hasPendingPass({
-                threadId: projection.thread.id,
-              }),
               pendingBackgroundWork,
               uncoveredItems: freshDelivery.value.uncoveredItems,
             });
@@ -3895,7 +3872,7 @@ export const layer: Layer.Layer<
             runId: run.id,
             budget: deliveryTarget.budget,
             alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
-            ...summariesFor([...effectiveHandoffs, ...retryHandoff.handoffs], resumeFellBack),
+            ...summariesFor([...effectiveHandoffs, ...retryHandoff.handoffs]),
             // A plugin context turn sends history inline in its single prompt, after admission.
             ...(session.injectHistory === undefined ||
             (coordinator !== undefined && hasFeatureContext)

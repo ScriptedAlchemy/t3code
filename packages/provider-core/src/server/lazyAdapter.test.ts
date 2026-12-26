@@ -297,7 +297,6 @@ it.effect(
             Effect.fail(new TextGenerationError({ operation, detail: "unused" }));
           return {
             generateModelEvaluation: () => unsupported("generateModelEvaluation"),
-            generateConversationSummary: () => unsupported("generateConversationSummary"),
             generateCommitMessage: () => unsupported("generateCommitMessage"),
             generatePrContent: () => unsupported("generatePrContent"),
             generateBranchName: () => unsupported("generateBranchName"),
