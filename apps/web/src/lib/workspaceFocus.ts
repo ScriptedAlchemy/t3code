@@ -323,13 +323,15 @@ export function createWorkspaceFocusController(doc: Document) {
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
+    // A fast reply can enable the control again before the frame below, without its focus.
+    const wasDisabled = lost.matches(":disabled");
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
         lost.closest("[inert][data-workspace-scroll-swap]") ||
-        (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
+        (!wasDisabled && isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
       )
         return;
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(

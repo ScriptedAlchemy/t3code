@@ -100,6 +100,7 @@ describe("workspace area focus", () => {
     ["panel", "panel", "removed"],
     ["conversation", "composer", "removed"],
     ["conversation", "composer", "disabled"],
+    ["conversation", "composer", "disabled for less than a frame"],
   ])("recovers focus from a %s control to the %s when %s", async (source, destination, change) => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);
@@ -116,8 +117,12 @@ describe("workspace area focus", () => {
       area.element.append(timeline);
     } else area.element.append(control);
     control.focus();
-    if (change === "disabled") control.disabled = true;
-    else control.remove();
+    if (change === "removed") control.remove();
+    else control.disabled = true;
+    if (change === "disabled for less than a frame") {
+      // Runs after the controller's own listener, as a reply that arrives before the next frame.
+      document.addEventListener("focusout", () => (control.disabled = false), { once: true });
+    }
     const expected = destination === "composer" ? composer.button : area.button;
     await rs.waitFor(() => expect(document.activeElement).toBe(expected));
   });
