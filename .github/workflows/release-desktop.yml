@@ -135,7 +135,7 @@ jobs:
       ${{ inputs.platform == 'mac' && inputs.arch == 'x64' && 'macos-26-intel' ||
           inputs.platform == 'mac' && (inputs.arch == 'arm64' && inputs.ref == github.sha &&
           (!inputs.untrusted_bundle || inputs.validation_only) &&
-          github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest') ||
+          github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.validation_only && 'macbook-pro-small' || 'macbook-pro') || 'macos-latest') ||
           inputs.platform == 'linux' && inputs.arch == 'arm64' && 'ubuntu-24.04-arm' ||
           'ubuntu-24.04' }}
     # Windows waits for the Linux CLI archive inside its own budget (see

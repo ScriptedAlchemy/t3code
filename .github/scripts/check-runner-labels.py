@@ -30,14 +30,23 @@ PRIVATE_LABEL_HINT = ("self-hosted", "-runner")
 
 # Keep this selector together on one line in workflows. The runner also
 # checks the event independently before executing the first step.
-OWNER_MAC = (
+OWNER_MAC_GUARD = (
     "github.repository == 'ScriptedAlchemy/t3code' && "
     "github.actor_id == github.repository_owner_id && "
     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch' || "
     "(github.event_name == 'pull_request' && "
     "github.event.pull_request.user.id == github.repository_owner_id && "
     "github.event.pull_request.head.repo.full_name == github.repository)) && "
-    "'macbook-pro' || 'macos-latest'"
+)
+# `macbook-pro` has the GPU, Xcode and the signing keys. `macbook-pro-small` is a virtual machine on the same
+# Mac for short jobs that need none of them. It runs two at a time.
+OWNER_MACS = tuple(
+    f"{OWNER_MAC_GUARD}{label} || 'macos-latest'"
+    for label in (
+        "'macbook-pro'",
+        "'macbook-pro-small'",
+        "(inputs.validation_only && 'macbook-pro-small' || 'macbook-pro')",
+    )
 )
 
 # What the static scan looks for in workflow text: GitHub's self-hosted
@@ -71,7 +80,9 @@ def scan_workflows(workflows_dir=WORKFLOWS_DIR):
             code = strip_comment(line)
             # This gh attestation verify flag rejects private runners.
             code = re.sub(r"(?<!\S)--deny-self-hosted-runners(?=\s|$)", "", code)
-            match = FORBIDDEN_REFERENCE.search(code.replace(OWNER_MAC, ""))
+            for selector in OWNER_MACS:
+                code = code.replace(selector, "")
+            match = FORBIDDEN_REFERENCE.search(code)
             if match:
                 problems.append(
                     f"{path.name}:{number}: references private runner {match.group(0)!r}: "
