@@ -72,10 +72,6 @@ jobs:
         if: inputs.package == 'apps/server'
         run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
 
-      - name: Build server native addon
-        if: inputs.package == 'apps/server' && inputs.files != ''
-        run: node native/project-memory/build.mjs
-
       - name: Test
         shell: pwsh
         run: |

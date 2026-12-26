@@ -1,4 +1,3 @@
-import { ProjectKnowledgeEntry } from "../../components/ProjectKnowledgeEntry";
 import { NativeComposerPages } from "../../federation/NativeComposerPages";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -972,16 +971,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             label={gt`Model unavailable. Open model settings.`}
             tone="text"
             onPress={openSettings}
-          />
-        ) : null}
-
-        {!props.hidden && composerDraftKey ? (
-          <ProjectKnowledgeEntry
-            key={`${props.environmentId}:${props.selectedThread.projectId}:${composerDraftKey}`}
-            environmentId={props.environmentId}
-            projectId={props.selectedThread.projectId}
-            draftKey={composerDraftKey}
-            disabled={isSubmissionLocked}
           />
         ) : null}
 

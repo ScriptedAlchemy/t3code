@@ -21,7 +21,6 @@ import {
   type ModelSelection,
   type OrchestrationMessageContext,
   type PreviewAnnotationPayload,
-  type ProjectKnowledgeContextRecord,
   type RunId,
   type ScopedThreadRef,
   type ThreadContextRecord,
@@ -115,7 +114,6 @@ interface QueuedRunEditContent {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord> | undefined;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
@@ -194,7 +192,6 @@ export async function submitQueuedRunEdit(input: {
         reviewComments: content.reviewComments,
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
-        knowledgeContexts: content.knowledgeContexts ?? [],
         environmentContexts: content.environmentContexts,
         replyTo: content.replyTo ?? null,
         attachments: newAttachments.map((attachment, index) => ({

@@ -6,7 +6,6 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import { ProjectId } from "@t3tools/contracts";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
@@ -21,7 +20,6 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { createMessageSearchTriggers } from "../orchestration-v2/messageSearchIndex.ts";
-import { makeStore } from "../project/knowledge/persistence.ts";
 import { federationManifest } from "./FederationMigrations.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import ProjectLoomTimeIndexes from "./Migrations/075_ProjectLoomTimeIndexes.ts";
@@ -1597,10 +1595,15 @@ it.effect(
         { term: "πύλη", doc: 1 },
       ]);
       // Set-aside facts are never recall candidates, so they never weigh recall's terms.
-      const store = yield* makeStore;
-      const recallStats = store
-        .termStats(["cobalt", "harrier", "kestrel", "lantern", "πύλη"], ProjectId.make("project"))
-        .pipe(Effect.map((stats) => [stats.corpusSize, Object.fromEntries(stats.docs)]));
+      const recallStats = Effect.gen(function* () {
+        const [facts] = yield* sql<{ n: number }>`
+          SELECT count(*) AS n FROM project_knowledge_facts WHERE project_id = 'project'
+            AND status = 'saved' AND superseded_by_id IS NULL
+            AND (verdict IS NULL OR verdict = 'standing')`;
+        const terms = yield* sql<{ term: string; doc: number }>`
+          SELECT term, doc FROM project_knowledge_recall_terms WHERE project_id = 'project'`;
+        return [facts!.n, Object.fromEntries(terms.map(({ term, doc }) => [term, doc]))];
+      });
       yield* sql`
       INSERT INTO project_knowledge_facts
         (id, project_id, status, revision, content, entities_json, tags_json, kind, trust,

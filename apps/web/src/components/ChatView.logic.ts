@@ -2,7 +2,6 @@ import {
   readProviderPreparationSelection,
   type ProviderInstanceConfigMap,
 } from "@t3tools/contracts";
-import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -1366,7 +1365,6 @@ export interface PlanFollowUpComposerSnapshot {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
 }
 
@@ -1574,7 +1572,6 @@ export interface ComposerSendContents {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;
@@ -1606,7 +1603,6 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     previewAnnotations: [...contents.previewAnnotations],
     reviewComments: [...contents.reviewComments],
     threadContexts: [...contents.threadContexts],
-    ...(contents.knowledgeContexts ? { knowledgeContexts: [...contents.knowledgeContexts] } : {}),
     environmentContexts: [...contents.environmentContexts],
     replyTo: contents.replyTo,
     messageText,

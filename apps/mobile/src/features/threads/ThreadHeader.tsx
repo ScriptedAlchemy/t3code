@@ -49,7 +49,6 @@ export function ThreadHeader(props: {
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
   readonly onOpenConversationSummaries?: () => void;
-  readonly onOpenProjectMemory?: () => void;
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
   readonly cwd: string | null;
@@ -159,29 +158,24 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const threadActions = [
-    ...(props.onOpenConversationSummaries
-      ? [
+  const actionsMenu: AppBarMenu | null = props.onOpenConversationSummaries
+    ? {
+        title: gt`Thread actions`,
+        icon: "ellipsis",
+        items: [
           {
             id: "conversation-summaries",
             title: gt`Conversation summaries`,
             onPress: props.onOpenConversationSummaries,
           },
-        ]
-      : []),
-    ...(props.onOpenProjectMemory
-      ? [{ id: "project-memory", title: gt`Project memory`, onPress: props.onOpenProjectMemory }]
-      : []),
-  ];
-  const memoryMenu: AppBarMenu | null =
-    threadActions.length > 0
-      ? { title: gt`Thread actions`, icon: "ellipsis", items: threadActions }
-      : null;
+        ],
+      }
+    : null;
   const threadMenu =
     gitMenu && props.activityMenu
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
       : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu, memoryMenu].filter(
+  const menus = [threadMenu, terminalMenu, actionsMenu].filter(
     (menu): menu is AppBarMenu => menu != null,
   );
 

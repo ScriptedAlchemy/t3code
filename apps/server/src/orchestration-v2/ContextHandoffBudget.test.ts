@@ -6,7 +6,6 @@ import {
   MessageId,
   ContextHandoffId,
   NodeId,
-  ProjectFactId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -906,55 +905,28 @@ describe("handoff delivery", () => {
             readonly threadId: ThreadId;
             readonly coveredItemIds: ReadonlyArray<TurnItemId>;
             readonly text: string;
-            readonly knowledgeFactIds?: ReadonlyArray<ProjectFactId>;
           }>,
-          forgetDuringPreparation = false,
         ) {
           let verbatim: ReadonlyArray<TurnItemId> = [];
           let context = "";
           let summarized: ReadonlyArray<TurnItemId> = [];
-          let deliveredFactIds: ReadonlyArray<ProjectFactId> = [];
-          let currentSummaries = summaries;
           const input = {
             handoffs: [source],
             providerThread,
             budget: 16_000,
             alreadyDeliveredItemIds: new Set<string>(),
-            summaries: () => Effect.sync(() => currentSummaries),
+            summaries: () => Effect.succeed(summaries),
             inject: (input: ProviderAdapter.ProviderAdapterHistoricalContext) => {
               verbatim = input.messages.map((entry) => entry.itemId);
               context = input.context;
               return Effect.succeed(native);
             },
-            onDelivered: (
-              _messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
-              factIds: ReadonlyArray<ProjectFactId>,
-            ) =>
-              Effect.sync(() => {
-                deliveredFactIds = factIds;
-              }),
             persist: (value: OrchestrationV2ContextHandoff) =>
               Effect.sync(() => {
                 summarized = value.delivery?.summarizedItemIds ?? [];
-                if (forgetDuringPreparation && value.delivery?.status === "pending")
-                  currentSummaries = summaries.map((summary) => ({
-                    ...summary,
-                    text: "Summary retained after forgetting its attached evidence.",
-                    knowledgeFactIds: [],
-                  }));
               }),
           };
-          const preparation = yield* deliverContextHandoffs(input).pipe(Effect.result);
-          if (forgetDuringPreparation) {
-            assert.equal(preparation._tag, "Failure");
-            assert.equal(context, "");
-            assert.deepEqual(summarized, []);
-          } else assert.equal(preparation._tag, "Success");
-          const delivery =
-            preparation._tag === "Success"
-              ? preparation.success
-              : yield* deliverContextHandoffs(input);
-          if (!native) assert.deepEqual(deliveredFactIds, []);
+          const delivery = yield* deliverContextHandoffs(input);
           yield* delivery.revalidate;
           yield* delivery.delivered;
           return {
@@ -962,8 +934,6 @@ describe("handoff delivery", () => {
             verbatim,
             summarized,
             context,
-            summaryFactIds: delivery.summaryFactIds,
-            deliveredFactIds,
           };
         });
         const baseline = yield* deliver([]);
@@ -972,7 +942,6 @@ describe("handoff delivery", () => {
           ...summaryScope,
           coveredItemIds: ids(1, 8),
           text: `OLD ${"o".repeat(8_000)}`,
-          knowledgeFactIds: [ProjectFactId.make("fact:old")],
         };
         const withOld = yield* deliver([old]);
         assert.deepEqual(
@@ -985,7 +954,6 @@ describe("handoff delivery", () => {
           ...summaryScope,
           coveredItemIds: ids(16, 23),
           text: `RECENT ${"r".repeat(1_200)}`,
-          knowledgeFactIds: [ProjectFactId.make("fact:recent")],
         };
         const chained = yield* deliver([recent, old]);
         assert.deepEqual(chained.summarized, ids(16, 23));
@@ -995,19 +963,6 @@ describe("handoff delivery", () => {
           [],
         );
         assert.isAbove(chained.represented.size, baseline.represented.size);
-        assert.deepEqual(baseline.summaryFactIds, []);
-        assert.deepEqual(withOld.summaryFactIds, []);
-        assert.deepEqual(chained.summaryFactIds, recent.knowledgeFactIds);
-        assert.deepEqual(chained.deliveredFactIds, recent.knowledgeFactIds);
-        const forgotten = yield* deliver([recent], true);
-        assert.notInclude(forgotten.context, "RECENT");
-        assert.include(
-          forgotten.context,
-          "Summary retained after forgetting its attached evidence.",
-        );
-        assert.deepEqual(forgotten.summarized, recent.coveredItemIds);
-        assert.deepEqual(forgotten.summaryFactIds, []);
-        assert.deepEqual(forgotten.deliveredFactIds, []);
         for (const delivery of [baseline, withOld, chained])
           assert.includeMembers([...delivery.verbatim], ids(24, 29), "the six newest messages");
       }),
@@ -1141,7 +1096,7 @@ describe("handoff delivery", () => {
   it.effect.each([
     { native: true, label: "native" },
     { native: false, label: "inline" },
-  ])("restores old sender attribution before evidence and $label history budgeting", ({ native }) =>
+  ])("restores old sender attribution before $label history budgeting", ({ native }) =>
     Effect.gen(function* () {
       const unknown = message("item:unknown", "user", "Unverified legacy message");
       const savedMessages = [...messages, unknown];
@@ -1168,12 +1123,6 @@ describe("handoff delivery", () => {
                   : candidate,
             ),
           ),
-        evidence: (candidates) => {
-          assert.equal(candidates[0]?.provenance?.senderThreadId, "thread:coordinator");
-          const unverified = candidates.find((candidate) => candidate.itemId === unknown.itemId);
-          if (unverified !== undefined) assert.isTrue(unverified.senderUnknown);
-          return Effect.succeed(new Map([[messages[0]!.itemId, "AS-SENT EVIDENCE"]]));
-        },
         inject: (value) => {
           captured = value;
           return Effect.succeed(native);
@@ -1188,7 +1137,6 @@ describe("handoff delivery", () => {
       assert.include(text, "thread:coordinator");
       assert.include(text, "not a direct message from the human user");
       assert.include(text, "unknown sender");
-      assert.include(text, "AS-SENT EVIDENCE");
       assert.include(text, "Unverified legacy message");
       assert.isUndefined(savedMessages[0]?.provenance);
       assert.isUndefined(savedMessages[2]?.senderUnknown);
@@ -1326,16 +1274,11 @@ describe("handoff delivery", () => {
         },
       };
       let durable = original;
-      let views = 0;
       let injections = 0;
       const input = {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
-        onDelivered: () =>
-          Effect.sync(() => {
-            views++;
-          }),
         inject: () =>
           Effect.sync(() => {
             injections++;
@@ -1356,13 +1299,11 @@ describe("handoff delivery", () => {
       }).pipe(Effect.flip);
       assert.equal(refused, "generation retired");
       assert.equal(injections, 0);
-      assert.equal(views, 0);
       assert.deepEqual(durable, original);
       const delivered = yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
       yield* delivered.unsent;
       yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
       assert.equal(injections, 1);
-      assert.equal(views, 1);
       assert.equal(durable.delivery?.status, "injected");
     }),
   );
@@ -1430,113 +1371,6 @@ describe("handoff delivery", () => {
       assert.include(serialized, "item=item:three");
       assert.include(serialized, "run=run:next");
     }),
-  );
-
-  it.effect.each([false, true])(
-    "renders as-sent evidence once and honors forgetting during preparation (%s)",
-    (forgetDuringPreparation) =>
-      Effect.gen(function* () {
-        let durable = handoff;
-        let forgotten = false;
-        const evidenceRequests: Array<ReadonlyArray<string>> = [];
-        const viewed: Array<ReadonlyArray<string>> = [];
-        const injected: Array<ProviderAdapter.ProviderAdapterHistoricalContext> = [];
-        const input = {
-          providerThread,
-          budget: 2_500,
-          alreadyDeliveredItemIds: new Set<string>(),
-          evidence: (candidates: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
-            Effect.sync(() => {
-              evidenceRequests.push(candidates.map((candidate) => candidate.itemId));
-              return forgotten
-                ? new Map<string, string>()
-                : new Map([["item:one", "AS-SENT EXCERPT"]]);
-            }),
-          onDelivered: (selected: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
-            Effect.sync(() => {
-              viewed.push(selected.map((candidate) => candidate.itemId));
-            }),
-          inject: (value: ProviderAdapter.ProviderAdapterHistoricalContext) =>
-            Effect.sync(() => {
-              injected.push(value);
-              return true;
-            }),
-          persist: (value: OrchestrationV2ContextHandoff) =>
-            Effect.sync(() => {
-              durable = value;
-              if (forgetDuringPreparation && value.delivery?.status === "pending") forgotten = true;
-            }),
-        };
-        const preparation = yield* deliverContextHandoffs({
-          ...input,
-          handoffs: [durable, durable],
-        }).pipe(Effect.result);
-        if (forgetDuringPreparation) {
-          assert.equal(preparation._tag, "Failure");
-          if (preparation._tag === "Failure")
-            assert.equal(preparation.failure._tag, "ContextHandoffEvidenceChangedError");
-          assert.lengthOf(injected, 0);
-          assert.deepEqual(durable.delivery, handoff.delivery);
-          yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
-        } else assert.equal(preparation._tag, "Success");
-        const serialized = yield* encodeJson(
-          historyResponseItems(injected[0]!.messages, injected[0]!.context),
-        );
-        assert.equal(
-          serialized.split("AS-SENT EXCERPT").length - 1,
-          forgetDuringPreparation ? 0 : 1,
-        );
-        assert.equal(
-          injected[0]!.messages.find((item) => item.itemId === "item:one")?.text,
-          forgetDuringPreparation ? messages[0]!.text : `${messages[0]!.text}\n\nAS-SENT EXCERPT`,
-        );
-        assert.isAtMost(historyCost(injected[0]!.messages, injected[0]!.context), 2_500);
-        if (forgetDuringPreparation)
-          assert.equal(
-            durable.delivery?.estimatedTokens,
-            historyCost(injected[0]!.messages, injected[0]!.context),
-          );
-        assert.equal(durable.history?.messages[0]?.text, messages[0]!.text);
-        const reads = evidenceRequests.length;
-        yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
-        assert.lengthOf(injected, 1);
-        assert.equal(evidenceRequests.length, reads);
-        assert.deepEqual(evidenceRequests[0], ["item:one", "item:two"]);
-        assert.deepEqual(viewed, [["item:one", "item:two"]]);
-
-        // A native conversation that already holds the message never asks for its evidence.
-        const { inject: _inject, ...inline } = input;
-        const fresh = yield* deliverContextHandoffs({
-          ...inline,
-          handoffs: [handoff],
-          alreadyDeliveredItemIds: new Set(["item:one"]),
-        });
-        assert.notInclude(fresh.context, "AS-SENT EXCERPT");
-        assert.deepEqual(evidenceRequests.at(-1), ["item:two"]);
-        assert.lengthOf(viewed, 1);
-        yield* fresh.delivered;
-        assert.deepEqual(viewed.at(-1), ["item:two"]);
-
-        const oversized = yield* deliverContextHandoffs({
-          ...inline,
-          handoffs: [handoff],
-          evidence: () => Effect.succeed(new Map([["item:one", "x".repeat(5_000)]])),
-        });
-        assert.notInclude(oversized.context, messages[0]!.text);
-        assert.include(oversized.context, "Partial work");
-        assert.lengthOf(viewed, 2);
-        yield* oversized.delivered;
-        assert.deepEqual(viewed.at(-1), ["item:two"]);
-
-        const deferred = yield* deliverContextHandoffs({
-          ...input,
-          handoffs: [handoff],
-          deferInline: true,
-          inject: () => Effect.succeed(false),
-        });
-        yield* deferred.delivered;
-        assert.lengthOf(viewed, 3);
-      }),
   );
 
   it.effect.each([
@@ -1695,7 +1529,6 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set(),
-        // A saved summary with facts makes the delivery look saved summaries up again.
         summaries: () =>
           Effect.succeed([
             {
@@ -1703,7 +1536,6 @@ describe("handoff delivery", () => {
               ...summaryScope,
               coveredItemIds: ids(12, 20),
               text: "SAVED",
-              knowledgeFactIds: [ProjectFactId.make("fact:saved")],
             },
           ]),
         pluginSummaries: () =>

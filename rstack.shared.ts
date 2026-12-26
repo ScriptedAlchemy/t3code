@@ -6,7 +6,6 @@ const fromRoot = (path: string) => NodeURL.fileURLToPath(new URL(path, import.me
 
 export const TEST_EXCLUDE = [
   ".github/scripts/*.test.cjs",
-  "native/project-memory/kernel.test.mjs",
   "**/.repos/**",
   "**/.t3/**",
   "**/node_modules/**",

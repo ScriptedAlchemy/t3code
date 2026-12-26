@@ -291,21 +291,6 @@ describe("RPC authorization scopes", () => {
     );
   });
 
-  it("lets read-only clients inspect what project knowledge a turn delivered", () => {
-    expect(requiredScopeForRpcMethod(WS_METHODS.projectKnowledgeReadDeliveries)).toBe(
-      AuthOrchestrationReadScope,
-    );
-  });
-
-  it("lets read-only clients inspect fact history and memory health but not supersede", () => {
-    for (const method of [WS_METHODS.projectKnowledgeReadFact, WS_METHODS.projectKnowledgeStatus]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
-    }
-    expect(requiredScopeForRpcMethod(WS_METHODS.projectKnowledgeMutate)).toBe(
-      AuthOrchestrationOperateScope,
-    );
-  });
-
   it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverPrepareTriage)).toBe(
       AuthOrchestrationOperateScope,

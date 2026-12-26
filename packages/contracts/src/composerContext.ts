@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { ProjectKnowledgeContext } from "./projectKnowledge.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 
@@ -30,7 +29,6 @@ export const COMPOSER_CONTEXT_KINDS = [
   "mention",
   "skill",
   "thread",
-  "project-knowledge",
   "environment",
   "response",
 ] as const;
@@ -237,12 +235,6 @@ export const ThreadContextRecord = Schema.Struct({
 });
 export type ThreadContextRecord = typeof ThreadContextRecord.Type;
 
-export const ProjectKnowledgeContextRecord = Schema.Struct({
-  ...recordBase,
-  kind: Schema.Literal("project-knowledge"),
-  knowledge: ProjectKnowledgeContext,
-});
-export type ProjectKnowledgeContextRecord = typeof ProjectKnowledgeContextRecord.Type;
 /**
  * One of the user's machines (a T3 Code environment), mentioned so the agent
  * links it or works there. Only identity travels: the agent links it by id,
@@ -370,7 +362,6 @@ export const KnownComposerContextRecord = Schema.Union([
   MentionContextRecord,
   SkillContextRecord,
   ThreadContextRecord,
-  ProjectKnowledgeContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
 ]);

@@ -2,8 +2,6 @@ import { assert, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  CommandId,
-  ComposerContextId,
   ConversationSummary,
   ConversationSummaryError,
   ConversationSummaryExpansion,
@@ -21,13 +19,10 @@ import {
   MessageId,
   ModelSelection,
   NodeId,
-  ProjectFactId,
   ProjectId,
-  ProjectKnowledgeSource,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
-  RunAttemptId,
   RunId,
   ScheduledTaskId,
   ServerSettings as ServerSettingsSchema,
@@ -35,14 +30,12 @@ import {
   ThreadId,
   TurnItemId,
   WS_METHODS,
-  type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { historyCost } from "@t3tools/provider-core/server/handoffBudget";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -79,9 +72,6 @@ import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
-import * as HolographicMemory from "../knowledge/HolographicMemory.ts";
-import * as ProjectKnowledge from "../knowledge/ProjectKnowledge.ts";
-import { deliveredKnowledgeForHistory } from "../knowledge/composer.ts";
 import * as ConversationSummaries from "./ConversationSummaries.ts";
 import Migration0094 from "../../persistence/Migrations/094_ConversationSummaryPosition.ts";
 import Migration0096 from "../../persistence/Migrations/096_ProjectKnowledgeViews.ts";
@@ -138,10 +128,25 @@ const LegacySummaryList = Schema.Struct({
   summaries: Schema.Array(LegacySummaryRead),
   nextCursor: Schema.NullOr(ConversationSummaryId),
 });
+const LegacySummarySourceResult = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("available"),
+    source: KnowledgeMessageRef,
+    text: Schema.String,
+    title: Schema.String,
+    role: Schema.Literals(["user", "assistant"]),
+    createdAt: Schema.String,
+    archived: Schema.Boolean,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("unavailable"),
+    reason: KnowledgeSourceUnavailableReason,
+  }),
+]);
 const LegacySummaryExpansion = Schema.Struct({
   summary: LegacySummaryRead,
   sources: Schema.Array(
-    Schema.Struct({ ref: KnowledgeMessageRef, result: ProjectKnowledgeSource }),
+    Schema.Struct({ ref: KnowledgeMessageRef, result: LegacySummarySourceResult }),
   ),
   nextOffset: Schema.NullOr(Schema.Int),
 });
@@ -250,24 +255,28 @@ const settingsLayer = (overrides: Parameters<typeof ServerSettings.layerTest>[0]
 const makeLayer = (
   generate: Generate,
   settings: Parameters<typeof ServerSettings.layerTest>[0],
-  afterSourceRead: (
-    input: Parameters<ProjectKnowledge.ProjectKnowledge["Service"]["readSources"]>[0],
-  ) => Effect.Effect<void> = () => Effect.void,
+  afterSourceRead: () => Effect.Effect<void> = () => Effect.void,
 ) =>
   Layer.merge(ConversationSummaries.layer, ContextHandoffService.layer).pipe(
     Layer.provide(
       Layer.mock(TextGeneration.TextGeneration)({ generateConversationSummary: generate }),
     ),
     Layer.provide(IdAllocator.layer),
-    Layer.provideMerge(
+    Layer.provide(
       Layer.effect(
-        ProjectKnowledge.ProjectKnowledge,
-        Effect.map(ProjectKnowledge.ProjectKnowledge, (knowledge) => ({
-          ...knowledge,
-          readSources: (input) =>
-            knowledge.readSources(input).pipe(Effect.tap(() => afterSourceRead(input))),
+        ProjectionStore.ProjectionStoreV2,
+        Effect.map(ProjectionStore.ProjectionStoreV2, (projections) => ({
+          ...projections,
+          getThreadRecords: (id, kinds, filter) =>
+            projections
+              .getThreadRecords(id, kinds, filter)
+              .pipe(
+                Effect.tap(() =>
+                  filter?.messageIds === undefined ? Effect.void : afterSourceRead(),
+                ),
+              ),
         })),
-      ).pipe(Layer.provide(ProjectKnowledge.layer.pipe(Layer.provide(HolographicMemory.layer)))),
+      ),
     ),
     Layer.provideMerge(
       Layer.mergeAll(
@@ -587,8 +596,8 @@ it.effect(
       assert.equal(model.calls.length, 2);
     }).pipe(
       Effect.provide(
-        makeLayer(model.generate, optedIn, (input) => {
-          if (sourceRead === undefined || input.projectId !== projectId) return Effect.void;
+        makeLayer(model.generate, optedIn, () => {
+          if (sourceRead === undefined) return Effect.void;
           const gate = sourceRead;
           sourceRead = undefined;
           return Deferred.succeed(gate.entered, undefined).pipe(
@@ -3383,178 +3392,6 @@ it.effect(
       `;
       assert.notInclude(stored[0]!.payload_json, summary.statements[0]!.text);
       assert.equal(model.calls.length, 1);
-    }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
-  },
-);
-
-it.effect.each([0, 2])(
-  "hands off a summary with source %i's knowledge and the intact tail within budget, once",
-  (knowledgeSource) => {
-    const model = citing();
-    return Effect.gen(function* () {
-      yield* seed;
-      const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
-      const fact = yield* knowledge.mutate(
-        {
-          action: "create",
-          commandId: CommandId.make("summary-knowledge-create"),
-          factId: ProjectFactId.make("summary-knowledge"),
-          projectId,
-          kind: "constraint",
-          content: "Cache keys must include tenant IDs.",
-          entities: [],
-          tags: [],
-          sources: [{ kind: "user" }],
-        },
-        { kind: "user" },
-      );
-      const context = {
-        environmentId: EnvironmentId.make("summary-environment"),
-        projectId,
-        selections: [{ kind: "fact" as const, factId: fact.id, revision: fact.revision }],
-        maxBytes: 48_000,
-      };
-      const prepared = yield* knowledge.resolveForTurn(context);
-      yield* knowledge.recordDelivery({
-        attemptId: RunAttemptId.make("summary-knowledge-attempt"),
-        runId,
-        threadId,
-        messageId: messageId(knowledgeSource),
-        projectId,
-        providerInstanceId: instanceId,
-        status: "sent",
-        items: [
-          {
-            contextId: ComposerContextId.make("summary-knowledge-context"),
-            label: "Cache isolation",
-            context,
-            text: prepared.text,
-          },
-        ],
-        omissions: [],
-        createdAt: DateTime.formatIso(at),
-        updatedAt: DateTime.formatIso(at),
-      });
-      const edited = yield* knowledge.mutate(
-        {
-          action: "edit",
-          commandId: CommandId.make("summary-knowledge-edit"),
-          factId: fact.id,
-          projectId,
-          expectedRevision: fact.revision,
-          content: "Cache keys must include region IDs.",
-          kind: fact.kind,
-          entities: fact.entities,
-          tags: fact.tags,
-          sources: fact.sources,
-        },
-        { kind: "user" },
-      );
-      yield* summarize;
-      const summary = yield* onlySummary;
-      const service = yield* ConversationSummaries.ConversationSummaries;
-      let durable: OrchestrationV2ContextHandoff = yield* Effect.flatMap(
-        ContextHandoffService.ContextHandoffServiceV2,
-        (handoffs) =>
-          handoffs.prepareProviderHandoff({
-            threadId,
-            targetRunId: RunId.make("target-run"),
-            transferId: null,
-            fromProviderThreadIds: [],
-            toProviderThreadId: providerThread.id,
-            fromProviderInstanceId: instanceId,
-            toProviderInstanceId: instanceId,
-            coveredRunOrdinals: { from: 1, to: 1 },
-            strategy: "full_thread_summary",
-            items: Array.from({ length: MESSAGE_COUNT }, (_, index) => item(index)),
-            createdAt: at,
-            tokenCap: 16_000,
-          }),
-      );
-      // A 16 KB cap cannot carry 16 long messages, so older history is omitted at prepare.
-      assert.isAbove(durable.history!.omittedItems, 0);
-      assert.equal(
-        (durable.history!.omittedItemIds ?? []).includes(itemId(knowledgeSource)),
-        knowledgeSource === 2,
-      );
-      const budget = 12_000;
-      let summaryReads = 0;
-      const itemIds = new Map(
-        Array.from({ length: MESSAGE_COUNT }, (_, index) => [messageId(index), itemId(index)]),
-      );
-      const deliver = (handoff: OrchestrationV2ContextHandoff, nativeId = "native-target") =>
-        deliverContextHandoffs({
-          handoffs: [handoff],
-          providerThread: {
-            ...providerThread,
-            nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId },
-          },
-          budget,
-          alreadyDeliveredItemIds: new Set(),
-          summaries: (itemIds) => {
-            summaryReads += 1;
-            return service.forHandoff({ projectId, handoffs: [handoff], itemIds });
-          },
-          evidence: (messages) =>
-            deliveredKnowledgeForHistory({
-              projectId,
-              messages,
-              userItemId: (id) => itemIds.get(id),
-            }).pipe(
-              Effect.map((history) => history.textByItem),
-              Effect.provideService(ProjectKnowledge.ProjectKnowledge, knowledge),
-            ),
-          persist: (next) =>
-            Effect.sync(() => {
-              durable = next;
-            }),
-        });
-
-      const delivery = yield* deliver(durable);
-      yield* delivery.delivered;
-      assert.deepEqual(delivery.summaryFactIds, [fact.id]);
-      assert.include(delivery.context, `[Conversation summary ${summary.id}`);
-      assert.include(delivery.context, "It is a summary, not the original evidence.");
-      assert.include(delivery.context, "t3_conversation_summary_expand");
-      assert.include(delivery.context, fact.content!);
-      assert.equal(delivery.context.split("<t3_delivered_knowledge").length - 1, 1);
-      assert.notInclude(delivery.context, edited.content!);
-      assert.notInclude(delivery.context, rawText(0));
-      for (let index = MESSAGE_COUNT - 2; index < MESSAGE_COUNT; index++)
-        assert.include(delivery.context, rawText(index));
-      assert.isAtMost(historyCost([], delivery.context), budget + 1_024);
-      assert.deepEqual(durable.delivery?.summaryIds, [summary.id]);
-      assert.deepEqual(
-        durable.delivery?.summarizedItemIds?.toSorted(),
-        Array.from({ length: 10 }, (_, index) => itemId(index)).toSorted(),
-      );
-      assert.isTrue(
-        (durable.delivery?.omittedItemIds ?? []).every(
-          (id) => !durable.delivery?.summarizedItemIds?.includes(id),
-        ),
-      );
-
-      // The settled delivery is not delivered again, and no summary is read for it.
-      const retry = yield* deliver(durable);
-      assert.equal(retry.context, "");
-      assert.deepEqual(retry.summaryFactIds, []);
-      assert.equal(summaryReads, 1);
-
-      yield* knowledge.mutate(
-        {
-          action: "forget",
-          commandId: CommandId.make("summary-knowledge-forget"),
-          factId: fact.id,
-          projectId,
-          expectedRevision: edited.revision,
-        },
-        { kind: "user" },
-      );
-      const afterForget = yield* deliver(durable, "replacement-native");
-      assert.include(afterForget.context, `[Conversation summary ${summary.id}`);
-      assert.notInclude(afterForget.context, fact.content!);
-      assert.notInclude(afterForget.context, "t3_delivered_knowledge");
-      assert.deepEqual(afterForget.summaryFactIds, []);
     }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
   },
 );

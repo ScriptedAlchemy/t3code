@@ -4,9 +4,12 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ConversationSummary,
-  KnowledgeFactSource,
-  ProjectKnowledgeDeliveryItem,
   conversationSummarySourceKey,
+  EnvironmentId,
+  KnowledgeMessageRef,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
@@ -104,12 +107,40 @@ function check(condition: unknown, reason: ForkExportError["reason"]): asserts c
 }
 
 const exact = { onExcessProperty: "error" } as const;
-const sources = Schema.Array(KnowledgeFactSource);
+// The retired project memory tables' formats. Only this export still reads them.
+const factSource = Schema.Union([
+  KnowledgeMessageRef,
+  Schema.Struct({ kind: Schema.Literal("user") }),
+]);
+const sources = Schema.Array(factSource);
 const summary = Schema.Struct({
   ...ConversationSummary.fields,
   _revision: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))),
 });
-const items = Schema.Array(ProjectKnowledgeDeliveryItem);
+const items = Schema.Array(
+  Schema.Struct({
+    contextId: TrimmedNonEmptyString,
+    label: Schema.String,
+    context: Schema.Struct({
+      environmentId: EnvironmentId,
+      projectId: ProjectId,
+      selections: Schema.Array(
+        Schema.Union([
+          KnowledgeMessageRef,
+          Schema.Struct({
+            kind: Schema.Literal("fact"),
+            factId: TrimmedNonEmptyString,
+            revision: PositiveInt,
+          }),
+        ]),
+      ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+      includeArchived: Schema.optionalKey(Schema.Boolean),
+      maxBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 48_000 })),
+    }),
+    text: Schema.String,
+    contentRemoved: Schema.optionalKey(Schema.Boolean),
+  }),
+);
 const reviewed = Schema.Array(id);
 const origin = Schema.Struct({ kind: id, threadId: Schema.optionalKey(id) });
 const search = Schema.Struct({

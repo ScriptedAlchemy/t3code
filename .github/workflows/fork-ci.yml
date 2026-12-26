@@ -363,14 +363,10 @@ jobs:
           components: rustfmt
       - name: Check Rust crates
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot project-memory; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
-      - name: Test project memory binding
-        run: |
-          node native/project-memory/build.mjs
-          node --test native/project-memory/kernel.test.mjs
 
   mobile_native:
     name: Mobile native checks

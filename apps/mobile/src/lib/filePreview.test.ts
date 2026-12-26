@@ -314,7 +314,6 @@ rs.mock("../components/ui/Toast", () => ({ Toast: () => null }));
 rs.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
 rs.mock("../components/ComposerContextSheet", () => ({}));
 rs.mock("../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => rs.fn() }));
-rs.mock("../components/useRememberMessage", () => ({ useRememberMessage: () => null }));
 rs.mock("../features/threads/LinkRequestCard", () => ({ LinkRequestCard: () => null }));
 rs.mock("../native/useMarkdownImageSource", () => ({ useMarkdownImageSource: () => rs.fn() }));
 rs.mock("../native/useEnrichedLinkVariants", () => ({

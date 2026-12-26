@@ -4,7 +4,6 @@ import type {
   ChatAttachment,
   ModelSelection,
   ModelEvaluationVerdict,
-  ProjectFactVerdict,
   ProjectId,
   ServerProviderAuth,
   PullRequestReviewGuide,
@@ -17,18 +16,7 @@ import type * as Schema from "effect/Schema";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
 import type {
-  ProjectMemoryCurationDecision,
-  ProjectMemoryCurationFact,
-} from "./textGenerationCuration.ts";
-export type {
-  ProjectMemoryCurationDecision,
-  ProjectMemoryCurationFact,
-} from "./textGenerationCuration.ts";
-export { validateProjectMemoryCuration } from "./textGenerationCuration.ts";
-import type {
   ConversationSummaryPromptMessage,
-  FactStandingCheckStatement,
-  KnowledgeCandidatesPromptMessage,
   ChangeProducer,
   ThreadTitleForkSource,
 } from "./textGenerationPrompts.ts";
@@ -132,46 +120,6 @@ export type ReviewGuideGenerationResult = Omit<
   "headSha" | "generatedAt" | "modelSelection"
 >;
 
-export interface KnowledgeCandidatesGenerationInput {
-  cwd: string;
-  runOutcome: "completed" | "failed" | "interrupted";
-  /** Finalized new evidence from one thread family, oldest first; `ref` is what citations name. */
-  messages: ReadonlyArray<KnowledgeCandidatesPromptMessage>;
-  modelSelection: ModelSelection;
-}
-
-export interface KnowledgeCandidatesGenerationResult {
-  candidates: ReadonlyArray<{
-    readonly kind: "decision" | "constraint" | "convention";
-    readonly content: string;
-    readonly entities: ReadonlyArray<string>;
-    readonly citations: ReadonlyArray<string>;
-  }>;
-}
-
-export interface FactStandingCheckInput {
-  /** An empty directory: the check must not see the repository or its instructions. */
-  cwd: string;
-  statements: ReadonlyArray<FactStandingCheckStatement>;
-  modelSelection: ModelSelection;
-}
-
-export interface FactStandingCheckResult {
-  /** One per statement, in order. */
-  verdicts: ReadonlyArray<ProjectFactVerdict>;
-}
-
-export interface ProjectMemoryCurationInput {
-  /** An empty directory keeps project-local configuration out of the curator. */
-  cwd: string;
-  modelSelection: ModelSelection;
-  facts: ReadonlyArray<ProjectMemoryCurationFact>;
-}
-
-export interface ProjectMemoryCurationResult {
-  decisions: ReadonlyArray<ProjectMemoryCurationDecision>;
-}
-
 export interface ConversationSummaryGenerationInput {
   cwd: string;
   /**
@@ -230,21 +178,9 @@ export interface ProviderTextGeneration {
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
 
-  readonly generateKnowledgeCandidates: (
-    input: KnowledgeCandidatesGenerationInput,
-  ) => Effect.Effect<KnowledgeCandidatesGenerationResult, TextGenerationError>;
-
   readonly generateConversationSummary: (
     input: ConversationSummaryGenerationInput,
   ) => Effect.Effect<ConversationSummaryGenerationResult, TextGenerationError>;
-
-  readonly checkFactStanding: (
-    input: FactStandingCheckInput,
-  ) => Effect.Effect<FactStandingCheckResult, TextGenerationError>;
-
-  readonly curateProjectMemory: (
-    input: ProjectMemoryCurationInput,
-  ) => Effect.Effect<ProjectMemoryCurationResult, TextGenerationError>;
 }
 
 export interface FeatureGenerationInput {

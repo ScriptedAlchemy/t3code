@@ -18,7 +18,7 @@ import {
   conversationSummarySourceRangeLabel,
   type ConversationSummarySourceCursor,
 } from "@t3tools/client-runtime/conversationSummaries";
-import { KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL } from "@t3tools/client-runtime/projectKnowledge";
+import { SOURCE_UNAVAILABLE_LABEL } from "@t3tools/client-runtime/conversationSummaries";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { projectOverridesPatch, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useState } from "react";
@@ -139,7 +139,7 @@ function SummarySourcePage(props: {
               <p className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap">{result.text}</p>
             ) : (
               <p className="mt-1 text-muted-foreground">
-                {m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[result.reason])}.
+                {m(SOURCE_UNAVAILABLE_LABEL[result.reason])}.
               </p>
             )}
           </li>
@@ -251,7 +251,7 @@ function SummaryCard(props: Scope & { readonly read: ConversationSummaryRead }) 
         <p className="text-sm">
           {m(
             msg`Outdated: ${{
-              reason: m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[read.reason]),
+              reason: m(SOURCE_UNAVAILABLE_LABEL[read.reason]),
             }}. The summary text is hidden and agents no longer receive it.`,
           )}
         </p>

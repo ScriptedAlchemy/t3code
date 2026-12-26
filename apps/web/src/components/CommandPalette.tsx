@@ -99,10 +99,6 @@ import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload"
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
-  useOpenProjectMemory,
-  useProjectMemoryAvailable,
-} from "./projectKnowledge/ProjectMemoryPanel";
-import {
   useDeferredValue,
   useEffect,
   useId,
@@ -971,8 +967,6 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
-  const projectMemoryAvailable = useProjectMemoryAvailable(currentProjectEnvironmentId);
-  const openProjectMemory = useOpenProjectMemory();
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -1732,21 +1726,6 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (projectMemoryAvailable && currentProjectEnvironmentId && currentProjectId) {
-    const scope = { environmentId: currentProjectEnvironmentId, projectId: currentProjectId };
-    actionItems.push({
-      kind: "action",
-      value: "action:open-project-memory",
-      title: gt`Open project memory`,
-      searchTerms: ["project", "memory", "knowledge", "facts", "remember"],
-      icon: <BrainIcon className={ITEM_ICON_CLASS} />,
-      shortcutCommand: "projectMemory.open",
-      run: async () => {
-        openProjectMemory(scope);
-      },
-    });
-  }
-
   if (activeThreadPreviewOpen && previewBridge) {
     actionItems.push({
       kind: "action",
@@ -1975,8 +1954,8 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:project-search",
-    searchTerms: ["project search", "facts", "memory", "conversations", "symbols", "code search"],
-    title: gt`Search facts, conversations, and symbols`,
+    searchTerms: ["project search", "conversations", "symbols", "code search"],
+    title: gt`Search conversations and symbols`,
     icon: <BrainIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     shortcutCommand: "projectFind.toggle",

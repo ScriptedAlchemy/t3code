@@ -978,19 +978,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 ${DateTime.formatIso(effect.availableAt ?? now)},
                 ${nowIso},
                 ${nowIso}
-              WHERE (
-                ${effect.request.type !== "project-knowledge.scrub-deliveries" || effect.request.afterId !== undefined ? sql`1 = 1` : sql`1 = 0`}
-                OR NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_effect_outbox AS pending
-                  WHERE pending.thread_id = ${effect.threadId}
-                    AND pending.effect_type = 'project-knowledge.scrub-deliveries'
-                    AND pending.status = 'pending'
-                    AND json_extract(pending.payload_json, '$.afterId') IS NULL
-                )
-              )
               -- A running pass may enqueue its successor. Another pending pass would rehash the thread.
               -- A retrying pass can still exhaust its attempts, so it does not stand in for this one.
-              AND ${
+              WHERE ${
                 effect.request.type === "conversation-summary.generate"
                   ? sql`NOT EXISTS (
                       SELECT 1 FROM orchestration_v2_effect_outbox AS pending_summary

@@ -5,6 +5,7 @@ import {
   type ConversationSummaryPass,
   type ConversationSummarySourceRef,
   type ConversationSummarySourceResult,
+  type KnowledgeSourceUnavailableReason,
   type OrchestrationV2MessageProvenance,
 } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
@@ -12,6 +13,15 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcQueryAtomFamily } from "../state/runtime.ts";
+
+export const SOURCE_UNAVAILABLE_LABEL: Record<KnowledgeSourceUnavailableReason, string> = {
+  missing: msg("Source missing"),
+  deleted: msg("Source deleted"),
+  archived: msg("Source archived"),
+  wrong_project: msg("Source moved"),
+  streaming: msg("Source still streaming"),
+  changed: msg("Source changed"),
+};
 
 export function createConversationSummariesAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,

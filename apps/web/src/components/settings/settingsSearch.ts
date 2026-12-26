@@ -1085,24 +1085,6 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "assisted-learning",
-    title: msg("Save facts from finished runs"),
-    to: "/settings/labs",
-    scope: "project-defaults",
-    searchTerms: [
-      "zack holographic memory automatic assisted learning project knowledge facts extract model",
-    ],
-  },
-  {
-    id: "memory-curation",
-    title: msg("Curate project memories"),
-    to: "/settings/labs",
-    scope: "project-defaults",
-    searchTerms: [
-      "zack holographic memory curation curate cleanup outdated duplicate project knowledge",
-    ],
-  },
-  {
     id: "conversation-summaries",
     title: msg("Summarize older messages"),
     to: "/settings/labs",

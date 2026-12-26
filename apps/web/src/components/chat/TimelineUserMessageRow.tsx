@@ -69,7 +69,6 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
-import { RememberMessageButton } from "../projectKnowledge/RememberMessageButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
@@ -1067,13 +1066,6 @@ function UserTimelineRow({
               variant="ghost"
             />
           )}
-          {resolvedContext.text && !row.message.streaming ? (
-            <RememberMessageButton
-              threadRef={ctx.threadRef}
-              sourceThreadId={row.projectedItem?.sourceThreadId}
-              messageId={row.message.id}
-            />
-          ) : null}
         </div>
       </HostViewSurface>
     </div>

@@ -50,11 +50,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import { reportUnattendedPrompt } from "./UnattendedPromptReport.ts";
 import {
-  DeliveryScrubRunner,
-  deliveryScrubEffect,
-} from "../project/knowledge/deliveryScrubSchedule.ts";
-import { AssistedLearningRunner } from "../project/knowledge/assistedLearningSchedule.ts";
-import {
   ConversationSummaryRuntime,
   conversationSummaryEffect,
 } from "../project/conversationSummaries/conversationSummarySchedule.ts";
@@ -171,8 +166,6 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    const assistedLearning = yield* AssistedLearningRunner;
-    const deliveryScrubber = yield* DeliveryScrubRunner;
     const conversationSummaries = yield* ConversationSummaryRuntime;
     const modelEvaluations = yield* ModelEvaluations.ModelEvaluations;
     const startRun = (
@@ -893,35 +886,10 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+        // Queued by versions that still had built-in project memory.
         case "project-knowledge.scrub-deliveries":
-          return deliveryScrubber.scrubPage(effect.request).pipe(
-            Effect.asVoid,
-            Effect.mapError(
-              (cause) =>
-                new OrchestrationEffectExecutionError({
-                  effectId: effect.id,
-                  effectType: effect.request.type,
-                  cause,
-                }),
-            ),
-          );
         case "project-knowledge.extract":
-          return assistedLearning
-            .enqueueRun({
-              threadId: effect.threadId,
-              runId: effect.request.runId,
-              runOutcome: effect.request.runOutcome,
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-            );
+          return Effect.void;
         case "model-evaluation.generate":
           return modelEvaluations
             .evaluateRun({
@@ -1075,7 +1043,6 @@ const layerWorkerWithOptions = (
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
       const pluginTasks = yield* PluginTaskExecution;
-      const deliveryScrubber = yield* DeliveryScrubRunner;
       const conversationSummaries = yield* ConversationSummaryRuntime;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
@@ -1240,19 +1207,40 @@ const layerWorkerWithOptions = (
                 }
               : launchSlot;
           const execution = (
-            effect.request.type === "project-knowledge.scrub-deliveries"
+            effect.request.type === "conversation-summary.generate"
               ? Effect.gen(function* () {
                   const request = effect.request;
-                  if (request.type !== "project-knowledge.scrub-deliveries") return;
-                  const afterId = yield* deliveryScrubber.scrubPage(request);
-                  if (afterId !== null) {
-                    yield* outbox.enqueue([
-                      deliveryScrubEffect({
-                        projectId: request.projectId,
-                        removalId: request.removalId,
-                        afterId,
-                      }),
-                    ]);
+                  if (request.type !== "conversation-summary.generate") return;
+                  const result = yield* conversationSummaries.summarizeThread({
+                    threadId: effect.threadId,
+                    runId: request.runId,
+                    retry: request.retry,
+                  });
+                  const stalled =
+                    result.summarizedWithModelKey === undefined
+                      ? []
+                      : yield* conversationSummaries.stalledThreads({
+                          modelKey: result.summarizedWithModelKey,
+                          limit: STALLED_SUMMARY_RETRIES_PER_SUCCESS,
+                        });
+                  const next = [
+                    ...(result.hasMore
+                      ? [
+                          conversationSummaryEffect({
+                            threadId: effect.threadId,
+                            runId: request.runId,
+                            pass: (request.pass ?? 0) + 1,
+                            ...(request.retry === undefined ? {} : { retry: request.retry }),
+                            ...(request.retryAt === undefined ? {} : { retryAt: request.retryAt }),
+                          }),
+                        ]
+                      : []),
+                    ...stalled
+                      .filter((thread) => thread.threadId !== effect.threadId)
+                      .map((thread) => conversationSummaryEffect(thread)),
+                  ];
+                  if (next.length > 0) {
+                    yield* outbox.enqueue(next);
                     yield* outbox.notifyAvailable();
                   }
                 }).pipe(
@@ -1265,59 +1253,11 @@ const layerWorkerWithOptions = (
                       }),
                   ),
                 )
-              : effect.request.type === "conversation-summary.generate"
-                ? Effect.gen(function* () {
-                    const request = effect.request;
-                    if (request.type !== "conversation-summary.generate") return;
-                    const result = yield* conversationSummaries.summarizeThread({
-                      threadId: effect.threadId,
-                      runId: request.runId,
-                      retry: request.retry,
-                    });
-                    const stalled =
-                      result.summarizedWithModelKey === undefined
-                        ? []
-                        : yield* conversationSummaries.stalledThreads({
-                            modelKey: result.summarizedWithModelKey,
-                            limit: STALLED_SUMMARY_RETRIES_PER_SUCCESS,
-                          });
-                    const next = [
-                      ...(result.hasMore
-                        ? [
-                            conversationSummaryEffect({
-                              threadId: effect.threadId,
-                              runId: request.runId,
-                              pass: (request.pass ?? 0) + 1,
-                              ...(request.retry === undefined ? {} : { retry: request.retry }),
-                              ...(request.retryAt === undefined
-                                ? {}
-                                : { retryAt: request.retryAt }),
-                            }),
-                          ]
-                        : []),
-                      ...stalled
-                        .filter((thread) => thread.threadId !== effect.threadId)
-                        .map((thread) => conversationSummaryEffect(thread)),
-                    ];
-                    if (next.length > 0) {
-                      yield* outbox.enqueue(next);
-                      yield* outbox.notifyAvailable();
-                    }
-                  }).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new OrchestrationEffectExecutionError({
-                          effectId: effect.id,
-                          effectType: effect.request.type,
-                          cause,
-                        }),
-                    ),
-                  )
-                : executor.execute(effect, {
-                    willRetry: effect.attemptCount < maxAttempts,
-                    awaitSettled: outbox.awaitSettled,
-                    ...(slot && { launchSlot: slot }),
-                  })
+              : executor.execute(effect, {
+                  willRetry: effect.attemptCount < maxAttempts,
+                  awaitSettled: outbox.awaitSettled,
+                  ...(slot && { launchSlot: slot }),
+                })
           ).pipe(boundExecution(effect), Effect.as("executed" as const));
           const execute = isPluginTask ? pluginTasks.execute(effect, workerId) : execution;
           const raced = Effect.exit(Effect.raceFirst(execute, cancellation));

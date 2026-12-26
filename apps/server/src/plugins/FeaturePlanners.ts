@@ -13,12 +13,7 @@ import type * as Scope from "effect/Scope";
 import { bindFeatureServices, type ServiceProvider } from "./FeatureServiceBindings.ts";
 
 type Target = { readonly projectId: ProjectId } & (
-  | {
-      readonly id:
-        | "t3/project-memory-plan"
-        | "t3/project-memory-search"
-        | "t3/conversation-summary-retrieval";
-    }
+  | { readonly id: "t3/conversation-summary-retrieval" }
   | { readonly id: "t3/conversation-summary-plan"; readonly threadId: ThreadId }
 );
 type Plan = Target & { readonly input: unknown };
@@ -48,7 +43,7 @@ export class FeaturePlanners extends Context.Service<
 const unavailable = () => new FeatureServiceError({ reason: "unavailable" });
 const consumer = "t3/host-planning";
 
-// The scheduler and memory services are built before plugin activation. Resolve the selected
+// Conversation summaries are built before plugin activation. Resolve the selected
 // service per call so a late start works and a stopped release cannot answer a later request.
 export const layer = Layer.sync(FeaturePlanners, () => {
   let published: Published | undefined;

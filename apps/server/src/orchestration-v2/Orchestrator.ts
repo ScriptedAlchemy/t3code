@@ -333,7 +333,6 @@ import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvide
 import { isUnattendedPromptWake } from "./UnattendedPrompt.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { assistedLearningEffects } from "../project/knowledge/assistedLearningSchedule.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -16195,17 +16194,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: input.now,
       },
     });
-    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-    yield* Ref.update(input.effects, (effects) => [
-      ...effects,
-      ...assistedLearningEffects({
-        settings,
-        projectId: input.projection.thread.projectId,
-        threadId: input.command.threadId,
-        runId: run.id,
-        status: "interrupted",
-      }),
-    ]);
     const scopeId = rootNode.checkpointScopeId;
     if (scopeId !== null) {
       yield* Ref.update(input.effects, (effects) => [

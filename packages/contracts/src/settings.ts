@@ -1289,8 +1289,6 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "defaultProjectScripts",
   "enableAgentBrowserAccess",
   "enableAgentDeviceAccess",
-  "enableAssistedLearning",
-  "enableMemoryCuration",
   "enableConversationSummaries",
   "contextRestartAboveTokens",
   "textGenerationModelSelection",
@@ -1335,8 +1333,6 @@ export const ProjectSettingsOverrides = Schema.Struct({
   defaultProjectScripts: Schema.optionalKey(Schema.Array(ProjectScript)),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
-  enableAssistedLearning: Schema.optionalKey(Schema.Boolean),
-  enableMemoryCuration: Schema.optionalKey(Schema.Boolean),
   enableConversationSummaries: Schema.optionalKey(Schema.Boolean),
   contextRestartAboveTokens: Schema.optionalKey(Schema.NullOr(ContextRestartAboveTokens)),
   textGenerationModelSelection: Schema.optionalKey(ModelSelection),
@@ -1668,9 +1664,6 @@ export const ServerSettings = Schema.Struct({
   pstackEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Off by default: turning it on moves skill folders out of the user's Claude and Codex homes. */
   skillsLibraryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** On by default: each settled run costs a text generation call unless its project opts out. */
-  enableAssistedLearning: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  enableMemoryCuration: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Stops calls plugins make through the generation service. Agent runs and T3 Code's own text
    * generation ignore it. */
   pausePluginGeneration: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2555,8 +2548,6 @@ export const ServerSettingsPatch = Schema.Struct({
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   pstackEnabled: Schema.optionalKey(Schema.Boolean),
   skillsLibraryEnabled: Schema.optionalKey(Schema.Boolean),
-  enableAssistedLearning: Schema.optionalKey(Schema.Boolean),
-  enableMemoryCuration: Schema.optionalKey(Schema.Boolean),
   pausePluginGeneration: Schema.optionalKey(Schema.Boolean),
   pluginGeneration: Schema.optionalKey(PluginGenerationSettings),
   /** Changes only the roles it names. Null returns a role to the plugin's defaults. */

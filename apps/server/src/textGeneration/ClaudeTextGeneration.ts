@@ -93,9 +93,6 @@ const NO_SESSION_PERSISTENCE = "--no-session-persistence";
 // Source-only generation runs without the user's or checkout's customizations.
 const ISOLATED_OPERATIONS: ReadonlySet<TextGenerationOperations.Operation> = new Set([
   "generateModelEvaluation",
-  "generateKnowledgeCandidates",
-  "checkFactStanding",
-  "curateProjectMemory",
   "generateConversationSummary",
   "generateFeature",
 ]);
@@ -619,9 +616,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
 
     const decodeOutput = Schema.decodeEffect(
       outputSchemaJson,
-      operation === "generateModelEvaluation" || operation === "curateProjectMemory"
-        ? { onExcessProperty: "error" }
-        : undefined,
+      operation === "generateModelEvaluation" ? { onExcessProperty: "error" } : undefined,
     );
     return yield* decodeOutput(envelope?.structured_output).pipe(
       Effect.catchTags({

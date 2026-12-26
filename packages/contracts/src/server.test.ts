@@ -90,7 +90,7 @@ describe("ServerProvider", () => {
     expect(
       isProviderTextGenerationCapable(
         decodeServerProvider({ ...baseProviderSnapshot, supportsTextGeneration: false }),
-        "generateKnowledgeCandidates",
+        "generateThreadTitle",
       ),
     ).toBe(false);
   });

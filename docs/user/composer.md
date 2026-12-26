@@ -82,101 +82,15 @@ Leaving reasoning level or service tier unset uses the provider's own configurat
 
 ## Project memory
 
-Open **Project memory** from the thread details, the command palette, or
-`mod+shift+u` on web or desktop, or from thread actions on mobile. Search
-conversations and saved facts in the current project, inspect their sources, and
-select evidence for your next message. Selecting a fact shows its evidence;
-choose **Attach** to include the selected evidence in your draft. Archived conversations are excluded unless
-you include them. A fact whose cited message was edited, deleted, or archived is
-flagged in the list.
+T3 Code has no memory of its own. To save decisions, conventions and constraints for a project, and
+have related ones sent with your messages, install the
+[TraceDecay](https://github.com/ScriptedAlchemy/tracedecay) plugin on the server that holds the
+project. Its **Project memory** panel lists, adds, edits and forgets facts, and turns automatic recall
+on. Facts saved by earlier T3 Code versions stay in the server's database, but T3 Code no longer shows
+them or sends them to agents.
 
-Thread agents can read and change memory only within their own project and
-environment. Threads in that project share its memory; another project's facts
-do not appear in their recall, searches, or memory tools.
-
-To search the current project's facts, conversations, and code symbols at once,
-choose **Search facts, conversations, and symbols** in the command palette or
-press `mod+alt+f`. Each kind of result is listed separately; if one is
-unavailable on the server, the others still appear.
-
-To save a fact from the conversation, choose **Remember for this project** on a
-message. Project memory opens that message; choose **Save as
-fact** to start a fact prefilled from it and citing it.
-
-Agents can save observations for later recall. They are saved immediately, with
-no approval step. You can edit or forget a fact, and its origin shows who recorded
-the current assertion. Forgetting removes the fact's content everywhere T3 kept it,
-including its earlier revisions and the copy recorded as sent with past messages.
-
-When knowledge changes, **Supersede** the old fact instead of forgetting it. The
-replacement is linked to the old fact, which keeps its content but no longer comes
-up in recall unless you show superseded facts. After you save, T3 points out
-existing facts that look like duplicates or possible contradictions so you can
-compare them before making a replacement.
-
-When **Save facts from finished runs** is on, T3 reviews new runs from a thread
-and its child threads together. A batch is eligible after eight completed runs or
-30 minutes of inactivity. Your text generation model can propose up to three
-facts in one call per eligible batch. Each fact needs a citation to a message
-you wrote or corroborating messages from separate runs in different threads.
-Failed and stopped runs can supply evidence. Change this setting under **Memory
-health** in Project memory or in **Settings → Labs → Zack**. Project memory
-shows the last outcome and the **Automatic** filter lists automatically saved facts.
-
-A second call reads the proposed facts without the conversation and asks whether
-a new agent on unrelated work would need each one.
-A fact that only applies to one task, or that describes how code behaves, is
-discarded automatically. Only standing project knowledge is saved; there is no
-review queue or approval step. If the check fails, T3 saves nothing and
-tries the batch again later. Some providers, such as Grok, cannot run the check; with one of
-those as your text generation model, T3 skips each batch without calling the model.
-
-An exact repeat can add new citations to a saved fact. Trust, age and retrieval
-history affect recall. Forgetting a fact removes its content, and a later run
-can supply new evidence for it.
-
-**Curate project memories** is on by default in **Settings → Labs → Zack** and
-can be overridden per project. Your text generation model periodically reviews
-small batches of that project's agent-written memories. It automatically removes
-task notes and code descriptions, and removes outdated or duplicate facts when
-an existing replacement is supported by evidence. A fact's age alone is not a
-reason to retire it. Facts you wrote or explicitly restored are protected from
-automatic review.
-
-Removal takes effect immediately, without asking for confirmation. It erases the
-fact's content, earlier revisions, and stored copies sent to agents. The original
-source conversations stay intact. **Memory health** shows the last review's
-outcome. Removed memories cannot be restored; the **Forgotten** list retains only
-an empty record of their removal. Memories previously set aside automatically are
-removed by background maintenance too.
-
-You don't need to pick facts by hand. When you send a message, T3 sends up to two
-saved facts related to it along with your message, as **Recalled project memory**.
-Recall skips messages where you attached project knowledge yourself, and messages
-sent when the context window is nearly full. Agents can also search project
-memory at any point in a turn.
-
-A thread receives each fact once. T3 also never recalls a fact the thread's agent
-has already found by searching or reading memory, or a fact that was saved from
-that thread. T3 sends recalled facts in a short form without their citations. It
-cuts a long fact short, and the agent reads the rest when it needs it.
-
-T3 asks the agent to rate recalled facts it can judge. A helpful vote raises a
-fact's trust, and a misleading fact gets a downvote that lowers trust. Marking a
-fact unrelated to the task leaves its trust unchanged. T3 recalls only facts
-with enough trust. During review, the curator sees each fact's trust and votes
-since its last edit. It checks the fact and its sources before removing it.
-
-Open a fact's details to see its revisions, ratings and trust changes. To remove
-it permanently, choose **Forget**. **Memory health** counts facts by status.
-When facts lose their cited
-source, the **Lost source** filter lists them; on mobile, select the lost-source
-count in the memory summary.
-
-Preview and attach your selection before sending. The attachment keeps references
-to the selected evidence. T3 checks those references again when the agent's turn
-starts. If a fact or source changed, was forgotten, or became unavailable, select
-the evidence again. Removing the attachment leaves the saved facts intact.
+To search the current project's conversations and code symbols at once, choose **Search conversations
+and symbols** in the command palette or press `mod+alt+f`.
 
 ## Quote an assistant response
 

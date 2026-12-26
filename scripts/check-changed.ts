@@ -158,14 +158,6 @@ const CacheEntry = Schema.fromJsonString(
 const decodeCacheEntry = Schema.decodeEffect(CacheEntry);
 const encodeCacheEntry = Schema.encodeEffect(CacheEntry);
 
-// Steps that read a built artifact wait for its one shared build, and skip when it fails.
-export const afterBuild = <R>(build: Step<R>, step: Step<R>): Step<R> => ({
-  ...step,
-  run: Effect.flatMap(build.run, (built) =>
-    built.ok ? step.run : Effect.succeed({ ok: false, output: `skipped: ${build.name} failed` }),
-  ),
-});
-
 const collectBytes = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
   Stream.runCollect(stream).pipe(Effect.map((chunks) => Buffer.concat(chunks)));
 
@@ -552,22 +544,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, false);
 
-  // The project-memory binding uses node:test; KDE's native helper tests use Rstest.
-  const isNative = (file: string) => file.startsWith("native/project-memory/");
-
   // Changed test files, and the test files beside a changed source file
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Import-graph
   // `--related` selection reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-  const tests = new Set(code.filter((file) => !isNative(file) && TEST.test(file)));
-  const nativeTests = new Set(code.filter((file) => isNative(file) && TEST.test(file)));
+  const tests = new Set(code.filter((file) => TEST.test(file)));
   for (const file of code) {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
         const test = path.join(dir, entry).replaceAll("\\", "/");
-        (isNative(test) ? nativeTests : tests).add(test);
+        tests.add(test);
       }
     }
   }
@@ -703,30 +691,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         ];
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
-  // Server tests and the project-memory native tests load the same addon build.
-  const serverTests = [...tests].some((file) => file.startsWith("apps/server/"));
-  const isMemoryTest = (file: string) => file.startsWith("native/project-memory/");
-  const memoryBuild: Step<never> | undefined =
-    serverTests || [...nativeTests].some(isMemoryTest)
-      ? {
-          name: "project-memory addon",
-          run: yield* Effect.cached(
-            spawn("cargo", ["--version"]).pipe(
-              Effect.flatMap((cargo) =>
-                cargo.ok
-                  ? spawn(process.execPath, ["./native/project-memory/build.mjs"])
-                  : Effect.succeed({
-                      ok: false,
-                      output:
-                        "check:changed: project-memory tests require cargo to build the native addon.",
-                    }),
-              ),
-            ),
-          ),
-        }
-      : undefined;
-  const needsMemory = (step: Step<never>) =>
-    memoryBuild === undefined ? step : afterBuild(memoryBuild, step);
   const rstestStep = command(`test (${rstestTests.length} files)`, [
     "exec",
     "rs",
@@ -737,7 +701,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ]);
 
   const steps: Array<Step<never>> = [
-    ...(memoryBuild === undefined ? [] : [memoryBuild]),
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(preResults.length === 0 && present.length > 0
       ? [fileCommand("format", ["fmt", "--check", "--no-error-on-unmatched-pattern"], present)]
@@ -770,15 +733,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
-    ...Array.from(nativeTests, (file) => {
-      const step = command(`native test (${file})`, ["exec", "node", "--test", file]);
-      return isMemoryTest(file) ? needsMemory(step) : step;
-    }),
     // From the repo root, rstack.config.ts hands each file to its package's config.
     ...(rstestTests.length > 0 && !input.skipTests
       ? [
           {
-            ...(serverTests ? needsMemory(rstestStep) : rstestStep),
+            ...rstestStep,
             serial: true,
           },
         ]

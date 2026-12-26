@@ -4,12 +4,10 @@ import type { McpToolExposureMode } from "./mcpSession.ts";
 export const T3_CODE_PROJECT_INTELLIGENCE_INSTRUCTIONS = `### Project intelligence
 
 - Use intelligence for project history or relationships. Skip prefetch on routine edits. Resolve unknown projects with \`t3_project_list\` and \`t3_project_read\`.
-- Prior decisions, conventions and constraints: \`t3_knowledge_search\`; verify citations with \`t3_knowledge_read_source\`. To remember, search first, then \`t3_knowledge_mutate\` with exact citations if available. Update or supersede corrections. Saves are immediate; claims need verification.
-- For recalled facts, load \`t3_knowledge_mutate\` via tool search if deferred. Call it once per judged fact with action feedback: helpful=true if useful, false if misleading, "irrelevant" if off-task.
 - Symbols, callers, dependencies, affected code, or reaching tests: \`t3_project_code_query\`. Pass the thread id for its registered worktree. Check coverage, freshness, and edge evidence; static candidates are not proof of runtime behavior.
 - For a file's checkpoint history, use \`t3_project_file_history\`. A checkpoint does not establish authorship.
 - For compressed project history, use \`t3_conversation_summary_search\` with a few distinctive terms, then \`t3_conversation_summary_expand\` to verify original evidence. Search again with alternate terms when needed. A handoff summary is model-written, not proof; list or describe summaries when their thread or id is known. Expansion already returns original messages and tool output: stop when it answers the question. For missing text, follow its offsets or read the specific source \`itemId\`; do not reopen a whole activity page after recovering the needed evidence. If summaries are absent, use \`t3_thread_search\` with distinctive words or a quoted phrase, then read the cited message by its itemId. Report unavailable sources rather than quoting stale excerpts.
-- \`t3_knowledge_prepare_context\` previews selected facts or messages for attachment; it does not send them. These tools use the same \`environmentId\` routing as other T3 tools. Keep the project, thread, fact, summary, and message ids on their owning environment; omit \`environmentId\` for this machine.`;
+- These tools use the same \`environmentId\` routing as other T3 tools. Keep the project, thread, summary, and message ids on their owning environment; omit \`environmentId\` for this machine.`;
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.

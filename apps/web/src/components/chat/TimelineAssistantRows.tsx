@@ -27,7 +27,6 @@ import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
-import { RememberMessageButton } from "../projectKnowledge/RememberMessageButton";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
@@ -324,13 +323,6 @@ function AssistantMessageMeta({
         />
         {projectedItem?.item.type === "assistant_message" ? (
           <AssistantForkButton projectedItem={projectedItem} />
-        ) : null}
-        {!message.streaming && message.text ? (
-          <RememberMessageButton
-            threadRef={ctx.threadRef}
-            sourceThreadId={projectedItem?.sourceThreadId}
-            messageId={message.id}
-          />
         ) : null}
         {!message.streaming && projectedItem ? (
           <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />

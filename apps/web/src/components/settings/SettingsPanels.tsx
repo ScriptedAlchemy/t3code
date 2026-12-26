@@ -2136,7 +2136,6 @@ export function ThreadsSettingsPanel() {
       "generatePrContent",
       "generateBranchName",
       "generateThreadTitle",
-      "generateKnowledgeCandidates",
       "generateConversationSummary",
     ],
   );

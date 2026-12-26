@@ -482,7 +482,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       expect(fixture.textGeneration.supportedOperations).not.toContain(
         "generateConversationSummary",
       );
-      expect(fixture.textGeneration.supportedOperations).toContain("generateKnowledgeCandidates");
+      expect(fixture.textGeneration.supportedOperations).toContain("generateThreadTitle");
       const error = yield* fixture.textGeneration
         .generateConversationSummary({
           cwd: fixture.projectDirectory,

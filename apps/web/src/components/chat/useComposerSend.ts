@@ -146,7 +146,6 @@ import {
   loadBalancingSendWarning,
   multipleModelSendBlock,
   referencedThreadContexts,
-  knowledgeContextSendBlock,
 } from "./composerSend.logic";
 import { usePlanFollowUpSend } from "./useProposedPlanSend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
@@ -753,7 +752,6 @@ export function useComposerSend(input: ComposerSendInput) {
           reviewComments: draftAfterHold.reviewComments,
           threadContexts: draftAfterHold.threadContexts,
           environmentContexts: draftAfterHold.environmentContexts,
-          knowledgeContexts: draftAfterHold.knowledgeContexts ?? [],
         };
       }
     }
@@ -808,28 +806,6 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return true;
     };
-    const projectId = activeThread.projectId;
-    const warnStrandedKnowledgeContext = (
-      records: NonNullable<typeof sendCtx>["knowledgeContexts"],
-    ) => {
-      const description = knowledgeContextSendBlock(
-        {
-          environmentId,
-          projectId,
-          knowledgeContexts: records ?? [],
-        },
-        m,
-      );
-      if (!description) return false;
-      toastManager.add(
-        stackedThreadToast({
-          type: "warning",
-          title: m(msg("Project memory cannot be sent")),
-          description,
-        }),
-      );
-      return true;
-    };
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       // The picks the user sent with; they may pick others for the next draft during the upload.
       const settings = {
@@ -849,7 +825,6 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length +
           sendCtx.reviewComments.length +
           sendCtx.threadContexts.length +
-          (sendCtx.knowledgeContexts?.length ?? 0) +
           sendCtx.environmentContexts.length,
       });
       // An answer's text and attachments live in the question's draft, apart from this one.
@@ -862,7 +837,6 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length > 0 ||
           sendCtx.reviewComments.length > 0 ||
           sendCtx.threadContexts.length > 0 ||
-          (sendCtx.knowledgeContexts?.length ?? 0) > 0 ||
           sendCtx.environmentContexts.length > 0)
       ) {
         toastManager.add(
@@ -875,7 +849,6 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       if (warnStrandedThreadContext(prompt, sendCtx.threadContexts)) return;
-      if (warnStrandedKnowledgeContext(sendCtx.knowledgeContexts)) return;
       const snapshot = snapshotComposerSend({
         ...sendCtx,
         prompt,
@@ -1056,7 +1029,6 @@ export function useComposerSend(input: ComposerSendInput) {
     const sourcePrompt = extension?.command ?? withReplyReference(draftPrompt, replyTo);
     let promptForSend = sourcePrompt;
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
-    if (warnStrandedKnowledgeContext(sendCtx.knowledgeContexts)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
@@ -1083,7 +1055,6 @@ export function useComposerSend(input: ComposerSendInput) {
           reviewComments: composerReviewComments,
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
-          knowledgeContexts: sendCtx.knowledgeContexts,
           environmentContexts: composerEnvironmentContexts,
           replyTo,
         },
@@ -1348,7 +1319,6 @@ export function useComposerSend(input: ComposerSendInput) {
           reviewComments: composerReviewComments,
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
-          knowledgeContexts: sendCtx.knowledgeContexts,
           environmentContexts: composerEnvironmentContexts,
         }),
         interactionMode: followUp.interactionMode,
@@ -1414,7 +1384,6 @@ export function useComposerSend(input: ComposerSendInput) {
       previewAnnotations: composerPreviewAnnotations,
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
-      knowledgeContexts: sendCtx.knowledgeContexts,
       environmentContexts: composerEnvironmentContexts,
       replyTo,
     });
@@ -1601,7 +1570,6 @@ export function useComposerSend(input: ComposerSendInput) {
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
-        knowledgeContexts: sendCtx.knowledgeContexts,
         environmentContexts: composerEnvironmentContextsSnapshot,
         pluginContexts: inlineReceipts,
         replyTo,

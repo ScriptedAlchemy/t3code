@@ -246,11 +246,8 @@ const CODEX_THREAD_SOURCE = {
   generateBranchName: "branch_name",
   generateReviewGuide: "review_guide",
   generateTranscriptionPostProcessing: "transcription_post_processing",
-  generateKnowledgeCandidates: "knowledge_candidates",
   generateConversationSummary: "conversation_summary",
   generateModelEvaluation: "model_evaluation",
-  checkFactStanding: "fact_standing",
-  curateProjectMemory: "project_memory_curation",
   generateFeature: "feature_generation",
 } as const satisfies Record<TextGenerationOperations.Operation, string>;
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
@@ -684,8 +681,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         preparedModelIds !== undefined ||
         feature ||
         operation === "generateModelEvaluation" ||
-        operation === "generateConversationSummary" ||
-        operation === "curateProjectMemory"
+        operation === "generateConversationSummary"
           ? requestedModel
           : (matchedModel ??
             listed.find((candidate) => candidate.isDefault)?.slug ??
@@ -721,10 +717,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const isolatedConfiguration =
         feature ||
         operation === "generateModelEvaluation" ||
-        operation === "generateConversationSummary" ||
-        operation === "generateKnowledgeCandidates" ||
-        operation === "checkFactStanding" ||
-        operation === "curateProjectMemory"
+        operation === "generateConversationSummary"
           ? yield* readIsolatedConfiguration(originalHome, launchArgs, operation).pipe(
               Effect.mapError(
                 (cause) =>
@@ -736,35 +729,23 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
               ),
             )
           : undefined;
-      // The standing check keeps a keyring login working in its own home, without tools or
-      // developer instructions; that home's global AGENTS.md still reaches it.
-      const sharedHome = isolatedConfiguration?.source === null;
-      if (sharedHome && operation !== "checkFactStanding")
+      if (isolatedConfiguration?.source === null)
         return yield* new TextGenerationError({
           operation,
           detail:
             "Isolated Codex requests require file-backed login or a model API. Keyring login cannot be isolated.",
         });
-      const enabledMcpServers =
-        isolatedConfiguration && !sharedHome
-          ? []
-          : yield* listEnabledMcpServers({
-              operation,
-              binary,
-              cwd,
-              env,
-              launchArgs: codexMcpListLaunchArgs(launchArgs),
-            });
+      const enabledMcpServers = isolatedConfiguration
+        ? []
+        : yield* listEnabledMcpServers({
+            operation,
+            binary,
+            cwd,
+            env,
+            launchArgs: codexMcpListLaunchArgs(launchArgs),
+          });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
-      const execLaunchArgs =
-        isolatedConfiguration && !sharedHome
-          ? isolatedConfiguration.args
-          : [
-              ...codexExecLaunchArgs(launchArgs),
-              ...(isolatedConfiguration
-                ? [...isolatedConfiguration.args, "--config", 'developer_instructions=""']
-                : []),
-            ];
+      const execLaunchArgs = isolatedConfiguration?.args ?? codexExecLaunchArgs(launchArgs);
       // A user's daybreak=true fails models without Daybreak. Strict config rejects the key
       // before Codex 0.161. Probe the executable because discovery may predate a CLI replacement.
       // Unknown versions leave the key unset.
@@ -779,7 +760,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           compareSemverVersions(strictConfigVersion, "0.161.0") >= 0);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
-      if (isolatedConfiguration && isolatedConfiguration.source !== null) {
+      if (isolatedConfiguration) {
         env.CODEX_HOME = yield* createIsolatedHome(
           originalHome,
           operation,
@@ -804,10 +785,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...execLaunchArgs,
           // A user's MCP server could act on the text-generation prompt.
           ...CODEX_NO_PLUGIN_ARGS,
-          // Memory reads only the supplied exchange; checkout instructions add unrelated input.
-          ...(operation === "generateKnowledgeCandidates"
-            ? ["--config", "project_doc_max_bytes=0"]
-            : []),
           ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
           // After launch args, so a launch arg's enabled=true cannot turn a server back on.
           ...codexMcpServerOffFlags(enabledMcpServers),
@@ -988,9 +965,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
 
       const decodeOutput = Schema.decodeEffect(
         Schema.fromJsonString(outputSchemaJson),
-        operation === "generateModelEvaluation" || operation === "curateProjectMemory"
-          ? { onExcessProperty: "error" }
-          : undefined,
+        operation === "generateModelEvaluation" ? { onExcessProperty: "error" } : undefined,
       );
 
       return yield* fileSystem.readFileString(outputPath).pipe(

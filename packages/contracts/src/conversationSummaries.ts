@@ -8,14 +8,29 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
+  MessageId,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { OrchestrationV2MessageProvenance } from "./messageProvenance.ts";
-import {
-  KnowledgeMessageRef,
-  KnowledgeDigest,
-  KnowledgeSourceUnavailableReason,
-} from "./projectKnowledge.ts";
+
+export const KnowledgeDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+export const KnowledgeMessageRef = Schema.Struct({
+  runId: Schema.optionalKey(RunId),
+  kind: Schema.Literal("message"),
+  threadId: ThreadId,
+  messageId: MessageId,
+  digest: KnowledgeDigest,
+});
+export type KnowledgeMessageRef = typeof KnowledgeMessageRef.Type;
+export const KnowledgeSourceUnavailableReason = Schema.Literals([
+  "missing",
+  "deleted",
+  "archived",
+  "wrong_project",
+  "streaming",
+  "changed",
+]);
+export type KnowledgeSourceUnavailableReason = typeof KnowledgeSourceUnavailableReason.Type;
 
 /** Derived from the thread and the exact source identities, so one range has one summary. */
 export const ConversationSummaryId = Schema.String.check(

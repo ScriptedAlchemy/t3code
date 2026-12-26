@@ -73,8 +73,6 @@ import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import { selectedConversationSummaryPlanner } from "../src/project/conversationSummaries/conversationSummaryPlanner.ts";
 import * as CodeIntelligence from "../src/project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../src/project/knowledge/FileHistory.ts";
-import { selectedFactSearchScoring } from "../src/project/knowledge/factSearchScoring.ts";
-import { makeMemoryPlan } from "../src/project/knowledge/recallPlan.ts";
 import * as ProviderDriverCatalog from "../src/provider/ProviderDriverCatalog.ts";
 import { PullRequestService } from "../src/pullRequest/PullRequestService.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
@@ -99,7 +97,7 @@ const environmentId = EnvironmentId.make("installed-intelligence-environment");
 const projectId = ProjectId.make("installed-intelligence-project");
 const threadId = ThreadId.make("installed-intelligence-thread");
 const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope, AuthFilesystemReadScope];
-const capabilities = ["code", "memory", "summaries"] as const;
+const capabilities = ["code", "summaries"] as const;
 const symbols = { operation: "symbols" as const, filePath: "src/defs.ts" };
 
 const source = (second: string) =>
@@ -375,49 +373,6 @@ const wsQuery = Effect.fn("InstalledIntelligence.wsQuery")(function* (
   return yield* Schema.decodeEffect(wire)(yield* Schema.encodeEffect(wire)(result));
 });
 
-const curation = {
-  operation: "curation" as const,
-  candidates: [
-    {
-      protected: false,
-      verifiedSources: 1,
-      citedSources: 1,
-      irrelevant: 0,
-      helpful: 1,
-      unhelpful: 0,
-    },
-    {
-      protected: false,
-      verifiedSources: 1,
-      citedSources: 1,
-      irrelevant: 0,
-      helpful: 0,
-      unhelpful: 1,
-    },
-  ],
-};
-
-// A container entry that would fail if the host fell back to it instead of the selected plugin.
-const absentContainer = "/nonexistent/installed-intelligence-container.cjs";
-
-const searchScores = Effect.gen(function* () {
-  const score = yield* selectedFactSearchScoring;
-  if (!score) return undefined;
-  const fact = {
-    lexical: 1,
-    tokenOverlap: 1,
-    holographic: 1,
-    trust: 1,
-    temporalDecay: 1,
-    reinforcement: 1,
-  };
-  return yield* score(projectId, [
-    { ...fact, trust: 0.5 },
-    { ...fact, lexical: 0, tokenOverlap: 0 },
-    { ...fact, reinforcement: 1.5 },
-  ]);
-});
-
 const summaryPlans = Effect.gen(function* () {
   const planner = yield* selectedConversationSummaryPlanner;
   if (!planner) return undefined;
@@ -510,7 +465,7 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
         ),
       );
       const offered = yield* catalog.list();
-      yield* check(phase, "all three choices are offered and off", () =>
+      yield* check(phase, "both choices are offered and off", () =>
         NodeAssert.deepStrictEqual(intelligenceOf(offered), selection({})),
       );
       for (const capability of capabilities) {
@@ -524,24 +479,18 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       yield* check(phase, "saved choices", () =>
         NodeAssert.deepStrictEqual(saved, {
           format: 1,
-          choices: { code: pluginId, memory: pluginId, summaries: pluginId },
+          choices: { code: pluginId, summaries: pluginId },
         }),
       );
-      return `Installed ${releaseId} and saved code, memory and summary choices through the catalog.`;
+      return `Installed ${releaseId} and saved code and summary choices through the catalog.`;
     }
     case "selected": {
       const listed = yield* catalog.list();
-      const installed = yield* installer.status("active", { checkCompanions: false });
-      const release = installed?.plugins.find((p) => p.release.pluginId === pluginId)?.release;
-      const offersScoring =
-        release &&
-        "operations" in release &&
-        release.providedServices?.some(({ token }) => token.id === "t3/project-memory-search");
       yield* check(phase, "choices survive restart", () => {
         NodeAssert.equal(listed.restartRequired, false);
         NodeAssert.deepStrictEqual(
           intelligenceOf(listed),
-          selection({ code: true, memory: true, summaries: true }),
+          selection({ code: true, summaries: true }),
         );
       });
       const observed = yield* withRuntime(
@@ -551,16 +500,12 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
           const draftResult = yield* wsQuery(draft);
           const savedResult = yield* wsQuery(saved);
           const denied = yield* wsQuery(draft, [AuthOrchestrationReadScope]).pipe(Effect.flip);
-          const plan = yield* makeMemoryPlan(absentContainer);
-          const decisions = plan ? yield* plan(projectId, curation, () => true) : undefined;
           return {
             entry,
             draftResult,
             savedResult,
             denied,
-            decisions,
             summaries: yield* summaryPlans,
-            scores: yield* searchScores,
           };
         }),
       );
@@ -591,15 +536,6 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
           ["EnvironmentAuthorizationError", AuthFilesystemReadScope],
         ),
       );
-      yield* check(phase, "memory planner answers through the activated plugin", () =>
-        NodeAssert.deepStrictEqual(observed.decisions, [
-          { index: 1, eligible: true },
-          { index: 0, eligible: false },
-        ]),
-      );
-      yield* check(phase, "search uses the scorer when the installed release declares it", () =>
-        NodeAssert.deepStrictEqual(observed.scores, offersScoring ? [0.5, 0.3, 1.5] : undefined),
-      );
       yield* check(phase, "summary generation and retrieval use the installed plugin", () => {
         NodeAssert.deepStrictEqual(observed.summaries, {
           chunks: [9],
@@ -610,7 +546,7 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       });
       yield* fs.copyFile(choicesFile, keptChoices);
       yield* fs.writeFileString(choicesFile, "{not json");
-      return "The plugin answered draft and saved thread queries and planned memory and summaries after restart.";
+      return "The plugin answered draft and saved thread queries and planned summaries after restart.";
     }
     case "unreadable": {
       const listed = yield* catalog.list();
@@ -622,18 +558,14 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       const observed = yield* withRuntime(
         Effect.gen(function* () {
           const failed = yield* wsQuery(draft).pipe(Effect.flip);
-          const plan = yield* makeMemoryPlan(absentContainer);
-          const planned = plan
-            ? yield* plan(projectId, curation, () => true).pipe(Effect.flip)
-            : undefined;
-          return { failed, planned };
+          return { failed, planned: yield* summaryPlans.pipe(Effect.flip) };
         }),
       );
       yield* check(phase, "queries fail closed", () => {
         NodeAssert.equal(observed.failed._tag, "analysis-failed");
         NodeAssert.match(observed.failed.settingsProblem ?? "", /intelligence\.json/);
         NodeAssert.equal(observed.failed.plugin, undefined);
-        NodeAssert.equal(observed.planned?._tag, "FeatureServiceError", String(observed.planned));
+        NodeAssert.equal(observed.planned._tag, "FeatureServiceError", String(observed.planned));
       });
       const recovered = yield* catalog.change({ action: "resetInvalidIntelligence" });
       yield* check(phase, "reset restores defaults on restart", () => {
@@ -645,28 +577,20 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       const changed = yield* choose("code", false);
       yield* check(phase, "turn code search off", () => {
         NodeAssert.equal(changed.restartRequired, true);
-        NodeAssert.deepStrictEqual(
-          intelligenceOf(changed),
-          selection({ memory: true, summaries: true }),
-        );
+        NodeAssert.deepStrictEqual(intelligenceOf(changed), selection({ summaries: true }));
       });
-      return "An unreadable choice file failed code and memory planning closed, then the restored file switched code off.";
+      return "An unreadable choice file failed code and summary planning closed, then the restored file switched code off.";
     }
     case "switched-off": {
       const listed = yield* catalog.list();
       yield* check(phase, "code switch stays off after restart", () => {
         NodeAssert.equal(listed.restartRequired, false);
-        NodeAssert.deepStrictEqual(
-          intelligenceOf(listed),
-          selection({ memory: true, summaries: true }),
-        );
+        NodeAssert.deepStrictEqual(intelligenceOf(listed), selection({ summaries: true }));
       });
       const observed = yield* withRuntime(
         Effect.gen(function* () {
           const failed = yield* wsQuery(draft).pipe(Effect.flip);
-          const plan = yield* makeMemoryPlan(absentContainer);
-          const decisions = plan ? yield* plan(projectId, curation, () => true) : undefined;
-          return { failed, decisions };
+          return { failed, summaries: yield* summaryPlans };
         }),
       );
       yield* check(phase, "code queries ask for the plugin", () => {
@@ -676,19 +600,16 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
           failure: "not-installed",
         });
       });
-      yield* check(phase, "memory planning stays on the plugin", () =>
-        NodeAssert.equal(observed.decisions?.length, 2),
+      yield* check(phase, "summary planning stays on the plugin", () =>
+        NodeAssert.deepStrictEqual(observed.summaries?.chunks, [9]),
       );
       const disabled = yield* catalog.change({ action: "disable", pluginId });
       yield* check(phase, "disable the plugin", () => {
         NodeAssert.equal(disabled.restartRequired, true);
         // Disabling keeps the plugin in the selection, so its remaining choices stay saved.
-        NodeAssert.deepStrictEqual(
-          intelligenceOf(disabled),
-          selection({ memory: true, summaries: true }),
-        );
+        NodeAssert.deepStrictEqual(intelligenceOf(disabled), selection({ summaries: true }));
       });
-      return "With code switched off, code queries asked for the plugin while memory stayed on the plugin. Disabled the plugin.";
+      return "With code switched off, code queries asked for the plugin while summaries stayed on the plugin. Disabled the plugin.";
     }
     case "disabled": {
       const listed = yield* catalog.list();
@@ -697,21 +618,16 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
         NodeAssert.equal(listed.restartRequired, false);
         NodeAssert.deepStrictEqual(savedChoices, {
           format: 1,
-          choices: { memory: pluginId, summaries: pluginId },
+          choices: { summaries: pluginId },
         });
         NodeAssert.equal(listed.canRollback.feature, true);
       });
       const observed = yield* withRuntime(
         Effect.gen(function* () {
           const runtime = yield* FeatureRuntime.FeatureRuntime;
-          const plan = yield* makeMemoryPlan(absentContainer);
           return {
             entry: runtime.catalog.find((row) => row.pluginId === pluginId),
             summary: yield* summaryPlans.pipe(Effect.flip),
-            scoring: yield* searchScores.pipe(Effect.flip),
-            planned: plan
-              ? yield* plan(projectId, curation, () => true).pipe(Effect.flip)
-              : undefined,
             failed: yield* wsQuery(draft).pipe(Effect.flip),
           };
         }),
@@ -719,40 +635,34 @@ const runPhase = Effect.fn("InstalledIntelligence.phase")(function* (
       yield* check(phase, "a disabled plugin answers nothing", () => {
         NodeAssert.notEqual(observed.entry?.available, true);
         NodeAssert.equal(observed.summary.reason, "unavailable");
-        NodeAssert.equal(observed.scoring._tag, "FeatureServiceError");
-        NodeAssert.equal(observed.planned?._tag, "FeatureServiceError", String(observed.planned));
         NodeAssert.equal(observed.failed._tag, "analysis-failed");
       });
       const rolledBack = yield* catalog.change({ action: "rollback", kind: "feature" });
       yield* check(phase, "roll back", () => NodeAssert.equal(rolledBack.restartRequired, true));
-      return "Memory planning failed while the plugin was disabled and code queries failed. Rolled back the selection.";
+      return "Summary planning failed while the plugin was disabled and code queries failed. Rolled back the selection.";
     }
     case "rolled-back": {
       const listed = yield* catalog.list();
       yield* check(phase, "rollback re-enables the plugin with the same choices", () => {
         NodeAssert.equal(listed.restartRequired, false);
-        NodeAssert.deepStrictEqual(
-          intelligenceOf(listed),
-          selection({ memory: true, summaries: true }),
-        );
+        NodeAssert.deepStrictEqual(intelligenceOf(listed), selection({ summaries: true }));
       });
       const observed = yield* withRuntime(
         Effect.gen(function* () {
           const runtime = yield* FeatureRuntime.FeatureRuntime;
-          const plan = yield* makeMemoryPlan(absentContainer);
           return {
             entry: runtime.catalog.find((row) => row.pluginId === pluginId),
-            decisions: plan ? yield* plan(projectId, curation, () => true) : undefined,
+            summaries: yield* summaryPlans,
             failed: yield* wsQuery(saved).pipe(Effect.flip),
           };
         }),
       );
       yield* check(phase, "routing after rollback", () => {
         NodeAssert.equal(observed.entry?.available, true);
-        NodeAssert.equal(observed.decisions?.length, 2);
+        NodeAssert.deepStrictEqual(observed.summaries?.chunks, [9]);
         NodeAssert.equal(observed.failed._tag, "analysis-failed");
       });
-      return "Rollback restored plugin memory planning and left code search switched off.";
+      return "Rollback restored plugin summary planning and left code search switched off.";
     }
   }
 });

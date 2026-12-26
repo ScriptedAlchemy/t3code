@@ -27,7 +27,6 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
   ProjectId,
-  ProjectFactId,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -42,7 +41,6 @@ import {
   type ScopedThreadRef,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { projectKnowledgeContextRecord } from "@t3tools/client-runtime/projectKnowledge";
 import { createModelSelection } from "@t3tools/shared/model";
 
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
@@ -104,8 +102,6 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 import { questionAttachmentDraftId } from "./questionAttachments";
-
-import { toastManager } from "./components/ui/toast";
 
 function makeImage(input: {
   id: string;
@@ -689,51 +685,6 @@ describe("composerDraftStore context persistence", () => {
     expect(state.setExtensionContext(threadRef, context)).toBe(true);
     state.clearComposerContent(threadRef);
     expect(state.getComposerDraft(threadRef)).toBeNull();
-  });
-
-  it("persists only scoped knowledge references and removes their prompt tokens on clear", () => {
-    const record = projectKnowledgeContextRecord({
-      environmentId: TEST_ENVIRONMENT_ID,
-      projectId: ProjectId.make("knowledge-project"),
-      selections: [{ kind: "fact", factId: ProjectFactId.make("remembered-fact"), revision: 3 }],
-      maxBytes: 48000,
-    });
-    useComposerDraftStore.getState().setPrompt(threadRef, "Explain the decision.");
-    useComposerDraftStore.getState().setKnowledgeContext(threadRef, record);
-    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
-    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
-      JSON.parse(JSON.stringify(persisted)),
-      useComposerDraftStore.getInitialState(),
-    );
-    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.knowledgeContexts).toEqual([
-      record,
-    ]);
-    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.prompt).toContain(
-      "t3-context://v1/project-knowledge/",
-    );
-    useComposerDraftStore.getState().setKnowledgeContext(threadRef, null);
-    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
-      "Explain the decision.",
-    );
-    useComposerDraftStore.getState().setKnowledgeContext(threadRef, record);
-    useComposerDraftStore.getState().clearComposerContent(threadRef);
-    expect(
-      useComposerDraftStore.getState().getComposerDraft(threadRef)?.knowledgeContexts ?? [],
-    ).toEqual([]);
-  });
-
-  it("registers pasted knowledge without appending a second reference to the draft", () => {
-    const record = projectKnowledgeContextRecord({
-      environmentId: TEST_ENVIRONMENT_ID,
-      projectId: ProjectId.make("knowledge-project"),
-      selections: [{ kind: "fact", factId: ProjectFactId.make("remembered-fact"), revision: 3 }],
-      maxBytes: 48000,
-    });
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(threadRef, "Explain the decision.");
-    store.setKnowledgeContext(threadRef, record, { appendReference: false });
-    expect(store.getComposerDraft(threadRef)?.prompt).toBe("Explain the decision.");
-    expect(store.getComposerDraft(threadRef)?.knowledgeContexts).toEqual([record]);
   });
 
   it("preserves snapshots and inline positions through repeated persistence and hydration", () => {
@@ -1479,65 +1430,6 @@ describe("composerDraftStore project draft thread mapping", () => {
       expect(file && composerFileNeedsReattach(file)).toBe(true);
     },
   );
-
-  it.each([
-    { method: "mapping", scope: "environment" },
-    { method: "mapping", scope: "project" },
-    { method: "context", scope: "environment" },
-    { method: "context", scope: "project" },
-  ] as const)(
-    "removes knowledge references with a notice on $method $scope retargeting",
-    async ({ method, scope }) => {
-      const store = useComposerDraftStore.getState();
-      store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-      store.setPrompt(draftId, "Keep this prompt.");
-      store.setKnowledgeContext(
-        draftId,
-        projectKnowledgeContextRecord({
-          ...projectRef,
-          selections: [{ kind: "fact", factId: ProjectFactId.make("fact"), revision: 1 }],
-          maxBytes: 48000,
-        }),
-      );
-      const shown = Promise.withResolvers<void>();
-      using notice = rs.spyOn(toastManager, "add").mockImplementation(() => {
-        shown.resolve();
-        return "notice";
-      });
-      const nextProject =
-        scope === "environment"
-          ? remoteProjectRef
-          : {
-              ...projectRef,
-              projectId: ProjectId.make("another-project"),
-            };
-      if (method === "mapping") store.setProjectDraftThreadId(nextProject, draftId, { threadId });
-      else store.setDraftThreadContext(draftId, { projectRef: nextProject });
-      expect(store.getComposerDraft(draftId)?.knowledgeContexts ?? []).toEqual([]);
-      expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt.");
-      await shown.promise;
-      expect(notice).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: "Project memory removed",
-          description: expect.stringMatching(/another machine or project/),
-        }),
-      );
-    },
-  );
-
-  it("keeps knowledge references when only the draft workspace changes", () => {
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    const record = projectKnowledgeContextRecord({
-      ...projectRef,
-      selections: [{ kind: "fact", factId: ProjectFactId.make("fact"), revision: 1 }],
-      maxBytes: 48000,
-    });
-    store.setKnowledgeContext(draftId, record);
-    store.setDraftThreadContext(draftId, { branch: "feature" });
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    expect(store.getComposerDraft(draftId)?.knowledgeContexts).toEqual([record]);
-  });
 });
 
 function modelReconciliationHarness(

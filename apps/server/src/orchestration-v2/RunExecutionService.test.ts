@@ -3595,7 +3595,6 @@ function captureRootRunTermination(input: {
               ),
           }),
           ServerSettings.layerTest({
-            enableAssistedLearning: false,
             enableModelEvaluations: input.enableModelEvaluations ?? false,
           }),
           Layer.succeed(RunFinalizationService.RunFinalizationObserver, {

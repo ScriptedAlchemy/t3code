@@ -4,7 +4,6 @@ import type {
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
-  ProjectFactId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -380,18 +379,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
     ) => Effect.Effect<ReadonlyArray<OrchestrationV2HistoricalMessage>, EvidenceError>;
     /**
-     * Text the provider originally received alongside a historical message but that the message
-     * text does not carry (such as project knowledge sent with it), keyed by item id. Rendered
-     * with the message so it shares its budget and per-native-thread delivery marker.
-     */
-    readonly evidence?: (
-      messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
-    ) => Effect.Effect<ReadonlyMap<string, string>, EvidenceError>;
-    readonly onDelivered?: (
-      messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
-      summaryFactIds: ReadonlyArray<ProjectFactId>,
-    ) => Effect.Effect<void, EvidenceError>;
-    /**
      * Current conversation summaries that cover some of `itemIds`, nearest the present first,
      * none overlapping another. One may take the place of the history items it covers when the
      * budget omits history.
@@ -407,7 +394,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const empty = {
       context: "",
       messages: [] as ReadonlyArray<OrchestrationV2HistoricalMessage>,
-      summaryFactIds: [] as ReadonlyArray<ProjectFactId>,
       revalidate: Effect.void,
       checkPluginSummaries: Effect.void,
       delivered: Effect.void,
@@ -466,20 +452,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       input.refreshSources === undefined || uniqueMessages.length === 0
         ? uniqueMessages
         : yield* input.refreshSources(uniqueMessages);
-    const evidence =
-      input.evidence === undefined || attributedMessages.length === 0
-        ? new Map<string, string>()
-        : yield* input.evidence(attributedMessages);
-    const messages = attributedMessages.map((message) => {
-      const attached = evidence.get(message.itemId);
-      const text = conversationEvidenceText(message.text);
-      return {
-        ...message,
-        text: quoteSlashCommands(
-          attached === undefined ? text : `${text}\n\n${conversationEvidenceText(attached)}`,
-        ),
-      };
-    });
+    const messages = attributedMessages.map((message) => ({
+      ...message,
+      text: quoteSlashCommands(conversationEvidenceText(message.text)),
+    }));
     const oldContext = pending
       .filter((handoff) => handoff.history === undefined)
       .map((handoff) => quoteSlashCommands(formatHistoricalSummary(handoff.summaryText)))
@@ -508,7 +484,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const chosen: Array<UsableSummary> = [];
     let offered: ReadonlyArray<UsableSummary> = [];
     let missing: ReadonlyArray<string> = [];
-    let summaryItems: ReadonlySet<string> = new Set();
     const priorOmitted = new Set<TurnItemId>(
       pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
     );
@@ -528,7 +503,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           (id) => !pinned.has(id) && !input.alreadyDeliveredItemIds.has(id),
         ),
       );
-      summaryItems = eligible;
       // Most covered items per byte first, so coarse summaries of old history come before the
       // finer ones next to the tail. Ties keep the offered order, nearest the present first.
       const [builtIn, plugins] = yield* Effect.all([
@@ -611,11 +585,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       selected = reduced;
       pointer = notShown();
     }
-    const summaryFactIds = [
-      ...new Set(
-        chosen.flatMap((summary) => (fromPlugin(summary) ? [] : (summary.knowledgeFactIds ?? []))),
-      ),
-    ];
     const omittedItemIds = new Set(selected.omittedItemIds);
     // Items that arrive neither verbatim nor beneath a delivered summary. An older record may
     // count omitted items without naming them, or carry only text that did not fit: both count,
@@ -747,35 +716,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       if (stalePluginIds.length > 0)
         return yield* new ContextHandoffEvidenceChangedError({ stalePluginIds });
     });
-    // Summary lookup and persistence may outlive a forget; check again before consumption.
-    const revalidate = Effect.fn("orchestrationV2.revalidateHandoffEvidence")(
-      function* () {
-        if (input.summaries !== undefined && summaryFactIds.length > 0) {
-          const current = yield* input.summaries(summaryItems);
-          // A summary's header names it, so equal text is the same summary. Plugin summaries go by
-          // their sources, below.
-          if (
-            chosen.some(
-              (summary) =>
-                !fromPlugin(summary) &&
-                !current.some((candidate) => candidate.text === summary.text),
-            )
-          )
-            return yield* new ContextHandoffEvidenceChangedError();
-        }
-        const selectedIds = new Set(selected.messages.map((message) => message.itemId));
-        const carried = attributedMessages.filter(
-          (message) => selectedIds.has(message.itemId) && evidence.has(message.itemId),
-        );
-        if (input.evidence !== undefined && carried.length > 0) {
-          const current = yield* input.evidence(carried);
-          if (
-            carried.some((message) => current.get(message.itemId) !== evidence.get(message.itemId))
-          )
-            return yield* new ContextHandoffEvidenceChangedError();
-        }
-        yield* checkPluginSummaries;
-      },
+    const revalidate = checkPluginSummaries.pipe(
       Effect.tapError(() => Effect.forEach(durable, input.persist, { discard: true })),
     );
     if (input.inject !== undefined && nativeThreadId !== undefined) {
@@ -789,7 +730,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         return yield* new ContextHandoffDeliveryUncertainError();
       }
       yield* persist("pending");
-      yield* revalidate();
+      yield* revalidate;
       if (input.authorizeInject !== undefined) {
         yield* input.authorizeInject.pipe(
           Effect.tapError(() => Effect.forEach(durable, input.persist, { discard: true })),
@@ -801,11 +742,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       });
       if (injected) {
         yield* persist("injected");
-        yield* input.onDelivered?.(selected.messages, summaryFactIds) ?? Effect.void;
         return {
           context: "",
           messages: selected.messages,
-          summaryFactIds,
           revalidate: Effect.void,
           checkPluginSummaries: Effect.void,
           delivered: Effect.void,
@@ -826,13 +765,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       uncoveredItems,
       context: renderHistory(selected.messages, context),
       messages: selected.messages,
-      summaryFactIds,
-      revalidate: revalidate(),
+      revalidate,
       /** Run last, in the transaction that admits the prompt: plugin work follows `revalidate`. */
       checkPluginSummaries,
-      delivered: persist("inline").pipe(
-        Effect.andThen(input.onDelivered?.(selected.messages, summaryFactIds) ?? Effect.void),
-      ),
+      delivered: persist("inline"),
       unsent: Effect.forEach(durable, input.persist, { discard: true }),
       inlineHandoffs: durable,
     };
@@ -847,7 +783,7 @@ export class ContextHandoffEvidenceChangedError extends Schema.TaggedError<Conte
   },
 ) {
   override get message() {
-    return "Historical project knowledge changed before delivery; prepare it again.";
+    return "Historical context changed before delivery; prepare it again.";
   }
 }
 

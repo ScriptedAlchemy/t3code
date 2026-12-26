@@ -23,7 +23,6 @@ import {
   EnvironmentId,
   MessageId,
   OrchestrationV2DispatchCommandError,
-  ProjectFactId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -2023,19 +2022,6 @@ describe("putting a held approval message back", () => {
     ]);
   });
 
-  const knowledgeRecord = (factId: string): ComposerContextRecord => ({
-    version: 1,
-    kind: "project-knowledge",
-    contextId: ComposerContextId.make("project-knowledge"),
-    label: `Knowledge ${factId}`,
-    knowledge: {
-      environmentId: EnvironmentId.make("held-environment"),
-      projectId: ProjectId.make("held-project"),
-      selections: [{ kind: "fact", factId: ProjectFactId.make(factId), revision: 1 }],
-      maxBytes: 1000,
-    },
-  });
-
   it("forgets it when the draft is cleared, and never saves words that were deleted", async () => {
     const settings: ComposerDraft = { text: "", attachments: [], runtimeMode: "full-access" };
     const once = restore({ [key]: settings }, held("a", "Rotate the key"));
@@ -2062,16 +2048,6 @@ describe("putting a held approval message back", () => {
       const drafts = appAtomRegistry.get(composerDraftsAtom);
       expect(restore(drafts, message)).toBe(drafts);
     }
-  });
-
-  it("keeps the project knowledge of each message", () => {
-    const withKnowledge = (id: string) =>
-      held(id, `Use ${formatComposerContextReference(knowledgeRecord(id))}`, [knowledgeRecord(id)]);
-    const both = restore(restore({}, withKnowledge("one")), withKnowledge("two"))[key]!;
-    expect(both.context?.records.map(({ label }) => label)).toEqual([
-      "Knowledge one",
-      "Knowledge two",
-    ]);
   });
 });
 

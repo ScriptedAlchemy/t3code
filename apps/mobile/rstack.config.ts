@@ -12,7 +12,6 @@ const reactTests = [
   "src/state/entities.test.tsx",
   "src/features/external-history/ExternalHistoryRouteScreen.test.tsx",
   "src/features/conversation-summaries/ConversationSummariesRouteScreen.test.tsx",
-  "src/components/ProjectKnowledgeEntry.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/previews/PluginPreviewFrame.test.tsx",
   "src/features/settings/ReadAloudSection.test.tsx",

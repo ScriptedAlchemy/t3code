@@ -44,7 +44,6 @@ on:
       - apps/server/src/provider/ProviderInstanceRegistry.ts
       - apps/server/src/resourceTelemetry/**
       - examples/provider-fixture/**
-      - native/project-memory/**
       - native/resource-monitor/**
       - packages/contracts/src/desktopBootstrap.ts
       - packages/contracts/src/providerInstance.ts
@@ -368,8 +367,7 @@ jobs:
             client/.vite/manifest.json \
             lib/libatomic.so.1 \
             lib/libatomic.so.1.LICENSE \
-            resource-monitor/linux-arm64/t3-resource-monitor \
-            project-memory/project-memory-linux-arm64.node; do
+            resource-monitor/linux-arm64/t3-resource-monitor; do
             if [[ ! -e "$root/app/$required" ]]; then
               echo "::error::Extracted archive is missing $required." >&2
               exit 1

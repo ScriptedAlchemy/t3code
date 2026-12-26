@@ -1,10 +1,5 @@
 import { expect, it } from "effect-rstest";
-import {
-  EnvironmentId,
-  OrchestratorMcpFailure,
-  ThreadId,
-  type ProjectKnowledgeContext,
-} from "@t3tools/contracts";
+import { EnvironmentId, OrchestratorMcpFailure, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,14 +12,11 @@ import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 import * as ConversationSummaries from "../../project/conversationSummaries/ConversationSummaries.ts";
 import * as CodeIntelligence from "../../project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../../project/knowledge/FileHistory.ts";
-import * as ProjectKnowledge from "../../project/knowledge/ProjectKnowledge.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import { liveThreadShell } from "../McpToolAccess.testkit.ts";
 import * as ConversationSummaryHandlers from "./conversationSummaries/handlers.ts";
 import { ConversationSummariesToolkit } from "./conversationSummaries/tools.ts";
-import * as KnowledgeHandlers from "./knowledge/handlers.ts";
-import { KnowledgeToolkit } from "./knowledge/tools.ts";
 import * as ProjectCodeHandlers from "./projectCode/handlers.ts";
 import { ProjectCodeToolkit } from "./projectCode/tools.ts";
 
@@ -59,7 +51,6 @@ interface Forwarded {
   readonly input: unknown;
 }
 const registration = Layer.mergeAll(
-  McpHttpServer.toolkitRegistration(KnowledgeToolkit, KnowledgeHandlers.layer),
   McpHttpServer.toolkitRegistration(
     ConversationSummariesToolkit,
     ConversationSummaryHandlers.layer,
@@ -69,13 +60,11 @@ const registration = Layer.mergeAll(
 
 const server = (
   forwarded: Array<Forwarded>,
-  knowledge = Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
   code = Layer.mock(CodeIntelligence.CodeIntelligence)({}),
 ) =>
   registration.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        knowledge,
         Layer.mock(ConversationSummaries.ConversationSummaries)({}),
         code,
         Layer.mock(FileHistory.FileHistory)({}),
@@ -107,28 +96,7 @@ const call = (name: string, input: Record<string, unknown>, scope = caller()) =>
     Effect.provideService(McpSchema.McpServerClient, mcpClient),
   );
 
-const preparation = {
-  projectId: "project",
-  selections: [{ kind: "fact", factId: "fact", revision: 1 }],
-  maxBytes: 1000,
-};
-const mutation = {
-  action: "feedback",
-  projectId: "project",
-  commandId: "feedback",
-  factId: "fact",
-  expectedRevision: 1,
-  helpful: true,
-};
-
 it.effect.each([
-  ["t3_knowledge_search", { projectId: "project", requestId: "recall", query: "cache" }],
-  ["t3_knowledge_list", { projectId: "project" }],
-  ["t3_knowledge_read_fact", { projectId: "project", factId: "fact" }],
-  ["t3_knowledge_status", { projectId: "project" }],
-  ["t3_knowledge_read_source", { projectId: "project", threadId: "thread", messageId: "message" }],
-  ["t3_knowledge_prepare_context", preparation],
-  ["t3_knowledge_mutate", { mutation }],
   ["t3_conversation_summary_search", { projectId: "project", query: "cache" }],
   ["t3_conversation_summary_list", { projectId: "project", threadId: "thread" }],
   [
@@ -152,21 +120,6 @@ it.effect.each([
     expect(result).toContain("forwarded");
     expect(forwarded).toEqual([{ tool, environmentId: there, input: args }]);
   }),
-);
-
-it.effect.each(["read-only", "approval-required"] as const)(
-  "does not forward a knowledge mutation from a %s caller",
-  (access) =>
-    Effect.gen(function* () {
-      const forwarded: Array<Forwarded> = [];
-      const result = yield* call(
-        "t3_knowledge_mutate",
-        { mutation, environmentId: there },
-        caller(access),
-      ).pipe(Effect.provide(server(forwarded)));
-      expect(result).toContain("capability_denied");
-      expect(forwarded).toEqual([]);
-    }),
 );
 
 it.effect.each([undefined, here, there])(
@@ -298,63 +251,11 @@ it.effect.each([
       },
     ).pipe(
       Effect.exit,
-      Effect.provide(server([], undefined, code).pipe(Layer.provide(runtime))),
+      Effect.provide(server([], code).pipe(Layer.provide(runtime))),
       Effect.provideService(HostProcess.Environment, {
         T3CODE_PROJECT_CODE_PLUGIN: "example/code",
       }),
     );
     expect(answers).toEqual(row.disclosed ? ["private source"] : []);
   }),
-);
-
-it.effect("rechecks a linked caller's mutation ceiling at the destination", () =>
-  Effect.gen(function* () {
-    const forwarded: Array<Forwarded> = [];
-    const scope = caller("full-access");
-    const result = yield* call(
-      "t3_knowledge_mutate",
-      { mutation },
-      {
-        ...scope,
-        client: {
-          ...scope.client!,
-          linked: true,
-          narrowedTo: { runtimeMode: "approval-required", interactionMode: "default" },
-        },
-      },
-    ).pipe(Effect.provide(server(forwarded)));
-    expect(result).toContain("capability_denied");
-    expect(forwarded).toEqual([]);
-  }),
-);
-
-it.effect.each([undefined, here, there])(
-  "prepares context in the authenticated destination when the target is %s",
-  (environmentId) =>
-    Effect.gen(function* () {
-      const forwarded: Array<Forwarded> = [];
-      const prepared: Array<ProjectKnowledgeContext> = [];
-      const destination = environmentId ?? here;
-      const knowledge = Layer.mock(ProjectKnowledge.ProjectKnowledge)({
-        prepareContext: (input) => {
-          prepared.push(input);
-          return Effect.succeed({ context: input, text: "context", byteLength: 7 });
-        },
-      });
-      const result = yield* call(
-        "t3_knowledge_prepare_context",
-        {
-          ...preparation,
-          ...(environmentId === undefined ? {} : { environmentId }),
-        },
-        { ...caller(), environmentId: destination },
-      ).pipe(Effect.provide(server(forwarded, knowledge)));
-      expect(JSON.parse(result)).toEqual({
-        context: { ...preparation, environmentId: destination },
-        text: "context",
-        byteLength: 7,
-      });
-      expect(prepared).toEqual([{ ...preparation, environmentId: destination }]);
-      expect(forwarded).toEqual([]);
-    }),
 );

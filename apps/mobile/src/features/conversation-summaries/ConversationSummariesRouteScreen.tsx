@@ -8,7 +8,7 @@ import {
   conversationSummarySourceRangeLabel,
   type ConversationSummarySourceCursor,
 } from "@t3tools/client-runtime/conversationSummaries";
-import { KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL } from "@t3tools/client-runtime/projectKnowledge";
+import { SOURCE_UNAVAILABLE_LABEL } from "@t3tools/client-runtime/conversationSummaries";
 import {
   EnvironmentId,
   ProjectId,
@@ -86,7 +86,7 @@ function SummaryText({ read }: { readonly read: ConversationSummaryRead }) {
       <Text className="text-sm text-foreground-muted">
         {m(
           msg`Outdated: ${{
-            reason: m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[read.reason]),
+            reason: m(SOURCE_UNAVAILABLE_LABEL[read.reason]),
           }}. The summary text is hidden and agents no longer receive it.`,
         )}
       </Text>
@@ -372,7 +372,7 @@ function SummarySourcePage(
           <Text selectable className="text-sm text-foreground">
             {result.state === "available"
               ? result.text
-              : m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[result.reason]) + "."}
+              : m(SOURCE_UNAVAILABLE_LABEL[result.reason]) + "."}
           </Text>
         </View>
       ))}

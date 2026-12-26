@@ -16,10 +16,7 @@
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "rs test run -c ../rstack.config.ts",
-    "memory-capture": "node --env-file-if-exists=../.env memory-capture/run.ts",
-    "memory-standing-check": "node --env-file-if-exists=../.env memory-standing-check/run.ts",
-    "memory-curation": "node --env-file-if-exists=../.env memory-curation/run.ts"
+    "test": "rs test run -c ../rstack.config.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

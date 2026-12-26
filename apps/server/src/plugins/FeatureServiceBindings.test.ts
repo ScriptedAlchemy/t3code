@@ -39,7 +39,7 @@ const invokeAsConsumer = Effect.provideService(FeatureServiceInvocation, {
 });
 
 const prepare = Effect.fn("test.prepareService")(function* (planner = false) {
-  const serviceToken = planner ? { ...token, id: "t3/project-memory-plan" } : token;
+  const serviceToken = planner ? { ...token, id: "t3/conversation-summary-retrieval" } : token;
   const scope = yield* Scope.fork(yield* Effect.scope);
   const activations = new Map<string, ServiceProvider>();
   let admitted = true;
@@ -189,7 +189,7 @@ it.effect(
       const planners = yield* FeaturePlanners.FeaturePlanners;
       const selected = yield* FeaturePlanners.selected(provider);
       const invoke = (input: string) =>
-        selected!({ id: "t3/project-memory-plan", projectId, input });
+        selected!({ id: "t3/conversation-summary-retrieval", projectId, input });
       const refusal = (input: string) => invoke(input).pipe(Effect.asVoid, Effect.flip);
       expect((yield* refusal("read")).reason).toBe("unavailable");
       const { scope, activations } = yield* prepare(true);
@@ -198,7 +198,11 @@ it.effect(
           yield* planners.publish({ environmentId, activations });
           expect(yield* invoke("read")).toBe("private result");
           expect((yield* refusal("error")).reason).toBe("provider-error");
-          const target = { id: "t3/project-memory-search", projectId } as const;
+          const target = {
+            id: "t3/conversation-summary-plan",
+            projectId,
+            threadId: ThreadId.make("thread:planner"),
+          } as const;
           const bind = (yield* FeaturePlanners.selectedBinding(provider))!;
           expect(yield* bind(target)).toBeUndefined();
           const active = activations.get(provider)!;

@@ -4,7 +4,7 @@ import {
   MAX_CONTEXT_RESTART_ABOVE_TOKENS,
   MIN_CONTEXT_RESTART_ABOVE_TOKENS,
 } from "@t3tools/contracts/settings";
-import { useGT, useMessages } from "gt-react";
+import { useGT } from "gt-react";
 
 import { ExternalHistoryButton } from "../externalHistory/ExternalHistoryDialog";
 import { Input } from "../ui/input";
@@ -12,10 +12,6 @@ import { Switch } from "../ui/switch";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
 import { PluginGenerationSettings } from "./PluginGenerationSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
-import {
-  scopedAssistedLearningUnavailableReason,
-  scopedMemoryCurationUnavailableReason,
-} from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -32,10 +28,6 @@ export function ZackSettings() {
   return (
     <SettingsSection id="zack" title={gt`Zack`} variant="plain">
       <div className="space-y-6">
-        <SettingsSection title={gt`Holographic memory`}>
-          <AssistedLearningRow />
-          <MemoryCurationRow />
-        </SettingsSection>
         <SettingsSection title={gt`LCM (lossless context management)`}>
           <ConversationSummariesRow />
           <ContextRestartRow />
@@ -58,104 +50,6 @@ export function ZackSettings() {
 function useIsProjectScope() {
   const { scope } = useSettingsScope();
   return scope.kind === "project" || scope.kind === "checkout";
-}
-
-function AssistedLearningRow() {
-  const gt = useGT();
-  const resolve = useMessages();
-  const setting = useSearchableSetting();
-  const { target, connectedEnvironments } = useSettingsScope();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["enableAssistedLearning"]);
-  const isProjectScope = useIsProjectScope();
-  const unavailableReason = scopedAssistedLearningUnavailableReason(
-    connectedEnvironments.filter(
-      (environment) => environment.environmentId === target?.environmentId,
-    ),
-    resolve,
-  );
-  return (
-    <SettingsRow
-      serverScoped
-      settingKeys={["enableAssistedLearning"]}
-      mixed={mixed}
-      {...setting("assisted-learning")}
-      description={
-        unavailableReason ??
-        (isProjectScope
-          ? gt`Completed runs in this project are grouped into background learning batches. Your text generation model saves up to three cited facts per batch; eligible batches use at most one model call.`
-          : gt`Completed runs are grouped into background learning batches. Your text generation model saves up to three cited facts per batch; eligible batches use at most one model call. Projects can override it.`)
-      }
-      resetAction={
-        unavailableReason === null &&
-        settings.enableAssistedLearning !== DEFAULT_SERVER_SETTINGS.enableAssistedLearning ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset automatic memory to default`}
-            tooltip={gt`Reset automatic memory to on`}
-            onClick={() =>
-              updateSettings({
-                enableAssistedLearning: DEFAULT_SERVER_SETTINGS.enableAssistedLearning,
-              })
-            }
-          />
-        ) : null
-      }
-      control={
-        <Switch
-          aria-label={gt`Save facts from finished runs`}
-          disabled={unavailableReason !== null}
-          mixed={mixed}
-          checked={mixed ? false : settings.enableAssistedLearning}
-          onCheckedChange={(enabled) => updateSettings({ enableAssistedLearning: enabled })}
-        />
-      }
-    />
-  );
-}
-
-function MemoryCurationRow() {
-  const gt = useGT();
-  const resolve = useMessages();
-  const setting = useSearchableSetting();
-  const { targets, connectedEnvironments } = useSettingsScope();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const unavailableReason = scopedMemoryCurationUnavailableReason(
-    connectedEnvironments.filter((environment) =>
-      targets.some((target) => target.environmentId === environment.environmentId),
-    ),
-    resolve,
-  );
-  return (
-    <SettingsRow
-      serverScoped
-      settingKeys={["enableMemoryCuration"]}
-      {...setting("memory-curation")}
-      description={
-        unavailableReason ??
-        gt`Review saved agent memories within each project. Background batches set aside task notes and link duplicates or replaced decisions. Original content and review reasons remain available, and you can restore a memory. Uses your text generation model.`
-      }
-      resetAction={
-        unavailableReason === null && !settings.enableMemoryCuration ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset memory curation to default`}
-            tooltip={gt`Reset memory curation to on`}
-            onClick={() => updateSettings({ enableMemoryCuration: true })}
-          />
-        ) : null
-      }
-      control={
-        <ScopedSwitch
-          settingKeys={["enableMemoryCuration"]}
-          aria-label={gt`Curate project memories`}
-          disabled={unavailableReason !== null}
-          checked={settings.enableMemoryCuration}
-          onCheckedChange={(enabled) => updateSettings({ enableMemoryCuration: enabled })}
-        />
-      }
-    />
-  );
 }
 
 function ConversationSummariesRow() {

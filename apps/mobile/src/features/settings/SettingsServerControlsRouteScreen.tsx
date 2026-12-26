@@ -96,12 +96,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "branchNameInstructions",
   ],
   maintenance: ["continueThreadsAfterServerUpdate"],
-  zack: [
-    "enableAssistedLearning",
-    "enableMemoryCuration",
-    "enableConversationSummaries",
-    "contextRestartAboveTokens",
-  ],
+  zack: ["enableConversationSummaries", "contextRestartAboveTokens"],
 };
 
 const SUBMODULE_CHOICES: ReadonlyArray<{
@@ -243,22 +238,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
-  const unsupportedAssistedLearning = targets.filter(
-    (target) =>
-      target.environment.serverConfig.environment.capabilities.projectKnowledgeAssistedLearning !==
-      true,
-  );
-  const assistedLearningUnavailableReason =
-    unsupportedAssistedLearning.length === 0
-      ? null
-      : unsupportedAssistedLearning.length < targets.length
-        ? `Automatic memory is supported on only some selected environments. Update T3 Code on ${unsupportedAssistedLearning.map((target) => target.environment.label).join(", ")}, or select a supported environment.`
-        : `Automatic memory is not supported on ${unsupportedAssistedLearning.map((target) => target.environment.label).join(", ")}. Update T3 Code on ${unsupportedAssistedLearning.length === 1 ? "that environment" : "those environments"}.`;
   const [pendingWrites, setPendingWrites] = useState(0);
-  const memoryCurationUnavailable = targets.some(
-    (target) =>
-      target.environment.serverConfig.environment.capabilities.projectKnowledgeCuration !== true,
-  );
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
   const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
@@ -292,9 +272,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const write = (patch: ServerSettingsPatch) => {
-    if (patch.enableAssistedLearning !== undefined && assistedLearningUnavailableReason !== null)
-      return;
-    if (patch.enableMemoryCuration !== undefined && memoryCurationUnavailable) return;
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
       queuedPatch.current = {
@@ -626,34 +603,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "zack" ? (
               <>
-                <SettingsSection title={gt`Holographic memory`}>
-                  <SettingsSwitchRow
-                    icon="brain"
-                    label={gt`Save facts from finished runs`}
-                    subtitle={
-                      assistedLearningUnavailableReason ??
-                      gt`Completed runs are grouped into background learning batches. Your text generation model saves up to three cited facts per batch; eligible batches use at most one model call.`
-                    }
-                    value={uniform("enableAssistedLearning")}
-                    disabled={
-                      disabledFor("enableAssistedLearning") ||
-                      assistedLearningUnavailableReason !== null
-                    }
-                    onValueChange={(value) => write({ enableAssistedLearning: value })}
-                  />
-                  <SettingsSwitchRow
-                    icon="brain"
-                    label={gt`Curate project memories`}
-                    subtitle={
-                      memoryCurationUnavailable
-                        ? gt`Update the selected T3 Code servers to use memory curation.`
-                        : gt`Review agent memories within each project. Set aside task notes and link duplicates or replaced decisions, keeping the content and review reasons available to inspect or restore. Uses your text generation model.`
-                    }
-                    value={uniform("enableMemoryCuration")}
-                    disabled={disabledFor("enableMemoryCuration") || memoryCurationUnavailable}
-                    onValueChange={(value) => write({ enableMemoryCuration: value })}
-                  />
-                </SettingsSection>
                 <SettingsSection title={gt`LCM: conversation summaries`}>
                   <SettingsSwitchRow
                     icon="doc.text"

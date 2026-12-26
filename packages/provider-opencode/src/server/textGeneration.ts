@@ -26,12 +26,9 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateBranchName",
   "generateThreadTitle",
   "generateReviewGuide",
-  "generateKnowledgeCandidates",
   "generateConversationSummary",
   "generateModelEvaluation",
   "generateTranscriptionPostProcessing",
-  "checkFactStanding",
-  "curateProjectMemory",
 ]);
 
 const openCodeTextGenerationErrorContext = {
@@ -204,13 +201,8 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     input: TextGenerationOperations.Request<S>,
   ) {
     const blindEvaluation = input.operation === "generateModelEvaluation";
-    // The standing check gets the evaluator's isolation, without its exact-model checks.
-    const blind =
-      blindEvaluation ||
-      input.operation === "checkFactStanding" ||
-      input.operation === "curateProjectMemory";
     const isolated = BlindEvaluation.runsIsolated(input.operation);
-    if (isolated && input.operation !== "checkFactStanding") {
+    if (isolated) {
       yield* BlindEvaluation.validateBlindEvaluationSelection(
         input.modelSelection,
         input.operation,
@@ -312,7 +304,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
                 sessionID: session.data.id,
                 model: parsedModel,
                 // A custom agent brings its own prompt.
-                ...(selectedAgent && !blind ? { agent: selectedAgent } : {}),
+                ...(selectedAgent && !blindEvaluation ? { agent: selectedAgent } : {}),
                 ...(selectedVariant ? { variant: selectedVariant } : {}),
                 parts: [{ type: "text", text: input.prompt }, ...fileParts],
               },
@@ -366,7 +358,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           });
         }
         const responseParts = result.data?.parts ?? [];
-        if (blind && BlindEvaluation.hasBlindEvaluationPartActivity(responseParts)) {
+        if (blindEvaluation && BlindEvaluation.hasBlindEvaluationPartActivity(responseParts)) {
           return yield* new TextGenerationError({
             operation: input.operation,
             detail: "OpenCode reported tool activity during blind evaluation.",

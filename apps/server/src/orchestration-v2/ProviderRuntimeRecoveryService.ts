@@ -43,7 +43,6 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
-import { assistedLearningEffects } from "../project/knowledge/assistedLearningSchedule.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { queuedMessageOwner } from "./queuedMessageAuthor.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -655,7 +654,7 @@ export const make = Effect.gen(function* () {
           });
         }
       }
-      // History reads turn items, while summaries and automatic memory read messages independently.
+      // History reads turn items, while summaries read messages independently.
       for (const message of queuedMessages) {
         if (
           message.runId === null ||
@@ -1252,18 +1251,6 @@ export const make = Effect.gen(function* () {
               },
             ]
           : []),
-        // A run the restart cancelled settles here instead of through finalization or Stop.
-        ...(serverSettings === null
-          ? []
-          : runs.flatMap((run) =>
-              assistedLearningEffects({
-                settings: serverSettings,
-                projectId: projection.thread.projectId,
-                threadId: projection.thread.id,
-                runId: run.id,
-                status: "cancelled",
-              }),
-            )),
       ];
       const stoppedSessions = projection.providerSessions.filter(
         (candidate) => candidate.status !== "stopped" && candidate.status !== "error",

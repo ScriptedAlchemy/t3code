@@ -449,9 +449,7 @@ export function useComposerContextImport(input: {
                     ? existing.record.id
                     : undefined,
                 })
-              : existing?.kind === "thread" ||
-                  existing?.kind === "project-knowledge" ||
-                  existing?.kind === "environment"
+              : existing?.kind === "thread" || existing?.kind === "environment"
                 ? existing.record
                 : existing
                   ? (uploadedContextRecordFromDraft(existing) ?? undefined)
@@ -507,18 +505,6 @@ export function useComposerContextImport(input: {
             appendReference: false,
           });
           rewritten.set(record.contextId, previewAnnotationContextId(annotation.id));
-          break;
-        }
-        case "project-knowledge": {
-          if (
-            record.knowledge.environmentId !== environmentId ||
-            record.knowledge.projectId !== activeThread?.projectId
-          )
-            break;
-          useComposerDraftStore.getState().setKnowledgeContext(threadDraftTarget, record, {
-            appendReference: false,
-          });
-          rewritten.set(record.contextId, record.contextId);
           break;
         }
         case "thread": {

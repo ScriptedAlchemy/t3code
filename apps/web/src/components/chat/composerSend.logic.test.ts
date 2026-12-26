@@ -1,5 +1,4 @@
-import { EnvironmentId, ProjectId, ProjectFactId, ThreadId } from "@t3tools/contracts";
-import { projectKnowledgeContextRecord } from "@t3tools/client-runtime/projectKnowledge";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "@rstest/core";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
@@ -7,39 +6,12 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   composerDraftContentChanged,
   multipleModelSendBlock,
-  knowledgeContextSendBlock,
   environmentsReadingEveryThread,
 } from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
-
-describe("knowledgeContextSendBlock", () => {
-  const projectId = ProjectId.make("project");
-  const record = projectKnowledgeContextRecord({
-    environmentId: local,
-    projectId,
-    selections: [{ kind: "fact", factId: ProjectFactId.make("fact"), revision: 1 }],
-    maxBytes: 48000,
-  });
-  it.each([
-    { environmentId: remote, projectId },
-    { environmentId: local, projectId: ProjectId.make("other-project") },
-  ])("blocks sending knowledge from a different scope (%o)", (scope) => {
-    expect(knowledgeContextSendBlock({ ...scope, knowledgeContexts: [record] })).toMatch(
-      /another machine or project.*Remove it.*attach/s,
-    );
-  });
-  it("allows matching knowledge and drafts without memory", () => {
-    expect(
-      knowledgeContextSendBlock({ environmentId: local, projectId, knowledgeContexts: [record] }),
-    ).toBeNull();
-    expect(
-      knowledgeContextSendBlock({ environmentId: remote, projectId, knowledgeContexts: [] }),
-    ).toBeNull();
-  });
-});
 
 it("detects draft edits during upload preparation without treating upload metadata as an edit", () => {
   const image = {

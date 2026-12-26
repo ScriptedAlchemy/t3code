@@ -20,15 +20,9 @@ import {
 import type { ProviderTextGeneration, ProviderTextGenerationRuntime } from "./textGeneration.ts";
 import { buildModelEvaluationPrompt, validateModelEvaluationVerdict } from "./modelEvaluation.ts";
 import {
-  buildProjectMemoryCurationPrompt,
-  validateProjectMemoryCuration,
-} from "./textGenerationCuration.ts";
-import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildConversationSummaryPrompt,
-  buildFactStandingCheckPrompt,
-  buildKnowledgeCandidatesPrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
@@ -216,9 +210,7 @@ export const decodeJsonReply = <S extends Schema.Top>(
 ) => {
   const decodeOutput = Schema.decodeEffect(
     Schema.fromJsonString(request.outputSchema),
-    request.operation === "generateModelEvaluation" || request.operation === "curateProjectMemory"
-      ? { onExcessProperty: "error" }
-      : undefined,
+    request.operation === "generateModelEvaluation" ? { onExcessProperty: "error" } : undefined,
   );
   const trimmed = text.trim();
   const values = isJson(trimmed) ? [] : topLevelJsonValues(trimmed);
@@ -404,39 +396,6 @@ export function fromRunner(
     });
   });
 
-  const generateKnowledgeCandidates: ProviderTextGeneration["generateKnowledgeCandidates"] =
-    Effect.fn(`${name}.generateKnowledgeCandidates`)(function* (input) {
-      return yield* run({
-        operation: "generateKnowledgeCandidates",
-        cwd: input.cwd,
-        modelSelection: input.modelSelection,
-        ...buildKnowledgeCandidatesPrompt(input),
-      });
-    });
-
-  // Fails closed: an omitted, repeated or out-of-range ref, or a standing statement that does not
-  // name what it refers to, is stored as set aside. A reply off the schema fails the call instead.
-  const checkFactStanding: ProviderTextGeneration["checkFactStanding"] = Effect.fn(
-    `${name}.checkFactStanding`,
-  )(function* (input) {
-    if (input.statements.length === 0) return { verdicts: [] };
-    const { results } = yield* run({
-      operation: "checkFactStanding",
-      cwd: input.cwd,
-      modelSelection: input.modelSelection,
-      ...buildFactStandingCheckPrompt(input.statements),
-    });
-    const answers = new Map<number, (typeof results)[number] | null>();
-    for (const result of results) answers.set(result.ref, answers.has(result.ref) ? null : result);
-    return {
-      verdicts: input.statements.map((_, index) => {
-        const answer = answers.get(index + 1);
-        if (!answer) return "task" as const;
-        return answer.verdict === "standing" && !answer.selfContained ? "task" : answer.verdict;
-      }),
-    };
-  });
-
   const generateConversationSummary: ProviderTextGeneration["generateConversationSummary"] =
     Effect.fn(`${name}.generateConversationSummary`)(function* (input) {
       if (options.supportsConversationSummary === false) {
@@ -454,40 +413,6 @@ export function fromRunner(
       });
     });
 
-  const curateProjectMemory: ProviderTextGeneration["curateProjectMemory"] = Effect.fn(
-    `${name}.curateProjectMemory`,
-  )(function* (input) {
-    if (options.supportsBlindEvaluation !== true) {
-      return yield* new TextGenerationError({
-        operation: "curateProjectMemory",
-        detail:
-          "This provider cannot isolate memory curation from tools and workspace instructions.",
-      });
-    }
-    if (!validateProjectMemoryCuration([], input.facts)) {
-      return yield* new TextGenerationError({
-        operation: "curateProjectMemory",
-        detail: "The memory review exceeds its budget or contains duplicate fact ids.",
-      });
-    }
-    if (input.facts.length === 0) return { decisions: [] };
-    const result = yield* run({
-      operation: "curateProjectMemory",
-      cwd: input.cwd,
-      modelSelection: input.modelSelection,
-      ...buildProjectMemoryCurationPrompt(input.facts),
-    });
-    if (!validateProjectMemoryCuration(result.decisions, input.facts)) {
-      return yield* new TextGenerationError({
-        operation: "curateProjectMemory",
-        detail:
-          "The curator returned unsupported facts, revisions, or unsafe retirement decisions.",
-        kind: "invalid-output",
-      });
-    }
-    return result;
-  });
-
   return {
     supportedOperations: supportedTextGenerationOperations(options),
     generateCommitMessage,
@@ -495,11 +420,8 @@ export function fromRunner(
     generateBranchName,
     generateThreadTitle,
     generateReviewGuide,
-    generateKnowledgeCandidates,
     generateConversationSummary,
     generateModelEvaluation,
     generateTranscriptionPostProcessing,
-    checkFactStanding,
-    curateProjectMemory,
   } satisfies ProviderTextGenerationRuntime;
 }

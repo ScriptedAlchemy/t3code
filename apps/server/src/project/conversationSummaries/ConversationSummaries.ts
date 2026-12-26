@@ -62,8 +62,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
-import * as ProjectKnowledge from "../knowledge/ProjectKnowledge.ts";
-import { deliveredKnowledgeForHistory } from "../knowledge/composer.ts";
+import { makeReadMessageSources } from "./messageSources.ts";
 import {
   type ConversationSummaryPlanError,
   isConversationSummaryPlanError,
@@ -295,7 +294,7 @@ const make = Effect.gen(function* () {
   const crypto = yield* Digest.Digest;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+  const readMessageSources = yield* makeReadMessageSources;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const planner = yield* selectedConversationSummaryPlanner;
@@ -466,7 +465,7 @@ const make = Effect.gen(function* () {
       (source): source is Extract<ConversationSummaryRangeRef, { kind: "message" }> =>
         source.kind === "message",
     );
-    const messageResults = yield* knowledge.readSources({
+    const messageResults = yield* readMessageSources({
       ...input,
       sources: messages.map(({ messageId }) => ({ messageId })),
     });
@@ -1935,11 +1934,6 @@ const make = Effect.gen(function* () {
             item,
           ]),
         );
-        const itemByMessage = new Map(
-          items.flatMap((item) =>
-            item.messageId === null ? [] : [[item.messageId, item] as const],
-          ),
-        );
         if (itemBySource.size === 0) continue;
         const rows = yield* loadThreadSummaries(projectId, threadId);
         const uncarried = yield* coveredUncarriedSources(
@@ -1991,18 +1985,6 @@ const make = Effect.gen(function* () {
               );
         for (const group of order.map((index) => groups[index]!)) {
           const sourceItems = sourceItemsOf(group);
-          // A roll-up's evidence would be that of hundreds of items and never fit beside it.
-          const evidence = group.nodes.every((node) => node.depth === 0)
-            ? yield* deliveredKnowledgeForHistory({
-                projectId,
-                messages: sourceItems.flatMap((item) =>
-                  item.kind === "user_message" || item.kind === "assistant_message"
-                    ? [{ ...item, kind: item.kind, threadId }]
-                    : [],
-                ),
-                userItemId: (messageId) => itemByMessage.get(messageId)?.itemId,
-              }).pipe(Effect.provideService(ProjectKnowledge.ProjectKnowledge, knowledge))
-            : undefined;
           const nodes = group.nodes.flatMap((node) => summaries.get(node.row.id) ?? []);
           if (nodes.length !== group.nodes.length) continue;
           offered.push({
@@ -2010,25 +1992,8 @@ const make = Effect.gen(function* () {
             projectId: nodes[0]!.projectId,
             threadId: nodes[0]!.threadId,
             ...(nodes.length > 1 ? { summaryIds: nodes.map((summary) => summary.id) } : {}),
-            text: [
-              ...nodes.map(renderSummaryForHandoff),
-              ...sourceItems.flatMap((item) => {
-                const attached = evidence?.textByItem.get(item.itemId);
-                return attached === undefined
-                  ? []
-                  : [`[Summary source item=${item.itemId}]\n${attached}`];
-              }),
-            ].join("\n\n"),
+            text: nodes.map(renderSummaryForHandoff).join("\n\n"),
             coveredItemIds: sourceItems.map((item) => item.itemId),
-            ...(evidence === undefined
-              ? {}
-              : {
-                  knowledgeFactIds: [
-                    ...new Set(
-                      sourceItems.flatMap((item) => evidence.factIdsByItem.get(item.itemId) ?? []),
-                    ),
-                  ],
-                }),
           });
           if (offered.length >= HANDOFF_CANDIDATE_LIMIT) break;
         }

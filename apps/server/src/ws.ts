@@ -1,6 +1,5 @@
 import * as PstackPack from "./pstack/PstackPack.ts";
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
-import * as ProjectKnowledge from "./project/knowledge/ProjectKnowledge.ts";
 import * as ConversationSummaries from "./project/conversationSummaries/ConversationSummaries.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
@@ -167,7 +166,6 @@ import {
   type WorkspaceListFoldersResult,
   WS_METHODS,
   WsRpcGroup,
-  WsProjectKnowledgeRpcGroup,
   WsConversationSummariesRpcGroup,
   WsModelEvaluationsRpcGroup,
   WsExternalHistoryRpcGroup,
@@ -1304,14 +1302,6 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumenta
 const ServerCoreWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.projectCodeQuery,
   WS_METHODS.projectCodeFileHistory,
-  WS_METHODS.projectKnowledgeSearch,
-  WS_METHODS.projectKnowledgeList,
-  WS_METHODS.projectKnowledgeReadSource,
-  WS_METHODS.projectKnowledgePrepareContext,
-  WS_METHODS.projectKnowledgeReadDeliveries,
-  WS_METHODS.projectKnowledgeMutate,
-  WS_METHODS.projectKnowledgeReadFact,
-  WS_METHODS.projectKnowledgeStatus,
   WS_METHODS.conversationSummariesList,
   WS_METHODS.conversationSummariesDescribe,
   WS_METHODS.conversationSummariesExpand,
@@ -1343,26 +1333,6 @@ const layerModelEvaluationsRpc = WsModelEvaluationsRpcGroup.middleware(
     return {
       [WS_METHODS.modelEvaluationsList]: (input) => evaluations.list(input),
       [WS_METHODS.modelEvaluationsClear]: (input) => evaluations.clear(input),
-    };
-  }),
-);
-const layerKnowledgeRpc = WsProjectKnowledgeRpcGroup.middleware(
-  RpcInstrumentation.RpcInstrumentation,
-).toLayer(
-  Effect.gen(function* () {
-    const projectKnowledge = yield* ProjectKnowledge.ProjectKnowledge;
-    return {
-      [WS_METHODS.projectKnowledgeSearch]: (input) => projectKnowledge.search(input),
-      [WS_METHODS.projectKnowledgeList]: (input) => projectKnowledge.list(input),
-      [WS_METHODS.projectKnowledgeReadSource]: (input) => projectKnowledge.readSource(input),
-      [WS_METHODS.projectKnowledgePrepareContext]: (input) =>
-        projectKnowledge.prepareContext(input),
-      [WS_METHODS.projectKnowledgeReadDeliveries]: (input) =>
-        projectKnowledge.readDeliveries(input),
-      [WS_METHODS.projectKnowledgeMutate]: (input) =>
-        projectKnowledge.mutateWithHints(input, { kind: "user" }),
-      [WS_METHODS.projectKnowledgeReadFact]: (input) => projectKnowledge.readFact(input),
-      [WS_METHODS.projectKnowledgeStatus]: (input) => projectKnowledge.status(input),
     };
   }),
 );
@@ -3723,7 +3693,6 @@ const layerWsRpc = (
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
   Layer.mergeAll(
-    layerKnowledgeRpc,
     layerConversationSummariesRpc,
     layerModelEvaluationsRpc,
     layerExternalHistoryRpc,

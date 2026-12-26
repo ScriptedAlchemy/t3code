@@ -282,8 +282,6 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       const feature = operation === "generateFeature";
       // One sandboxed request on exactly the selected model: no fallback and no retries.
       const evaluating = feature || operation === "generateModelEvaluation";
-      const blind =
-        evaluating || operation === "checkFactStanding" || operation === "curateProjectMemory";
       if (evaluating && !isExplicitCursorModel(modelSelection.model)) {
         return yield* new TextGenerationError({
           operation,
@@ -326,7 +324,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           model: resolvedModel,
           cwd,
           stateRoot,
-          blind,
+          blind: evaluating,
           evaluating,
           beforeDispatch: beforeDispatch?.pipe(
             Effect.mapError(
@@ -377,7 +375,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           apiKey,
           model: resolvedModel,
           cwd,
-          blind,
+          blind: evaluating,
           evaluating,
           beforeSend: beforeDispatch,
           mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),

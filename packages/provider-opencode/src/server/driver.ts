@@ -247,11 +247,6 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateReviewGuide(input),
         v2: v2.generateReviewGuide(input),
       }),
-    generateKnowledgeCandidates: (input) =>
-      byOpenCodeRuntime(resolve, {
-        v1: v1.generateKnowledgeCandidates(input),
-        v2: v2.generateKnowledgeCandidates(input),
-      }),
     generateConversationSummary: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateConversationSummary(input),
@@ -266,16 +261,6 @@ function selectOpenCodeRuntimeTextGeneration(
       byOpenCodeRuntime(resolve, {
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
-      }),
-    curateProjectMemory: (input) =>
-      byOpenCodeRuntime(resolve, {
-        v1: v1.curateProjectMemory(input),
-        v2: v2.curateProjectMemory(input),
-      }),
-    checkFactStanding: (input) =>
-      byOpenCodeRuntime(resolve, {
-        v1: v1.checkFactStanding(input),
-        v2: v2.checkFactStanding(input),
       }),
   };
 }

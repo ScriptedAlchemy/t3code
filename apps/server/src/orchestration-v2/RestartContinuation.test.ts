@@ -206,7 +206,6 @@ it.effect.each([
           Layer.mergeAll(
             ServerSettings.layerTest({
               continueThreadsAfterServerUpdate: enabled,
-              enableAssistedLearning: false,
               projectSettingsOverrides:
                 projectOverride === undefined
                   ? {}
@@ -350,7 +349,6 @@ it.effect.each(["running", "waiting"])(
           Layer.mergeAll(
             ServerSettings.layerTest({
               continueThreadsAfterServerUpdate: true,
-              enableAssistedLearning: false,
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getRecoveryThreadIds: () => Effect.succeed([threadId]),
@@ -578,7 +576,6 @@ it.effect.each([
             Layer.mergeAll(
               ServerSettings.layerTest({
                 continueThreadsAfterServerUpdate: true,
-                enableAssistedLearning: false,
               }),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getRecoveryThreadIds: () => Effect.succeed([threadId]),

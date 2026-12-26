@@ -46,7 +46,6 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
-import { AssistedLearningRunner } from "../project/knowledge/assistedLearningSchedule.ts";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import { modelEvaluationEffects } from "../modelEvaluations/modelEvaluationSchedule.ts";
 import {
@@ -54,59 +53,55 @@ import {
   ConversationSummaryRuntime,
   conversationSummaryEffect,
 } from "../project/conversationSummaries/conversationSummarySchedule.ts";
-import {
-  DeliveryScrubRunner,
-  deliveryScrubEffect,
-} from "../project/knowledge/deliveryScrubSchedule.ts";
 
-it.effect("coalesces delivery scrub roots and resumes bounded pages after process loss", () =>
+const threadId = ThreadId.make("thread:effect-worker-restart");
+
+it.effect("finishes project memory work that an earlier version left queued", () =>
   Effect.gen(function* () {
-    const pages = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
-    const projectId = ProjectId.make("project:scrub-pages");
-    const root = deliveryScrubEffect({ projectId, removalId: "removal:1" });
-    const duplicate = deliveryScrubEffect({ projectId, removalId: "removal:2" });
-    const runner = Layer.succeed(DeliveryScrubRunner, {
-      scrubPage: ({ afterId }) =>
-        Ref.update(pages, (values) => [...values, afterId]).pipe(
-          Effect.as(afterId === undefined ? "delivery:page-1" : null),
-        ),
-    });
-    const dependencies = Layer.merge(
-      EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-      Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, { execute: () => Effect.void }),
-    );
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
     const layer = Layer.fresh(EffectWorker.layer).pipe(
-      Layer.provideMerge(dependencies),
-      Layer.provide(runner),
+      Layer.provideMerge(
+        Layer.merge(
+          EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          layerExecutorFor({ events }),
+        ),
+      ),
     );
     yield* Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      yield* outbox.enqueue([root, duplicate]);
-      assert.isTrue(Option.isNone(yield* outbox.get(duplicate.id)));
-      assert.isTrue(yield* worker.runOnce({ lane: "maintenance" }));
-      assert.deepEqual(yield* Ref.get(pages), [undefined]);
-      const continuation = deliveryScrubEffect({
-        projectId,
-        removalId: "removal:1",
-        afterId: "delivery:page-1",
-      });
-      yield* outbox.enqueue([continuation]);
-      const claimed = yield* outbox.claimNext({
-        workerId: "lost-worker",
-        lane: "maintenance",
-      });
-      assert.isTrue(Option.isSome(claimed));
-      assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, { requeued: 1, cancelled: 0 });
-      assert.equal(yield* worker.drain(), 1);
-      assert.deepEqual(yield* Ref.get(pages), [undefined, "delivery:page-1"]);
-      yield* outbox.enqueue([root, continuation]);
-      assert.equal(yield* worker.drain(), 0);
+      yield* outbox.enqueue([
+        {
+          id: "effect:project-knowledge.extract:old",
+          commandId: CommandId.make("command:old-extract"),
+          threadId,
+          request: {
+            type: "project-knowledge.extract",
+            runId: RunId.make("run:old"),
+            runOutcome: "completed",
+          },
+        },
+        {
+          id: "effect:project-knowledge.scrub-deliveries:old",
+          commandId: CommandId.make("command:old-scrub"),
+          threadId: ThreadId.make("project-knowledge:project"),
+          request: {
+            type: "project-knowledge.scrub-deliveries",
+            projectId: ProjectId.make("project"),
+            removalId: "1",
+            afterId: "delivery",
+          },
+        },
+      ]);
+      assert.equal(yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain(), 2);
+      for (const id of [
+        "effect:project-knowledge.extract:old",
+        "effect:project-knowledge.scrub-deliveries:old",
+      ])
+        assert.equal(Option.getOrThrow(yield* outbox.get(id)).status, "succeeded");
+      assert.deepEqual(yield* Ref.get(events), []);
     }).pipe(Effect.provide(layer));
   }),
 );
-
-const threadId = ThreadId.make("thread:effect-worker-restart");
 
 it.effect(
   "continues bounded summary passes without a new turn and resumes after process loss",
@@ -476,56 +471,6 @@ it.effect.each(["turns", "maintenance"] as const)(
     }),
 );
 
-it.effect("admits turns while delivery scrub is held and retains the next removal", () =>
-  Effect.gen(function* () {
-    const entered = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const turns = yield* Ref.make(0);
-    const projectId = ProjectId.make("project:scrub-held");
-    const root = deliveryScrubEffect({ projectId, removalId: "held:1" });
-    const next = deliveryScrubEffect({ projectId, removalId: "held:2" });
-    const runner = Layer.succeed(DeliveryScrubRunner, {
-      scrubPage: () =>
-        Deferred.succeed(entered, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.as(null),
-        ),
-    });
-    const dependencies = Layer.merge(
-      EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-      Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
-        execute: () => Ref.update(turns, (count) => count + 1),
-      }),
-    );
-    const layer = Layer.fresh(EffectWorker.layer).pipe(
-      Layer.provideMerge(dependencies),
-      Layer.provide(runner),
-    );
-    yield* Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      yield* outbox.enqueue([root]);
-      yield* worker.runOnce({ lane: "maintenance" }).pipe(Effect.forkScoped);
-      yield* Deferred.await(entered);
-      yield* outbox.enqueue([
-        next,
-        {
-          id: "effect:scrub-turn",
-          commandId: CommandId.make("command:scrub-turn"),
-          threadId: root.threadId,
-          request: { type: "provider-turn.start", runId: RunId.make("run:scrub-turn") },
-        },
-      ]);
-      assert.isTrue(Option.isSome(yield* outbox.get(next.id)));
-      assert.isTrue(yield* worker.runOnce({ lane: "turns" }));
-      assert.equal(yield* Ref.get(turns), 1);
-      assert.isFalse(yield* Deferred.isDone(release));
-      yield* Deferred.succeed(release, undefined);
-      yield* outbox.awaitSettled(root.id);
-      assert.equal(yield* worker.drain(), 1);
-    }).pipe(Effect.provide(layer));
-  }),
-);
 const providerThreadId = ProviderThreadId.make("provider-thread:effect-worker-restart");
 const runId = RunId.make("run:effect-worker-restart");
 const { layerAll: layerPersistence } = makePersistenceLayers();
@@ -593,66 +538,52 @@ it.effect(
     }),
 );
 
-it.effect.each(["project-knowledge.extract", "conversation-summary.generate"] as const)(
-  "starts a follow-up turn while %s is held",
-  (maintenance) =>
-    Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const events = yield* Ref.make<ReadonlyArray<string>>([]);
-      const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
-      const hold = Deferred.succeed(entered, undefined).pipe(
-        Effect.andThen(Deferred.await(release)),
-      );
-      const runners = Layer.merge(
-        Layer.succeed(AssistedLearningRunner, {
-          extractRun: () => hold,
-          enqueueRun: () => hold,
-          drainDue: Effect.void,
-        }),
-        Layer.succeed(ConversationSummaryRuntime, {
-          stalledThreads: () => Effect.succeed([]),
-          hasPendingPass: () => Effect.succeed(false),
-          summarizeThread: () => hold.pipe(Effect.as({ hasMore: false })),
-          forHandoff: () => Effect.succeed([]),
-        }),
-      );
-      const dependencies = Layer.merge(outboxLayer, layerExecutorFor({ events }));
-      const layer = Layer.fresh(EffectWorker.layer).pipe(
-        Layer.provideMerge(dependencies),
-        Layer.provide(runners),
-      );
-      yield* Effect.gen(function* () {
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        yield* outbox.enqueue([
-          {
-            id: "effect:held-maintenance",
-            commandId: CommandId.make("command:held-maintenance"),
-            threadId,
-            request:
-              maintenance === "project-knowledge.extract"
-                ? { type: maintenance, runId, runOutcome: "completed" }
-                : { type: maintenance, runId },
-          },
-        ]);
-        yield* worker.runOnce({ lane: "maintenance" }).pipe(Effect.forkScoped);
-        yield* Deferred.await(entered);
-        yield* outbox.enqueue([
-          {
-            id: "effect:follow-up",
-            commandId: CommandId.make("command:follow-up"),
-            threadId,
-            request: { type: "provider-turn.start", runId: RunId.make("run:follow-up") },
-          },
-        ]);
-        assert.isTrue(yield* worker.runOnce({ lane: "turns" }));
-        assert.deepEqual(yield* Ref.get(events), ["start"]);
-        assert.isFalse(yield* Deferred.isDone(release));
-        yield* Deferred.succeed(release, undefined);
-        yield* outbox.awaitSettled("effect:held-maintenance");
-      }).pipe(Effect.provide(layer));
-    }),
+it.effect("starts a follow-up turn while a conversation summary is held", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+    const hold = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    const runners = Layer.succeed(ConversationSummaryRuntime, {
+      stalledThreads: () => Effect.succeed([]),
+      hasPendingPass: () => Effect.succeed(false),
+      summarizeThread: () => hold.pipe(Effect.as({ hasMore: false })),
+      forHandoff: () => Effect.succeed([]),
+    });
+    const dependencies = Layer.merge(outboxLayer, layerExecutorFor({ events }));
+    const layer = Layer.fresh(EffectWorker.layer).pipe(
+      Layer.provideMerge(dependencies),
+      Layer.provide(runners),
+    );
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* outbox.enqueue([
+        {
+          id: "effect:held-maintenance",
+          commandId: CommandId.make("command:held-maintenance"),
+          threadId,
+          request: { type: "conversation-summary.generate", runId },
+        },
+      ]);
+      yield* worker.runOnce({ lane: "maintenance" }).pipe(Effect.forkScoped);
+      yield* Deferred.await(entered);
+      yield* outbox.enqueue([
+        {
+          id: "effect:follow-up",
+          commandId: CommandId.make("command:follow-up"),
+          threadId,
+          request: { type: "provider-turn.start", runId: RunId.make("run:follow-up") },
+        },
+      ]);
+      assert.isTrue(yield* worker.runOnce({ lane: "turns" }));
+      assert.deepEqual(yield* Ref.get(events), ["start"]);
+      assert.isFalse(yield* Deferred.isDone(release));
+      yield* Deferred.succeed(release, undefined);
+      yield* outbox.awaitSettled("effect:held-maintenance");
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 it.effect.each(["provider-turn.start", "thread-title.generate"] as const)(

@@ -300,66 +300,6 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       ),
   );
 
-  it.effect("extracts and checks memory without checkout instructions or customizations", () =>
-    Effect.gen(function* () {
-      const isolation = {
-        cwdMustNotBe: process.cwd(),
-        argsMustContain: "--safe-mode --setting-sources",
-        // `--disallowedTools *` also blocks the tool Claude uses to return structured_output.
-        argsMustNotContain: "--bare\n--disallowedTools",
-      };
-      const modelSelection = {
-        instanceId: ProviderInstanceId.make("claudeAgent"),
-        model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
-      };
-      yield* withFakeClaudeEnv(
-        { ...isolation, output: JSON.stringify({ structured_output: { candidates: [] } }) },
-        (textGeneration) =>
-          textGeneration.generateKnowledgeCandidates({
-            cwd: process.cwd(),
-            modelSelection,
-            runOutcome: "completed",
-            messages: [
-              { ref: "M1", role: "user", text: "Use concise explanations in this project." },
-            ],
-          }),
-      );
-      const checked = yield* withFakeClaudeEnv(
-        {
-          ...isolation,
-          output: JSON.stringify({
-            structured_output: { results: [{ ref: 1, verdict: "standing", selfContained: true }] },
-          }),
-        },
-        (textGeneration) =>
-          textGeneration.checkFactStanding({
-            cwd: process.cwd(),
-            modelSelection,
-            statements: [{ kind: "convention", content: "Use concise explanations in Acme." }],
-          }),
-      );
-      expect(checked.verdicts).toEqual(["standing"]);
-      yield* withFakeClaudeEnv(
-        { ...isolation, output: JSON.stringify({ structured_output: { decisions: [] } }) },
-        (textGeneration) =>
-          textGeneration.curateProjectMemory({
-            cwd: process.cwd(),
-            modelSelection,
-            facts: [
-              {
-                id: "fact",
-                revision: 1,
-                kind: "convention",
-                content: "Acme uses pnpm.",
-                sources: [],
-                protected: false,
-              },
-            ],
-          }),
-      );
-    }),
-  );
-
   it.effect("summarizes conversations without checkout instructions or customizations", () =>
     withFakeClaudeEnv(
       {

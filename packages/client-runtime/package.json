@@ -875,10 +875,6 @@
       "types": "./src/conversationSummaries/index.ts",
       "default": "./src/conversationSummaries/index.ts"
     },
-    "./projectKnowledge": {
-      "types": "./src/projectKnowledge/index.ts",
-      "default": "./src/projectKnowledge/index.ts"
-    },
     "./composerModelMentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"

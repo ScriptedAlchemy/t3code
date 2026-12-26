@@ -1,19 +1,14 @@
 import "../../index.css";
 import { RegistryContext } from "@effect/atom-react";
 import {
-  CommandId,
   EnvironmentId,
-  ProjectFactId,
   ProjectId,
   ThreadId,
-  type ProjectFact,
   type ProjectFileHistoryResult,
-  type ProjectKnowledgeSearchResult,
   type ProjectCodeCoverage,
   type ProjectCodeQueryInput,
   type ProjectCodeQueryResult,
   type ProjectCodeSymbol,
-  type ProjectKnowledgeSearchInput,
 } from "@t3tools/contracts";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { expect, it, rs } from "@rstest/core";
@@ -22,9 +17,7 @@ import { render } from "../../../test/render";
 const state = rs.hoisted(() => ({
   results: new Map<string, unknown>(),
   queries: [] as Array<{ environmentId: string; input: unknown }>,
-  searches: [] as Array<{ environmentId: string; input: ProjectKnowledgeSearchInput }>,
-  searchAtoms: new Map<string, unknown>(),
-  capabilities: { projectCode: true, projectKnowledge: true } as Record<string, boolean>,
+  capabilities: { projectCode: true } as Record<string, boolean>,
   canReadThreads: true,
   deniedEnvironment: null as EnvironmentId | null,
 }));
@@ -77,27 +70,6 @@ rs.mock(
               Atom.make(state.canReadThreads && environmentId !== state.deniedEnvironment),
           },
         ),
-      },
-    }) as never,
-);
-rs.mock(
-  import("../../state/projectKnowledge"),
-  () =>
-    ({
-      projectKnowledge: {
-        search: (target: { environmentId: string; input: ProjectKnowledgeSearchInput }) => {
-          const key = JSON.stringify(target);
-          if (!state.searchAtoms.has(key)) {
-            state.searches.push(target);
-            state.searchAtoms.set(
-              key,
-              state.results.get(`decisions:${target.input.factCursor?.offset ?? 0}`) ??
-                state.results.get("decisions") ??
-                Atom.make(AsyncResult.initial(true)),
-            );
-          }
-          return state.searchAtoms.get(key);
-        },
       },
     }) as never,
 );
@@ -183,11 +155,8 @@ const edge = (source: string, line: number | null) => ({
 
 function setup(outline: ProjectCodeQueryResult) {
   state.queries.length = 0;
-  state.searches.length = 0;
-  state.searchAtoms.clear();
   state.capabilities = {
     projectCode: true,
-    projectKnowledge: true,
     projectCodeFreshness: true,
     projectCodeTests: true,
     projectCodeFileHistory: true,
@@ -309,59 +278,6 @@ const renderSection = (registry: AtomRegistry.AtomRegistry, relativePath = "src/
     </RegistryContext.Provider>,
   );
 
-const fact = (id: string, entities: ReadonlyArray<string>, content: string): ProjectFact => ({
-  id: ProjectFactId.make(id),
-  projectId: ProjectId.make("project"),
-  origin: { kind: "user" },
-  kind: "decision",
-  revision: 1,
-  trust: 0.8,
-  retrievalCount: 0,
-  createdAt: "2026-10-01T00:00:00.000Z",
-  updatedAt: "2026-10-01T00:00:00.000Z",
-  content,
-  entities: [...entities],
-  tags: [],
-  sources: [],
-  status: "saved",
-  forgottenAt: null,
-});
-
-it("matches decisions by this file's path and symbol names, warning that names are not identities", async () => {
-  const registry = setup(result("symbols", { nodes: [greet] }));
-  const search: ProjectKnowledgeSearchResult = {
-    messages: { matches: [] },
-    facts: {
-      state: "available",
-      coverage: "complete",
-      nextCursor: null,
-      matches: [
-        {
-          fact: fact("by-path", ["src/defs.ts"], "Defs stay dependency free."),
-          score: {} as never,
-        },
-        { fact: fact("by-name", ["greet"], "Greetings are localized."), score: {} as never },
-      ],
-    },
-  };
-  state.results.set("decisions", Atom.make(AsyncResult.success(search)));
-  await using screen = await renderSection(registry);
-  await screen.getByRole("button", { name: "Code relationships" }).click();
-  await screen.getByRole("button", { name: "Decisions", exact: true }).click();
-
-  await expect.element(screen.getByText("Defs stay dependency free.")).toBeVisible();
-  await expect.element(screen.getByText("matched by path src/defs.ts")).toBeVisible();
-  await expect.element(screen.getByText("matched by name greet")).toBeVisible();
-  await expect.element(screen.getByText(/Name, not identity/)).toBeVisible();
-  // The symbol names come from the outline, so the search waits for it and names both.
-  expect(state.searches).toHaveLength(1);
-  expect(state.searches[0]!.input).toMatchObject({
-    projectId: "project",
-    entities: ["src/defs.ts", "defs.ts", "greet"],
-    entityMatch: "any",
-  });
-});
-
 it("lists prior work as present at checkpoint and opens the thread", async () => {
   const registry = setup(result("symbols", { nodes: [greet] }));
   const history: ProjectFileHistoryResult = {
@@ -431,9 +347,6 @@ it("offers only the views this connection and server can answer", async () => {
   expect(
     within(screen.container).queryAllByRole("button", { name: accessibleName("Prior work", true) }),
   ).toHaveLength(0);
-  expect(
-    within(screen.container).queryAllByRole("button", { name: accessibleName("Decisions", true) }),
-  ).toHaveLength(0);
 });
 
 it("shows a static index badge and tests reaching the selected symbol", async () => {
@@ -486,7 +399,7 @@ it("shows a static index badge and tests reaching the selected symbol", async ()
 
 it("does not request unsupported freshness, tests or prior work and explains the server update", async () => {
   const registry = setup(result("symbols", { nodes: [greet] }));
-  state.capabilities = { projectCode: true, projectKnowledge: true };
+  state.capabilities = { projectCode: true };
   await using screen = await renderSection(registry);
   await screen.getByRole("button", { name: "Code relationships" }).click();
   await screen.getByRole("button", { name: /^greet/ }).click();
@@ -499,60 +412,4 @@ it("does not request unsupported freshness, tests or prior work and explains the
       ["symbols", "callers"].includes((input as ProjectCodeQueryInput).query?.operation),
     ),
   ).toBe(true);
-});
-
-it("requests a bounded decisions page and appends more facts without reinforcing retrieval", async () => {
-  const registry = setup(result("symbols", { nodes: [greet] }));
-  const page = (
-    matches: ProjectFact[],
-    nextCursor: { requestId: CommandId; offset: number } | null,
-  ): ProjectKnowledgeSearchResult => ({
-    messages: { matches: [] },
-    facts: {
-      state: "available",
-      coverage: "complete",
-      nextCursor,
-      matches: matches.map((fact) => ({ fact, score: {} as never })),
-    },
-  });
-  const first = fact("first", ["src/defs.ts"], "First decision.");
-  const second = fact("second", ["greet"], "Second decision.");
-  const cursor = { requestId: CommandId.make("root-search"), offset: 10 };
-  state.results.set("decisions:0", Atom.make(AsyncResult.success(page([first, second], cursor))));
-  state.results.set(
-    "decisions:10",
-    Atom.make(
-      AsyncResult.success(page([second, fact("third", ["defs.ts"], "Third decision.")], null)),
-    ),
-  );
-  await using screen = await renderSection(registry);
-  await screen.getByRole("button", { name: "Code relationships" }).click();
-  await screen.getByRole("button", { name: "Decisions", exact: true }).click();
-  expect(state.searches[0]!.input).toMatchObject({
-    limit: 10,
-    messageLimit: 1,
-    recordRetrieval: false,
-  });
-  await expect.element(screen.getByText("First decision.")).toBeVisible();
-  await expect.element(screen.getByText("Second decision.")).toBeVisible();
-  await screen.getByRole("button", { name: "Show more", exact: true }).click();
-  await expect.element(screen.getByText("Third decision.")).toBeVisible();
-  await expect.element(screen.getByText("First decision.")).toBeVisible();
-  expect(
-    within(
-      within(screen.container).getByRole("list", {
-        name: accessibleName("Decisions for this file", false),
-      }),
-    ).queryAllByRole("listitem"),
-  ).toHaveLength(3);
-  expect(state.searches[1]!.input).toMatchObject({
-    factCursor: cursor,
-    limit: 10,
-    messageLimit: 1,
-    recordRetrieval: false,
-  });
-  expect(state.searches[1]!.input.requestId).not.toBe(state.searches[0]!.input.requestId);
-  expect(
-    within(screen.container).queryByRole("button", { name: accessibleName("Show more", true) }),
-  ).toBeNull();
 });

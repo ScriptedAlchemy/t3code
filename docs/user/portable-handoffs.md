@@ -11,10 +11,6 @@ When you switch providers mid-thread, continue after a portable restart, or fork
 - Reasoning traces, raw tool-call state, and attachments are not copied.
 - Omitted history is referenced so the agent can retrieve saved messages on demand using T3 Code's thread-reading tool. Still, repeat any critical constraint in your next message if you want to be sure.
 
-Project knowledge referenced in an earlier message travels with that message exactly as it was
-sent, even if the fact has since been edited. Forgotten facts are removed, and excerpts whose
-sources were removed or changed are withheld. Retained knowledge counts toward the same history budget.
-
 The handoff includes references to omitted history. The agent can use T3 Code's thread-reading tool
 to retrieve saved messages and activity, including the remainder of a long item. For an important
 constraint, you can still repeat it in your next message. Unless the project has conversation

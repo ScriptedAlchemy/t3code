@@ -1,10 +1,8 @@
-import { ProviderInstanceId, type TextGenerationError } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "effect-rstest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";
@@ -317,81 +315,11 @@ it.layer(layer)("OpenCode2TextGeneration blind evaluation", (it) => {
     Effect.gen(function* () {
       const textGeneration = yield* make(undefined, "https://remote.example.com");
       expect(textGeneration.supportedOperations).not.toContain("generateModelEvaluation");
-      expect(textGeneration.supportedOperations).not.toContain("checkFactStanding");
-      expect(textGeneration.supportedOperations).not.toContain("curateProjectMemory");
       const error = yield* textGeneration
         .generateModelEvaluation(evaluationInput)
         .pipe(Effect.flip);
       expect(error.detail).toContain("cannot isolate");
       expect(state.connectUrls).toEqual([]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect.each([
-    { operation: "checkFactStanding", reply: "answer" },
-    { operation: "checkFactStanding", reply: "tool activity" },
-    { operation: "curateProjectMemory", reply: "answer" },
-    { operation: "curateProjectMemory", reply: "tool activity" },
-  ] as const)("runs $operation on an isolated deny-all server ($reply)", ({ operation, reply }) =>
-    Effect.gen(function* () {
-      const answer =
-        operation === "checkFactStanding"
-          ? { results: [{ ref: 1, verdict: "standing", selfContained: true }] }
-          : { decisions: [] };
-      state.events[1] = {
-        type: "session.text.ended",
-        data: {
-          sessionID: SESSION_ID,
-          assistantMessageID: "msg_blind_evaluation",
-          ordinal: 0,
-          text: JSON.stringify(answer),
-        },
-      } as OpenCode2Client.OpenCode2StreamEvent;
-      if (reply === "tool activity")
-        state.events.splice(1, 0, {
-          type: "session.tool.called",
-          data: {
-            sessionID: SESSION_ID,
-            id: "tool_read",
-            assistantMessageID: "msg_blind_evaluation",
-            input: { filePath: "/secret" },
-            executed: true,
-          },
-        } as unknown as OpenCode2Client.OpenCode2StreamEvent);
-      const textGeneration = yield* make();
-      const request: Effect.Effect<unknown, TextGenerationError> =
-        operation === "checkFactStanding"
-          ? textGeneration.checkFactStanding({
-              cwd: "/empty-check-directory",
-              modelSelection: { ...evaluationInput.modelSelection, options: [] },
-              statements: [{ kind: "convention", content: "Acme uses the shared test runner." }],
-            })
-          : textGeneration.curateProjectMemory({
-              cwd: "/empty-check-directory",
-              modelSelection: { ...evaluationInput.modelSelection, options: [] },
-              facts: [
-                {
-                  id: "fact",
-                  revision: 1,
-                  kind: "convention",
-                  content: "Acme uses pnpm.",
-                  sources: [],
-                  protected: false,
-                },
-              ],
-            });
-      const result = yield* request.pipe(Effect.exit);
-      if (reply === "tool activity")
-        expect(Exit.isFailure(result) ? Cause.pretty(result.cause) : "").toContain("tool activity");
-      else
-        expect(Exit.isSuccess(result) ? result.value : result).toEqual(
-          operation === "checkFactStanding" ? { verdicts: ["standing"] } : { decisions: [] },
-        );
-      expect(state.connectUrls).toEqual([OWNED_SERVER_URL]);
-      expect(state.sessionInputs[0]).toMatchObject({
-        permissions: [{ action: "*", resource: "*", effect: "deny" }],
-      });
-      expect(state.startEnvironments[0]?.OPENCODE_CONFIG_CONTENT).not.toContain("instructions");
     }).pipe(Effect.scoped),
   );
 

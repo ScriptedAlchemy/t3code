@@ -47,16 +47,18 @@ budget. Omitted history remains discoverable through the handoff's thread and it
 Provider handoffs use either the full eligible app history or the delta since that provider last
 participated. Fork merge-back handoffs summarize eligible delta items from the child.
 
-Project-knowledge and conversation-summary references must revalidate their cited sources before
-expansion or replay into a new provider history. Deleted threads/projects, rolled-back runs, and
-digest mismatches make evidence unavailable; durable facts remain, but retained delivery excerpts
-are scrubbed by bounded, model-free maintenance after removal commits, even if nobody reads the
-receipt. Read-time revalidation remains the safety net; references and digests survive, not the
-removed excerpts. Derived summary statements are excluded on revalidation. Archive is reversible
+Conversation-summary references must revalidate their cited sources before expansion or replay into a
+new provider history. Deleted threads/projects, rolled-back runs, and digest mismatches make evidence
+unavailable. Derived summary statements are excluded on revalidation. Archive is reversible
 visibility, not removal.
 Projection rebuilds replay deletion, correction, and run-state events in order, so the final
 projection applies the same exclusion without a second removal registry. Do not interpret this
 as recalling copies already sent to a provider.
+
+Built-in project memory is gone, but its tables, migrations and preview reconcilers stay: existing
+databases must still open, and `export-fork-adoption.ts` reads the saved facts. Nothing scrubs the
+excerpts that old delivery receipts copied, so do not read `project_knowledge_deliveries` again
+without first excluding deleted sources.
 
 A roll-up is an ordinary summary whose sources are four adjacent summaries of the same thread. Depth,
 roots and the exact ranges beneath a roll-up are derived from the rows on every pass and read, never
@@ -73,8 +75,7 @@ when a summary succeeds after it, so a provider that answers once and then stall
 either. A skipped stretch gets no leaf, so it is not
 a gap and roll-ups proceed past it; delivery replays its items in full. Skips are keyed by the
 summary model, and turning summaries back on for the project clears them.
-A roll-up offer carries no delivered-knowledge evidence, unlike a leaf offer: the evidence of a few
-hundred items would never fit beside it. Roll-ups are capped by rendered bytes, as delivery
+Roll-ups are capped by rendered bytes, as delivery
 measures them, so several fit beside the verbatim tail of a 16 KB handoff.
 
 A context restart replaces a large native conversation with a fresh one seeded by the same

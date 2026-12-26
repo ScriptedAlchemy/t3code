@@ -11,7 +11,6 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useRouterState } from "@tanstack/react-router";
-import * as Cause from "effect/Cause";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { expect, it, rs } from "@rstest/core";
 
@@ -31,24 +30,12 @@ rs.mock(import("../state/server"), () => {
       ...actual.serverEnvironment,
       configValueAtom: () =>
         Atom.make({
-          environment: { capabilities: { projectKnowledge: true, projectCode: true } },
+          environment: { capabilities: { projectCode: true } },
           threadFind: true,
         }),
     },
   } as never;
 });
-rs.mock(
-  import("../state/projectKnowledge"),
-  () =>
-    ({
-      projectKnowledge: {
-        search: (target: { input: unknown }) => {
-          state.queries.push({ kind: "facts", input: target.input });
-          return Atom.make(AsyncResult.failure(Cause.fail(new Error("Fact storage is offline."))));
-        },
-      },
-    }) as never,
-);
 rs.mock(
   import("../state/orchestration"),
   () =>
@@ -168,10 +155,6 @@ rs.mock(
     }) as never,
 );
 rs.mock(import("../hooks/useHandleNewThread"), () => ({ useHandleNewThread: () => ({}) }) as never);
-rs.mock(
-  import("./projectKnowledge/ProjectMemoryPanel"),
-  () => ({ useOpenProjectMemory: () => () => {} }) as never,
-);
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { OpenProjectSearchPalette, type ProjectSearchTarget } from "./CommandPaletteProjectSearch";
@@ -214,7 +197,7 @@ function setup() {
   return { registry: AtomRegistry.make(), setOpen: rs.fn() };
 }
 
-it("keeps each group independent when one source fails, and opens symbols and conversations", async () => {
+it("opens symbols and conversations", async () => {
   const { registry, setOpen } = setup();
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
@@ -226,15 +209,9 @@ it("keeps each group independent when one source fails, and opens symbols and co
 
   await screen.getByRole("combobox").fill("refresh token");
 
-  // Facts fail on their own; the other groups still render their results.
-  await expect.element(screen.getByText("Fact storage is offline.")).toBeVisible();
   await expect.element(screen.getByText("Auth refresh bug")).toBeVisible();
   await expect.element(screen.getByText("function · src/auth.ts:42")).toBeVisible();
-  expect(state.queries.map((query) => query.kind).toSorted()).toEqual([
-    "conversations",
-    "facts",
-    "symbols",
-  ]);
+  expect(state.queries.map((query) => query.kind).toSorted()).toEqual(["conversations", "symbols"]);
   expect(state.queries.find((query) => query.kind === "symbols")?.input).toEqual({
     projectId: target.projectId,
     threadId: target.serverThreadId,

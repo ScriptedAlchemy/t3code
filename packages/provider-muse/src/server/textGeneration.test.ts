@@ -110,36 +110,6 @@ const finish =
   };
 
 it.layer(NodeServices.layer)("Muse text generation", (it) => {
-  it.effect("extracts cited knowledge through the isolated structured runner", () =>
-    Effect.gen(function* () {
-      const expected = {
-        candidates: [
-          {
-            kind: "convention",
-            content: "Use Effect services for server behavior.",
-            entities: ["Effect"],
-            citations: ["M1"],
-          },
-        ],
-      };
-      const test = fixture(finish(JSON.stringify(expected)));
-      const service = yield* test.make;
-      expect(
-        yield* service.generateKnowledgeCandidates({
-          cwd: titleInput.cwd,
-          modelSelection,
-          runOutcome: "completed",
-          messages: [{ ref: "M1", role: "user", text: "Use Effect services for server behavior." }],
-        }),
-      ).toEqual(expected);
-      expect(test.createHost).toHaveBeenCalledWith(expect.objectContaining({ readOnly: true }));
-      expect(test.createHost).not.toHaveBeenCalledWith(
-        expect.objectContaining({ cwd: titleInput.cwd }),
-      );
-      expect(test.host.close).toHaveBeenCalledOnce();
-    }),
-  );
-
   it.effect("refuses conversation summaries without launching Muse", () =>
     Effect.gen(function* () {
       const test = fixture(
@@ -160,7 +130,7 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
       expect(error.detail).toContain("cannot isolate a conversation summary");
       expect(test.createHost).not.toHaveBeenCalled();
       expect(service.supportedOperations).not.toContain("generateConversationSummary");
-      expect(service.supportedOperations).toContain("generateKnowledgeCandidates");
+      expect(service.supportedOperations).toContain("generateThreadTitle");
       expect(service.supportedOperations).not.toContain("generateReviewGuide");
     }),
   );
