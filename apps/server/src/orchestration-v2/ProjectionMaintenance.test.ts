@@ -1276,6 +1276,8 @@ it.effect("deleting a thread or project blanks old memory excerpts and keeps eve
         ${JSON.stringify(items)}, '[]', ${at}, ${at}
       )
     `;
+    yield* deliver("attempt:damaged", "project:live", []);
+    yield* sql`UPDATE project_knowledge_deliveries SET items_json = '' WHERE attempt_id = 'attempt:damaged'`;
     yield* deliver("attempt:live", "project:live", [
       item("message of the deleted thread", { kind: "message", threadId: cited.id }),
       item("message of the live thread", { kind: "message", threadId: reader.id }),

@@ -1098,12 +1098,14 @@ export const layerFromEventStore = Layer.effect(
                 -- The sources of the fact revision that was sent, not of its latest edit.
                 SELECT 1 FROM json_each(COALESCE(
                   (
-                    SELECT fact.sources_json FROM project_knowledge_facts AS fact
+                    SELECT CASE WHEN json_valid(fact.sources_json) THEN fact.sources_json END
+                    FROM project_knowledge_facts AS fact
                     WHERE fact.id = json_extract(selection.value, '$.factId')
                       AND fact.revision = json_extract(selection.value, '$.revision')
                   ),
                   (
-                    SELECT history.sources_json FROM project_knowledge_fact_history AS history
+                    SELECT CASE WHEN json_valid(history.sources_json) THEN history.sources_json END
+                    FROM project_knowledge_fact_history AS history
                     WHERE history.project_id = project_knowledge_deliveries.project_id
                       AND history.fact_id = json_extract(selection.value, '$.factId')
                       AND history.revision <= json_extract(selection.value, '$.revision')
@@ -1118,7 +1120,8 @@ export const layerFromEventStore = Layer.effect(
       )`;
       const found = yield* sql<{ readonly attempt_id: string }>`
         SELECT attempt_id FROM project_knowledge_deliveries
-        WHERE EXISTS (SELECT 1 FROM json_each(items_json) AS item WHERE ${blanked})
+        WHERE CASE WHEN json_valid(items_json) THEN
+          EXISTS (SELECT 1 FROM json_each(items_json) AS item WHERE ${blanked}) END
       `.pipe(NodeSqliteClient.readOnly);
       for (let start = 0; start < found.length; start += PURGE_BATCH_SIZE) {
         const attemptIds = found
@@ -1134,7 +1137,7 @@ export const layerFromEventStore = Layer.effect(
             ))
             FROM json_each(items_json) AS item
           )
-          WHERE ${sql.in("attempt_id", attemptIds)}
+          WHERE ${sql.in("attempt_id", attemptIds)} AND json_valid(items_json)
         `;
         yield* Effect.yieldNow;
       }

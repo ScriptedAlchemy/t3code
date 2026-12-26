@@ -15,6 +15,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -205,9 +206,20 @@ it.effect("tool calls an unsent handoff points to stay until it is sent or passe
       keepsTool,
     );
 
+    const sql = yield* SqlClient.SqlClient;
+    yield* startThread("damaged");
+    yield* addRun("damaged", 1, "completed");
+    yield* writeHandoff("damaged", "damaged", 0);
+    yield* sql`UPDATE orchestration_v2_projection_context_handoffs SET payload_json = '' WHERE thread_id = 'damaged'`;
+
     yield* TestClock.adjust("31 days");
     yield* maintenance.pruneSteps();
     assert.deepEqual(yield* keeping, ["failed", "uncertain", "slash", "merge-source"]);
+
+    assert.deepEqual(
+      yield* sql`SELECT thread_id FROM orchestration_v2_projection_turn_items WHERE thread_id = 'damaged'`,
+      [{ thread_id: "damaged" }],
+    );
 
     // Delivery releases them, including the thread a merge-back came from.
     yield* writeHandoff("failed", "failed", 1, delivery("failed", "inline"));
@@ -218,5 +230,29 @@ it.effect("tool calls an unsent handoff points to stay until it is sent or passe
     yield* TestClock.adjust("31 days");
     yield* maintenance.pruneSteps();
     assert.deepEqual(yield* keeping, ["uncertain", "slash"]);
+
+    yield* startThread("unrelated");
+    const source = ThreadId.make("merge-source");
+    yield* sink.write({
+      events: [
+        turnItemUpdatedEvent(
+          "event:another-tool",
+          makeDynamicToolItem(source, TurnItemId.make("tool:another"), now),
+        ),
+      ],
+    });
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '' WHERE thread_id = 'slash'`;
+    yield* sql`UPDATE orchestration_v2_projection_context_transfers SET payload_json = '' WHERE source_thread_id = 'merge-source'`;
+    yield* TestClock.adjust("31 days");
+    yield* maintenance.pruneSteps();
+    assert.deepEqual(
+      yield* sql`SELECT thread_id FROM orchestration_v2_projection_turn_items ORDER BY thread_id`,
+      [
+        { thread_id: "damaged" },
+        { thread_id: "merge-source" },
+        { thread_id: "slash" },
+        { thread_id: "uncertain" },
+      ],
+    );
   }).pipe(Effect.provide(makePersistenceLayers().layerAll)),
 );

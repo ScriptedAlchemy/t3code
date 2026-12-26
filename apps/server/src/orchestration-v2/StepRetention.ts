@@ -82,6 +82,11 @@ export const makeStepRetention = (
       WITH RECURSIVE ${shownThreads(sql)}
       SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
     )
+    OR EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_context_transfers AS transfer
+      WHERE transfer.source_thread_id = thread.thread_id AND transfer.type = 'merge_back'
+        AND NOT json_valid(transfer.payload_json)
+    )
     -- The next prompt sends an unsent handoff, which names tool calls the agent can look up here.
     -- A merge-back names those of its source. A finished turn ends the wait, sent or not, unless
     -- it was a slash command, which leaves the handoff for the turn after it.
@@ -94,30 +99,38 @@ export const makeStepRetention = (
       WHERE (
           (handoff.thread_id = thread.thread_id AND handoff.strategy <> 'fork_delta_summary')
           OR handoff.context_handoff_id IN (
-            SELECT json_extract(transfer.payload_json, '$.resolution.contextHandoffId')
+            SELECT CASE WHEN json_valid(transfer.payload_json)
+              THEN json_extract(transfer.payload_json, '$.resolution.contextHandoffId') END
             FROM orchestration_v2_projection_context_transfers AS transfer
             WHERE transfer.source_thread_id = thread.thread_id AND transfer.type = 'merge_back'
           )
         )
         AND handoff.status = 'ready'
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runs AS finished
-          WHERE finished.thread_id = target.thread_id AND finished.ordinal >= target.ordinal
-            AND finished.status = 'completed'
-            AND NOT EXISTS (
-              -- Match isSlashCommandMessage. Only a slash in the first word denotes a path.
-              SELECT 1 FROM (
-                SELECT substr(trim(json_extract(prompt.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}), 2) AS tail
-                FROM orchestration_v2_projection_messages AS prompt
-                WHERE prompt.message_id = json_extract(finished.payload_json, '$.userMessageId')
-                  AND ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
-              )
-              WHERE tail GLOB ${`[^${JAVASCRIPT_TRIM_WHITESPACE}/]*`}
-                AND (instr(tail, '/') = 0 OR substr(tail, 1, instr(tail, '/')) GLOB ${`*[${JAVASCRIPT_TRIM_WHITESPACE}]*`})
-            )
-        )
-        AND json_type(handoff.payload_json, '$.history') = 'object'
-        AND COALESCE(json_extract(handoff.payload_json, '$.delivery.status'), 'pending') = 'pending'
+        AND CASE WHEN json_valid(handoff.payload_json) THEN
+          json_type(handoff.payload_json, '$.history') = 'object'
+          AND COALESCE(json_extract(handoff.payload_json, '$.delivery.status'), 'pending') = 'pending'
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS finished
+            WHERE finished.thread_id = target.thread_id AND finished.ordinal >= target.ordinal
+              AND finished.status = 'completed'
+              AND CASE WHEN json_valid(finished.payload_json) THEN NOT EXISTS (
+                -- Match isSlashCommandMessage. Only a slash in the first word denotes a path.
+                SELECT 1 FROM (
+                  SELECT CASE
+                    WHEN NOT json_valid(prompt.payload_json) THEN NULL
+                    WHEN ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
+                      THEN substr(trim(json_extract(prompt.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}), 2)
+                    ELSE '' END AS tail
+                  FROM orchestration_v2_projection_messages AS prompt
+                  WHERE prompt.message_id = json_extract(finished.payload_json, '$.userMessageId')
+                )
+                WHERE tail IS NULL OR (
+                  tail GLOB ${`[^${JAVASCRIPT_TRIM_WHITESPACE}/]*`}
+                  AND (instr(tail, '/') = 0 OR substr(tail, 1, instr(tail, '/')) GLOB ${`*[${JAVASCRIPT_TRIM_WHITESPACE}]*`})
+                )
+              ) END
+          )
+        ELSE 1 END
     )
   )`;
   // A provider's own subagent works in turns without a run.
