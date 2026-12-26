@@ -685,7 +685,7 @@ export const AntigravityDriver: ProviderDriver<
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const logFile =
-        profileMcpLogFile === undefined || profileMcpNames.length === 0
+        profileMcpLogFile === undefined
           ? undefined
           : yield* fileSystem
               .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
@@ -1232,6 +1232,7 @@ export const AntigravityDriver: ProviderDriver<
           makeRuntime,
           withProcess: authFlow.withProcess,
           defaultModel,
+          models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
           supportsNativeGoals,
           profileDirectory,
           onSessionStarted: (started, cwd, session) =>

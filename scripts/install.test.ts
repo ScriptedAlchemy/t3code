@@ -49,6 +49,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
         // An existing completed install isolates release resolution from archive downloads.
         await NodeFSP.mkdir(target, { recursive: true });
         await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
+        await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\n", { mode: 0o755 });
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
         const address = server.address();
         if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
@@ -105,6 +106,8 @@ async function installOver(input: {
   const target = NodePath.join(input.home, "runtime", "versions", "1.2.3");
   await NodeFSP.mkdir(target, { recursive: true });
   await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
+  const binary = input.script === "install.sh" ? "t3" : "t3.exe";
+  await NodeFSP.writeFile(NodePath.join(target, binary), "", { mode: 0o755 });
   const installer = NodePath.resolve(import.meta.dirname, input.script);
   const [command, args] =
     input.script === "install.sh"
@@ -324,20 +327,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
   });
 });
 
-describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("installer checksum", () => {
-  it.each(
-    ["home\\data", "home\ndata"].flatMap((homeName) =>
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("installer archive", () => {
+  it.each([
+    ...["home\\data", "home\ndata"].flatMap((homeName) =>
       [true, false].flatMap((validChecksum) =>
         ["", "/mirror/", "/mirror///?region=test#download"].map((releaseSuffix) => ({
           homeName,
           validChecksum,
           releaseSuffix,
+          cache: "empty",
         })),
       ),
     ),
-  )(
-    "verifies home $homeName with valid checksum $validChecksum using mirror $releaseSuffix",
-    async ({ homeName, validChecksum, releaseSuffix }) => {
+    ...["missing binary", "non-executable binary"].map((cache) => ({
+      homeName: "home",
+      validChecksum: true,
+      releaseSuffix: "",
+      cache,
+    })),
+  ])(
+    "installs with $cache in $homeName, valid checksum $validChecksum and mirror $releaseSuffix",
+    async ({ homeName, validChecksum, releaseSuffix, cache }) => {
       const availableTools = ["sha256sum", "shasum"].filter(
         (tool) =>
           NodeChildProcess.spawnSync("sh", ["-c", 'command -v "$1"', "sh", tool]).status === 0,
@@ -359,6 +369,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("installer chec
             "tar",
             "gzip",
             "cut",
+            "cat",
             "curl",
             "grep",
             "mkdir",
@@ -383,6 +394,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("installer chec
             "#!/bin/sh\necho 't3 v1.2.3'\n",
             { mode: 0o755 },
           );
+          if (cache !== "empty") {
+            const cached = NodePath.join(home, "runtime", "versions", version);
+            await NodeFSP.mkdir(cached, { recursive: true });
+            await NodeFSP.writeFile(NodePath.join(cached, ".install-complete"), `${version}\n`);
+            if (cache === "non-executable binary")
+              await NodeFSP.writeFile(NodePath.join(cached, "t3"), "#!/bin/sh\n", {
+                mode: 0o644,
+              });
+          }
           const archivePath = NodePath.join(root, archiveName);
           NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", root, stem]);
           const archive = await NodeFSP.readFile(archivePath);

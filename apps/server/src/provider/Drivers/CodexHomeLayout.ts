@@ -36,6 +36,9 @@ const KNOWN_SHARED_DIRECTORIES = new Set([
 
 // Codex writes originator-partitioned catalogs as models_cache.<originator>.json.
 const PARTITIONED_MODELS_CACHE_PATTERN = /^models_cache\.[^.]+\.json$/;
+// Windows SQLite names -wal/-shm after the path it opens, so a linked database gets a second WAL.
+// Shadow homes open the shared databases in place through CODEX_SQLITE_HOME instead.
+const SQLITE_ENTRY_PATTERN = /\.sqlite(?:-wal|-shm|-journal)?$/i;
 // Finder maintains metadata separately for each directory, including shadow homes.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
@@ -65,7 +68,9 @@ const CODEX_OVERLAY_POLICY: OverlayPolicy = {
         ...KNOWN_SHARED_DIRECTORIES,
         ...sharedNames.filter(
           (name) =>
-            !SHADOW_LOCAL_ENTRY_NAMES.has(name) && !PARTITIONED_MODELS_CACHE_PATTERN.test(name),
+            !SHADOW_LOCAL_ENTRY_NAMES.has(name) &&
+            !PARTITIONED_MODELS_CACHE_PATTERN.test(name) &&
+            !SQLITE_ENTRY_PATTERN.test(name),
         ),
       ]),
     ].map((name) => ({
@@ -131,6 +136,15 @@ export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, la
   const override = `-c ${quoteCliArg(setting)}`;
   // User launch args come last so an explicit source still wins.
   return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
+}
+
+export function withCodexSqliteHome(
+  layout: CodexHomeLayout,
+  environment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  // A root sqlite_home in the shared config.toml still wins over this, for every instance alike.
+  if (layout.mode !== "authOverlay" || environment.CODEX_SQLITE_HOME?.trim()) return environment;
+  return { ...environment, CODEX_SQLITE_HOME: layout.sharedHomePath };
 }
 
 const CodexShadowHomeContext = {
@@ -287,7 +301,9 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       ...CODEX_OVERLAY_POLICY,
       healIfLinked: [
         ...CODEX_OVERLAY_POLICY.healIfLinked,
-        ...shadowEntryNames.filter((name) => PARTITIONED_MODELS_CACHE_PATTERN.test(name)),
+        ...shadowEntryNames.filter(
+          (name) => PARTITIONED_MODELS_CACHE_PATTERN.test(name) || SQLITE_ENTRY_PATTERN.test(name),
+        ),
       ],
     },
   }).pipe(Effect.mapError(toCodexShadowHomeError));

@@ -240,8 +240,8 @@ export const layerFromEventStore = Layer.effect(
       }
       let referencesThrough = head;
       let deleted = 0;
-      let cursor = 0;
-      while (cursor < throughSequence) {
+      let cursor = throughSequence + 1;
+      while (cursor > 1) {
         const rows = yield* sql<{ readonly sequence: number; readonly prunable: number }>`
           SELECT
             event.sequence,
@@ -282,9 +282,9 @@ export const layerFromEventStore = Layer.effect(
               ELSE 1
             END AS prunable
           FROM orchestration_events AS event
-          WHERE event.sequence > ${cursor}
-            AND event.sequence <= ${throughSequence}
-          ORDER BY event.sequence ASC
+          WHERE event.sequence < ${cursor}
+          -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
+          ORDER BY event.sequence DESC
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         const candidates = rows.filter((row) => row.prunable === 1).map((row) => row.sequence);
@@ -323,7 +323,7 @@ export const layerFromEventStore = Layer.effect(
         // Rest after every page, including the last, so the next loop starts a fresh slice.
         yield* betweenPages;
         if (rows.length < PAGE_SIZE) break;
-        cursor = rows.at(-1)?.sequence ?? throughSequence;
+        cursor = rows.at(-1)?.sequence ?? 1;
       }
       return deleted;
     });

@@ -1,3 +1,4 @@
+import { within } from "@testing-library/dom";
 import { page } from "@rstest/browser";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
@@ -9,6 +10,8 @@ import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { PullRequestSpeedActions, PullRequestSpeedModeProvider } from "./PullRequestSpeedActions";
 import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
 
 import { asLocator, pressKeys } from "../../../test/browserActions";
@@ -67,6 +70,43 @@ function setup() {
   state.newThread.mockReset();
   state.prepareThread.mockReset();
 }
+
+it("blocks immediate actions when the window missed Shift being released", async () => {
+  setup();
+  const onCloseSweepStart = rs.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <PullRequestSpeedModeProvider>
+        <PullRequestSpeedActions
+          entry={{
+            environmentId: EnvironmentId.make("environment"),
+            projectId: ProjectId.make("project"),
+            host: "github.com",
+            repository: "owner/repo",
+            number: 1,
+            state: "open",
+            isDraft: false,
+          }}
+          hostActions={new Set(["close", "merge"])}
+          terminology={sourceControlClients.get(undefined).changeRequest}
+          onCloseSweepStart={onCloseSweepStart}
+        />
+      </PullRequestSpeedModeProvider>
+    </SharedTooltipProvider>,
+  );
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+  });
+  const close = within(screen.container).getByRole("button", { name: "Close #1" });
+  const merge = within(screen.container).getByRole("button", { name: "Merge #1" });
+  await act(() => {
+    merge.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+  });
+  expect(state.runAction).not.toHaveBeenCalled();
+  expect(onCloseSweepStart).not.toHaveBeenCalled();
+  await expect.element(asLocator(close)).not.toBeVisible();
+});
 
 it("keeps pending merges with their pull request when navigating between threads", async () => {
   setup();

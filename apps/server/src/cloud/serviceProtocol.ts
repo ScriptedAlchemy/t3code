@@ -136,6 +136,9 @@ export interface ServiceLauncherContext {
   readonly protocol: SupportedLauncherProtocol;
   readonly childVersion: string;
   readonly update?: ServiceUpdateRecord;
+  /** The launcher restarts its trial deadline on `migrating`. Absent means unknown: the first
+      nightlies that do so, from 0.1.18-nightly.20261219.6465 on, do not say it. */
+  readonly waitsForMigrations?: boolean;
 }
 
 export type ServiceLauncherChildMessage =
@@ -146,6 +149,11 @@ export type ServiceLauncherChildMessage =
     }
   | {
       readonly type: "prepared";
+      readonly updateId: string;
+    }
+  | {
+      /** The trial is still running migrations. Launchers that predate it ignore it. */
+      readonly type: "migrating";
       readonly updateId: string;
     };
 
@@ -360,6 +368,7 @@ export function decodeServiceLauncherContext(value: string): ServiceLauncherCont
     protocol: parsed.protocol,
     childVersion: parsed.childVersion,
     ...(update === undefined ? {} : { update }),
+    ...(parsed.waitsForMigrations === true ? { waitsForMigrations: true } : {}),
   };
 }
 
@@ -374,7 +383,8 @@ export function decodeServiceLauncherChildMessage(
   ) {
     return { type: value.type, targetVersion: value.targetVersion, dbPath: value.dbPath };
   }
-  return value.type === "prepared" && typeof value.updateId === "string"
+  return (value.type === "prepared" || value.type === "migrating") &&
+    typeof value.updateId === "string"
     ? { type: value.type, updateId: value.updateId }
     : undefined;
 }

@@ -24,7 +24,11 @@ import {
 } from "../../speech/useEnvironmentSpeechInput";
 import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
-import { SettingsScopeProvider } from "./SettingsScopeContext";
+import {
+  SettingsScopeProvider,
+  useOptionalSettingsScope,
+  useSettingsScope,
+} from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 import { accessibleName, pressKeys, asLocator, typeKeys } from "../../../test/browserActions";
@@ -32,6 +36,7 @@ import { within } from "@testing-library/dom";
 
 rs.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
 rs.mock(import("../../state/session"), { spy: true });
+rs.mock(import("./SettingsScopeContext"), { spy: true });
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
 rs.mock("../../connection/runtime", () => {
@@ -750,4 +755,23 @@ it("records from the first connected microphone in the saved order", async () =>
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeAttached();
+});
+
+it("keeps device-only voice preferences read-only while a project is selected", async () => {
+  using _scope = rs.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope };
+  });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const settings = within(screen.container);
+  for (const element of [
+    settings.getByRole("switch", { name: "Clean up transcripts" }),
+    settings.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
+    settings.getByRole("combobox", { name: "Read-aloud provider" }),
+  ])
+    expect(element.closest("[inert]")).not.toBeNull();
 });

@@ -115,6 +115,13 @@ const upstreamHistory = [
     "ProjectSettledThreadsIndex",
     "TimelineHistoryReadIndexes",
     "LegacyCommandReceiptsIndex",
+    "ThreadMessageCjkSearch",
+    "ProviderThreadNativeIdIndex",
+    "ProviderTurnUsageIndex",
+    "PendingMergeBackTransferIndex",
+    "RemoteDelegatedTaskIndex",
+    "TurnPlanningIndexes",
+    "LiveWindowReadIndexes",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -168,7 +175,10 @@ const upstreamDatabase = Effect.fn("test.upstreamDatabase")(function* (through: 
 const userRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return {
-    messages: yield* sql`SELECT * FROM orchestration_v2_projection_messages ORDER BY message_id`,
+    messages: yield* sql`SELECT message_id, thread_id, role, streaming, created_at, updated_at,
+      payload_json FROM orchestration_v2_projection_messages ORDER BY message_id`,
+    runs: yield* sql`SELECT run_id, thread_id, ordinal, status, payload_json
+      FROM orchestration_v2_projection_runs ORDER BY run_id`,
     items: yield* sql`SELECT turn_item_id, ordinal FROM orchestration_v2_projection_turn_items`,
     links: yield* sql`SELECT * FROM peer_environment_links ORDER BY environment_id`,
     knowledge:
@@ -184,10 +194,15 @@ const seedUserRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`INSERT INTO orchestration_v2_projection_messages
     (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
-    VALUES ('kept', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01', '{"text":"keep me"}')`;
+    VALUES ('kept', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01', '{"text":"keep me"}'),
+      ('kept-cjk', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01', '{"text":"部署到生产环境"}')`;
   yield* sql`INSERT INTO orchestration_v2_projection_turn_items
     (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
     VALUES ('item', 'thread-1', 2048, 'dynamic_tool', 'completed', '2026-12-01', '{}')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_runs
+    (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+    VALUES ('run', 'thread-1', 1, 'codex', 'completed', '2026-12-01', '2026-12-01',
+      '{"contextHandoffId":"handoff"}')`;
   yield* sql`INSERT INTO peer_environment_links
     (environment_id, secret_name, label, urls_json, access, linked_at, expires_at, fenced)
     VALUES ('peer', 'secret', 'Box', '["https://box.example"]', 'auto', '2026-12-01', '2027-01-01', 1)`;
@@ -349,6 +364,13 @@ describe("V2 preview upgrade", () => {
         [184, "ProjectSettledThreadsIndex"],
         [185, "TimelineHistoryReadIndexes"],
         [186, "LegacyCommandReceiptsIndex"],
+        [187, "ThreadMessageCjkSearch"],
+        [188, "ProviderThreadNativeIdIndex"],
+        [189, "ProviderTurnUsageIndex"],
+        [190, "PendingMergeBackTransferIndex"],
+        [191, "RemoteDelegatedTaskIndex"],
+        [192, "TurnPlanningIndexes"],
+        [193, "LiveWindowReadIndexes"],
         ...federationManifest,
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -559,6 +581,13 @@ describe("V2 preview upgrade", () => {
         [184, "ProjectSettledThreadsIndex"],
         [185, "TimelineHistoryReadIndexes"],
         [186, "LegacyCommandReceiptsIndex"],
+        [187, "ThreadMessageCjkSearch"],
+        [188, "ProviderThreadNativeIdIndex"],
+        [189, "ProviderTurnUsageIndex"],
+        [190, "PendingMergeBackTransferIndex"],
+        [191, "RemoteDelegatedTaskIndex"],
+        [192, "TurnPlanningIndexes"],
+        [193, "LiveWindowReadIndexes"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -571,7 +600,7 @@ describe("V2 preview upgrade", () => {
         const sql = yield* SqlClient.SqlClient;
         for (const through of [
           102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
-          161, 162,
+          161, 162, 163, 165, 168, 169,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -622,8 +651,12 @@ describe("V2 preview upgrade", () => {
     { source: "upstream", through: 155 },
     { source: "upstream", through: 160 },
     { source: "upstream", through: 162 },
+    { source: "upstream", through: 163 },
+    { source: "upstream", through: 168 },
+    { source: "upstream", through: 169 },
     { source: "fork", through: 173 },
     { source: "fork", through: 184 },
+    { source: "fork", through: 186 },
   ] as const)(
     "gives a $source database at $through the schema of a new one and keeps its rows on reopen",
     ({ source, through }) =>
@@ -662,6 +695,9 @@ describe("V2 preview upgrade", () => {
           return {
             schema: yield* databaseSchema,
             rows: yield* userRows,
+            anchors: yield* sql`SELECT run_id, model_anchor FROM orchestration_v2_projection_runs`,
+            cjk: yield* sql`SELECT message_id FROM orchestration_v2_projection_messages
+              WHERE cjk_bigrams IS NOT NULL`,
             buckets: yield* sql`SELECT level, bucket, item_count
               FROM orchestration_v2_projection_turn_item_ordinal_buckets ORDER BY level`,
             history: yield* sql<{
@@ -682,6 +718,12 @@ describe("V2 preview upgrade", () => {
           upgraded.history.map(({ id, name }) => [id, name] as const),
           migrationManifest,
         );
+        assert.deepStrictEqual(upgraded.anchors, [{ run_id: "run", model_anchor: 1 }]);
+        // Upstream's 163 fills this column only for messages stored before it ran.
+        assert.deepStrictEqual(
+          upgraded.cjk,
+          source === "fork" || through < 163 ? [{ message_id: "kept-cjk" }] : [],
+        );
         const appliedAt = new Map(upgraded.history.map((row) => [row.name, row.created_at]));
         for (const { name, created_at } of receipts) {
           if (appliedAt.has(name)) assert.strictEqual(appliedAt.get(name), created_at, name);
@@ -693,11 +735,11 @@ describe("V2 preview upgrade", () => {
   );
 
   it("refuses an upstream database newer than the last reconciled migration", () => {
-    const next = [...upstreamHistory, { id: 163, name: "NotReconciledYet" }];
+    const next = [...upstreamHistory, { id: 170, name: "NotReconciledYet" }];
     assert.isDefined(checkMigrationHistory(next).reason);
   });
 
-  it.effect.each([121, 128, 143, 159, 173, 184])(
+  it.effect.each([121, 128, 143, 159, 173, 184, 186])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {

@@ -43,7 +43,7 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
-import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
 import { queuedMessageOwner } from "./queuedMessageAuthor.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
@@ -74,6 +74,8 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
 const MAX_RESENDS = 3;
+// Planned Desktop/service update restarts finish within a minute; older shutdown resends come from a normal quit.
+const MAX_USER_RESEND_AGE_MS = 5 * 60 * 1_000;
 
 const cancelledDetail = (trigger: "startup" | "shutdown") =>
   `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
@@ -506,9 +508,6 @@ export const make = Effect.gen(function* () {
             : [],
         ),
       );
-      const retryableRuns = unstartedRuns.filter(
-        (run) => retryableMessageIds.has(run.userMessageId) && !unconfirmed.has(run.id),
-      );
       const isUnattended = (run: OrchestrationV2Run) =>
         // Owned work resumes only from its exact, durable before-I/O admission wait.
         run.policyWork === undefined &&
@@ -565,17 +564,29 @@ export const make = Effect.gen(function* () {
       }
       // Nobody reviews a delegated, agent-sent or scheduled prompt, or a restart continuation, so
       // one that was certainly never sent is sent now. The same run keeps its context handoff.
-      const unattendedRuns = continueAfterRestart
+      const isFirstUserPrompt = (run: OrchestrationV2Run) =>
+        // Only the first send, before even a speculative start that recovery rewound.
+        retryableMessageIds.has(run.userMessageId) &&
+        !unconfirmed.has(run.id) &&
+        run.policyWork === undefined &&
+        run.ordinal === 1 &&
+        stored.runs.length === 1 &&
+        stored.runs[0]?.status === "starting" &&
+        stored.runs[0].startedAt === null &&
+        run.queueHeld !== true &&
+        pendingRequests.length === 0;
+      const resendCandidates = continueAfterRestart
         ? unstartedRuns.filter(
             (run) =>
               !uncertainStarts.has(run.id) &&
               ((run.policyWork === undefined && isCurrentContinuation(projection, run)) ||
-                isUnattended(run)),
+                isUnattended(run) ||
+                isFirstUserPrompt(run)),
           )
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
-      for (const run of unattendedRuns) {
+      for (const run of resendCandidates) {
         if (restartContinuationBlocked(projection, run, now, false) || (yield* stopRequested(run)))
           continue;
         const resendCommandId = CommandId.make(`command:restart-resend:${run.id}`);
@@ -589,6 +600,19 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+        // Shutdown leaves a recent unclaimed resend after the worker stops. Without that intent,
+        // startup is recovering a crash or a stale quit and a user prompt still needs explicit review.
+        if (
+          trigger === "startup" &&
+          retryableMessageIds.has(run.userMessageId) &&
+          !earlierResends.some(
+            (effect) =>
+              effect.status === "pending" &&
+              effect.attemptCount === 0 &&
+              DateTime.toEpochMillis(now) - Date.parse(effect.createdAt) <= MAX_USER_RESEND_AGE_MS,
+          )
+        )
+          continue;
         // A prompt whose start keeps crashing the server would otherwise be sent forever. A start
         // that an orderly shutdown cut crashed nothing.
         const crashes = earlierResends.filter(
@@ -623,6 +647,12 @@ export const make = Effect.gen(function* () {
           payload: run,
         });
       }
+      const retryableRuns = unstartedRuns.filter(
+        (run) =>
+          retryableMessageIds.has(run.userMessageId) &&
+          !unconfirmed.has(run.id) &&
+          !resentRuns.includes(run),
+      );
       const keptRuns = [...retryableRuns, ...resentRuns];
       for (const run of keptRuns) {
         for (const attempt of projection.attempts.filter(
@@ -930,12 +960,7 @@ export const make = Effect.gen(function* () {
             candidate.type !== "feedback_request" &&
             candidate.type !== "handoff_request" &&
             // The orchestrator queues a steer the provider never reported reading.
-            !(
-              candidate.type === "user_message" &&
-              candidate.status === "pending" &&
-              (candidate.inputIntent === "steer" ||
-                candidate.inputIntent === "promoted_queued_to_steer")
-            ) &&
+            !isUnreadSteer(candidate) &&
             (candidate.status === "pending" ||
               candidate.status === "running" ||
               candidate.status === "waiting"),
@@ -1437,8 +1462,8 @@ export const make = Effect.gen(function* () {
         (cause) => new ProviderRuntimeRecoveryError({ operation: "drain-outbox", cause }),
       ),
     );
-    // After the drain, which cancels process-bound provider starts. A crash before this write
-    // leaves the run unstarted, so the next recovery sends it again.
+    // After the drain, which cancels process-bound provider starts, including resends prepared at
+    // shutdown. A crash before this write leaves the run unstarted, so the next recovery sends it again.
     if (resends.length > 0) {
       yield* eventSink
         .writeWithEffects({ events: [], effects: resends })

@@ -655,14 +655,14 @@ const handlers: Record<string, (input: never) => unknown> = {
             thread: shellOf(updated),
           }).pipe(Effect.as({ sequence }));
         }
-        if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
+        if (command.type !== "thread.fork" || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
         // A resent fork finds the side chat it already made.
         const existing = threads.find((thread) => thread.id === command.targetThreadId);
         const fork: FakeThread = existing ?? {
           id: command.targetThreadId,
-          title: command.title ?? "Side chat",
-          sideChatOf: command.sourceThreadId,
+          title: command.title ?? (command.sideChat ? "Side chat" : "Fork"),
+          ...(command.sideChat ? { sideChatOf: command.sourceThreadId } : {}),
           runs: [],
           items: [],
         };

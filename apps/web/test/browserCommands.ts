@@ -48,6 +48,8 @@ export const browserCommands = {
   },
   pointerDown: ({ provider }: Context) => provider.page.mouse.down(),
   pointerUp: ({ provider }: Context) => provider.page.mouse.up(),
+  wheel: ({ provider }: Context, deltaX: number, deltaY: number) =>
+    provider.page.mouse.wheel(deltaX, deltaY),
   realTab: ({ provider }: Context, name: string, action: RealTabAction) =>
     realTab(provider, name, action),
   async sendCdp({ provider }: Context, method: CdpMethod, params?: CdpParams) {

@@ -68,7 +68,7 @@ function resetSearches() {
 }
 
 describe("useProjectFilePickerQuery", () => {
-  it("opens the highlighted file on Enter after navigating while a narrower search loads", async () => {
+  it("ignores stale Enter/click while a narrower search loads and opens the highlighted result once it arrives", async () => {
     const registry = resetSearches();
     const initial = searchAtom("");
     const narrowedMulti = searchAtom("d");
@@ -101,8 +101,14 @@ describe("useProjectFilePickerQuery", () => {
       .toHaveAttribute("data-active", "true");
 
     await typeKeys(search, "e");
-    await pressKeys("{ArrowDown}");
     await rs.waitFor(() => expect(searches.requested).toContain("de"));
+
+    await pressKeys("{Enter}");
+    await screen.getByRole("option", { name: /alpha\.ts/ }).click();
+    expect(openFile).not.toHaveBeenCalled();
+    expect(setOpen).not.toHaveBeenCalled();
+
+    await pressKeys("{ArrowDown}");
 
     registry.set(narrowedSingle, fileResults("src/delta.ts"));
     await expect
@@ -110,7 +116,7 @@ describe("useProjectFilePickerQuery", () => {
       .toHaveAttribute("data-active", "true");
 
     await pressKeys("{Enter}");
-    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(activeThreadRef, "src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
   });
 });

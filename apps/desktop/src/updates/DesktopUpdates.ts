@@ -1231,10 +1231,33 @@ export const make = Effect.gen(function* () {
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
     const recoverMissing = retainsExpectedDownload && (yield* downloadedFileMissing);
     if (recoverMissing) {
+      const cleared = yield* stateMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (Option.isSome(yield* Ref.get(activeUpdateActionRef))) {
+            return false;
+          }
+          const current = yield* Ref.get(updateStateRef);
+          if (current.downloadedVersion !== retainedVersion) {
+            return false;
+          }
+          const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
+          yield* Ref.set(updateStateRef, nextState);
+          yield* PubSub.publish(stateChanges, nextState);
+          return true;
+        }),
+      );
+      if (!cleared) {
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
+      yield* emitState;
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
         version: retainedVersion,
       });
-      yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
       const download = yield* downloadAvailableUpdate("explicit", retainedVersion);
       if (!download.completed) {
         return {
@@ -1479,12 +1502,27 @@ export const make = Effect.gen(function* () {
     yield* decodeDownloadProgressInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
-          const state = yield* Ref.get(updateStateRef);
           const percent = Math.floor(progress.percent);
-          if (shouldBroadcastDownloadProgress(state, progress.percent)) {
-            yield* updateState((current) =>
-              reduceDesktopUpdateStateOnDownloadProgress(current, progress.percent),
-            );
+          const outcome = yield* stateMutex.withPermits(1)(
+            Effect.gen(function* () {
+              const state = yield* Ref.get(updateStateRef);
+              if (state.status === "downloaded") {
+                return "ignored" as const;
+              }
+              if (!shouldBroadcastDownloadProgress(state, progress.percent)) {
+                return "unchanged" as const;
+              }
+              const nextState = reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent);
+              yield* Ref.set(updateStateRef, nextState);
+              yield* PubSub.publish(stateChanges, nextState);
+              return "updated" as const;
+            }),
+          );
+          if (outcome === "ignored") {
+            return;
+          }
+          if (outcome === "updated") {
+            yield* emitState;
           }
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);

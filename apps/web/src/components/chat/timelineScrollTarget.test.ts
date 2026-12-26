@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
 
 class ScrollElement extends EventTarget {
+  readonly nodeType = 1;
   scrollTop = 0;
   scrollHeight = 100;
   clientHeight = 100;
@@ -45,7 +46,7 @@ function setup() {
 }
 
 beforeEach(() => {
-  rs.stubGlobal("Element", ScrollElement);
+  rs.stubGlobal("Node", { ELEMENT_NODE: 1 });
   rs.stubGlobal("getComputedStyle", (element: ScrollElement) => element);
 });
 afterEach(() => {

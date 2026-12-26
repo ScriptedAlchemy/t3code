@@ -40,10 +40,23 @@ rs.mock(import("../../state/use-atom-command"), () => ({
   ),
   useAtomCommand: (() => state.run) as never,
 }));
-rs.mock(import("../../state/environments"), () => ({
-  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
-  useEnvironment: (() => ({ label: "Test host" })) as never,
-}));
+rs.mock(import("../../connection/catalog"), () => {
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const actual = rs.requireActual<typeof import("../../connection/catalog")>(
+    "../../connection/catalog",
+  );
+  const catalogValueAtom = Atom.make({
+    isReady: true,
+    entries: new Map([[EnvironmentId.make("selected"), { target: { label: "Test host" } }]]),
+  });
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      catalogValueAtom: catalogValueAtom as never,
+    },
+  };
+});
 rs.mock(import("../../editorPreferences"), () => {
   const actual =
     rs.requireActual<typeof import("../../editorPreferences")>("../../editorPreferences");
@@ -108,7 +121,7 @@ async function setup() {
       const node = (
         <OpenInPicker
           environmentId={selected}
-          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          openFavoriteEditorShortcutLabel={null}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
           fileManagerAction={fileManagerAction}

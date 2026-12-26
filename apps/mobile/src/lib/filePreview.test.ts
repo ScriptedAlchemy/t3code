@@ -221,6 +221,7 @@ rs.mock("../state/use-thread-selection", () => ({
 }));
 rs.mock("../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
+  useEnvironmentConnection: () => ({ isReady: true, connection: null }),
 }));
 rs.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => rs.fn() }));
 rs.mock("../state/use-atom-command", () => ({}));

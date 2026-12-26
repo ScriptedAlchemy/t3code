@@ -49,7 +49,7 @@ export function shouldShowSettingsReconnect(
 export function redirectSettingsEntry({ location }: { location: ParsedLocation }) {
   const pathname = location.pathname.replace(/\/+$/, "");
   if (pathname === "/settings") {
-    throw redirect({ to: "/settings/general", replace: true });
+    throw redirect({ to: "/settings/general", hash: true, replace: true });
   }
   // Plugin controls that used to be on other pages.
   switch (`${pathname}#${location.hash}`) {

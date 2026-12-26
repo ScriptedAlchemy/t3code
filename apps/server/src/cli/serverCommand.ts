@@ -22,6 +22,7 @@ import {
   resolveServerConfig,
   sharedServerCommandFlags,
 } from "./config.ts";
+import { markServerRunning } from "./serverStop.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
@@ -60,6 +61,7 @@ const runServerCommand = Effect.fnUntraced(function* (
   }
   const startedByDesktop = config.mode === "desktop" && config.desktopBootstrapToken !== undefined;
   const server = runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+  yield* markServerRunning;
   const run = Effect.raceFirst(
     // Inside the reclaim, so a restart requested while it runs cannot cut it short.
     DatabaseMaintenance.withReclaimOnExit(

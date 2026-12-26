@@ -33,7 +33,7 @@ const secureKey = (key: string) => key.replace(/[^\w.-]/g, "_");
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
   getItem: (key) => SecureStore.getItem(secureKey(key), deviceOnly),
   setItem: (key, value) => SecureStore.setItem(secureKey(key), value, deviceOnly),
-  removeItem: (key) => void SecureStore.deleteItemAsync(secureKey(key), deviceOnly),
+  removeItem: (key) => SecureStore.deleteItemAsync(secureKey(key), deviceOnly),
 }));
 
 const readShell = (source: ScopedThreadRef, threadId: ThreadId) =>

@@ -1,9 +1,16 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
-import { AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, rs } from "@rstest/core";
 
 import { heldMessageDraftContent } from "../features/thread/heldMessageDraft.ts";
@@ -177,4 +184,51 @@ it("drops a removed environment's unsent new chat, picks and files included", as
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
   expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
+});
+
+rs.mock("../features/notifications/pushRegistration.ts", () => ({}));
+rs.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: rs.fn() } }));
+rs.mock("../i18n/messages.ts", () => ({}));
+rs.mock("./environments.ts", () => ({}));
+rs.mock("./composerAttachments.ts", () => ({
+  clearDraftAttachments: rs.fn(),
+  moveDraftAttachments: rs.fn(),
+  readDraftAttachments: () => [],
+}));
+rs.mock("./threads.ts", () => ({
+  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  environmentThreadDetails: {
+    statusAtom: () => Atom.make("live"),
+    quietThreadAtom: () => detail,
+  },
+}));
+
+const runId = RunId.make("queued");
+const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } }).pipe(
+  Atom.keepAlive,
+);
+
+it("keeps a queued message's existing mention when the run starts during the edit", async () => {
+  const { appAtomRegistry } = await import("./registry.ts");
+  const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
+  const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
+  const text = `Read ${formatComposerContextReference(record)}`;
+  const target = { ...ref, threadId: ThreadId.make("queued-thread") };
+  const threadKey = composerDraftKey(target);
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: text,
+    existingAttachments: [],
+    context: { version: 1, records: [record] },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const revised = `${text} and summarize`;
+  setComposerDraftText(composerDraftKey(target), revised);
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
+
+  expect(composerDraftKey(target)).toBe(threadKey);
+  expect(readComposerDraft(threadKey).text).toBe(revised);
+  expect(composerDraftContext(threadKey, revised)).toEqual([record]);
 });

@@ -17,7 +17,7 @@ it("only a plain click or Enter inside the cells follows a hyperlink", async () 
     "xl/_rels/workbook.xml.rels",
     '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
   );
-  // A1 holds no text: a frame with text waits on fetching its font, which can outlast `vi.waitFor`.
+  // A1 holds no text: a frame with text waits on fetching its font, which can outlast `rs.waitFor`.
   archive.file(
     "xl/worksheets/sheet1.xml",
     '<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"/></row></sheetData><hyperlinks><hyperlink ref="A1:Z60" r:id="rId1"/></hyperlinks></worksheet>',
@@ -77,4 +77,44 @@ it("only a plain click or Enter inside the cells follows a hyperlink", async () 
   expect(open).toHaveBeenCalledTimes(1);
   await pressKeys("{Enter}");
   expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("copies the selected cell with Ctrl+C on a non-Latin layout", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  );
+  archive.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
+  );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes,
+      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+      onDetails: rs.fn(),
+      onError: rs.fn(),
+    }),
+    { container },
+  );
+  const summary = screen.getByRole("grid", { name: "Summary" });
+  await expect.element(summary).toBeVisible();
+  const root = within(screen.container).getByRole("grid", { name: "Summary" });
+  using write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const init = { bubbles: true, cancelable: true, code: "KeyC", ctrlKey: true };
+  // The grid attaches its key listener in an effect that can run after the grid is visible.
+  await rs.waitFor(() =>
+    expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "с" }))).toBe(false),
+  );
+  // Dvorak types J on this physical key, so it must not copy.
+  expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "j" }))).toBe(true);
+  await rs.waitFor(() => expect(write).toHaveBeenCalledWith("42"));
 });

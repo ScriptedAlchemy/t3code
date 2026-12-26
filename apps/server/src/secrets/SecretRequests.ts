@@ -235,10 +235,18 @@ const make = Effect.gen(function* () {
       approvalId?: string,
     ) {
       const saving = values !== undefined || approvalId !== undefined;
-      if (saving) {
+      const removeField = (field: FieldName) =>
+        refFor(input.threadId, item.id, field).pipe(
+          Effect.flatMap((ref) => store.remove(storeName(ref))),
+          Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+        );
+      if (!saving) {
+        yield* Effect.forEach(fieldNames(item), removeField);
+      } else {
         const savedAt = yield* Clock.currentTimeMillis;
         const fields = approvalId === undefined ? values! : [[undefined, undefined] as const];
-        yield* Effect.forEach(fields, ([field, value]) =>
+        const answered = new Set(fields.map(([field]) => field));
+        const storeValues = Effect.forEach(fields, ([field, value]) =>
           Effect.gen(function* () {
             const encoded = yield* encodeStored({
               projectId: records.thread.projectId,
@@ -247,21 +255,26 @@ const make = Effect.gen(function* () {
               turnItemId: TurnItemId.make(item.id),
               ...(approvalId === undefined ? { value: value! } : { approvalId }),
             }).pipe(Effect.orDie);
-            const create = store.create(
+            // Typed values overwrite under answerLock, so a retry replaces what a failed attempt left.
+            const write = approvalId === undefined ? store.set : store.create;
+            yield* write(
               storeName(yield* refFor(input.threadId, item.id, field)),
               new TextEncoder().encode(encoded),
-            );
-            yield* (
-              approvalId === undefined
-                ? create.pipe(
-                    Effect.catchIf(ServerSecretStore.isSecretAlreadyExistsError, () => Effect.void),
-                  )
-                : create
             ).pipe(
               Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
             );
           }),
-        ).pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+        );
+        // Cleared when interrupted too, or a retry would keep these values beside its own.
+        yield* storeValues.pipe(
+          Effect.andThen(
+            Effect.forEach(
+              fieldNames(item).filter((field) => !answered.has(field)),
+              removeField,
+            ),
+          ),
+          Effect.onError(() => removeAnswered(input.threadId, item)),
+        );
       }
       const secretStatus = saving ? "saved" : "declined";
       yield* threadManagement
