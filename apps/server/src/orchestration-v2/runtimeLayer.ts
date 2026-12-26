@@ -134,7 +134,7 @@ export const layerProjectService = ProjectService.layer.pipe(
   ),
 );
 
-export const layerManagedProjectFolders = ManagedProjectFolders.layer.pipe(
+const layerManagedProjectFolders = ManagedProjectFolders.layer.pipe(
   Layer.provide(layerProjectService),
 );
 
