@@ -3372,7 +3372,7 @@ const OWED_DELIVERY_STATES =
 type ProjectionStoreServices = SqlClient.SqlClient | Digest.Digest;
 
 /**
- * Adds back the finished step nodes that `StepRetention.deleteStepNodes` removed. Clients follow a
+ * Adds back the finished step nodes removed by upstream retention. Clients follow a
  * step's node to its attempt. A step without a run has no attempt, so its node stays gone.
  */
 const withStepNodes = (

@@ -229,6 +229,10 @@ export class OrchestrationEventStore extends Context.Service<
       threadId?: ThreadId,
     ) => Effect.Effect<number, OrchestrationEventStoreError>;
 
+    readonly latestEvidenceSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+    readonly invalidateRetainedSteps: (
+      threadId: string,
+    ) => Effect.Effect<void, OrchestrationEventStoreError>;
     readonly latestApplicationSequence: Effect.Effect<number, OrchestrationEventStoreError>;
     readonly awaitApplicationChange: (
       afterSequence: number,
@@ -1092,6 +1096,19 @@ const makeEventStore = Effect.gen(function* () {
     ),
   );
 
+  // Retention reserves a sequence without emitting an application event. Evidence cursors
+  // must see that gap even if no one ever writes to this thread again.
+  const latestEvidenceSequence = Effect.gen(function* () {
+    const head = yield* latestApplicationSequence;
+    const [changes] = yield* sql<{ sequence: number | null }>`
+      SELECT MAX(sequence) AS sequence FROM orchestration_v2_execution_evidence_changes
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.latestEvidenceSequence")),
+    );
+    return Math.max(head, changes?.sequence ?? 0);
+  });
+
   const prunedThroughSequence = sql<{ readonly last_sequence: number }>`
     SELECT last_sequence FROM orchestration_v2_projection_metadata
     WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}
@@ -1356,7 +1373,7 @@ const makeEventStore = Effect.gen(function* () {
         afterSequence < execution.coveredAfter)
     )
       return "stale";
-    const watermark = Math.max(prunedThrough, yield* latestApplicationSequence);
+    const watermark = Math.max(prunedThrough, yield* latestEvidenceSequence);
     if (afterSequence > watermark) return "ahead";
     if (afterSequence < prunedThrough) return "changed";
     if (afterSequence < watermark) {
@@ -1440,6 +1457,29 @@ const makeEventStore = Effect.gen(function* () {
         }
       }
     });
+
+  // Called inside the retention write transaction. Reserve a gap in the AUTOINCREMENT
+  // stream so neither a caught-up cursor nor the next real event can reuse this revision.
+  const invalidateRetainedSteps = Effect.fn("OrchestrationEventStore.invalidateRetainedSteps")(
+    function* (threadId: string) {
+      const [row] = yield* sql<{ seq: number }>`
+        UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'orchestration_events' RETURNING seq
+      `;
+      if (!row)
+        return yield* Effect.die("Missing orchestration event sequence for retained thread");
+      const [owner] = yield* sql<{ project_id: ProjectId }>`
+        SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence, metadata_sequence)
+        VALUES (${threadId}, ${row.seq}, ${row.seq})
+        ON CONFLICT(thread_id) DO UPDATE SET sequence = excluded.sequence,
+          metadata_sequence = excluded.metadata_sequence
+      `;
+      if (owner) yield* sql.afterCommit(publishPrune(row.seq, owner.project_id));
+    },
+    Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.invalidateRetainedSteps")),
+  );
 
   const readScopeChanges: OrchestrationEventStore["Service"]["readScopeChanges"] = Effect.fn(
     "OrchestrationEventStore.readScopeChanges",
@@ -1563,6 +1603,8 @@ const makeEventStore = Effect.gen(function* () {
     getAgentReplayStats,
     getReplayStats,
     latestAgentSequence,
+    latestEvidenceSequence,
+    invalidateRetainedSteps,
     latestApplicationSequence,
     awaitApplicationChange,
     awaitProjectChange,

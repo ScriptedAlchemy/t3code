@@ -845,6 +845,23 @@ const pruneSteps = Effect.flatMap(ProjectionMaintenance.ProjectionMaintenanceV2,
   maintenance.pruneSteps(),
 );
 
+const storedNodes = (threadId: ThreadId) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`
+      SELECT * FROM orchestration_v2_projection_nodes WHERE thread_id = ${threadId} ORDER BY node_id
+    `,
+  );
+
+const dropNode = (nodeId: NodeId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const dropped = yield* sql`
+      DELETE FROM orchestration_v2_projection_nodes WHERE node_id = ${nodeId} RETURNING 1
+    `;
+    assert.lengthOf(dropped, 1);
+  });
+
 const itemIds = (threadId: ThreadId) =>
   Effect.flatMap(ProjectionStore.ProjectionStoreV2, (projections) =>
     projections.getThreadProjection(threadId),
@@ -1029,7 +1046,11 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
     yield* TestClock.adjust("47 hours");
     assert.equal((yield* pruneSteps).expiredOutputCount, 0);
     yield* TestClock.adjust("1 hour");
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const beforeExpiry = yield* events.latestEvidenceSequence;
     assert.equal((yield* pruneSteps).expiredOutputCount, 2);
+    const afterExpiry = yield* events.latestEvidenceSequence;
+    assert.isAbove(afterExpiry, beforeExpiry);
     const [command, tool, ...rest] = yield* read;
     assert.deepEqual(rest, before.slice(2));
     assert.deepEqual(yield* sideRead, sideBefore);
@@ -1039,10 +1060,11 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
     assert.deepInclude(tool, { output: { threadId: "thread:linked" }, outputExpired: true });
     assert.isBelow(JSON.stringify(tool).length, 6_000);
     assert.equal((yield* pruneSteps).expiredOutputCount, 0);
+    assert.equal(yield* events.latestEvidenceSequence, afterExpiry);
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("clients see the same thread after finished step nodes are dropped", () =>
+it.effect("finished step nodes stay, and clients see the same thread where one is gone", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("thread:nodes");
@@ -1106,10 +1128,13 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
       nodes: projection.nodes.toSorted((left, right) => left.id.localeCompare(right.id)),
     }));
     const before = yield* read;
-    // Only the last attempt can be told from the run alone, so the superseded step keeps its node.
-    assert.equal((yield* pruneSteps).deletedNodeCount, 1);
+    const storedBefore = yield* storedNodes(threadId);
+    assert.lengthOf(storedBefore, 4);
+    yield* pruneSteps;
+    assert.deepEqual(yield* storedNodes(threadId), storedBefore);
+    // Earlier versions deleted the nodes of a run's last attempt.
+    yield* dropNode(NodeId.make("node:current"));
     assert.deepEqual(yield* read, before);
-    assert.equal((yield* pruneSteps).deletedNodeCount, 0);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1143,7 +1168,8 @@ it.effect("a subagent that ended without an answer keeps its status", () =>
       ({ projection }) => projection.nodes.find((entry) => entry.id === root)?.status,
     );
     assert.equal(yield* rootStatus, "cancelled");
-    assert.equal((yield* pruneSteps).deletedNodeCount, 1);
+    // Earlier versions deleted the node of a finished step.
+    yield* dropNode(nodeId);
     assert.equal(yield* rootStatus, "cancelled");
   }).pipe(Effect.provide(layerTest)),
 );

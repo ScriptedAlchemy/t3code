@@ -582,7 +582,7 @@ const make = Effect.gen(function* () {
         ...scope,
         ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
       });
-      const watermark = Math.max(pruned, yield* events.latestApplicationSequence);
+      const watermark = Math.max(pruned, yield* events.latestEvidenceSequence);
       const snapshot = {
         scope,
         prunedThrough: pruned,
@@ -1207,7 +1207,7 @@ const make = Effect.gen(function* () {
                 const pruned = yield* events.prunedThroughSequence;
                 const coveredAfter =
                   version === "2" ? yield* events.executionEvidenceCoveredAfter : 0;
-                const watermark = Math.max(pruned, yield* events.latestApplicationSequence);
+                const watermark = Math.max(pruned, yield* events.latestEvidenceSequence);
                 const through = cursor?.throughSequence ?? watermark;
                 if (through > watermark || (cursor !== undefined && cursor.afterSequence > through))
                   return yield* new FeatureEvidenceError({ reason: "invalid-input" });

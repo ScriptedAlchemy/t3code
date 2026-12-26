@@ -92,8 +92,10 @@ setting `deleteOldToolCalls` is on,
 background, without an event: the text a person or a later provider needs is in the messages. A
 feature must not depend on an old step or its output, and a reader must not treat a missing one as
 an error. Output that has to last belongs in a message, an attachment, or a row flagged
-`inline_work_output`. The same pass drops a finished step's execution node, because it repeats the
-step's item, so follow a step to its attempt through the item.
+`inline_work_output`. Retention keeps execution nodes while their steps remain because plugins read
+them directly. Each batch that changes evidence reserves a sequence in the event log and records
+a thread invalidation in the same transaction. Evidence cursors include these gaps even when the
+application event stream is idle.
 
 ## Turn completion and checkpoints
 

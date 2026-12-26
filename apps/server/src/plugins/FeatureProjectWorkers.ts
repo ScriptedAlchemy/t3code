@@ -179,7 +179,7 @@ const make = Effect.gen(function* () {
     .withTransaction(
       Effect.gen(function* () {
         const watermark = Math.max(
-          yield* events.latestApplicationSequence,
+          yield* events.latestEvidenceSequence,
           yield* events.prunedThroughSequence,
         );
         return { watermark, projects: yield* projects.list({ includeDeleted: true }) };
