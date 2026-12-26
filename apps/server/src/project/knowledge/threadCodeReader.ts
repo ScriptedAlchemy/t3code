@@ -9,7 +9,11 @@ import {
   PLUGIN_OPERATION_MAX_BYTES,
   type PluginOperationError,
 } from "@t3tools/contracts/plugins";
-import { ProjectCodePluginFailure, type ProjectCodeQuery } from "@t3tools/contracts/projectCode";
+import {
+  ProjectCodeFailureDetail,
+  ProjectCodePluginFailure,
+  type ProjectCodeQuery,
+} from "@t3tools/contracts/projectCode";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -31,6 +35,21 @@ const decodeUnavailable = Schema.decodeUnknownOption(
     cause: Schema.optionalKey(Schema.String),
   }),
 );
+
+const decodeFailure = Schema.decodeUnknownOption(
+  Schema.Struct({ state: Schema.Literal("unavailable"), ...ProjectCodeFailureDetail.fields }),
+  { onExcessProperty: "error" },
+);
+
+const advice = {
+  timeout: "did not answer in time. Retry, or use a narrower query.",
+  stale: "saw the checkout change while reading it. Retry when edits have settled.",
+  missing: "could not find the requested file or symbol. Check the selector and checkout.",
+  "invalid-input": "rejected the query. Check the operation and its arguments.",
+  unreadable: "could not read the requested file. Check its permissions and encoding.",
+  limit: "reached a size limit. Narrow the query or lower the limit.",
+  internal: "encountered an internal error. Report the failure to the plugin maintainer.",
+} satisfies Record<ProjectCodeFailureDetail["cause"], string>;
 
 export const installCodePlugin = (pluginId = TRACEDECAY_PLUGIN) =>
   `Code queries need the '${pluginId}' plugin. Install it on this server, turn on Code search in drafts and threads for it in Settings → Plugins, then restart the server. Until then, search the files directly.`;
@@ -65,6 +84,7 @@ export class ThreadCodePluginFailed extends Schema.TaggedError<ThreadCodePluginF
     pluginId: Schema.String,
     checkoutPath: Schema.String,
     failure: ProjectCodePluginFailure,
+    detail: Schema.optionalKey(ProjectCodeFailureDetail),
   },
 ) {
   get settingsUnavailable(): boolean {
@@ -72,6 +92,7 @@ export class ThreadCodePluginFailed extends Schema.TaggedError<ThreadCodePluginF
   }
 
   override get message(): string {
+    if (this.detail) return `Code query plugin '${this.pluginId}' ${advice[this.detail.cause]}`;
     return describePluginFailure(this.pluginId, this.failure);
   }
 }
@@ -138,16 +159,36 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
     principal: FeatureRuntime.FeaturePrincipal,
     isSessionCurrent?: Effect.Effect<boolean>,
   ): ThreadCodeReader => {
-    const failed = (checkoutPath: string, failure: ProjectCodePluginFailure) =>
+    const failed = (
+      checkoutPath: string,
+      failure: ProjectCodePluginFailure,
+      detail?: ProjectCodeFailureDetail,
+    ) =>
       new ThreadCodePluginFailed({
         pluginId: pluginId ?? TRACEDECAY_PLUGIN,
         checkoutPath,
         failure,
+        ...(detail && { detail }),
       });
     const read = Effect.fn("CodeIntelligence.readThreadCode")(function* (
       input: Parameters<ThreadCodeReader>[0],
     ) {
       const fail = (failure: ProjectCodePluginFailure) => failed(input.checkoutPath, failure);
+      const workerFailure = (value: unknown) => {
+        const decoded = decodeFailure(value);
+        if (Option.isSome(decoded)) {
+          const { cause, retryable } = decoded.value;
+          if (retryable !== (cause === "timeout" || cause === "stale")) return fail("plugin-error");
+          return failed(input.checkoutPath, cause === "timeout" ? "timed-out" : "plugin-error", {
+            cause,
+            retryable,
+          });
+        }
+        const legacy = decodeUnavailable(value);
+        return fail(
+          Option.isSome(legacy) && legacy.value.cause === "timeout" ? "timed-out" : "plugin-error",
+        );
+      };
       if (pluginId === undefined) return yield* fail("not-installed");
       const authorize = Effect.gen(function* () {
         // A session that has ended holds no scope.
@@ -186,8 +227,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
         if (!tool.isCurrent()) return yield* fail("not-running");
         if (!fitsPluginOperation(result)) return yield* fail("too-large");
         const unavailable = decodeUnavailable(result);
-        if (Option.isSome(unavailable))
-          return yield* fail(unavailable.value.cause === "timeout" ? "timed-out" : "plugin-error");
+        if (Option.isSome(unavailable)) return yield* workerFailure(result);
         return result;
       }
       const result = yield* runtime
@@ -211,7 +251,11 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
               code,
             }),
           ),
-          Effect.mapError((error) => fail(toFailure(error))),
+          Effect.mapError((error) =>
+            error.code === "plugin-error" && toFailure(error) === "plugin-error"
+              ? workerFailure(error.pluginError)
+              : fail(toFailure(error)),
+          ),
         );
       yield* authorize;
       if (!tool.isCurrent()) return yield* fail("not-running");

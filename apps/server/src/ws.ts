@@ -1373,7 +1373,13 @@ function toProjectCodeError(
         reason: "worker-failed",
         ...(error.settingsUnavailable
           ? { settingsProblem: error.message }
-          : { plugin: { id: error.pluginId, failure: error.failure } }),
+          : {
+              plugin: {
+                id: error.pluginId,
+                failure: error.failure,
+                ...(error.detail && { detail: error.detail }),
+              },
+            }),
       } as const;
     case "CodeIntelligenceProjectNotFound":
       return {

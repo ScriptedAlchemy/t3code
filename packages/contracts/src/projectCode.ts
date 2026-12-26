@@ -121,6 +121,22 @@ export const ProjectCodePluginFailure = Schema.Literals([
 ]);
 export type ProjectCodePluginFailure = typeof ProjectCodePluginFailure.Type;
 
+// A draft reads this detail directly from the project worker. Thread operations
+// carry the same fields in their declared plugin error.
+export const ProjectCodeFailureDetail = Schema.Struct({
+  cause: Schema.Literals([
+    "timeout",
+    "stale",
+    "missing",
+    "invalid-input",
+    "unreadable",
+    "limit",
+    "internal",
+  ]),
+  retryable: Schema.Boolean,
+});
+export type ProjectCodeFailureDetail = typeof ProjectCodeFailureDetail.Type;
+
 export const ProjectCodeError = Schema.Union([
   Schema.TaggedStruct("project-not-found", { projectId: ProjectId }),
   Schema.TaggedStruct("thread-project-mismatch", { projectId: ProjectId, threadId: ThreadId }),
@@ -139,7 +155,11 @@ export const ProjectCodeError = Schema.Union([
     // Beside `reason`, not in it: older clients reject reasons they do not know.
     settingsProblem: Schema.optionalKey(Schema.String),
     plugin: Schema.optionalKey(
-      Schema.Struct({ id: Schema.String, failure: ProjectCodePluginFailure }),
+      Schema.Struct({
+        id: Schema.String,
+        failure: ProjectCodePluginFailure,
+        detail: Schema.optionalKey(ProjectCodeFailureDetail),
+      }),
     ),
   }),
 ]);

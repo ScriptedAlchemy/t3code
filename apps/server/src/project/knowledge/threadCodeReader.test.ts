@@ -121,7 +121,14 @@ const fakePlugin = Effect.fnUntraced(function* (
     access: "read",
     input: ProjectCodeQuery,
     output: ProjectCodeQueryResult,
-    error: Schema.Struct({ code: Schema.String }),
+    error: Schema.Union([
+      Schema.Struct({ code: Schema.String }),
+      Schema.Struct({
+        state: Schema.Literal("unavailable"),
+        cause: Schema.String,
+        retryable: Schema.Boolean,
+      }),
+    ]),
   });
   const handler = implementFeatureOperation(operation, (query) =>
     Effect.gen(function* () {
@@ -137,6 +144,12 @@ const fakePlugin = Effect.fnUntraced(function* (
           const files = Array.from({ length: 17 }, () => ({ path: "x".repeat(2048) }));
           return { ...result, files, coverage: { ...result.coverage, limitations } };
         }
+        case "changed":
+          return yield* Effect.fail({
+            state: "unavailable" as const,
+            cause: "stale",
+            retryable: true,
+          });
         case "broken":
           return yield* Effect.fail({ code: "index-corrupt" });
         case "worker-large":
@@ -575,6 +588,11 @@ it.effect.each([
   ],
   ["plugin-error", "failed to answer", Effect.succeed({ state: "unavailable" })],
   [
+    "plugin-error",
+    "failed to answer",
+    Effect.succeed({ state: "unavailable", cause: "/private/file", retryable: true }),
+  ],
+  [
     "timed-out",
     "did not answer in time",
     Effect.succeed({ state: "unavailable", cause: "timeout" }),
@@ -588,6 +606,23 @@ it.effect.each([
       expect(yield* code.mcp("greet")).toContain(message);
       expect(yield* Effect.flip(code.ws("greet"))).toMatchObject({
         plugin: { id: pluginId, failure },
+      });
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["draft", "thread"] as const)(
+  "preserves a safe %s failure on both transports",
+  (scope) =>
+    Effect.gen(function* () {
+      const detail = { cause: "stale", retryable: true };
+      const code = yield* setup(
+        scope === "draft"
+          ? { projectWorker: () => Effect.succeed({ state: "unavailable", ...detail }) }
+          : {},
+      );
+      expect(yield* code.mcp("changed")).toContain("Retry when edits have settled");
+      expect(yield* Effect.flip(code.ws("changed"))).toMatchObject({
+        plugin: { id: pluginId, failure: "plugin-error", detail },
       });
     }).pipe(Effect.scoped),
 );
