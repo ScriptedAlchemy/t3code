@@ -23,7 +23,7 @@ import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { BrowserExtensionSurface } from "~/components/preview/BrowserExtensionSurface";
 import { PreviewChromeRow } from "~/components/preview/PreviewChromeRow";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "~/components/preview/PreviewMoreMenu";
-import { previewBridge } from "~/components/preview/previewBridge";
+import { nativePreview as native } from "./browser-toolbar.setup";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { loadHostRemote } from "~/federation/host";
 import { composeUiPlugins } from "~/federation/uiPlugins";
@@ -208,11 +208,6 @@ function expectToolbarFits(panel: HTMLElement, input: HTMLInputElement, ...contr
 }
 
 it("runs emitted toolbar actions on the live preview route and revokes them when withdrawn", async () => {
-  if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
-  const native = {
-    navigate: rs.mocked(previewBridge.navigate),
-    refresh: rs.mocked(previewBridge.refresh),
-  };
   createTestFederationHost();
   using _environment = installFakeEnvironment([]);
   reconcilePreviewServerSessions(threadRef, {
@@ -456,11 +451,6 @@ const actingSiblingModule = {
 };
 
 it("shows action feedback only while it describes the contribution's current preview", async () => {
-  if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
-  const native = {
-    navigate: rs.mocked(previewBridge.navigate),
-    refresh: rs.mocked(previewBridge.refresh),
-  };
   createTestFederationHost();
   using _environment = installFakeEnvironment([]);
   await act(() =>
@@ -873,7 +863,6 @@ it.each([
 ] as const)(
   "reports delayed $runtime action feedback according to the preview transition ($transition)",
   async ({ runtime, transition }) => {
-    if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
     createTestFederationHost();
     using _environment = installFakeEnvironment([]);
     const serverEpoch = `availability-${runtime}-${transition}`;
@@ -991,7 +980,7 @@ it.each([
     else await expect.element(reload).toBeDisabled();
     const navigation = Promise.withResolvers<void>();
     const grant = Promise.withResolvers<boolean>();
-    const navigate = rs.mocked(previewBridge.navigate);
+    const navigate = native.navigate;
     if (runtime === "desktop") navigate.mockReturnValueOnce(navigation.promise);
     else stream.withControl.mockReturnValueOnce(grant.promise);
     const pending = controller.actions.navigate(address);
@@ -1116,8 +1105,7 @@ const extensionSlotsModule = {
 it.each(["desktop", "server"] as const)(
   "composes the emitted menu and panel on a %s preview",
   async (runtime) => {
-    if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
-    const nativeReload = rs.mocked(previewBridge.refresh);
+    const nativeReload = native.refresh;
     createTestFederationHost();
     using _environment = installFakeEnvironment([threadWithHistory(threadRef.threadId, 1)], {
       featurePlugins: [
@@ -1322,8 +1310,7 @@ it.each(["desktop", "server"] as const)(
 it.each(["desktop", "server"] as const)(
   "applies the emitted format 29 selection before %s extension navigation",
   async (runtime) => {
-    if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
-    const nativeNavigate = rs.mocked(previewBridge.navigate);
+    const nativeNavigate = native.navigate;
     createTestFederationHost();
     using _environment = installFakeEnvironment([]);
     const session = runtime === "desktop" ? desktop : { ...desktop, runtime, headless: true };
