@@ -32,6 +32,8 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { bumpDomainCoreRevision } from "../persistence/DomainCoreRevision.ts";
+
 export class DomainError extends Schema.TaggedError<
   DomainError,
   { readonly brand: unique symbol }
@@ -900,10 +902,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       bumpCoreRevisions: Effect.fn("DomainStore.bumpCoreRevisions")(
         function* (threadIds) {
           for (const threadId of new Set(threadIds)) {
-            yield* sql`
-              INSERT INTO plugin_domain_core_revisions (thread_id, revision) VALUES (${threadId}, 1)
-              ON CONFLICT (thread_id) DO UPDATE SET revision = revision + 1
-            `;
+            yield* bumpDomainCoreRevision(sql, threadId);
           }
         },
         Effect.mapError(storageError("bump-core-revisions")),
