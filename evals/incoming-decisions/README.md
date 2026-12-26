@@ -71,7 +71,7 @@ One HTTP batch does not prove shared computation or stable decisions.
 Run the deterministic transport and selection tests:
 
 ```sh
-vp exec rs test run apps/server/src/mcp/IncomingDecisionShadow.test.ts apps/server/src/mcp/AcpMcpStdioBridge.test.ts
+pnpm exec rs test run apps/server/src/mcp/IncomingDecisionShadow.test.ts apps/server/src/mcp/AcpMcpStdioBridge.test.ts
 ```
 
 The fixtures contain synthetic text and local fake decisions. An internal test
