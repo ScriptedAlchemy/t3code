@@ -128,6 +128,7 @@ function setup() {
     canOperateThread: true,
     attachmentUploadsCapabilityKnown: false,
     supportsAttachmentUploads: false,
+    indirectUploadRoute: null,
     supportsQuestionAttachments: false,
     maxFileAttachmentBytes: null,
     routeKind: "server",

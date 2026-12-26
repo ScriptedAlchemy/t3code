@@ -859,11 +859,48 @@ export const make = Effect.gen(function* () {
             resolvedAt: now,
           },
         });
+        // A run this pass cuts ends its own cards below. A background subagent's belong to no run.
+        const inCutRun = (runId: RunId | null) => runs.some((run) => run.id === runId);
+        const node = projection.nodes.find((candidate) => candidate.id === request.nodeId);
+        if (node !== undefined && !inCutRun(node.runId)) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "node.updated",
+            threadId: projection.thread.id,
+            ...(node.runId === null ? {} : { runId: node.runId }),
+            nodeId: node.id,
+            occurredAt: now,
+            payload: { ...node, status: "cancelled", completedAt: now },
+          });
+        }
+        const card = projection.turnItems.find(
+          (item) =>
+            (item.type === "approval_request" || item.type === "user_input_request") &&
+            item.requestId === request.id,
+        );
+        if (card !== undefined && !inCutRun(card.runId)) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            threadId: projection.thread.id,
+            ...(card.runId === null ? {} : { runId: card.runId }),
+            ...(card.nodeId === null ? {} : { nodeId: card.nodeId }),
+            occurredAt: now,
+            payload: cancelledItem(card, now),
+          });
+        }
       }
       for (const run of runs) {
         const uncertain = uncertainStarts.get(run.id);
+        // A cancelled run is skipped by the next send. Keep an unbound worktree setup
+        // retryable like Stop does, or that send would start in the project checkout.
+        const retryableSetup =
+          uncertain === undefined &&
+          run.status === "preparing" &&
+          run.workspacePreparation?.type === "worktree" &&
+          projection.thread.worktreePath === null;
         // Resume takes an interrupted run, and sends its prompt when no attempt was accepted.
-        const ended = uncertain === undefined ? "cancelled" : "interrupted";
+        const ended = uncertain !== undefined || retryableSetup ? "interrupted" : "cancelled";
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -977,7 +1014,17 @@ export const make = Effect.gen(function* () {
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: cancelledItem(item, now),
+            payload:
+              retryableSetup && item.type === "command_execution"
+                ? {
+                    ...item,
+                    status: "interrupted",
+                    title: "Workspace preparation interrupted",
+                    output: detail,
+                    completedAt: now,
+                    updatedAt: now,
+                  }
+                : cancelledItem(item, now),
           });
         }
         if (
@@ -997,7 +1044,6 @@ export const make = Effect.gen(function* () {
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
           payload: {
-            id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "server-recovery" }),
             threadId: projection.thread.id,
             runId: run.id,
             nodeId: run.rootNodeId,
@@ -1007,34 +1053,46 @@ export const make = Effect.gen(function* () {
             parentItemId: null,
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
-            title: uncertainPrompt
-              ? UNCONFIRMED_DELIVERY_TITLES.message
-              : trigger === "startup"
-                ? "Server restarted"
-                : "Server shut down",
             startedAt: now,
             completedAt: now,
             updatedAt: now,
-            ...(uncertain === undefined
+            // Clients offer Retry on the row Stop writes, so a retryable setup needs it too.
+            ...(retryableSetup
               ? {
-                  type: "system_notice" as const,
-                  status: "completed" as const,
-                  message: uncertainPrompt
-                    ? `Resend your message if you still need it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
-                    : detail,
+                  id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-result" }),
+                  type: "run_interrupt_result" as const,
+                  status: "interrupted" as const,
+                  title: "Interrupted",
+                  message: `The server ${trigger === "startup" ? "restarted" : "shut down"} during worktree setup.`,
                 }
               : {
-                  // Clients fold a notice into the ended turn, but never a failure.
-                  type: "error" as const,
-                  status: "failed" as const,
-                  failure: makeProviderFailure({
-                    class: "unknown",
-                    message: unattendedPromptNotice(
-                      queuedMessages.find((message) => message.id === run.userMessageId)?.text ??
-                        "",
-                      trigger,
-                    ),
-                  }),
+                  id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "server-recovery" }),
+                  title: uncertainPrompt
+                    ? UNCONFIRMED_DELIVERY_TITLES.message
+                    : trigger === "startup"
+                      ? "Server restarted"
+                      : "Server shut down",
+                  ...(uncertain === undefined
+                    ? {
+                        type: "system_notice" as const,
+                        status: "completed" as const,
+                        message: uncertainPrompt
+                          ? `Resend your message if you still need it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
+                          : detail,
+                      }
+                    : {
+                        // Clients fold a notice into the ended turn, but never a failure.
+                        type: "error" as const,
+                        status: "failed" as const,
+                        failure: makeProviderFailure({
+                          class: "unknown",
+                          message: unattendedPromptNotice(
+                            queuedMessages.find((message) => message.id === run.userMessageId)
+                              ?.text ?? "",
+                            trigger,
+                          ),
+                        }),
+                      }),
                 }),
           },
         });

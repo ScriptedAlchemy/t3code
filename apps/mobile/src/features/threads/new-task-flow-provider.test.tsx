@@ -70,7 +70,6 @@ rs.mock("../../state/presentation", () => ({
 rs.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 rs.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 rs.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
-rs.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 }));
 rs.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: Atom.make(AsyncResult.success({ planModeEnabled: false })),
 }));

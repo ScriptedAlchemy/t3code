@@ -13,6 +13,8 @@ rs.mock("expo-haptics", () => ({
   notificationAsync: mocks.notificationAsync,
 }));
 
+rs.mock("../lib/appState", () => ({ useAppForeground: () => true }));
+
 rs.mock("./vcs", () => {
   const { Atom } = effectReactivity;
   const idle = Atom.make({ isRunning: false });

@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect Crypto has no X.509 parser.
+import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
@@ -18,7 +20,7 @@ export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) 
  */
 export function makeHttp1Dispatcher(
   undici: typeof Undici,
-  options: Pick<Undici.Agent.Options, "connect"> = {},
+  options: Pick<Undici.EnvHttpProxyAgent.Options, "connect" | "proxyTls" | "requestTls"> = {},
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
   proxy: Undici.EnvHttpProxyAgent.Options | undefined = undici.getGlobalDispatcher().constructor
     .name === "EnvHttpProxyAgent"
@@ -32,7 +34,8 @@ export function makeHttp1Dispatcher(
         ...options,
         allowH2: false,
         // ProxyAgent's connector forces h2 and ignores allowH2; replace it for HTTPS proxies.
-        clientFactory: (origin) => new undici.Pool(origin, { allowH2: false }),
+        clientFactory: (origin) =>
+          new undici.Pool(origin, { allowH2: false, connect: options.proxyTls ?? {} }),
       });
 }
 
@@ -45,24 +48,6 @@ export function installHttp1FetchDispatcher(): void {
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
 export function keepOutboundFetchOnHttp1(): void {
   if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
-}
-
-/**
- * TLS-inspecting corporate gateways re-sign traffic with roots that live only in the OS
- * store, which curl and browsers trust but Node does not. Without them GitHub release
- * downloads fail with "unable to get local issuer certificate".
- */
-export function trustSystemCertificates(tls: typeof NodeTls = NodeTls): void {
-  try {
-    const current = tls.getCACertificates("default");
-    // --use-openssl-ca roots are not enumerable; replacing the list would discard them.
-    if (current.length === 0) return;
-    const known = new Set(current);
-    const added = tls.getCACertificates("system").filter((certificate) => !known.has(certificate));
-    if (added.length > 0) tls.setDefaultCACertificates([...current, ...added]);
-  } catch {
-    // An unreadable OS store leaves Node's bundled trust in place.
-  }
 }
 
 // @types/node does not declare setTypeOfService yet.
@@ -88,6 +73,50 @@ export function ignoreMacosTypeOfServiceEinval(
       throw error;
     }
   };
+}
+
+type CaStore = {
+  getCACertificates: typeof NodeTls.getCACertificates;
+  setDefaultCACertificates?: typeof NodeTls.setDefaultCACertificates | undefined;
+};
+
+/** Add the OS roots that a corporate proxy or private server may rely on. */
+export function trustSystemCertificates(tls: CaStore = NodeTls): void {
+  let ca: ReadonlyArray<string>;
+  try {
+    const current = tls.getCACertificates("default");
+    // With --use-openssl-ca only NODE_EXTRA_CA_CERTS is enumerable. Replacing it drops OpenSSL roots.
+    if (current.length <= tls.getCACertificates("extra").length) return;
+    const known = new Set(current);
+    // oxlint-disable-next-line effecttsgo/global-date -- TLS is configured before the CLI runtime starts.
+    const now = Date.now();
+    // An expired issuer in the trust store can shadow a valid chain sent by the server.
+    const added = tls
+      .getCACertificates("system")
+      .filter(
+        (cert) =>
+          !known.has(cert) && new NodeCrypto.X509Certificate(cert).validToDate.getTime() > now,
+      );
+    if (added.length === 0) return;
+    ca = [...current, ...added];
+  } catch {
+    // An unreadable OS store leaves Node's bundled trust in place.
+    return;
+  }
+  if (tls.setDefaultCACertificates) {
+    tls.setDefaultCACertificates(ca);
+    return;
+  }
+  // Node 22.16-22.18 and 23 need fetch to carry the CAs on direct, proxy and tunneled connections.
+  const undici = loadUndici();
+  const trusted = [...ca];
+  undici.setGlobalDispatcher(
+    makeHttp1Dispatcher(undici, {
+      connect: { ca: trusted },
+      proxyTls: { ca: trusted },
+      requestTls: { ca: trusted },
+    }),
+  );
 }
 
 /**

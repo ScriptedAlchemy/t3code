@@ -5,7 +5,7 @@ import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Undici from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect } from "@rstest/core";
+import { afterAll, afterEach, beforeAll, describe, expect, rs } from "@rstest/core";
 
 import {
   builtinFetchUsesHttp2,
@@ -93,6 +93,64 @@ describe("installHttp1FetchDispatcher", () => {
   );
 });
 
+describe("trustSystemCertificates", () => {
+  afterEach(() => {
+    rs.unstubAllEnvs();
+  });
+
+  it("preserves OpenSSL trust when only extra certificates are enumerable", () => {
+    trustSystemCertificates({
+      getCACertificates: (type) =>
+        type === "system" ? [TEST_CERT] : [NodeTls.rootCertificates[0]!],
+      setDefaultCACertificates: () => expect.unreachable("OpenSSL roots cannot be replaced"),
+    });
+  });
+
+  it("skips an expired system CA", () => {
+    rs.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2127, 0, 1) });
+    try {
+      trustSystemCertificates({
+        getCACertificates: (type) => {
+          if (type === "system") return [TEST_CERT];
+          return type === "default" ? [NodeTls.rootCertificates[0]!] : [];
+        },
+        setDefaultCACertificates: () => expect.unreachable("The only new CA has expired"),
+      });
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it.effect.each([
+    { path: "Node TLS", fallback: false },
+    { path: "the HTTP/1.1 proxy dispatcher", fallback: true },
+  ])("trusts a system-only CA via $path", ({ fallback }) =>
+    Effect.gen(function* () {
+      const previous = NodeTls.getCACertificates("default");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeTls.setDefaultCACertificates(previous)),
+      );
+      NodeTls.setDefaultCACertificates(defaultCaCertificates);
+      rs.stubEnv("no_proxy", "127.0.0.1");
+      Undici.setGlobalDispatcher(new Undici.EnvHttpProxyAgent());
+      expect(yield* Effect.flip(versionViaBuiltinFetch())).toMatchObject({
+        reason: {
+          _tag: "TransportError",
+          cause: { cause: { code: "DEPTH_ZERO_SELF_SIGNED_CERT" } },
+        },
+      });
+      trustSystemCertificates({
+        getCACertificates: (type) =>
+          type === "system" ? [TEST_CERT] : NodeTls.getCACertificates(type),
+        setDefaultCACertificates: fallback ? undefined : NodeTls.setDefaultCACertificates,
+      });
+      const version = yield* versionViaBuiltinFetch();
+      expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
+      if (fallback) expect(version).toBe("1.1");
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("ignoreMacosTypeOfServiceEinval", () => {
   const errnoError = (code: string) =>
     Object.assign(new Error(`setTypeOfService ${code}`), { code, syscall: "setTypeOfService" });
@@ -121,7 +179,8 @@ describe("trustSystemCertificates", () => {
   const fakeTls = (stores: { default: Array<string>; system: Array<string> | Error }) => {
     const installed: Array<Array<string>> = [];
     const tls = {
-      getCACertificates: (type: "default" | "system") => {
+      getCACertificates: (type: "default" | "extra" | "system") => {
+        if (type === "extra") return [];
         const store = stores[type];
         if (store instanceof Error) throw store;
         return store;
@@ -131,13 +190,6 @@ describe("trustSystemCertificates", () => {
     trustSystemCertificates(tls);
     return installed;
   };
-
-  it("adds only OS roots Node does not already trust", () => {
-    expect(fakeTls({ default: ["bundled", "shared"], system: ["shared", "corp"] })).toEqual([
-      ["bundled", "shared", "corp"],
-    ]);
-    expect(fakeTls({ default: ["bundled"], system: ["bundled"] })).toEqual([]);
-  });
 
   it("keeps existing trust when it is not enumerable or the OS store is unreadable", () => {
     expect(fakeTls({ default: [], system: ["corp"] })).toEqual([]);

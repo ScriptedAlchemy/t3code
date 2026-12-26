@@ -477,6 +477,10 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
+  ServerSetTelemetryTierInput,
+  ServerReportClientErrorInput,
+  ServerTelemetryStatus,
+  TelemetryLockedError,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
@@ -789,6 +793,8 @@ export const WS_METHODS = {
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
   serverGetSkillsLibraryStatus: "server.getSkillsLibraryStatus",
   serverRefreshSkillsLibrary: "server.refreshSkillsLibrary",
+  serverSetTelemetryTier: "server.setTelemetryTier",
+  serverReportClientError: "server.reportClientError",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
@@ -1483,6 +1489,19 @@ const WsServerRefreshSkillsLibraryRpc = Rpc.make(WS_METHODS.serverRefreshSkillsL
   payload: Schema.Struct({}),
   success: SkillsLibraryStatus,
   error: Schema.Union([SkillsLibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsServerSetTelemetryTierRpc = Rpc.make(WS_METHODS.serverSetTelemetryTier, {
+  payload: ServerSetTelemetryTierInput,
+  success: ServerTelemetryStatus,
+  error: Schema.Union([TelemetryLockedError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** Answers whether the report was queued; false below Full or when throttled. */
+const WsServerReportClientErrorRpc = Rpc.make(WS_METHODS.serverReportClientError, {
+  payload: ServerReportClientErrorInput,
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
@@ -3168,6 +3187,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCheckOtlpEndpointRpc,
   WsServerGetSkillsLibraryStatusRpc,
   WsServerRefreshSkillsLibraryRpc,
+  WsServerSetTelemetryTierRpc,
+  WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,

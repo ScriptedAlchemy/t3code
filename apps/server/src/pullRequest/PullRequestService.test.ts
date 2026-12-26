@@ -1386,42 +1386,65 @@ it.effect("re-reads checks after a rerun instead of serving the failed ones", ()
   }),
 );
 
-it.effect("refuses a merge or review whose head moved past expectedHeadSha and pins the host", () =>
-  Effect.gen(function* () {
-    const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
-    const pinned: Array<string | undefined> = [];
-    const reviewed: Array<string | undefined> = [];
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest("Body"), headSha: head }),
-          getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
-          runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
-          submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
-        }),
-      ],
-    });
-    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    const approval = { ...reference, verdict: "approve" as const, body: "", comments: [] };
-    const unseen = yield* Effect.flip(
-      service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),
-    );
-    assert.include(unseen.message, head);
-    yield* service.submitReview({ ...approval, expectedHeadSha: "0a1b2c3d4" });
-    assert.deepStrictEqual(reviewed, [head]);
-    const refused = yield* Effect.flip(
-      service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c4" }),
-    );
-    assert.include(refused.message, head);
-    const tooShort = yield* Effect.flip(
-      service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c" }),
-    );
-    assert.include(tooShort.message, head);
-    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
-    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
-    assert.deepStrictEqual(pinned, [head, head]);
-  }),
+it.effect.each([
+  { source: "the permission read", withPermissions: true },
+  { source: "a read of the change request", withPermissions: false },
+])(
+  "refuses a merge or review whose head moved past expectedHeadSha and pins the host, from $source",
+  ({ withPermissions }) =>
+    Effect.gen(function* () {
+      const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+      const pinned: Array<string | undefined> = [];
+      const reviewed: Array<string | undefined> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            // The other read of the head dies as unused.
+            ...(withPermissions
+              ? {
+                  getViewerPermissions: () =>
+                    Effect.succeed({
+                      actions: ["merge"],
+                      comment: true,
+                      resolve: true,
+                      verdicts: ["approve"],
+                      requestReviewers: true,
+                      headSha: head,
+                    }),
+                }
+              : {
+                  getChangeRequest: () =>
+                    Effect.succeed({ ...hostedChangeRequest("Body"), headSha: head }),
+                }),
+            getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
+            runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
+            submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
+          }),
+        ],
+      });
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const approval = { ...reference, verdict: "approve" as const, body: "", comments: [] };
+      const unseen = yield* Effect.flip(
+        service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),
+      );
+      assert.include(unseen.message, head);
+      yield* service.submitReview({ ...approval, expectedHeadSha: "0a1b2c3d4" });
+      assert.deepStrictEqual(reviewed, [head]);
+      const refused = yield* Effect.flip(
+        service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c4" }),
+      );
+      assert.include(refused.message, head);
+      const tooShort = yield* Effect.flip(
+        service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c" }),
+      );
+      assert.include(tooShort.message, head);
+      yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
+      yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
+      assert.deepStrictEqual(pinned, [head, head]);
+    }),
 );
 
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
@@ -1630,6 +1653,7 @@ it.effect.each(["github", "gitlab"])(
     Effect.gen(function* () {
       let listCalls = 0;
       let actionCalls = 0;
+      const headSha = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
       const service = yield* makeService({
         projects: [
           project({
@@ -1642,6 +1666,15 @@ it.effect.each(["github", "gitlab"])(
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make(kind), {
+            getViewerPermissions: () =>
+              Effect.succeed({
+                actions: ["close", "merge"],
+                comment: true,
+                resolve: true,
+                verdicts: [],
+                requestReviewers: true,
+                headSha,
+              }),
             listChangeRequests: () =>
               Effect.sync(() => {
                 listCalls += 1;
@@ -1667,12 +1700,14 @@ it.effect.each(["github", "gitlab"])(
 
       const first = yield* service.list({ state: "open", involvement: "all" });
       const paused = yield* service.list({ state: "open", involvement: "authored" });
-      yield* service.runAction({
-        projectId: "p1" as ProjectId,
-        repository: "acme/web",
-        number: 1,
-        action: "close",
-      });
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      yield* service.runAction({ ...reference, action: "close" });
+      if (kind !== "github") {
+        const pinned = yield* Effect.flip(
+          service.runAction({ ...reference, action: "merge", expectedHeadSha: headSha }),
+        );
+        assert.include(pinned.message, "paused due to a rate limit");
+      }
 
       assert.strictEqual(listCalls, kind === "github" ? 2 : 1);
       assert.strictEqual(actionCalls, 1);
@@ -1987,6 +2022,7 @@ it.effect("a listing narrowed to some projects is its own cache entry", () =>
 it.effect("a finished turn leaves another project's cached listing in place", () =>
   Effect.gen(function* () {
     const reads: string[] = [];
+    let forgotten = 0;
     const service = yield* makeService({
       projects: [
         project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
@@ -1998,6 +2034,7 @@ it.effect("a finished turn leaves another project's cached listing in place", ()
             reads.push(repository);
             return Effect.succeed({ items: [], truncated: false, continues: false });
           },
+          forgetListedChangeRequests: Effect.sync(() => void forgotten++),
         }),
       ],
     });
@@ -2015,6 +2052,11 @@ it.effect("a finished turn leaves another project's cached listing in place", ()
     yield* service.refreshAfterTurn("p2" as ProjectId, { pushed: true });
     yield* service.list(everyListing);
     assert.deepStrictEqual(reads.toSorted(), ["acme/api", "acme/web"]);
+
+    // Only somebody who refreshes makes the provider ask for rows again that did not move.
+    assert.strictEqual(forgotten, 0);
+    yield* service.invalidate({});
+    assert.strictEqual(forgotten, 1);
   }),
 );
 
@@ -3030,6 +3072,68 @@ it.effect("preserves check observation time on cache hits and advances it on ref
     yield* TestClock.adjust("45 seconds");
     expect(yield* service.checks(reference)).toMatchObject({ observedAt: 47_000 });
     expect(reads).toBe(2);
+  }),
+);
+
+it.effect("takes the checks of a detail read that runs, unless it fails or is too old", () =>
+  Effect.gen(function* () {
+    let checksReads = 0;
+    let failing = false;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const check = { name: "Test", status: "success" as const, description: null, url: null };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sleep("1 second").pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  failing
+                    ? Effect.fail(requestFailed)
+                    : Effect.succeed({ ...hostedChangeRequest("Body"), checks: [check] }),
+                ),
+              ),
+            ),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              checksReads += 1;
+              return { state: "open" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    const startDetail = Effect.gen(function* () {
+      yield* Effect.forkChild(Effect.exit(service.detail({ ...reference, allowStale: false })));
+      yield* TestClock.adjust("500 millis");
+    });
+    const checksMeanwhile = Effect.gen(function* () {
+      yield* startDetail;
+      const checks = yield* Effect.forkChild(service.checks(reference));
+      yield* TestClock.adjust("500 millis");
+      return yield* Fiber.join(checks);
+    });
+
+    // They are from 0 s, when the detail read started, so a newer answer still wins over them.
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [check], observedAt: 0 });
+    // The finished detail read stores its checks too, so they last 45 s from that read's start.
+    yield* TestClock.adjust("43900 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(0);
+    yield* TestClock.adjust("200 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(1);
+
+    yield* service.invalidate({ reference });
+    failing = true;
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [] });
+    expect(checksReads).toBe(2);
+
+    yield* service.invalidate({ reference });
+    yield* startDetail;
+    yield* service.invalidate({ reference });
+    yield* service.checks(reference);
+    expect(checksReads).toBe(3);
   }),
 );
 

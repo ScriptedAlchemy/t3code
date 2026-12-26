@@ -126,6 +126,11 @@ const upstreamHistory = [
     "DeletedThreadWorktreeIndex",
     "PullRequestWatchCandidateIndex",
     "RemoteResultIndex",
+    "DeletedThreadIndex",
+    "RunProviderInstanceIndex",
+    "WorkflowStepThreadIndexes",
+    "ProviderAutoUpdateReleases",
+    "ScheduledTaskCreatedFrom",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -185,6 +190,9 @@ const userRows = Effect.gen(function* () {
       FROM orchestration_v2_projection_runs ORDER BY run_id`,
     items: yield* sql`SELECT turn_item_id, ordinal FROM orchestration_v2_projection_turn_items`,
     links: yield* sql`SELECT * FROM peer_environment_links ORDER BY environment_id`,
+    tasks:
+      yield* sql`SELECT task_id, title, prompt, schedule_json, thread_id, next_run_at, run_count
+      FROM scheduled_tasks ORDER BY task_id`,
     knowledge:
       yield* sql`SELECT name FROM sqlite_schema WHERE name = 'project_knowledge_facts'`.pipe(
         Effect.flatMap((rows) =>
@@ -207,6 +215,13 @@ const seedUserRows = Effect.gen(function* () {
     (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
     VALUES ('run', 'thread-1', 1, 'codex', 'completed', '2026-12-01', '2026-12-01',
       '{"contextHandoffId":"handoff"}')`;
+  yield* sql`INSERT INTO scheduled_tasks
+    (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json,
+     model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at,
+     updated_at, next_run_at, last_run_status, run_count)
+    VALUES ('task', 'Nightly', 'Run the checks', 1, '{"type":"daily"}', 'project', 'thread-1',
+      '{"type":"root"}', '{}', 'full-access', 'default', 'user', 'web', '2026-12-01', '2026-12-01',
+      '2026-12-27', 'succeeded', 3)`;
   yield* sql`INSERT INTO peer_environment_links
     (environment_id, secret_name, label, urls_json, access, linked_at, expires_at, fenced)
     VALUES ('peer', 'secret', 'Box', '["https://box.example"]', 'auto', '2026-12-01', '2027-01-01', 1)`;
@@ -234,151 +249,9 @@ describe("V2 preview upgrade", () => {
       const sql = yield* SqlClient.SqlClient;
       yield* seedPreview;
       const imports = yield* sql`SELECT * FROM orchestration_v2_legacy_imports`;
+      // The preview ran V2 as migration 53. The upgrade renumbers it to 55 and runs the rest.
       assert.deepStrictEqual(yield* runMigrations(), [
-        [53, "PullRequestFilesViewed"],
-        [54, "ProjectionThreadsAutoSettleDisabledAt"],
-        [56, "RemoveRedundantProjectionIndexes"],
-        [57, "ScheduledTaskWebhooks"],
-        [58, "WebhookRelayDeliveries"],
-        [59, "McpAppModelContext"],
-        [60, "ThreadSnapshotWindowIndexes"],
-        [61, "PullRequestReviewGuides"],
-        [62, "ThreadFailureLookupIndex"],
-        [63, "DropUnusedV1Projections"],
-        [64, "CanonicalizeThreadPullRequestLinks"],
-        [65, "CodexUsageNativeTurnIndex"],
-        [66, "RepairClientSettlementTimestamps"],
-        [67, "WebhookDedupe"],
-        [68, "ProjectKnowledge"],
-        [69, "ProjectKnowledgeDeliveries"],
-        [70, "ProjectKnowledgeHistory"],
-        [71, "ProjectCodeFileHistory"],
-        [72, "ProjectKnowledgeAssistedRuns"],
-        [73, "ConversationSummaries"],
-        [74, "ProjectKnowledgeSearchReceiptExpiry"],
-        [75, "ProjectLoomTimeIndexes"],
-        [76, "ProjectCodeFileHistoryPages"],
-        [77, "ProjectLoomBoundedReads"],
-        [78, "ShellStopRequestIndex"],
-        [79, "ThreadMessageSearch"],
-        [80, "ProjectIntelligenceAndCrossEnvironment"],
-        [81, "ProjectKnowledgeMessageDeliveries"],
-        [82, "ActiveTurnItemIndexes"],
-        [83, "ExcludeAttachmentPlaceholdersFromSearch"],
-        [84, "SubagentDeliveryState"],
-        [85, "ProjectionProjectsPinArchive"],
-        [86, "RepairBooleanSettledOverride"],
-        [87, "DropOrchestrationEventCorrelationIndex"],
-        [88, "ModelEvaluations"],
-        [89, "DelegatedRecoveryIndexes"],
-        [90, "ScheduledTaskThreadMode"],
-        [91, "DropProjectLoomIndexes"],
-        [92, "ProjectKnowledgeSavedLifecycle"],
-        [93, "ProjectKnowledgeLearningQueue"],
-        [94, "ConversationSummaryPosition"],
-        [95, "RetireInferenceRouteInstances"],
-        [96, "ProjectKnowledgeViews"],
-        [97, "RepairSerializedModelSelectionOptions"],
-        [98, "ProjectionMessageSearchText"],
-        [99, "TurnItemConversationIndex"],
-        [100, "CommandReadIndexes"],
-        [101, "LastExecutedRunIndex"],
-        [102, "TurnItemCounts"],
-        [103, "QueuedTurnInputIndex"],
-        [104, "ProjectionProjectsCustomTitle"],
-        [105, "TurnItemTypeStatusIndex"],
-        [106, "ShellThreadReadIndexes"],
-        [107, "AuthConnectDevices"],
-        [108, "AuthConnectDeniedRequests"],
-        [109, "QueuedTurnInputIndexJsonValid"],
-        [110, "ProviderTurnAttemptIndex"],
-        [111, "TurnItemMessageOrdinalIndex"],
-        [112, "TurnItemInlineWorkOutput"],
-        [113, "RepairSubagentGroups"],
-        [114, "ProjectKnowledgeRecallIndex"],
-        [115, "ProjectKnowledgeFactVerdict"],
-        [116, "ConversationSummarySearch"],
-        [117, "ToolOutputSearch"],
-        [118, "RepairStaleTitleRegeneration"],
-        [119, "IssueTrackerBindings"],
-        [120, "ActiveShellIndexIndexes"],
-        [121, "ProjectMemoryCuration"],
-        [122, "BackgroundRecoveryIndexes"],
-        [123, "TurnStartReadIndexes"],
-        [124, "DelegatedTaskReadIndexes"],
-        [125, "ThreadItemCounts"],
-        [126, "IssueTrackerAdditionalScopes"],
-        [127, "ProjectionProjectsTrackedFolders"],
-        [128, "TaskFolders"],
-        [129, "WorktreePathKeyIndex"],
-        [130, "DeferredSlashCommandIndex"],
-        [131, "AgentFeedback"],
-        [132, "IssueTrackerAccounts"],
-        [133, "Workflows"],
-        [134, "SupersededRunAttemptIndex"],
-        [135, "LayoutCommandApprovals"],
-        [136, "WorkflowSkippedRuns"],
-        [137, "WorkflowRunIndexes"],
-        [138, "WorkflowRunTags"],
-        [139, "ForkHistoryMembership"],
-        [140, "WorkflowMailSender"],
-        [141, "WorkflowPools"],
-        [142, "WorkflowRunSubject"],
-        [143, "PeerLinkReachabilityErrors"],
-        [144, "AgentFeedbackErrorCode"],
-        [145, "WorkflowOpenedRunReceipts"],
-        [146, "WorkflowRunTagIndex"],
-        [147, "PullRequestThreadIndex"],
-        [148, "WorkflowRunReferenceLookup"],
-        [149, "ScheduledTaskPendingOutcome"],
-        [150, "ScheduledRunPromptIndex"],
-        [151, "RunRestartContinuationIndex"],
-        [152, "PendingSettleScripts"],
-        [153, "CleanMessageSearchIndex"],
-        [154, "WorkflowRunResultPreviews"],
-        [155, "DropCommandReceiptSequenceIndex"],
-        [156, "StripStoredToolOutputImageBytes"],
-        [157, "RemoveGroupConversations"],
-        [158, "RefreshLinkLabelSearchText"],
-        [159, "ScheduledTaskGateScript"],
-        [160, "DropUnusedNodeAndTurnItemIndexes"],
-        [161, "EffectClaimIndex"],
-        [162, "ActiveShellIndexDelegatedFrom"],
-        [163, "TurnItemFoldPlanningIndexes"],
-        [164, "LimitRecoveryWakeIndex"],
-        [165, "PendingHandoffIndex"],
-        [166, "ThreadWorktreeLookupIndex"],
-        [167, "IssueThreadIndex"],
-        [168, "ScheduledTaskSendMode"],
-        [169, "SubagentResultTransferIndex"],
-        [170, "EffectOutboxPruneIndex"],
-        [171, "WorkflowStepThreadIndex"],
-        [172, "HomeWidgets"],
-        [173, "HomeWidgetInlineWorkOutput"],
-        [174, "ActiveThreadGroupIndex"],
-        [175, "WebhookTaskDueIndex"],
-        [176, "GuestShareLookupIndex"],
-        [177, "RunUpdatedEventIndex"],
-        [178, "WorkflowRunsByWorkflowIndex"],
-        [179, "WorkflowExpiryIndexes"],
-        [180, "WorkflowRunningStepIndex"],
-        [181, "FreshContextRunIndex"],
-        [182, "WorkflowRunsParentWaitIndex"],
-        [183, "LiveRunForkIndex"],
-        [184, "ProjectSettledThreadsIndex"],
-        [185, "TimelineHistoryReadIndexes"],
-        [186, "LegacyCommandReceiptsIndex"],
-        [187, "ThreadMessageCjkSearch"],
-        [188, "ProviderThreadNativeIdIndex"],
-        [189, "ProviderTurnUsageIndex"],
-        [190, "PendingMergeBackTransferIndex"],
-        [191, "RemoteDelegatedTaskIndex"],
-        [192, "TurnPlanningIndexes"],
-        [193, "LiveWindowReadIndexes"],
-        [194, "TaskFolderBaseBranch"],
-        [195, "DeletedThreadWorktreeIndex"],
-        [196, "PullRequestWatchCandidateIndex"],
-        [197, "RemoteResultIndex"],
+        ...migrationManifest.filter(([id]) => id >= 53 && id !== 55),
         ...federationManifest,
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -600,6 +473,11 @@ describe("V2 preview upgrade", () => {
         [195, "DeletedThreadWorktreeIndex"],
         [196, "PullRequestWatchCandidateIndex"],
         [197, "RemoteResultIndex"],
+        [198, "DeletedThreadIndex"],
+        [199, "RunProviderInstanceIndex"],
+        [200, "WorkflowStepThreadIndexes"],
+        [201, "ProviderAutoUpdateReleases"],
+        [202, "ScheduledTaskCreatedFrom"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -612,7 +490,7 @@ describe("V2 preview upgrade", () => {
         const sql = yield* SqlClient.SqlClient;
         for (const through of [
           102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
-          161, 162, 163, 165, 168, 169, 170, 173,
+          161, 162, 163, 165, 168, 169, 170, 173, 174, 175, 176, 177, 178,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -667,10 +545,13 @@ describe("V2 preview upgrade", () => {
     { source: "upstream", through: 168 },
     { source: "upstream", through: 169 },
     { source: "upstream", through: 173 },
+    { source: "upstream", through: 176 },
+    { source: "upstream", through: 178 },
     { source: "fork", through: 173 },
     { source: "fork", through: 184 },
     { source: "fork", through: 186 },
     { source: "fork", through: 193 },
+    { source: "fork", through: 197 },
   ] as const)(
     "gives a $source database at $through the schema of a new one and keeps its rows on reopen",
     ({ source, through }) =>
@@ -749,11 +630,11 @@ describe("V2 preview upgrade", () => {
   );
 
   it("refuses an upstream database newer than the last reconciled migration", () => {
-    const next = [...upstreamHistory, { id: 174, name: "NotReconciledYet" }];
+    const next = [...upstreamHistory, { id: 179, name: "NotReconciledYet" }];
     assert.isDefined(checkMigrationHistory(next).reason);
   });
 
-  it.effect.each([121, 128, 143, 159, 173, 184, 186, 193])(
+  it.effect.each([121, 128, 143, 159, 173, 184, 186, 193, 197])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {

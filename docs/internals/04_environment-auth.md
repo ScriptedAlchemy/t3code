@@ -73,6 +73,9 @@ model.
   adapter answers a provider's request for one only when the request itself proves that it is for
   T3's server. A title or tool name that another server or a shell command could carry is not proof.
   A command declared `effects: "host"` keeps the rule for work that picks its own modes.
+- **Local MCP commands belong to one provider session.** Only its current credential can use its
+  gateway routes. Worktrees of the same project share discovery replies on disk. Keep credentials,
+  command arguments and environment settings out of those files.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

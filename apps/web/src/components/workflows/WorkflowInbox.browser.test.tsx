@@ -10,7 +10,11 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { page as browserPage } from "@rstest/browser";
 
 import "~/index.css";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+
 import { render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { WorkflowInbox } from "./WorkflowInbox";
 
 import { pressKeys } from "../../../test/browserActions";
@@ -257,5 +261,54 @@ describe("WorkflowInbox", () => {
       { runId: "a", name: "triage", choice: "Bug" },
       { runId: "b", name: "triage", choice: "Intended" },
     ]);
+  });
+
+  it("moves with J on a non-Latin layout unless a shortcut is configured on the key", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
+      questions: [question("a", 1), question("b", 2)],
+    };
+    await using screen = await render(
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId={null}
+        runOpen={false}
+        onOpenRunDetail={rs.fn()}
+        onCloseRunDetail={rs.fn()}
+        onOpenRun={rs.fn()}
+        shownTab={null}
+        onOpenReference={rs.fn()}
+        onCloseLinked={rs.fn()}
+        onOpenThread={rs.fn()}
+        onOpenDefinitions={rs.fn()}
+      />,
+    );
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    const press = (key: string, code: string) => {
+      const event = new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true });
+      (document.activeElement ?? document.body).dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    // The J and K keys on a Russian layout.
+    expect(press("о", "KeyJ")).toBe(true);
+    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    expect(press("л", "KeyK")).toBe(true);
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    // Caps Lock types another character, which is not the list's key.
+    expect(press("О", "KeyJ")).toBe(false);
+
+    const keybindings = compileResolvedKeybindingsConfig([{ key: "j", command: "thread.jump.1" }]);
+    const get = appAtomRegistry.get.bind(appAtomRegistry);
+    using _keybindings = rs
+      .spyOn(appAtomRegistry, "get")
+      .mockImplementation(((atom: Parameters<typeof get>[0]) =>
+        atom === primaryServerKeybindingsAtom ? keybindings : get(atom)) as typeof get);
+    expect(press("о", "KeyJ")).toBe(false);
+    expect(selectedRow()).toContain("#1 Crash");
   });
 });

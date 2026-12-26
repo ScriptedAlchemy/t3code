@@ -292,16 +292,20 @@ const make = Effect.gen(function* () {
       Effect.provideService(ThreadManagement.ThreadManagementService, threads),
     );
     yield* assertNotLinked(caller, "use this environment's links");
-    const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
-      Effect.mapError(
-        () =>
-          // oxlint-disable-next-line t3code/require-error-cause -- The MCP failure returned to the caller has no cause field.
-          new OrchestratorMcpFailure({
-            code: "thread_not_found",
-            message: "The calling thread was not found.",
-          }),
-      ),
-    );
+    const parent = yield* threads
+      .getThreadRecords(scope.thread.threadId, ["runs"], {
+        runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
+      })
+      .pipe(
+        Effect.mapError(
+          () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- The MCP failure returned to the caller has no cause field.
+            new OrchestratorMcpFailure({
+              code: "thread_not_found",
+              message: "The calling thread was not found.",
+            }),
+        ),
+      );
     const parentRun = parent.runs
       .filter(ThreadManagement.isActiveRun)
       .toSorted((left, right) => right.ordinal - left.ordinal)[0];
@@ -434,9 +438,11 @@ const make = Effect.gen(function* () {
               modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
               ...(runtimeMode === undefined ? {} : { runtimeMode }),
               ...(interactionMode === undefined ? {} : { interactionMode }),
-              ...(input.isolation === "worktree"
-                ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
-                : {}),
+              // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
+              workspaceStrategy:
+                input.isolation === "worktree"
+                  ? { type: "worktree" as const, startFromOrigin: true }
+                  : { type: "root" as const },
               message: task,
               clientRequestId: `delegate:${identity}`,
               // The thread there shows it is this thread's subagent, with a way back.
@@ -854,6 +860,13 @@ const make = Effect.gen(function* () {
           ...(task.runId === null ? {} : { sourceRunId: task.runId }),
           outcome: "updated",
           summary: "Delegated task has a question",
+          threads: [
+            {
+              environmentId: remote.environmentId,
+              threadId: remote.threadId,
+              ...(remote.title === undefined ? {} : { title: remote.title }),
+            },
+          ],
         },
         attachments: [],
         dispatchMode: { type: "queue_after_active" },

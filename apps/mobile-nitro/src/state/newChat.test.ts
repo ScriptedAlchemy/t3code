@@ -63,6 +63,7 @@ rs.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
 rs.mock("../i18n/messages.ts", () => ({ m: String }));
+rs.mock("./newThreadProject.ts", () => ({ readNewChatSeed: (seed: object) => seed }));
 rs.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},

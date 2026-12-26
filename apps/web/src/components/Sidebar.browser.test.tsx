@@ -1,3 +1,10 @@
+import {
+  accessibleName,
+  asLocator,
+  pressKeys,
+  requiredElement,
+  typeKeys,
+} from "../../test/browserActions";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -68,13 +75,6 @@ import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
 
-import {
-  pressKeys,
-  typeKeys,
-  asLocator,
-  requiredElement,
-  accessibleName,
-} from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 rs.mock(import("../state/olderSettledShelf"), () => {
@@ -722,6 +722,66 @@ describe("sidebar render isolation", () => {
       input: { threadId: settledThread.id },
     });
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
+  });
+
+  it("only re-renders the search results whose highlight changes", async () => {
+    // Keep visibility subscriptions fixed while counting highlight-driven renders.
+    using _observer = stubGlobal("IntersectionObserver", undefined);
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = Array.from({ length: 6 }, (_, index) => threadShell(activeProject.id, index));
+    rs.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    rs.mocked(useProjects).mockReturnValue([activeProject]);
+    rs.mocked(useQuietThreadShells).mockReturnValue(threads);
+    stack.defer(() => {
+      rs.mocked(useNowMinute).mockReset();
+      rs.mocked(useProjects).mockReset();
+      rs.mocked(useQuietThreadShells).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    using _timers = fakeTimers();
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await search.fill("Threa");
+    const results = screen
+      .getByRole("listbox", { name: "Thread search results" })
+      .getByRole("option");
+    await expect.element(results).toHaveCount(6);
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    // The message search debounce renders the sidebar once; polling assertions advance fake
+    // timers, so finish it before counting.
+    rs.advanceTimersByTime(1_000);
+    const untouched = new Set(threads.slice(4).map((thread) => thread.id));
+    const rendersOfUntouched = () =>
+      rs
+        .mocked(useThreadRunningTerminalIds)
+        .mock.calls.filter(([ref]) => ref.threadId !== null && untouched.has(ref.threadId)).length;
+
+    rs.mocked(useThreadRunningTerminalIds).mockClear();
+    await pressKeys("{ArrowDown}");
+    await expect.element(results.nth(1)).toHaveAttribute("aria-selected", "true");
+    // The first move renders the sidebar once, to lock the message order.
+    rs.mocked(useQuietThreadShells).mockClear();
+    await results.nth(2).hover();
+    await expect.element(results.nth(2)).toHaveAttribute("aria-selected", "true");
+    expect(
+      rendersOfUntouched(),
+      "redundant search result renders while the highlight moved between other rows",
+    ).toBe(0);
+
+    await pressKeys("{ArrowDown}");
+    await expect.element(results.nth(3)).toHaveAttribute("aria-selected", "true");
+    expect(useQuietThreadShells, "sidebar renders while the highlight moved").toHaveBeenCalledTimes(
+      0,
+    );
+
+    rs.mocked(useThreadRunningTerminalIds).mockClear();
+    await search.fill("Thread");
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    expect(rendersOfUntouched(), "redundant search result renders while typing").toBe(0);
   });
 });
 
@@ -1903,6 +1963,44 @@ describe("sidebar thread group collapse", () => {
     await asLocator(heading("snoozed")).click();
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("sidebar thread group rows", () => {
+  // regression: #62559 grouped rows drew the project icon after the layout hid it
+  it("hides the project icon on a grouped row when the layout hides it", async () => {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { hidden: ["projectIcon"] },
+    });
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
+    const activeProject = project("active");
+    rs.mocked(useProjects).mockReturnValue([activeProject]);
+    rs.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("grouped-thread"),
+        title: "Grouped thread",
+        group: { id: "icon-group", name: "Icon group" },
+      }),
+    ]);
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const groupedRow = () =>
+      screen.container.querySelector<HTMLElement>('[data-testid="sidebar-row-outline"]');
+    await expect.poll(groupedRow).not.toBeNull();
+
+    expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
 });
 

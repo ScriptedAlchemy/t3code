@@ -385,9 +385,7 @@ const cleanupFixture = (
     let pendingSettleThreadIds: ReadonlyArray<string> = [];
     let openSessionCwd: string | null = null;
     let sessionLive = true;
-    let sessionLiveChecks = 0;
     let onLiveCheck: Effect.Effect<void> = Effect.void;
-    let outboxStatus: string | null = null;
     let scheduledThreadIds: string[] = [];
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
     let duringPullRequestLookup: (cwd: string) => Effect.Effect<unknown> = () => Effect.void;
@@ -497,10 +495,7 @@ const cleanupFixture = (
       } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
       Effect.provideService(ProviderSessionManager.ProviderSessionManagerV2, {
         isLive: () =>
-          Effect.sync(() => {
-            sessionLiveChecks++;
-            return sessionLive;
-          }).pipe(Effect.tap(() => Effect.suspend(() => onLiveCheck))),
+          Effect.sync(() => sessionLive).pipe(Effect.tap(() => Effect.suspend(() => onLiveCheck))),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamReactorEvents: () => Stream.suspend(() => events),
@@ -556,22 +551,19 @@ const cleanupFixture = (
                         }),
                       },
                     ]
-                  : outboxStatus !== null &&
-                      strings.join("").includes("orchestration_v2_effect_outbox")
-                    ? [{ status: outboxStatus }]
-                    : strings.join("").includes("deleted_at IS NOT NULL")
-                      ? deletedThreads.map((thread) => ({
-                          payload_json: JSON.stringify(thread),
-                          workspaceRoot: repo,
-                        }))
-                      : strings.join("").includes('AS "worktreePath"')
-                        ? [
-                            ...threads.flatMap((thread) => thread.worktreePath ?? []),
-                            ...storedWorktreePaths,
-                          ].map((worktreePath) => ({ worktreePath }))
-                        : strings.join("").includes("scheduled_tasks")
-                          ? scheduledThreadIds.map((threadId) => ({ threadId }))
-                          : [],
+                  : strings.join("").includes("deleted_at IS NOT NULL")
+                    ? deletedThreads.map((thread) => ({
+                        payload_json: JSON.stringify(thread),
+                        workspaceRoot: repo,
+                      }))
+                    : strings.join("").includes('AS "worktreePath"')
+                      ? [
+                          ...threads.flatMap((thread) => thread.worktreePath ?? []),
+                          ...storedWorktreePaths,
+                        ].map((worktreePath) => ({ worktreePath }))
+                      : strings.join("").includes("scheduled_tasks")
+                        ? scheduledThreadIds.map((threadId) => ({ threadId }))
+                        : [],
             )) as unknown as SqlClient.SqlClient),
       ),
       Effect.provideService(GitManager.GitManager, {
@@ -622,10 +614,6 @@ const cleanupFixture = (
       setTaskFolders: (service: typeof taskFolders) => {
         taskFolders = service;
       },
-      setTerminals: (next: TerminalSummary[]) =>
-        Effect.sync(() => {
-          terminals = next;
-        }),
       editBeforeRemoval: () => {
         editBeforeRemoval = true;
       },
@@ -680,9 +668,6 @@ const cleanupFixture = (
       setOnLiveCheck: (hook: Effect.Effect<void>) => {
         onLiveCheck = hook;
       },
-      setOutboxStatus: (status: string | null) => {
-        outboxStatus = status;
-      },
       setScheduledThreadIds: (next: string[]) => {
         scheduledThreadIds = next;
       },
@@ -729,7 +714,6 @@ const cleanupFixture = (
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
       pullRequestLookups,
-      sessionLiveChecks: () => sessionLiveChecks,
       activate: (domainEvents: Stream.Stream<OrchestrationV2DomainEvent>) => {
         events = domainEvents;
         return Deferred.succeed(activated, undefined);
@@ -1050,6 +1034,8 @@ describe("checkpoint ref cleanup", () => {
         // A correlated CO-ROUTINE re-runs the recursive CTE once per deleted thread.
         const candidates = yield* planOf((text) => text.includes("retained_checkpoint_threads"));
         expect(candidates).not.toContain("CO-ROUTINE retained_checkpoint_threads");
+        // A bare SCAN reads every live thread to find the few deleted ones.
+        expect(candidates).not.toMatch(/^SCAN t$/m);
         const batchDelete = yield* planOf((text) =>
           text.includes("DELETE FROM orchestration_v2_projection_checkpoint_scopes"),
         );

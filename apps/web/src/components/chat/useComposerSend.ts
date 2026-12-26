@@ -179,7 +179,7 @@ import {
   watchComposerSendEdits,
 } from "./preparingComposerImages";
 import {
-  environmentFileAttachmentBytes,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -244,10 +244,7 @@ function liveAttachmentCapabilities(
         environmentId,
         attachmentUploadsCapabilityKnown: config !== null,
         supportsAttachmentUploads,
-        maxFileAttachmentBytes: environmentFileAttachmentBytes(
-          config,
-          readPreparedConnection(environmentId),
-        ),
+        ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
       },
       m,
     ),
@@ -548,6 +545,18 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
+  // After a wait the composer can show another draft: another thread's, a question's answer, or a
+  // queued message opened for an edit. Then only the store takes the prompt.
+  const writeToEditor = (
+    prompt: string,
+    cursorState?: { readonly cursor: number; readonly detectTrigger: boolean },
+  ) => {
+    const composer = composerRef.current;
+    if (composer?.getAttachmentTargetKey() !== composerTargetKey(composerDraftTarget)) return false;
+    promptRef.current = prompt;
+    composer.resetCursorState({ prompt, ...cursorState });
+    return true;
+  };
   const onSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
@@ -911,10 +920,7 @@ export function useComposerSend(input: ComposerSendInput) {
       if ("kind" in saved) {
         // Saved with its ids until the side chat has it, so a reload brings it back.
         beginSavedSend(threadRef, saved, settings);
-        if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          promptRef.current = "";
-          composerRef.current?.resetCursorState();
-        }
+        writeToEditor("");
       }
       const started = await settlePromise(async () => {
         if (!hasSendableContent) return onSideChat(undefined);
@@ -1254,10 +1260,7 @@ export function useComposerSend(input: ComposerSendInput) {
             clearComposerDraftContent(composerDraftTarget);
             // The reply waits in the bar for the next message.
             if (replyTo) useComposerDraftStore.getState().setReplyTo(composerDraftTarget, replyTo);
-            if (currentRouteThreadKeyRef.current === routeThreadKey) {
-              promptRef.current = "";
-              composerRef.current?.resetCursorState();
-            }
+            writeToEditor("");
           },
           onUpdate: (submission) => {
             setFeedbackSubmissionsByThreadKey((current) => {
@@ -1301,10 +1304,7 @@ export function useComposerSend(input: ComposerSendInput) {
     ) {
       armFreshSession(routeThreadKey);
       clearComposerDraftContent(composerDraftTarget);
-      if (currentRouteThreadKeyRef.current === routeThreadKey) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
-      }
+      writeToEditor("");
       return;
     }
     // Read once: an arm made while this send is in flight belongs to the next message.
@@ -2040,11 +2040,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }
         : undefined,
     );
-    // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
-    if (currentRouteThreadKeyRef.current === routeThreadKey) {
-      promptRef.current = "";
-      composerRef.current?.resetCursorState();
-    }
+    writeToEditor("");
 
     const title = deriveComposerSendTitle(sendSnapshot, m);
     const threadCreateModelSelection = createModelSelection(
@@ -2135,6 +2131,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,
           interactionMode: sendInteractionMode,
+          waitForSession: true,
         },
       });
       if (compactResult._tag === "Failure") {
@@ -2228,7 +2225,7 @@ export function useComposerSend(input: ComposerSendInput) {
             // connection returns it to the composer instead of sending it again later.
             ...(extension || inlineContexts
               ? { dispatchMode: "start" as const, resendAfterSocketLoss: false }
-              : { dispatchMode: turnDispatchMode }),
+              : { dispatchMode: turnDispatchMode, waitForSession: true }),
             ...(freshArm === undefined ? {} : { freshContext: true }),
             ...(bootstrap ? { bootstrap } : {}),
             createdAt: messageCreatedAt,
@@ -2291,7 +2288,8 @@ export function useComposerSend(input: ComposerSendInput) {
             checkoutPullRequestUrl,
           );
         }
-        setKeepFullHistory(routeThreadKey, false);
+        // Like the fresh-session arm, a toggle made during this send belongs to the next message.
+        if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
         clearUsageLimitsFor(routeThreadKey);
         if (turnUsesAttachmentUploads) {
@@ -2331,7 +2329,10 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
-    if (failure !== null) {
+    // A message can wait while its server is removed, which cleared the drafts of its threads.
+    const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
+    if (failure !== null && serverRemoved) endSavedSend(messageIdForSend, "done");
+    if (failure !== null && !serverRemoved) {
       const draftOwnerChanged = preparedDraftOwnerIsCurrent?.() === false;
       const failureError = squashAtomCommandFailure(failure);
       const retryDelivery =

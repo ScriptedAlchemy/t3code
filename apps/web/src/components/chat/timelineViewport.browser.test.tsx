@@ -1,9 +1,9 @@
+import { pressKeys } from "../../../test/browserActions";
 import { describe, expect, it } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { attachTimelineViewport, navigationReleasesFollow } from "./timelineViewport";
 import { within } from "@testing-library/dom";
-import { pressKeys } from "../../../test/browserActions";
 
 describe("attachTimelineViewport", () => {
   it("hears upward wheel and keyboard navigation in the thread pop-out's DOM", () => {
@@ -96,7 +96,7 @@ describe("attachTimelineViewport", () => {
     expect(releases).toEqual([false, true]);
   });
 
-  it("reports Shift+Space as upward key navigation without firing on space-activated controls", async () => {
+  it("reports Shift+Space, Ctrl+Home, and Ctrl+End as key navigation without firing on space-activated controls", async () => {
     await using screen = await render(
       <div data-testid="timeline" style={{ height: 300, width: 400, overflowY: "auto" }}>
         <div style={{ height: 900 }} />
@@ -122,6 +122,9 @@ describe("attachTimelineViewport", () => {
     await pressKeys(" ");
     await pressKeys("{Shift>}{ArrowUp}{/Shift}");
     await pressKeys("{Control>}{Shift>} {/Shift}{/Control}");
+    await pressKeys("{Control>}{ArrowUp}{/Control}");
+    await pressKeys("{Control>}{Home}{/Control}");
+    await pressKeys("{Control>}{End}{/Control}");
 
     button.focus();
     await pressKeys(" ");
@@ -130,6 +133,8 @@ describe("attachTimelineViewport", () => {
     expect(navigations).toEqual([
       { source: "key", key: " ", direction: "up" },
       { source: "key", key: " ", direction: "down" },
+      { source: "key", key: "Home", direction: "up" },
+      { source: "key", key: "End", direction: "down" },
     ]);
     viewport.dispose();
   });

@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
@@ -43,7 +44,11 @@ import {
 } from "@t3tools/shared/orchestrationV2Timeline";
 import { freshTailMessages } from "./ContextHandoffDelivery.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
+import type {
+  HandoffHistoryItem,
+  ProjectionStoreV2Shape,
+  ProviderSwitchHistoryItem,
+} from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -131,9 +136,7 @@ function compactText(text: string, maxLength = 240): string {
   if (compacted.length <= maxLength) {
     return compacted;
   }
-  const end = maxLength - 3;
-  const last = compacted.charCodeAt(end - 1);
-  return `${compacted.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}...`;
+  return `${graphemePrefix(compacted, maxLength - 3)}...`;
 }
 
 export function visibleDeltaRunOrdinals(
@@ -165,6 +168,25 @@ export function visibleConversationItems(
   return items.filter(visible);
 }
 
+/** `visibleConversationItems` for a bounded read. Tool rows are hidden only with their run. */
+export function visibleHandoffItems(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts">,
+  items: ReadonlyArray<HandoffHistoryItem>,
+): ReadonlyArray<HandoffHistoryItem> {
+  const visible = new Set<HandoffHistoryItem>(
+    visibleConversationItems(
+      projection,
+      items.flatMap((item) => ("unread" in item ? [] : [item])),
+    ),
+  );
+  const rolledBackRunIds = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  return items.filter((item) =>
+    "unread" in item ? item.runId === null || !rolledBackRunIds.has(item.runId) : visible.has(item),
+  );
+}
+
 /** A run as a fork that inherited it has it, even after the source rolls it back. */
 export const asInheritedRun = (run: OrchestrationV2Run): OrchestrationV2Run =>
   run.status === "rolled_back"
@@ -173,7 +195,7 @@ export const asInheritedRun = (run: OrchestrationV2Run): OrchestrationV2Run =>
 
 type ForkHistoryStore = Pick<
   ProjectionStoreV2Shape,
-  "getThreadRecords" | "getForkSourceRunIds" | "getHandoffItems"
+  "getThreadRecords" | "getForkSourceRunIds" | "getBoundedHandoffItems"
 >;
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
@@ -189,17 +211,30 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     const throughRuns = source.runs
       .filter((run) => run.ordinal <= throughRun.ordinal && inheritedRunIds.has(run.id))
       .map(asInheritedRun);
-    const turnItems = yield* projectionStore.getHandoffItems(source.thread.id, [
+    const items = yield* projectionStore.getBoundedHandoffItems(source.thread.id, [
       ...throughRuns.map((run) => run.id),
       ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
     ]);
-    const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
+    const { boundary, turnItems } = turnItemsSinceContextBoundary({
+      runs: throughRuns,
+      turnItems: items.flatMap((item) => ("unread" in item ? [] : [item])),
+    });
+    const visible = new Set<HandoffHistoryItem>(
+      visibleConversationItems({ runs: throughRuns, attempts: source.attempts }, turnItems),
+    );
+    const clearedRunIds = new Set(
+      throughRuns.filter((run) => run.ordinal < boundary).map((run) => run.id),
+    );
     return {
-      items: visibleConversationItems(
-        { runs: throughRuns, attempts: source.attempts },
-        bounded.turnItems,
+      // Tool rows are hidden only with their run, and no run here is rolled back.
+      items: items.filter((item) =>
+        "unread" in item
+          ? item.runId === null
+            ? boundary === 0
+            : !clearedRunIds.has(item.runId)
+          : visible.has(item),
       ),
-      cleared: bounded.boundary > 0,
+      cleared: boundary > 0,
     };
   },
 );
@@ -208,14 +243,17 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
 )(function* (projectionStore: ForkHistoryStore, thread: OrchestrationV2AppThread) {
-  const segments: Array<ReadonlyArray<OrchestrationV2TurnItem>> = [];
+  const segments: Array<ReadonlyArray<HandoffHistoryItem>> = [];
   const seen = new Set([thread.id]);
   let current = thread;
   while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
     const { threadId, runId } = current.forkedFrom;
     seen.add(threadId);
     const source = yield* projectionStore
-      .getThreadRecords(threadId, ["runs", "attempts"])
+      .getThreadRecords(threadId, ["runs", "attempts"], {
+        throughRunId: runId,
+        supersededAttemptsOnly: true,
+      })
       .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
     const forkRun = source?.runs.find((run) => run.id === runId);
     if (source === null || forkRun === undefined) break;
@@ -242,7 +280,9 @@ export const readThreadHistoryMessages = Effect.fn(
   return [
     ...(own.boundary > 0 ? [] : yield* readInheritedHandoffItems(projectionStore, thread)),
     ...visibleConversationItems({ runs, attempts }, own.turnItems),
-  ].filter((item) => item.type === "user_message" || item.type === "assistant_message");
+  ].filter(
+    (item) => "type" in item && (item.type === "user_message" || item.type === "assistant_message"),
+  );
 });
 
 /** What a portable fork from `throughRun` of `source` carries: inherited rows, then its own. */
@@ -694,6 +734,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const items = input.items.filter(
         (item) =>
           "skipped" in item ||
+          "unread" in item ||
           item.runId === null ||
           !isUndeliveredQueuedMessage(item, runsById.get(item.runId)),
       );
@@ -702,8 +743,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         items,
         threadId: input.sourceThreadId ?? input.threadId,
       });
+      const unreadItemIds = items.flatMap((item) => ("unread" in item ? [item.id] : []));
       const messages = items.flatMap((item) => {
-        if ("skipped" in item) return [];
+        if ("skipped" in item || "unread" in item) return [];
         const message = historicalMessage(limitCommandOutput(withContextSources(item)));
         if (message === null) return [];
         const run = item.runId === null ? undefined : runsById.get(item.runId);
@@ -723,6 +765,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages,
         coverage,
+        omittedItems: unreadItemIds.length,
+        omittedItemIds: unreadItemIds,
         budget: input.tokenCap ?? historyBudget,
         ...(input.strategy === "full_thread_summary"
           ? { first: new Set(freshTailMessages(messages).map((message) => message.itemId)) }
@@ -746,7 +790,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           messages: selected.messages,
           coverage,
           omittedItems: selected.omittedItems,
-          omittedItemIds: selected.omittedItemIds,
+          // A plugin summary covers items by ID, and a context restart is refused while any item is
+          // unaccounted for, so rows left unread are listed too.
+          omittedItemIds: [...unreadItemIds, ...selected.omittedItemIds],
         },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,

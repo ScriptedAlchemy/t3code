@@ -30,6 +30,12 @@ handoff activity item. It does not repeat the selected message or tool-output bo
 the intact evidence from `history`, preserving the same selection and context budget. The receipt
 names the plugin whose summary a delivery used.
 
+Reading every tool row of a long thread costs gigabytes, so a handoff reads only the newest rows of
+each tool type, enough to fill the 64,000-byte ceiling. It lists the rows it left unread by ID in
+`omittedItemIds`. Upstream stores a run and an ordinal for them instead (`omittedRuns`), which is
+still read. The IDs are needed here: a plugin summary covers items by ID, and a context restart is
+refused while any item is unaccounted for.
+
 Fork merge-back and side-chat fallback text use `compactText` for compact item descriptions. Its
 240-character prefix is a property of those fallback descriptions, not the provider handoff history
 budget. Omitted history remains discoverable through the handoff's thread and item references.

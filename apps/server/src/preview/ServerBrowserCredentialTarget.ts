@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { CDPSession } from "playwright-core";
 
-import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type { CapturedCredentialTarget } from "./BrowserCredentialTargets.ts";
 
 type NativeIdentity = Omit<

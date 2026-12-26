@@ -150,8 +150,16 @@ export function nativeContextHistory(
   const coveredItemIds = new Set([
     ...summarizedItemIds,
     ...deliveredItemIds,
-    ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
+    ...settledHandoffs.flatMap((handoff) => [
+      ...(handoff.history?.omittedItemIds ?? []),
+      ...(handoff.delivery?.omittedItemIds ?? []),
+    ]),
   ]);
+  // Upstream builds name the runs whose older rows they left out instead of each row.
+  const omittedRuns = settledHandoffs.flatMap((handoff) => handoff.history?.omittedRuns ?? []);
+  const isCovered = (item: Pick<OrchestrationV2TurnItem, "id" | "runId" | "ordinal">) =>
+    coveredItemIds.has(item.id) ||
+    omittedRuns.some((run) => run.runId === item.runId && item.ordinal <= run.throughOrdinal);
   const deliveredAttemptIds = new Set(
     projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
   );
@@ -192,6 +200,7 @@ export function nativeContextHistory(
     deliveredItemIds,
     summarizedItemIds,
     coveredItemIds,
+    isCovered,
     deliveredAttemptIds,
     acceptedAttempts,
     nativeInputRunIds,
@@ -203,7 +212,7 @@ export function nativeContextHistory(
           item.runId !== null &&
           (nativeInputRunIds.has(item.runId) ||
             (legacyInputRunIds.has(item.runId) &&
-              !coveredItemIds.has(item.id) &&
+              !isCovered(item) &&
               !legacyRecoveredRunIds.has(item.runId)));
         if (!acceptedNatively && !legacyDeliveredItemIds.has(item.id)) return size;
         const historical = historicalMessage(item);

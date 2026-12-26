@@ -505,12 +505,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       if (summarizedItemIds.length === 0) return {};
       return { summarizedItemIds };
     };
+    const newlyOmitted = (handoff: OrchestrationV2ContextHandoff) =>
+      (handoff.history?.messages ?? [])
+        .filter((message) => omittedItemIds.has(message.itemId))
+        .map((message) => message.itemId);
     const stillOmitted = (handoff: OrchestrationV2ContextHandoff) =>
       new Set<TurnItemId>([
         ...(handoff.history?.omittedItemIds ?? []).filter((id) => !summarized.has(id)),
-        ...(handoff.history?.messages ?? [])
-          .filter((message) => omittedItemIds.has(message.itemId))
-          .map((message) => message.itemId),
+        ...newlyOmitted(handoff),
       ]);
     const receiptFor = (handoff: OrchestrationV2ContextHandoff) => {
       const own = itemsOf(handoff);
@@ -557,7 +559,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                     status,
                     ...(input.runId === undefined ? {} : { runId: input.runId }),
                     estimatedTokens: index === 0 ? estimatedTokens : 0,
-                    omittedItemIds: [...stillOmitted(handoff)],
+                    // Readers add these to `history.omittedItemIds`, so that list is not repeated.
+                    omittedItemIds: newlyOmitted(handoff),
                     ...(transition === undefined
                       ? summaryDelivery(handoff)
                       : {

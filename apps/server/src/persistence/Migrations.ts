@@ -225,6 +225,11 @@ const migrationEntries = [
   [195, "DeletedThreadWorktreeIndex", migrationProgram("core", 195)],
   [196, "PullRequestWatchCandidateIndex", migrationProgram("core", 196)],
   [197, "RemoteResultIndex", migrationProgram("core", 197)],
+  [198, "DeletedThreadIndex", migrationProgram("core", 198)],
+  [199, "RunProviderInstanceIndex", migrationProgram("core", 199)],
+  [200, "WorkflowStepThreadIndexes", migrationProgram("core", 200)],
+  [201, "ProviderAutoUpdateReleases", migrationProgram("core", 201)],
+  [202, "ScheduledTaskCreatedFrom", migrationProgram("core", 202)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -411,6 +416,11 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   195,
   196,
   197,
+  198,
+  199,
+  200,
+  201,
+  202,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(

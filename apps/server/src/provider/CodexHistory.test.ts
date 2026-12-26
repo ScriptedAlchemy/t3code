@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import { makeCodexNativeHistory } from "./CodexHistory.ts";
 
 type NativeThread = CodexSchema.V2ThreadReadResponse["thread"];
-type NativeEntry = CodexSchema.V2ThreadItemsListResponse__ThreadItemEntry;
+type NativeEntry = CodexSchema.V2ThreadItemEntry;
 
 const thread = (overrides: Partial<NativeThread> = {}): NativeThread => ({
   id: "native-thread",

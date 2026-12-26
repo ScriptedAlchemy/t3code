@@ -1463,6 +1463,15 @@ function makeLocalCommandHarness(input: {
           updatedAt: request.createdAt,
         } as OrchestrationV2ContextHandoff),
   );
+  const readHistory = () =>
+    !("historyReadFailureAfterFallback" in input)
+      ? Effect.succeed([])
+      : Effect.fail(
+          new ProjectionStore.ProjectionStoreReadError({
+            threadId,
+            cause: input.historyReadFailureAfterFallback,
+          }),
+        );
   const getTurnStartContext = rs.fn(() =>
     Effect.succeed({
       ...projection,
@@ -1599,15 +1608,10 @@ function makeLocalCommandHarness(input: {
           sumTurnStartHistory: () => Effect.succeed(0),
           getHandoffItems: (id) =>
             getThreadRecords(id, ["turnItems"]).pipe(Effect.map(({ turnItems }) => turnItems)),
-          getTurnStartHistory: () =>
-            !("historyReadFailureAfterFallback" in input)
-              ? Effect.succeed([])
-              : Effect.fail(
-                  new ProjectionStore.ProjectionStoreReadError({
-                    threadId,
-                    cause: input.historyReadFailureAfterFallback,
-                  }),
-                ),
+          getBoundedHandoffItems: (id) =>
+            getThreadRecords(id, ["turnItems"]).pipe(Effect.map(({ turnItems }) => turnItems)),
+          getTurnStartHistory: readHistory,
+          getProviderSwitchHistory: readHistory,
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,

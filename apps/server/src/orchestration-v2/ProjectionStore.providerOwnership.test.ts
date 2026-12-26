@@ -36,7 +36,6 @@ import {
   makeMessage,
   makeNode,
   messageUpdatedEvent,
-  makePersistenceLayers,
   makeProviderThread,
   makeThread,
   nodeUpdatedEvent,
@@ -44,6 +43,7 @@ import {
   threadCreatedEvent,
   TEST_PROVIDER_DRIVER,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 
 const { layerAll, layerDatabase } = makePersistenceLayers();

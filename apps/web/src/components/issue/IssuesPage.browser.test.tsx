@@ -7,6 +7,7 @@ import {
   type IssueListInput,
   type IssueListResult,
 } from "@t3tools/contracts";
+import type { WorkspaceEnvironment } from "@t3tools/client-runtime/state/workspace";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Profiler } from "react";
@@ -39,9 +40,11 @@ const state = rs.hoisted(() => ({
     | null,
   search: null as Record<string, string> | null,
   listError: null as string | null,
+  reload: rs.fn(),
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
+const connections = Atom.make<ReadonlyArray<Partial<WorkspaceEnvironment>>>([]);
 
 rs.mock(import("@tanstack/react-router"), () => ({
   ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
@@ -68,6 +71,18 @@ rs.mock(import("~/state/environments"), () => ({
   })) as never,
   useIssuesSupported: () => true,
 }));
+rs.mock(import("~/state/presentation"), () => {
+  const actual = rs.requireActual<typeof import("~/state/presentation")>("~/state/presentation");
+  return {
+    ...actual,
+    environmentSummaries: {
+      ...actual.environmentSummaries,
+      get environmentsAtom() {
+        return connections as never;
+      },
+    },
+  };
+});
 rs.mock(import("~/state/entities"), () => ({
   ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   useProjects: () => [],
@@ -87,9 +102,10 @@ rs.mock(import("~/state/issues"), () => {
       answers: useAtomValue(answers),
       readAnswers: () => state.registry.get(answers),
       isPending: false,
+      awaitingFirstAnswer: false,
       error: state.listError,
       refresh: () => {},
-      reload: () => {},
+      reload: state.reload,
       retry: () => {},
     }),
     useIssueFilterCandidates: () => ({
@@ -126,6 +142,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
+import { LIVE_REFRESH_MIN_INTERVAL_MS } from "~/hooks/useLiveRefresh";
 import { IssuesPage } from "./IssuesPage";
 
 import { within } from "@testing-library/dom";
@@ -133,6 +150,7 @@ import { within } from "@testing-library/dom";
 function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
+  state.reload.mockReset();
   state.detailReads = [];
   state.detailAtomFactory = null;
   state.search = null;
@@ -284,7 +302,8 @@ describe("IssuesPage selection", () => {
     using setupState = setup();
     state.search = { who: "all", status: "open" };
     const page = issuePage("7", "First issue", "next");
-    setupState.registry.set(answers, [[environmentId, page]]);
+    const saved = { ...page, saved: true };
+    setupState.registry.set(answers, [[environmentId, saved]]);
     const detailAtom = Atom.make<AsyncResult.AsyncResult<IssueDetail, Error>>(
       AsyncResult.initial(true),
     );
@@ -300,17 +319,62 @@ describe("IssuesPage selection", () => {
     );
     using _timers = fakeTimers();
 
-    const row = [...screen.container.querySelectorAll<HTMLElement>("button, [role=button]")].find(
-      (candidate) => candidate.textContent?.includes("First issue"),
-    )!;
-    await act(() => row.focus());
-    await act(() => rs.advanceTimersByTime(150));
-    expect(setupState.registry.getNodes().has(detailAtom)).toBe(true);
+    const row = within(screen.container).getByRole("button", { name: /First issue/ });
+    const rest = async () => {
+      await act(() => row.blur());
+      await act(() => row.focus());
+      await act(() => rs.advanceTimersByTime(150));
+      return setupState.registry.getNodes().has(detailAtom);
+    };
+    expect(await rest()).toBe(false);
+    await act(() => setupState.registry.set(answers, [[environmentId, page]]));
+    expect(await rest()).toBe(true);
     const rendersAfterHover = renderCount;
 
     const detail = { ...page.entries[0]!, comments: [], events: [] } as unknown as IssueDetail;
     await act(() => setupState.registry.set(detailAtom, AsyncResult.success(detail)));
 
     expect(renderCount).toBe(rendersAfterHover);
+  });
+
+  it("waits for a machine that connects, unless it failed to before its first answer", async () => {
+    using setupState = setup();
+    const { registry } = setupState;
+    state.search = { who: "all", status: "open" };
+    const live = issuePage("7", "First issue", "next");
+    const saved = { ...live, saved: true };
+    using _timers = fakeTimers();
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const button = within(screen.container).getByRole("button", { name: "Refresh issues" });
+    const cases: ReadonlyArray<
+      [WorkspaceEnvironment["connectionState"], string | null, IssueListResult, boolean]
+    > = [
+      ["connected", null, live, true],
+      ["connecting", null, saved, false],
+      ["reconnecting", null, saved, false],
+      ["reconnecting", "Down", saved, true],
+      ["reconnecting", null, live, false],
+      ["reconnecting", "Down", live, false],
+      ["error", "Refused", live, true],
+      ["offline", null, saved, true],
+    ];
+    for (const [connectionState, connectionError, answer, settled] of cases) {
+      state.reload.mockClear();
+      await act(() => {
+        registry.set(connections, [{ environmentId, connectionState, connectionError }]);
+        registry.set(answers, [[environmentId, answer]]);
+      });
+      await act(() => rs.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS));
+      await act(() => window.dispatchEvent(new Event("focus")));
+      const seen = [state.reload.mock.calls.length === 1, !button.hasAttribute("disabled")];
+      expect(seen, `${connectionState}, ${connectionError}, ${"saved" in answer}`).toEqual([
+        settled,
+        settled,
+      ]);
+    }
   });
 });

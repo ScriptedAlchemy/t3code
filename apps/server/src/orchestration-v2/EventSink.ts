@@ -1925,9 +1925,13 @@ const layerBase: Layer.Layer<
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
       sources: ReadonlyArray<{ readonly run: OrchestrationV2Run; readonly policy: boolean }>,
     ) {
-      const stop = input.effects.find((effect) => effect.request.type === "delegated-tasks.stop");
-      const reason =
-        stop?.request.type === "delegated-tasks.stop" ? stop.request.reason : undefined;
+      const request = input.effects.find(
+        (effect) => effect.request.type === "delegated-tasks.stop",
+      )?.request;
+      const { reason, stoppedBy } =
+        request?.type === "delegated-tasks.stop"
+          ? request
+          : { reason: undefined, stoppedBy: undefined };
       const markers: Array<OrchestrationV2DomainEvent> = [];
       const planned = new Set(
         input.events.flatMap((event) =>
@@ -1981,6 +1985,7 @@ const layerBase: Layer.Layer<
             updatedAt: input.acceptedAt,
             type: "run_interrupt_request",
             message: reason ?? "Stopped with its parent.",
+            ...(stoppedBy === undefined ? {} : { stoppedBy }),
             // A wake that arrives before the child's interrupt lands must not start it again.
             ...(policy ? { stopsThread: true as const } : {}),
           },

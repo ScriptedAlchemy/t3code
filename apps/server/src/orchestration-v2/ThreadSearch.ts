@@ -3,7 +3,7 @@ import {
   messageEvidenceDigestInput,
   messageProvenance,
 } from "@t3tools/provider-core/server/messageProvenance";
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
   IsoDateTime,

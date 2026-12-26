@@ -1,3 +1,4 @@
+import { asLocator, typeKeys } from "../../../test/browserActions";
 import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
@@ -6,7 +7,6 @@ import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDra
 import { isMacPlatform } from "~/lib/utils";
 import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
-import { typeKeys, asLocator } from "../../../test/browserActions";
 
 const entries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
@@ -47,6 +47,17 @@ rs.mock("~/fileContextMenu", () => ({
 }));
 const downloadFile = rs.fn();
 rs.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
+const contextMenuChoice = rs.hoisted(() => ({ value: null as string | null }));
+rs.mock("~/localApi", () => {
+  const actual = rs.requireActual<typeof import("~/localApi")>("~/localApi");
+  return {
+    ...actual,
+    readLocalApi: () =>
+      contextMenuChoice.value === null
+        ? actual.readLocalApi()
+        : ({ contextMenu: { show: async () => contextMenuChoice.value } } as never),
+  };
+});
 rs.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
 
 function findTreeRow(path: string): HTMLElement | null {
@@ -65,6 +76,23 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
       directory.ready = true;
     },
   };
+}
+
+function chooseContextMenuItem(id: string): Disposable {
+  contextMenuChoice.value = id;
+  return { [Symbol.dispose]: () => (contextMenuChoice.value = null) };
+}
+
+function openContextMenu(row: HTMLElement) {
+  row.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX: 10,
+      clientY: 10,
+    }),
+  );
 }
 
 describe("FileBrowserPanel", () => {
@@ -164,6 +192,39 @@ describe("FileBrowserPanel", () => {
     );
 
     await expect.element(page.getByRole("searchbox", { name: "Search repo files" })).toBeFocused();
+  });
+
+  it("downloads a file under a folder literally named ~ as a workspace-relative path", async () => {
+    using _listing = withDirectoryListing([
+      { path: "~", kind: "directory" },
+      { path: "~/notes.txt", kind: "file" },
+      { path: "README.md", kind: "file" },
+    ]);
+    using _choice = chooseContextMenuItem("download");
+    downloadFile.mockClear();
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-tilde-download")}
+        cwd="/repo-tilde"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await typeKeys(search, "notes");
+    await rs.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
+    openContextMenu(findTreeRow("~/notes.txt")!);
+    await rs.waitFor(() =>
+      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "./~/notes.txt"),
+    );
+
+    await asLocator(search).fill("README");
+    await rs.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    openContextMenu(findTreeRow("README.md")!);
+    await rs.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {

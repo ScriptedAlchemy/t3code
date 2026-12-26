@@ -50,3 +50,7 @@ A file without conflicts can still be wrong. Look at these every time:
 - Reads that upstream narrows. Its callers are updated to match, but the fork's are not. In the third step the turn start context began leaving out completed runs, and the fork's context restarts and plugin session transitions would have stopped without an error.
 - Cases and sections upstream adds beside a fork fallback. Git keeps both and the new one wins: in the fourth step, upstream's `dynamic_tool` and `web_search` cases replaced the tool evidence the fork hands to the next provider with bare references. The fork's evidence tests caught it.
 - Code upstream moves out of a file the fork changed. The move merges cleanly and leaves the fork's part behind. In the fourth step this was the thread id that `closeRightPanel` passes, and the popup origin policy that ran before a preview page opens.
+- A deletion upstream calls dead code. The fork can still use it: in the fifth step, `createThread` and a replay transcript had to come back, and the environment the fork builds for provider processes was no longer passed to the ACP spawn.
+- A stored value upstream stops writing because its own code never changes it. The fifth step's handoff events leave out the summary text, but the fork adds plugin receipts to it, so the text is left out only when it is unchanged.
+
+To find such losses, list the lines the fork added since the merge base that are in neither the base nor the merged file. Explain each one, in clean and conflicted files alike.
