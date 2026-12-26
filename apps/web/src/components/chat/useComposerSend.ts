@@ -518,23 +518,6 @@ export function useComposerSend(input: ComposerSendInput) {
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
   useSavedSends(routeThreadRef, environmentId);
-  /** Ends a send that failed. The composer on screen follows if the message is back in it. */
-  const endFailedSend = (id: MessageId) => {
-    endSavedSend(id, "failed");
-    const sends = selectSavedSends(composerDraftTarget)(useComposerDraftStore.getState());
-    const shown = sends.find((send) => send.shown && savedSendId(send) === id);
-    if (!shown || currentRouteThreadKeyRef.current !== routeThreadKey) return;
-    const { prompt } = shown.draft;
-    promptRef.current = prompt;
-    composerTerminalContextsRef.current = shown.draft.terminalContexts;
-    composerFilesRef.current = shown.draft.files;
-    composerImagesRef.current = shown.draft.images;
-    composerRef.current?.resetCursorState({
-      prompt,
-      cursor: collapseExpandedComposerCursor(prompt, prompt.length),
-      detectTrigger: true,
-    });
-  };
   const environmentUnavailableSendToastSlotRef = useRef(0);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
   const pendingApprovalsRef = useRef(pendingApprovals);
@@ -556,6 +539,19 @@ export function useComposerSend(input: ComposerSendInput) {
     promptRef.current = prompt;
     composer.resetCursorState({ prompt, ...cursorState });
     return true;
+  };
+  /** Ends a send that failed. The composer follows if it still shows the draft the message is back in. */
+  const endFailedSend = (id: MessageId) => {
+    endSavedSend(id, "failed");
+    const sends = selectSavedSends(composerDraftTarget)(useComposerDraftStore.getState());
+    const shown = sends.find((send) => send.shown && savedSendId(send) === id);
+    if (!shown) return;
+    const { prompt, terminalContexts, files, images } = shown.draft;
+    const cursor = collapseExpandedComposerCursor(prompt, prompt.length);
+    if (!writeToEditor(prompt, { cursor, detectTrigger: true })) return;
+    composerTerminalContextsRef.current = terminalContexts;
+    composerFilesRef.current = files;
+    composerImagesRef.current = images;
   };
   const onSend = async (
     e?: { preventDefault: () => void },
