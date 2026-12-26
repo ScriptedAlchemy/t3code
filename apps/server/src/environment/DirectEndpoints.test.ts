@@ -19,7 +19,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
@@ -571,43 +571,65 @@ describe("DirectEndpoints Bonjour name", () => {
 });
 
 describe("DirectEndpoints over T3 Connect", () => {
-  effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
-    Effect.gen(function* () {
-      const tunnelWanted = yield* Queue.unbounded<boolean>();
-      const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
-      const service = yield* DirectEndpoints.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.effect(
-              ServerConfig.ServerConfig,
-              Effect.map(ServerConfig.ServerConfig, (config) => ({
-                ...config,
-                host: undefined,
-                loopbackByDefault: true,
-                tailscaleServeEnabled: false,
-              })),
-            ).pipe(Layer.provide(layerServeConfig("127.0.0.1"))),
-            Layer.succeed(ServerEnvironment.ServerEnvironment, {
-              getEnvironmentId: Effect.succeed(EnvironmentId.make("connect-test")),
-              getDescriptor: Effect.die("unused"),
-            }),
-            // Another process holds the port on the tailnet address.
-            layerConnect(Stream.fromQueue(tunnelWanted), (addresses) =>
-              Queue.offer(listened, addresses).pipe(
-                Effect.as(new Set(addresses.filter((address) => address === "192.168.1.10"))),
-              ),
-            ),
-            Layer.succeed(HostProcess.Platform, "darwin"),
-            Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
-            FileSystem.layerNoop({}),
-            layerTailscaleUp,
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
+  const makeLinked = Effect.fnUntraced(function* (
+    platform: NodeJS.Platform,
+    files: Readonly<Record<string, string>> = {},
+  ) {
+    const tunnelWanted = yield* Queue.unbounded<boolean>();
+    const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
+    const service = yield* DirectEndpoints.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.effect(
+            ServerConfig.ServerConfig,
+            Effect.map(ServerConfig.ServerConfig, (config) => ({
+              ...config,
+              host: undefined,
+              loopbackByDefault: true,
+              tailscaleServeEnabled: false,
+            })),
+          ).pipe(Layer.provide(layerServeConfig("127.0.0.1"))),
+          Layer.succeed(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("connect-test")),
+            getDescriptor: Effect.die("unused"),
+          }),
+          // Another process holds the port on the tailnet address.
+          layerConnect(Stream.fromQueue(tunnelWanted), (addresses) =>
+            Queue.offer(listened, addresses).pipe(
+              Effect.as(new Set(addresses.filter((address) => address === "192.168.1.10"))),
             ),
           ),
+          Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+          FileSystem.layerNoop({
+            exists: () => Effect.succeed(false),
+            readFileString: (path) => Effect.succeed(files[path] ?? ""),
+          }),
+          layerTailscaleUp,
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
+          ),
         ),
+      ),
+    );
+    return { service, tunnelWanted, listened };
+  });
+
+  effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
+    Effect.gen(function* () {
+      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          rs.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+            this: NodeNet.Socket,
+          ) {
+            return this.destroy();
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
       );
+      const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
 
