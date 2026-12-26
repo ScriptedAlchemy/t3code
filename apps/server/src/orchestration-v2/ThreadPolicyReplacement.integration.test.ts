@@ -793,6 +793,8 @@ it.effect.each(["parent", "child"] as const)(
         threadId: stop === "parent" ? parent.threadId : threadId,
         commandId: CommandId.make("stop-fence:stop"),
       });
+      // Parent Stop cancels queued child work asynchronously after the command commits.
+      if (stop === "parent") yield* awaitRunStatus(threadId, execution.id, "cancelled", 0);
       const before = yield* orchestrator.getThreadProjection(threadId);
       const error = yield* sink
         .write({

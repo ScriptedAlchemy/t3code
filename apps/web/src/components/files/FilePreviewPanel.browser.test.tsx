@@ -1529,6 +1529,10 @@ describe("source file highlight quoting", () => {
         return content!;
       });
       await asLocator(editor.querySelector<HTMLElement>('[data-line="1"]')!).click();
+      await rs.waitFor(() => {
+        expect(editor.matches(":focus")).toBe(true);
+        expect((editor.getRootNode() as ShadowRoot).querySelector("[data-caret]")).not.toBeNull();
+      });
       await pressKeys("x");
       await rs.waitFor(() => expect(state.optimistic?.contents).toContain("x"));
 
