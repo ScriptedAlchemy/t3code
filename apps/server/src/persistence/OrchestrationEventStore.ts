@@ -83,7 +83,7 @@ export function evidenceRevisionSql(
           ${
             runStart === undefined
               ? sql``
-              : sql`AND (sequence <= ${runStart.after} OR NOT ${isRunStartRecord(sql, runStart.runId)})`
+              : sql`AND (sequence <= ${runStart.after} OR ${isRunStartRecord(sql, runStart.runId)} IS NOT TRUE)`
           }`;
   return sql`MAX(
     COALESCE((SELECT MAX(sequence) FROM orchestration_events
