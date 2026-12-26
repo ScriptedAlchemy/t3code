@@ -743,6 +743,15 @@ Workers that declare canonical project evidence can read inactive threads withou
 
 With `projectFolder`, a worker's `worktrees()` page keeps the thread ID and archive state even when its checkout is missing or refused. The row has `checkoutUnavailable: true`, null path and branch, and no repositories. Keep the thread's activity when rebuilding from that row. A thread can use a plain folder or an ordinary checkout inside the project root. A plain folder, including a **No project** thread's scratch folder, keeps its path and has an empty repository list. A linked worktree can be outside the project root. A thread path alone grants no access if another project holds the folder or its common Git directory, including a separate Git directory. T3 checks the distinct folders used by the page together and checks them again before delivery. The worker's project title and archive state follow project changes.
 
+T3 reads each distinct checkout on a page from disk, which starts Git processes. When a worker only needs to know which threads the project has, pass `checkouts: false`:
+
+```ts
+const { worktrees } = yield * FeatureProjectWorker;
+const page = yield * worktrees({ limit: 64, checkouts: false });
+```
+
+Its items hold `threadId` and `archived` and nothing about checkouts, so a missing or withheld checkout is not reported there. Order, paging and the checks that the project is still current are the same. A host without this option ignores it and returns the full page, so the same call still gives the right threads but costs what it did before.
+
 Capture the project cursor before enumerating current worktrees. When a page reports `resync-required`, rebuild derived sources before saving the replacement cursor. Drain pages through the fixed watermark, including empty intermediate pages. Once caught up, use the interruptible wake hint and resume from the last cursor. Catch-up scans bounded windows of the shared application log per worker, and coalesced wake hints may concern unrelated activity. Measure that scanning cost when choosing concurrency across many projects.
 
 Linked PR detail, activity and checks are separate observations from the host’s provider service. Each can be unavailable, stale or truncated. A changed link, workspace or worker lifetime invalidates in-flight results. Attribute code to explicit Git revisions, since the provider may omit the exact base SHA or return checks from a different head.

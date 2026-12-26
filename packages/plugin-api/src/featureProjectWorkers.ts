@@ -57,11 +57,22 @@ export const FeatureProjectWorkerDeclaration = Schema.Struct({
 });
 export type FeatureProjectWorkerDeclaration = typeof FeatureProjectWorkerDeclaration.Type;
 
-export const FeatureProjectWorktreeQuery = Schema.Struct({
+const threadPage = {
   afterThreadId: Schema.optionalKey(ThreadId),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))),
+};
+export const FeatureProjectWorktreeQuery = Schema.Struct({
+  ...threadPage,
+  checkouts: Schema.optionalKey(Schema.Literal(true)),
 });
 export type FeatureProjectWorktreeQuery = typeof FeatureProjectWorktreeQuery.Type;
+
+/** The same threads in the same order, without reading any checkout from disk. */
+export const FeatureProjectMemberQuery = Schema.Struct({
+  ...threadPage,
+  checkouts: Schema.Literal(false),
+});
+export type FeatureProjectMemberQuery = typeof FeatureProjectMemberQuery.Type;
 
 export interface FeatureProjectRepository {
   readonly id: string;
@@ -85,6 +96,16 @@ export interface FeatureProjectWorktreePage {
      * Null paths on these rows never select the project root. */
     readonly checkoutUnavailable?: true;
     readonly repositories: ReadonlyArray<FeatureProjectRepositoryCheckout>;
+  }>;
+  readonly complete: boolean;
+  readonly nextThreadId?: ThreadId;
+}
+
+/** Says nothing about checkouts, so an item has no path, branch or repositories to misread. */
+export interface FeatureProjectMemberPage {
+  readonly items: ReadonlyArray<{
+    readonly threadId: ThreadId;
+    readonly archived: boolean;
   }>;
   readonly complete: boolean;
   readonly nextThreadId?: ThreadId;
@@ -121,9 +142,19 @@ export class FeatureProjectWorker extends Context.Service<
      * those it will not start. A worker can wait for it in its own `run`. Fails when one could not
      * begin, or start-up failed or ended, without saying which. Absent on an older host. */
     readonly projectsStarted?: Effect.Effect<void, FeatureProjectWorkerError>;
-    readonly worktrees: (
-      query: FeatureProjectWorktreeQuery,
-    ) => Effect.Effect<FeatureProjectWorktreePage, FeatureProjectWorkerError>;
+    /**
+     * Pages the project's threads. T3 starts Git for each distinct checkout on a page, so pass
+     * `checkouts: false` when only membership matters. A host without that option ignores it and
+     * returns the full page.
+     */
+    readonly worktrees: {
+      (
+        query: FeatureProjectMemberQuery,
+      ): Effect.Effect<FeatureProjectMemberPage, FeatureProjectWorkerError>;
+      (
+        query: FeatureProjectWorktreeQuery,
+      ): Effect.Effect<FeatureProjectWorktreePage, FeatureProjectWorkerError>;
+    };
   }
 >()("@t3tools/plugin-api/featureProjectWorkers/FeatureProjectWorker") {}
 
