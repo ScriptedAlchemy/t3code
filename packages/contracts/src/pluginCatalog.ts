@@ -10,7 +10,7 @@ const PluginId = PluginOperationInput.fields.pluginId;
 const Sha256 = LocalProviderInstallPointer.fields.lockSha256;
 const RegistryUrl = TrimmedNonEmptyString.check(Schema.isMaxLength(2048));
 
-export const PluginIntelligenceCapability = Schema.Literals(["code", "memory", "summaries"]);
+export const PluginIntelligenceCapability = Schema.Literals(["code", "memory"]);
 export type PluginIntelligenceCapability = typeof PluginIntelligenceCapability.Type;
 
 export const PluginKind = Schema.Literals(["provider", "feature"]);

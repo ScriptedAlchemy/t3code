@@ -74,10 +74,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const blindEvaluation = input.operation === "generateModelEvaluation";
   // The standing check gets the evaluator's isolation, without its exact-model checks.
-  const blind =
-    blindEvaluation ||
-    input.operation === "checkFactStanding" ||
-    input.operation === "curateProjectMemory";
+  const blind = BlindEvaluation.runsIsolated(input.operation);
   const { client } = connection;
   const parsed = OpenCodeRuntime.parseOpenCodeModelSlug(input.modelSelection.model);
   if (parsed === null) {
@@ -356,6 +353,5 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
   return TextGenerationOperations.fromRunner("OpenCode2TextGeneration", run, {
     supportsInvestigation: false,
     supportsBlindEvaluation: ownsServer,
-    supportsConversationSummary: ownsServer,
   });
 });

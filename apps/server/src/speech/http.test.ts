@@ -618,7 +618,6 @@ effectIt.effect("tells the client why transcript cleanup failed", () =>
           generateThreadTitle: () => Effect.die("not used"),
           generateReviewGuide: () => Effect.die("not used"),
           generateKnowledgeCandidates: () => Effect.die("not used"),
-          generateConversationSummary: () => Effect.die("not used"),
           checkFactStanding: () => Effect.die("not used"),
           curateProjectMemory: () => Effect.die("not used"),
           generateModelEvaluation: () => Effect.die("not used"),

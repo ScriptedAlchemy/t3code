@@ -3,7 +3,6 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as PullRequestOracle from "../pullRequest/PullRequestOracle.ts";
 import * as CodeIntelligence from "../project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../project/knowledge/FileHistory.ts";
-import * as ConversationSummaries from "../project/conversationSummaries/ConversationSummaries.ts";
 import * as ExternalHistory from "../project/externalHistory/ExternalHistory.ts";
 import * as ToolSearch from "../orchestration-v2/ToolSearch.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -326,7 +325,6 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
       ToolSearch.layer,
       CodeIntelligence.layer,
       FileHistory.layer,
-      ConversationSummaries.layer,
       ExternalHistory.layer,
     ),
   ),

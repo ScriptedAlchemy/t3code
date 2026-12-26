@@ -25,7 +25,6 @@ import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadCodeIndexRow } from "./ThreadCodeIndexRow";
-import { ThreadConversationSummariesRow } from "./ThreadConversationSummariesRow";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
@@ -275,11 +274,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             density === "full" && props.isServerThread && !props.draftId ? (
               <>
                 <ThreadCodeIndexRow
-                  environmentId={props.environmentId}
-                  projectId={props.projectId}
-                  threadId={props.threadId}
-                />
-                <ThreadConversationSummariesRow
                   environmentId={props.environmentId}
                   projectId={props.projectId}
                   threadId={props.threadId}

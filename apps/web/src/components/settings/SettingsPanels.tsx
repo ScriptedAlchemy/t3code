@@ -2137,7 +2137,6 @@ export function ThreadsSettingsPanel() {
       "generateBranchName",
       "generateThreadTitle",
       "generateKnowledgeCandidates",
-      "generateConversationSummary",
     ],
   );
   const textGenerationSelectionIssue = textGenerationModelDisabledReason(

@@ -3,7 +3,6 @@ import { TextGenerationOperation } from "@t3tools/contracts";
 export interface TextGenerationSupport {
   readonly supportsInvestigation: boolean;
   readonly supportsBlindEvaluation?: boolean;
-  readonly supportsConversationSummary?: boolean;
 }
 
 export function supportedTextGenerationOperations(options: TextGenerationSupport) {
@@ -14,8 +13,6 @@ export function supportedTextGenerationOperations(options: TextGenerationSupport
       ((operation !== "generateModelEvaluation" &&
         operation !== "checkFactStanding" &&
         operation !== "curateProjectMemory") ||
-        options.supportsBlindEvaluation === true) &&
-      (operation !== "generateConversationSummary" ||
-        options.supportsConversationSummary !== false),
+        options.supportsBlindEvaluation === true),
   );
 }

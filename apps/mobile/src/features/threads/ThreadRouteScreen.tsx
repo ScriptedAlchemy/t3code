@@ -856,14 +856,6 @@ function ThreadRouteContent(
   const summaryEnvironmentId = selectedThread?.environmentId;
   const summaryProjectId = selectedThread?.projectId;
   const summaryThreadId = selectedThread?.id;
-  const openConversationSummaries = useCallback(() => {
-    if (!summaryEnvironmentId || !summaryProjectId || !summaryThreadId) return;
-    navigation.navigate("ThreadConversationSummaries", {
-      environmentId: summaryEnvironmentId,
-      projectId: summaryProjectId,
-      threadId: summaryThreadId,
-    });
-  }, [navigation, summaryEnvironmentId, summaryProjectId, summaryThreadId]);
   const memoryDraftKey = composer.composerDraftKey;
   const openProjectMemory = useCallback(() => {
     if (!summaryEnvironmentId || !summaryProjectId || !summaryThreadId) return;
@@ -1674,11 +1666,6 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
-              onOpenConversationSummaries={
-                serverConfig?.environment.capabilities.conversationSummaries === true
-                  ? openConversationSummaries
-                  : undefined
-              }
               onOpenProjectMemory={
                 serverConfig?.environment.capabilities.projectKnowledge === true
                   ? openProjectMemory

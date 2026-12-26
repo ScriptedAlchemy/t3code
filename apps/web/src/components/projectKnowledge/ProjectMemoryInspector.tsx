@@ -8,7 +8,7 @@ import type {
   ProjectKnowledgeSearchResult,
   ProjectKnowledgeSource,
 } from "@t3tools/contracts";
-import { messageAuthorLabel } from "@t3tools/client-runtime/conversationSummaries";
+import { messageAuthorLabel } from "@t3tools/client-runtime/projectKnowledge";
 import { T, useGT, useMessages } from "gt-react";
 import {
   KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL,

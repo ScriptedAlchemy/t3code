@@ -27,7 +27,6 @@ export type {
 } from "./textGenerationCuration.ts";
 export { validateProjectMemoryCuration } from "./textGenerationCuration.ts";
 import type {
-  ConversationSummaryPromptMessage,
   FactStandingCheckStatement,
   KnowledgeCandidatesPromptMessage,
   ChangeProducer,
@@ -173,23 +172,6 @@ export interface ProjectMemoryCurationResult {
   decisions: ReadonlyArray<ProjectMemoryCurationDecision>;
 }
 
-export interface ConversationSummaryGenerationInput {
-  cwd: string;
-  /**
-   * Consecutive finalized source ranges, or consecutive summaries for a roll-up, oldest first;
-   * `ref` is what citations name.
-   */
-  messages: ReadonlyArray<ConversationSummaryPromptMessage>;
-  modelSelection: ModelSelection;
-}
-
-export interface ConversationSummaryGenerationResult {
-  statements: ReadonlyArray<{
-    readonly text: string;
-    readonly citations: ReadonlyArray<string>;
-  }>;
-}
-
 export interface TranscriptionPostProcessingInput {
   cwd: string;
   prompt: string;
@@ -234,10 +216,6 @@ export interface ProviderTextGeneration {
   readonly generateKnowledgeCandidates: (
     input: KnowledgeCandidatesGenerationInput,
   ) => Effect.Effect<KnowledgeCandidatesGenerationResult, TextGenerationError>;
-
-  readonly generateConversationSummary: (
-    input: ConversationSummaryGenerationInput,
-  ) => Effect.Effect<ConversationSummaryGenerationResult, TextGenerationError>;
 
   readonly checkFactStanding: (
     input: FactStandingCheckInput,

@@ -1,6 +1,6 @@
 # Search conversations outside T3
 
-Open **Settings → Labs → Zack → External history** and turn on **Allow external history search** for the selected environment. The same interface is available from conversation summaries. Web, desktop, and mobile search the selected T3 server's sources, including when you connect remotely.
+Open **Settings → Labs → Zack → External history** and turn on **Allow external history search** for the selected environment. Web, desktop, and mobile search the selected T3 server's sources, including when you connect remotely.
 
 External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a ready source, enter text, and search. **Refresh sources** checks for newly available stores.
 

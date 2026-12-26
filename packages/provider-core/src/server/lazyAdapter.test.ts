@@ -298,7 +298,6 @@ it.effect(
           return {
             generateModelEvaluation: () => unsupported("generateModelEvaluation"),
             generateKnowledgeCandidates: () => unsupported("generateKnowledgeCandidates"),
-            generateConversationSummary: () => unsupported("generateConversationSummary"),
             curateProjectMemory: () => unsupported("curateProjectMemory"),
             checkFactStanding: () => unsupported("checkFactStanding"),
             generateCommitMessage: () => unsupported("generateCommitMessage"),

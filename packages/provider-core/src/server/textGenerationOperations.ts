@@ -26,7 +26,6 @@ import {
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
-  buildConversationSummaryPrompt,
   buildFactStandingCheckPrompt,
   buildKnowledgeCandidatesPrompt,
   buildPrContentPrompt,
@@ -437,23 +436,6 @@ export function fromRunner(
     };
   });
 
-  const generateConversationSummary: ProviderTextGeneration["generateConversationSummary"] =
-    Effect.fn(`${name}.generateConversationSummary`)(function* (input) {
-      if (options.supportsConversationSummary === false) {
-        return yield* new TextGenerationError({
-          operation: "generateConversationSummary",
-          detail:
-            "This provider cannot isolate a conversation summary from workspace and user instructions. Choose another summary model.",
-        });
-      }
-      return yield* run({
-        operation: "generateConversationSummary",
-        cwd: input.cwd,
-        modelSelection: input.modelSelection,
-        ...buildConversationSummaryPrompt(input),
-      });
-    });
-
   const curateProjectMemory: ProviderTextGeneration["curateProjectMemory"] = Effect.fn(
     `${name}.curateProjectMemory`,
   )(function* (input) {
@@ -496,7 +478,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateKnowledgeCandidates,
-    generateConversationSummary,
     generateModelEvaluation,
     generateTranscriptionPostProcessing,
     checkFactStanding,

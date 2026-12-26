@@ -102,7 +102,6 @@ import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
-import { ConversationSummaryRuntime } from "../project/conversationSummaries/conversationSummarySchedule.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
@@ -5703,100 +5702,6 @@ effectIt.effect.each([
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-effectIt.effect("declares no replayed runs to the summary lookup on a provider switch back", () =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Return to this provider",
-      previousTurn: { runStatus: "completed", turnStatus: "completed" },
-    });
-    const projection = harness.projection();
-    const targetRun = projection.runs.at(-1)!;
-    const sourceRunId = RunId.make("peer-run");
-    const peerThreadId = ProviderThreadId.make("peer-thread");
-    // More history than the handoff budget holds, so delivery asks for summaries.
-    const messages: Array<OrchestrationV2HistoricalMessage> = Array.from(
-      { length: 16 },
-      (_, index) => ({
-        itemId: TurnItemId.make(`peer-item-${index}`),
-        role: index % 2 === 0 ? "user" : "assistant",
-        // The handoff budget counts four bytes per configured token.
-        text: `Peer message ${index}. ${"Detail. ".repeat(720)}`,
-        threadId: projection.thread.id,
-        runId: sourceRunId,
-        providerThreadId: peerThreadId,
-        status: "completed",
-        kind: index % 2 === 0 ? "user_message" : "assistant_message",
-      }),
-    );
-    const handoff: OrchestrationV2ContextHandoff = {
-      id: ContextHandoffId.make("return-handoff"),
-      transferId: null,
-      threadId: projection.thread.id,
-      targetRunId: targetRun.id,
-      fromProviderThreadIds: [peerThreadId],
-      toProviderThreadId: targetRun.providerThreadId!,
-      coveredRunOrdinals: { from: 2, to: 2 },
-      strategy: "delta_since_target_last_seen",
-      status: "ready",
-      summaryMessageId: null,
-      summaryText: "",
-      history: {
-        messages,
-        coverage: "History from the provider used in between.",
-        omittedItems: 0,
-        omittedItemIds: [],
-      },
-      createdByProviderInstanceId: null,
-      createdAt: targetRun.requestedAt,
-      updatedAt: targetRun.requestedAt,
-    };
-    harness.setProjection({
-      ...projection,
-      runs: [
-        projection.runs[0]!,
-        {
-          ...projection.runs[0]!,
-          id: sourceRunId,
-          ordinal: 2,
-          providerThreadId: peerThreadId,
-          providerInstanceId: harness.oldInstanceId,
-        },
-        { ...targetRun, ordinal: 3 },
-      ],
-      contextHandoffs: [handoff],
-    });
-    const lookups: Array<unknown> = [];
-    yield* harness.start.pipe(
-      Effect.provideService(ConversationSummaryRuntime, {
-        stalledThreads: () => Effect.succeed([]),
-        hasPendingPass: () => Effect.succeed(false),
-        summarizeThread: () => Effect.succeed({ hasMore: false }),
-        forHandoff: (input) =>
-          Effect.sync(() => {
-            lookups.push(input.replayed);
-            return [];
-          }),
-      }),
-    );
-    const start = harness.startRootRun.mock.calls.at(-1)![0];
-    yield* start.session.startTurn({
-      appThread: start.appThread,
-      threadId: start.appThread.id,
-      runId: start.run.id,
-      runOrdinal: start.run.ordinal,
-      providerTurnOrdinal: start.providerTurnOrdinal,
-      attemptId: start.attemptId,
-      rootNodeId: start.rootNode.id,
-      providerThread: start.providerThread,
-      message: start.message,
-      modelSelection: start.modelSelection,
-      runtimePolicy: start.runtimePolicy,
-    });
-    // Only a recovery replays earlier runs. Anything else here would admit history that the
-    // handoff does not carry into an ordinary switch.
-    expect(lookups).toEqual([undefined]);
-  }),
-);
 effectIt.effect.each([false, true])(
   "manual resume recalls with the original unsent message metadata (%s)",
   (notified) =>
@@ -5855,9 +5760,27 @@ effectIt.effect.each([false, true])(
 
 effectIt.effect("copies the delivered summary receipt onto the handoff activity item", () =>
   Effect.gen(function* () {
+    const coordinator = fakeContextCoordinator();
     const harness = makeLocalCommandHarness({
       text: "Return to this provider",
       previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      contextCoordinator: {
+        ...coordinator.service,
+        hasContributors: () => Effect.succeed(false),
+        deliver: (_input, send) => send(""),
+        hasHandoffSummaries: Effect.succeed(true),
+        summarizeHandoff: () =>
+          Effect.succeed([
+            {
+              pluginId: "example/memory",
+              coveredItemIds: Array.from({ length: 8 }, (_, index) =>
+                TurnItemId.make(`receipt-item-${index + 16}`),
+              ),
+              text: `RECENT ${"r".repeat(1_200)}`,
+              isCurrent: Effect.succeed(true),
+            },
+          ]),
+      },
     });
     const projection = harness.projection();
     const targetRun = projection.runs.at(-1)!;
@@ -5865,7 +5788,6 @@ effectIt.effect("copies the delivered summary receipt onto the handoff activity 
     const interruptedRunId = RunId.make("interrupted-run");
     const peerThreadId = ProviderThreadId.make("peer-thread");
     const now = targetRun.requestedAt;
-    const summaryId = `summary:${"c".repeat(64)}`;
     const messages: Array<OrchestrationV2HistoricalMessage> = Array.from(
       { length: 30 },
       (_, index) => ({
@@ -5948,23 +5870,7 @@ effectIt.effect("copies the delivered summary receipt onto the handoff activity 
         })),
       ),
     );
-    yield* harness.start.pipe(
-      Effect.provideService(ConversationSummaryRuntime, {
-        stalledThreads: () => Effect.succeed([]),
-        hasPendingPass: () => Effect.succeed(false),
-        summarizeThread: () => Effect.succeed({ hasMore: false }),
-        forHandoff: () =>
-          Effect.succeed([
-            {
-              id: summaryId,
-              projectId: projection.thread.projectId,
-              threadId: projection.thread.id,
-              coveredItemIds: messages.slice(16, 24).map((entry) => entry.itemId),
-              text: `RECENT ${"r".repeat(1_200)}`,
-            },
-          ]),
-      }),
-    );
+    yield* harness.start;
     const start = harness.startRootRun.mock.calls.at(-1)![0];
     yield* start.session.startTurn({
       appThread: start.appThread,
@@ -5979,7 +5885,7 @@ effectIt.effect("copies the delivered summary receipt onto the handoff activity 
       modelSelection: start.modelSelection,
       runtimePolicy: start.runtimePolicy,
     });
-    const line = `Replaced earlier spans with ${summaryId}; read one with t3_conversation_summary_list and t3_conversation_summary_expand.`;
+    const line = "Replaced earlier items with a summary from the plugin example/memory.";
     const stored = harness.projection().contextHandoffs[0];
     const shown = harness.projection().turnItems.find((item) => item.type === "handoff");
     expect(stored?.summaryText).toBe(`Coverage.\n${line}`);

@@ -5,6 +5,7 @@ import {
   type KnowledgeConflictHint,
   type KnowledgeOrigin,
   type KnowledgeSourceUnavailableReason,
+  type OrchestrationV2MessageProvenance,
   type ProjectFact,
   type ProjectFactHistoryEntry,
   type ProjectFactVerdictRecord,
@@ -435,4 +436,31 @@ export function knowledgeConflictHintLabel(
     case "possible_conflict":
       return resolve(msg("Possible conflict with"));
   }
+}
+
+/** Who wrote a message: the user or the thread's agent. */
+export function messageAuthorLabel(
+  role: "user" | "assistant",
+  provenance?: OrchestrationV2MessageProvenance,
+  resolve: M = mSource,
+): string {
+  if (provenance?.linkedSender !== undefined) {
+    const sender = provenance.linkedSender;
+    return resolve(
+      msg`Agent: ${{
+        title: sender.title || sender.threadId,
+      }} (${{
+        environment: sender.environmentId,
+      }})`,
+    );
+  }
+  if (provenance?.senderThreadId !== undefined)
+    return resolve(
+      msg`Agent (${{
+        thread: provenance.senderThreadId,
+      }})`,
+    );
+  if (provenance !== undefined)
+    return resolve(provenance.createdBy === "system" ? msg("System") : msg("Agent"));
+  return resolve(role === "user" ? msg("User") : msg("Assistant"));
 }

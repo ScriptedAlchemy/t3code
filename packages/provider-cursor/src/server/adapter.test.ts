@@ -617,7 +617,7 @@ describe("CursorAdapter", () => {
         "resume sends current intelligence guidance",
       );
       assert.include(sentMessages.at(-1)!, "t3_project_code_query");
-      assert.include(sentMessages.at(-1)!, "t3_conversation_summary_expand");
+      assert.include(sentMessages.at(-1)!, "t3_thread_search");
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* send(true);
       assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");

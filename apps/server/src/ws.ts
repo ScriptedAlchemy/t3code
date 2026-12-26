@@ -1,10 +1,8 @@
 import * as PstackPack from "./pstack/PstackPack.ts";
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
 import * as ProjectKnowledge from "./project/knowledge/ProjectKnowledge.ts";
-import * as ConversationSummaries from "./project/conversationSummaries/ConversationSummaries.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
-import { conversationSummariesRpcHandlers } from "./conversationSummariesRpc.ts";
 import * as CodeIntelligence from "./project/knowledge/CodeIntelligence.ts";
 import { selectedThreadCodeReader } from "./project/knowledge/threadCodeReader.ts";
 import * as FileHistory from "./project/knowledge/FileHistory.ts";
@@ -168,7 +166,6 @@ import {
   WS_METHODS,
   WsRpcGroup,
   WsProjectKnowledgeRpcGroup,
-  WsConversationSummariesRpcGroup,
   WsModelEvaluationsRpcGroup,
   WsExternalHistoryRpcGroup,
   WsProjectCodeRpcGroup,
@@ -1312,20 +1309,9 @@ const ServerCoreWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.projectKnowledgeMutate,
   WS_METHODS.projectKnowledgeReadFact,
   WS_METHODS.projectKnowledgeStatus,
-  WS_METHODS.conversationSummariesList,
-  WS_METHODS.conversationSummariesDescribe,
-  WS_METHODS.conversationSummariesExpand,
   WS_METHODS.modelEvaluationsList,
   WS_METHODS.modelEvaluationsClear,
   WS_METHODS.externalHistoryQuery,
-);
-const layerConversationSummariesRpc = WsConversationSummariesRpcGroup.middleware(
-  RpcInstrumentation.RpcInstrumentation,
-).toLayer(
-  Effect.gen(function* () {
-    const summaries = yield* ConversationSummaries.ConversationSummaries;
-    return conversationSummariesRpcHandlers(summaries);
-  }),
 );
 const layerExternalHistoryRpc = WsExternalHistoryRpcGroup.middleware(
   RpcInstrumentation.RpcInstrumentation,
@@ -3724,7 +3710,6 @@ const layerWsRpc = (
 ) =>
   Layer.mergeAll(
     layerKnowledgeRpc,
-    layerConversationSummariesRpc,
     layerModelEvaluationsRpc,
     layerExternalHistoryRpc,
     layerProjectCodeRpc(currentSession),

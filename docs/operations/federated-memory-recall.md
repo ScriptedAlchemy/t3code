@@ -1,21 +1,19 @@
-# Select memory and conversation summary planners
+# Select a memory planner
 
 ## Use an installed feature
 
-[Enable the paired release](federated-provider-pilot.md#install-a-paired-release) on the server that owns the projects. For TraceDecay, use the `tracedecay/workspace` feature. Confirm it is enabled with `t3 plugins feature status`. In **Settings → Plugins**, open the installed feature. Under **Project intelligence**, turn on **Memory search, recall and curation**, **Summary planning and search**, or both. Restart the server or desktop app. These choices do not start background generation.
+[Enable the paired release](federated-provider-pilot.md#install-a-paired-release) on the server that owns the projects. For TraceDecay, use the `tracedecay/workspace` feature. Confirm it is enabled with `t3 plugins feature status`. In **Settings → Plugins**, open the installed feature. Under **Project intelligence**, turn on **Memory search, recall and curation**. Restart the server or desktop app. This choice does not start background generation.
 
-An operator can set the following variables instead. They override the saved choices and lock the corresponding switches. Either legacy memory container variable also overrides the saved memory choice. An explicit memory plugin variable takes precedence over both containers.
+An operator can set the following variable instead. It overrides the saved choice and locks the switch. Either legacy memory container variable also overrides the saved memory choice. An explicit memory plugin variable takes precedence over both containers.
 
 ```sh
 export T3CODE_PROJECT_MEMORY_PLUGIN=tracedecay/workspace
-export T3CODE_CONVERSATION_SUMMARY_PLUGIN=tracedecay/workspace
 ```
 
-These selections apply to every project on this server. They use the installed Node services directly. They need no separate planner build or TraceDecay MCP server. Each request is scoped to a project or thread. The planner receives statistics and positions. Fact bodies, messages, summaries and citations stay in T3.
+This selection applies to every project on this server. It uses the installed Node services directly. It needs no separate planner build or TraceDecay MCP server. Each request is scoped to a project. The planner receives statistics and positions. Fact bodies, messages and citations stay in T3.
 
 - Memory selects the version 1 `t3/project-memory-plan` service for both automatic recall and scheduled curation. It takes precedence over both local container settings below. It does not enable curation.
 - If the selected memory release also declares the version 1 project service `t3/project-memory-search`, it scores explicit fact search. T3 still finds and measures candidates with its local index and native kernel, and sends only `lexical`, `holographic`, `tokenOverlap`, `trust`, `temporalDecay` and `reinforcement` for each, in batches of up to 128. The service returns `{ scores }` in the same order, each from 0 to 1.5. T3 orders equal scores by recency and then ID, and saves the ranking so later pages and retries do not call the plugin. Releases without this service keep the built-in scoring.
-- Summaries use the version 1 `t3/conversation-summary-plan` service for grouping sources and condensing existing summaries, and `t3/conversation-summary-retrieval` for scoring matches, budgeting source expansion and selecting groups for handoff. T3 still verifies access and evidence, runs generation when enabled and stores the results. Leave the plugin's separate summary workflow off when T3 is scheduling summaries.
 
 Check a known query, expand its cited sources and repeat after restarting the host. The selected service must be available and return a valid plan. A stopped or incompatible release cannot switch a request to the built-in planner. To roll back, remove any environment override, turn off the corresponding switch and restart. Disabling a plugin keeps its saved choices. Removing it or replacing it from a different source clears them. These choices leave historical records in place and require no [offline export](fork-adoption.md).
 

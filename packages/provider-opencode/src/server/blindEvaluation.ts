@@ -53,7 +53,6 @@ function mergeConfig(target: Config, source: Config): Config {
 
 export const runsIsolated = (operation: TextGenerationOperation) =>
   operation === "generateModelEvaluation" ||
-  operation === "generateConversationSummary" ||
   operation === "checkFactStanding" ||
   operation === "curateProjectMemory";
 

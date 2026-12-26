@@ -1291,7 +1291,6 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "enableAgentDeviceAccess",
   "enableAssistedLearning",
   "enableMemoryCuration",
-  "enableConversationSummaries",
   "contextRestartAboveTokens",
   "textGenerationModelSelection",
   "threadTitleInstructions",
@@ -1337,7 +1336,6 @@ export const ProjectSettingsOverrides = Schema.Struct({
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   enableAssistedLearning: Schema.optionalKey(Schema.Boolean),
   enableMemoryCuration: Schema.optionalKey(Schema.Boolean),
-  enableConversationSummaries: Schema.optionalKey(Schema.Boolean),
   contextRestartAboveTokens: Schema.optionalKey(Schema.NullOr(ContextRestartAboveTokens)),
   textGenerationModelSelection: Schema.optionalKey(ModelSelection),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
@@ -1683,11 +1681,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Models a plugin's roles never run on. Each entry matches part of `<instanceId>/<model>` or the model's name. */
   pluginModelExclusions: PluginModelExclusions.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  /** Off by default: summarizing older history costs text generation calls. */
-  enableConversationSummaries: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
-  /** Off by default: a Codex thread above this many tokens restarts from its summaries. */
+  /** Off by default: a Codex thread above this many tokens restarts from a plugin's summaries. */
   contextRestartAboveTokens: Schema.NullOr(ContextRestartAboveTokens).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2567,7 +2561,6 @@ export const ServerSettingsPatch = Schema.Struct({
   setPluginModelPreferences: Schema.optionalKey(PluginModelPreferences),
   /** Replaces the lists of the plugins it names. */
   setPluginModelExclusions: Schema.optionalKey(PluginModelExclusions),
-  enableConversationSummaries: Schema.optionalKey(Schema.Boolean),
   contextRestartAboveTokens: Schema.optionalKey(Schema.NullOr(ContextRestartAboveTokens)),
   enableModelEvaluations: Schema.optionalKey(Schema.Boolean),
   modelEvaluationModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),

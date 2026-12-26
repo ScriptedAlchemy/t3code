@@ -114,10 +114,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectCodeAffected: Schema.optionalKey(Schema.Boolean),
   projectCodePath: Schema.optionalKey(Schema.Boolean),
   projectCodeFileHistory: Schema.optionalKey(Schema.Boolean),
-  /** conversationSummaries.* reads and the enableConversationSummaries project setting. */
-  conversationSummaries: Schema.optionalKey(Schema.Boolean),
-  /** Ranged/tool sources, literal summary search and intra-source expansion cursors. */
-  conversationSummarySourceFormat: Schema.optionalKey(Schema.Literal(2)),
   externalHistory: Schema.optionalKey(Schema.Literal(1)),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),

@@ -48,7 +48,6 @@ export function ThreadHeader(props: {
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
-  readonly onOpenConversationSummaries?: () => void;
   readonly onOpenProjectMemory?: () => void;
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
@@ -159,20 +158,9 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const threadActions = [
-    ...(props.onOpenConversationSummaries
-      ? [
-          {
-            id: "conversation-summaries",
-            title: gt`Conversation summaries`,
-            onPress: props.onOpenConversationSummaries,
-          },
-        ]
-      : []),
-    ...(props.onOpenProjectMemory
-      ? [{ id: "project-memory", title: gt`Project memory`, onPress: props.onOpenProjectMemory }]
-      : []),
-  ];
+  const threadActions = props.onOpenProjectMemory
+    ? [{ id: "project-memory", title: gt`Project memory`, onPress: props.onOpenProjectMemory }]
+    : [];
   const memoryMenu: AppBarMenu | null =
     threadActions.length > 0
       ? { title: gt`Thread actions`, icon: "ellipsis", items: threadActions }

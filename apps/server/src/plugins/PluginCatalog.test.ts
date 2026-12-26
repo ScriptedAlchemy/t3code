@@ -132,7 +132,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
           { capability: "memory", selected, overridden: false },
         ];
         expect((yield* list()).plugins[0]?.intelligence).toEqual(options(false));
-        yield* change({ ...select, capability: "summaries" }).pipe(Effect.flip);
+        yield* change({ ...select, capability: "code" }).pipe(Effect.flip);
         expect((yield* change(select)).plugins[0]?.intelligence).toEqual(options(true));
         yield* change({ ...select, pluginId: "another/plugin", selected: false }).pipe(Effect.flip);
         yield* service.disable(pluginId);

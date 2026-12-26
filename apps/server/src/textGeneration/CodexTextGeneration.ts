@@ -247,7 +247,6 @@ const CODEX_THREAD_SOURCE = {
   generateReviewGuide: "review_guide",
   generateTranscriptionPostProcessing: "transcription_post_processing",
   generateKnowledgeCandidates: "knowledge_candidates",
-  generateConversationSummary: "conversation_summary",
   generateModelEvaluation: "model_evaluation",
   checkFactStanding: "fact_standing",
   curateProjectMemory: "project_memory_curation",
@@ -684,7 +683,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         preparedModelIds !== undefined ||
         feature ||
         operation === "generateModelEvaluation" ||
-        operation === "generateConversationSummary" ||
         operation === "curateProjectMemory"
           ? requestedModel
           : (matchedModel ??
@@ -721,7 +719,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const isolatedConfiguration =
         feature ||
         operation === "generateModelEvaluation" ||
-        operation === "generateConversationSummary" ||
         operation === "generateKnowledgeCandidates" ||
         operation === "checkFactStanding" ||
         operation === "curateProjectMemory"
