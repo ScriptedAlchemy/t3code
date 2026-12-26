@@ -20,6 +20,7 @@ export function browserWorkerFixture(root: string): RsbuildPlugin {
         source: {
           entry: {
             "image-decode": "./src/components/files/imageDecode.worker.ts",
+            "large-text": "./src/components/files/largeText.worker.ts",
             spreadsheet: "./src/components/files/office/spreadsheet.worker.ts",
           },
         },

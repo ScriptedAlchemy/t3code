@@ -604,8 +604,8 @@ describe("large text preview recovery", () => {
     using _worker = stubGlobal(
       "Worker",
       class extends NativeWorker {
-        constructor(url: string | URL, options?: WorkerOptions) {
-          const target = String(url);
+        constructor() {
+          const target = new URL("/test/browser-workers/large-text.js", location.href).href;
           const wrapperUrl = URL.createObjectURL(
             new Blob(
               [
@@ -641,7 +641,7 @@ for (const event of queued) self.dispatchEvent(new MessageEvent("message", { dat
             ),
           );
           workerUrls.push(wrapperUrl);
-          super(wrapperUrl, options);
+          super(wrapperUrl, { type: "module" });
           this.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
             if (event.data.type !== "meta") return;
             if (!firstMetaSeen && event.data.count <= 32) firstMetaSeen = true;

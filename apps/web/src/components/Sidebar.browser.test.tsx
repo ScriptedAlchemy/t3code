@@ -1064,7 +1064,13 @@ describe("sidebar settled pagination", () => {
     rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId]));
     rs.mocked(useThreadShellPolicyKindEnvironmentIds).mockReturnValue(new Set([environmentId]));
     rs.mocked(useThreadRouteTarget).mockReturnValue(null);
-    stack.defer(() => rs.mocked(useThreadRouteTarget).mockReset());
+    stack.defer(() => {
+      rs.mocked(useQuietThreadShells).mockReset();
+      rs.mocked(useProjects).mockReset();
+      rs.mocked(useServerConfigEnvironmentIds).mockReset();
+      rs.mocked(useThreadShellPolicyKindEnvironmentIds).mockReset();
+      rs.mocked(useThreadRouteTarget).mockReset();
+    });
     using _shelf = rs.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => {
       const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, number>>(() => new Map());
       const loaded = shells.length - recent.length;
