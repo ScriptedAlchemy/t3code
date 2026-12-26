@@ -1289,9 +1289,6 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "defaultProjectScripts",
   "enableAgentBrowserAccess",
   "enableAgentDeviceAccess",
-  "enableAssistedLearning",
-  "enableMemoryCuration",
-  "enableConversationSummaries",
   "contextRestartAboveTokens",
   "textGenerationModelSelection",
   "threadTitleInstructions",
@@ -1335,9 +1332,6 @@ export const ProjectSettingsOverrides = Schema.Struct({
   defaultProjectScripts: Schema.optionalKey(Schema.Array(ProjectScript)),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
-  enableAssistedLearning: Schema.optionalKey(Schema.Boolean),
-  enableMemoryCuration: Schema.optionalKey(Schema.Boolean),
-  enableConversationSummaries: Schema.optionalKey(Schema.Boolean),
   contextRestartAboveTokens: Schema.optionalKey(Schema.NullOr(ContextRestartAboveTokens)),
   textGenerationModelSelection: Schema.optionalKey(ModelSelection),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
@@ -1668,9 +1662,6 @@ export const ServerSettings = Schema.Struct({
   pstackEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Off by default: turning it on moves skill folders out of the user's Claude and Codex homes. */
   skillsLibraryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** On by default: each settled run costs a text generation call unless its project opts out. */
-  enableAssistedLearning: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  enableMemoryCuration: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Stops calls plugins make through the generation service. Agent runs and T3 Code's own text
    * generation ignore it. */
   pausePluginGeneration: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -1683,11 +1674,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Models a plugin's roles never run on. Each entry matches part of `<instanceId>/<model>` or the model's name. */
   pluginModelExclusions: PluginModelExclusions.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  /** Off by default: summarizing older history costs text generation calls. */
-  enableConversationSummaries: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
-  /** Off by default: a Codex thread above this many tokens restarts from its summaries. */
+  /** Off by default: a Codex thread above this many tokens restarts from a plugin's summaries. */
   contextRestartAboveTokens: Schema.NullOr(ContextRestartAboveTokens).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2555,8 +2542,6 @@ export const ServerSettingsPatch = Schema.Struct({
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   pstackEnabled: Schema.optionalKey(Schema.Boolean),
   skillsLibraryEnabled: Schema.optionalKey(Schema.Boolean),
-  enableAssistedLearning: Schema.optionalKey(Schema.Boolean),
-  enableMemoryCuration: Schema.optionalKey(Schema.Boolean),
   pausePluginGeneration: Schema.optionalKey(Schema.Boolean),
   pluginGeneration: Schema.optionalKey(PluginGenerationSettings),
   /** Changes only the roles it names. Null returns a role to the plugin's defaults. */
@@ -2567,7 +2552,6 @@ export const ServerSettingsPatch = Schema.Struct({
   setPluginModelPreferences: Schema.optionalKey(PluginModelPreferences),
   /** Replaces the lists of the plugins it names. */
   setPluginModelExclusions: Schema.optionalKey(PluginModelExclusions),
-  enableConversationSummaries: Schema.optionalKey(Schema.Boolean),
   contextRestartAboveTokens: Schema.optionalKey(Schema.NullOr(ContextRestartAboveTokens)),
   enableModelEvaluations: Schema.optionalKey(Schema.Boolean),
   modelEvaluationModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),

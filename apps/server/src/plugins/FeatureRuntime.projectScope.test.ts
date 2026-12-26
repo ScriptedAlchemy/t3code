@@ -378,6 +378,7 @@ const access = {
     queryProjectRepository: "projectRepositories",
     readOpenIssues: "readableFolders",
     readOpenPullRequests: "readableFolders",
+    generationModels: "invocation",
     readProjectWorktrees: "projectWorktrees",
     queryProjectWorktree: "projectWorktrees",
     readProjectFolder: "projectFolder",
@@ -714,18 +715,25 @@ describe("project-scoped feature operations", () => {
       );
       let retainedIssues: FeatureServiceInvocation["Service"]["readOpenIssues"];
       let retainedPullRequests: FeatureServiceInvocation["Service"]["readOpenPullRequests"];
+      let retainedProjectModels: FeatureServiceInvocation["Service"]["generationModels"];
       let retainedModels: FeatureInvocation["Service"]["generationModels"];
       const operations = compileFeatureOperations(
         [
           projectReader(
             Effect.gen(function* () {
-              const { readOpenIssues, readOpenPullRequests } = yield* FeatureServiceInvocation;
+              const { readOpenIssues, readOpenPullRequests, generationModels } =
+                yield* FeatureServiceInvocation;
               expect(readOpenPullRequests === undefined).toBe(readOpenIssues === undefined);
+              expect(generationModels === undefined).toBe(readOpenIssues === undefined);
               if (!readOpenIssues || !readOpenPullRequests) return;
               retainedPullRequests = readOpenPullRequests;
               expect((yield* readOpenPullRequests.pipe(Effect.orDie)).pullRequests).toEqual([]);
               retainedIssues = readOpenIssues;
               expect((yield* readOpenIssues.pipe(Effect.orDie)).issues).toEqual([]);
+              retainedProjectModels = generationModels;
+              expect(yield* generationModels!.pipe(Effect.orDie)).toMatchObject([
+                { model: "fixture" },
+              ]);
             }),
           ),
           implementFeatureOperation(threadDefinition, () =>
@@ -834,19 +842,28 @@ describe("project-scoped feature operations", () => {
         );
         expect(calls).toEqual(
           allowed
-            ? [`pull requests of ${zeroThreadProjectId}`, zeroThreadProjectId, projectId]
+            ? [
+                `pull requests of ${zeroThreadProjectId}`,
+                zeroThreadProjectId,
+                zeroThreadProjectId,
+                projectId,
+              ]
             : [],
         );
       }
-      if (!retainedIssues || !retainedPullRequests || !retainedModels)
+      if (!retainedIssues || !retainedPullRequests || !retainedProjectModels || !retainedModels)
         return yield* Effect.die("missing read ports");
       expect(yield* retainedPullRequests.pipe(Effect.flip)).toMatchObject({
         reason: "unavailable",
       });
       expect(yield* retainedIssues.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
+      expect(yield* retainedProjectModels.pipe(Effect.flip)).toMatchObject({
+        reason: "unavailable",
+      });
       expect(yield* retainedModels.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
       expect(calls).toEqual([
         `pull requests of ${zeroThreadProjectId}`,
+        zeroThreadProjectId,
         zeroThreadProjectId,
         projectId,
       ]);

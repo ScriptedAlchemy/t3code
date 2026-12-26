@@ -223,7 +223,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search finished messages or source=tools output. All words must match one item; quote phrases. One hit per thread. complete=false means indexing. Project filter applies before limit; default here, or all projects outside a thread. Archived requires includeArchived. Page with nextCursor and unchanged query/scope. For compressed history use t3_conversation_summary_search. Read around a hit via t3_thread_read, itemId, view=activity and a small beforePosition/afterPosition page.",
+    "Search finished messages or source=tools output. All words must match one item; quote phrases. One hit per thread. complete=false means indexing. Project filter applies before limit; default here, or all projects outside a thread. Archived requires includeArchived. Page with nextCursor and unchanged query/scope. Read around a hit via t3_thread_read, itemId, view=activity and a small beforePosition/afterPosition page.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,

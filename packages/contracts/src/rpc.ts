@@ -11,15 +11,6 @@ import {
   PluginSettingsReadInput,
 } from "./pluginCatalog.ts";
 import {
-  ConversationSummaryDescribeInput,
-  ConversationSummaryError,
-  ConversationSummaryExpandInput,
-  ConversationSummaryExpansion,
-  ConversationSummaryList,
-  ConversationSummaryListInput,
-  ConversationSummaryRead,
-} from "./conversationSummaries.ts";
-import {
   ModelEvaluationClearInput,
   ModelEvaluationError,
   ModelEvaluationListInput,
@@ -30,25 +21,6 @@ import {
   ExternalHistoryRequest,
   ExternalHistoryResponse,
 } from "./externalHistory.ts";
-import {
-  ProjectKnowledgeError,
-  ProjectKnowledgeMutation,
-  ProjectKnowledgeListInput,
-  ProjectKnowledgeListResult,
-  ProjectKnowledgeReadSourceInput,
-  ProjectKnowledgeSource,
-  ProjectKnowledgeSearchInput,
-  ProjectKnowledgeSearchResult,
-  ProjectKnowledgeContext,
-  ProjectKnowledgePreparedContext,
-  ProjectKnowledgeReadDeliveriesInput,
-  ProjectKnowledgeDeliveries,
-  ProjectKnowledgeFactDetail,
-  ProjectKnowledgeMutationResult,
-  ProjectKnowledgeReadFactInput,
-  ProjectKnowledgeStatus,
-  ProjectKnowledgeStatusInput,
-} from "./projectKnowledge.ts";
 import {
   ProjectCodeError,
   ProjectCodeQueryInput,
@@ -631,17 +603,6 @@ export const WS_METHODS = {
   externalHistoryQuery: "externalHistory.query",
   projectCodeQuery: "projectCode.query",
   projectCodeFileHistory: "projectCode.fileHistory",
-  projectKnowledgeSearch: "projectKnowledge.search",
-  projectKnowledgeList: "projectKnowledge.list",
-  projectKnowledgeMutate: "projectKnowledge.mutate",
-  projectKnowledgeReadSource: "projectKnowledge.readSource",
-  projectKnowledgePrepareContext: "projectKnowledge.prepareContext",
-  projectKnowledgeReadDeliveries: "projectKnowledge.readDeliveries",
-  projectKnowledgeReadFact: "projectKnowledge.readFact",
-  projectKnowledgeStatus: "projectKnowledge.status",
-  conversationSummariesList: "conversationSummaries.list",
-  conversationSummariesDescribe: "conversationSummaries.describe",
-  conversationSummariesExpand: "conversationSummaries.expand",
   modelEvaluationsList: "modelEvaluations.list",
   modelEvaluationsClear: "modelEvaluations.clear",
   projectsList: "projects.list",
@@ -3008,11 +2969,6 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
-const WsProjectKnowledgeSearchRpc = Rpc.make(WS_METHODS.projectKnowledgeSearch, {
-  payload: ProjectKnowledgeSearchInput,
-  success: ProjectKnowledgeSearchResult,
-  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
-});
 const WsProjectCodeQueryRpc = Rpc.make(WS_METHODS.projectCodeQuery, {
   payload: ProjectCodeQueryInput,
   success: ProjectCodeQueryResult,
@@ -3024,93 +2980,11 @@ const WsProjectCodeFileHistoryRpc = Rpc.make(WS_METHODS.projectCodeFileHistory, 
   success: ProjectFileHistoryResult,
   error: Schema.Union([ProjectFileHistoryError, EnvironmentAuthorizationError]),
 });
-const WsProjectKnowledgeListRpc = Rpc.make(WS_METHODS.projectKnowledgeList, {
-  payload: ProjectKnowledgeListInput,
-  success: ProjectKnowledgeListResult,
-  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
-});
-const WsProjectKnowledgeMutateRpc = Rpc.make(WS_METHODS.projectKnowledgeMutate, {
-  payload: ProjectKnowledgeMutation,
-  success: ProjectKnowledgeMutationResult,
-  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
-});
-const WsProjectKnowledgeReadSourceRpc = Rpc.make(WS_METHODS.projectKnowledgeReadSource, {
-  payload: ProjectKnowledgeReadSourceInput,
-  success: ProjectKnowledgeSource,
-  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
-});
-const WsProjectKnowledgePrepareContextRpc = Rpc.make(WS_METHODS.projectKnowledgePrepareContext, {
-  payload: ProjectKnowledgeContext,
-  success: ProjectKnowledgePreparedContext,
-  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
-});
-const WsProjectKnowledgeReadDeliveriesRpc = Rpc.make(WS_METHODS.projectKnowledgeReadDeliveries, {
-  payload: ProjectKnowledgeReadDeliveriesInput,
-  success: ProjectKnowledgeDeliveries,
-  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
-});
-
-const WsProjectKnowledgeReadFactRpc = Rpc.make(WS_METHODS.projectKnowledgeReadFact, {
-  payload: ProjectKnowledgeReadFactInput,
-  success: ProjectKnowledgeFactDetail,
-  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
-});
-const WsProjectKnowledgeStatusRpc = Rpc.make(WS_METHODS.projectKnowledgeStatus, {
-  payload: ProjectKnowledgeStatusInput,
-  success: ProjectKnowledgeStatus,
-  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
-});
-
-export const WsProjectKnowledgeRpcGroup = RpcGroup.make(
-  WsProjectKnowledgeSearchRpc,
-  WsProjectKnowledgeListRpc,
-  WsProjectKnowledgeMutateRpc,
-  WsProjectKnowledgeReadSourceRpc,
-  WsProjectKnowledgePrepareContextRpc,
-  WsProjectKnowledgeReadDeliveriesRpc,
-  WsProjectKnowledgeReadFactRpc,
-  WsProjectKnowledgeStatusRpc,
-).middleware(RpcScopeAuthorization);
-
-// Transport opt-in: older clients cannot decode tool/range sources or follow intra-source text
-// cursors (before 2), or summary sources (before 3). MCP and the domain service always use the
-// current format.
-const ConversationSummaryRpcSourceFormat = {
-  sourceFormat: Schema.optionalKey(Schema.Literals([2, 3])),
-};
-
 export const WsExternalHistoryRpcGroup = RpcGroup.make(
   Rpc.make(WS_METHODS.externalHistoryQuery, {
     payload: ExternalHistoryRequest,
     success: ExternalHistoryResponse,
     error: Schema.Union([ExternalHistoryError, EnvironmentAuthorizationError]),
-  }),
-).middleware(RpcScopeAuthorization);
-
-export const WsConversationSummariesRpcGroup = RpcGroup.make(
-  Rpc.make(WS_METHODS.conversationSummariesList, {
-    payload: Schema.Struct({
-      ...ConversationSummaryListInput.fields,
-      ...ConversationSummaryRpcSourceFormat,
-    }),
-    success: ConversationSummaryList,
-    error: Schema.Union([ConversationSummaryError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.conversationSummariesDescribe, {
-    payload: Schema.Struct({
-      ...ConversationSummaryDescribeInput.fields,
-      ...ConversationSummaryRpcSourceFormat,
-    }),
-    success: ConversationSummaryRead,
-    error: Schema.Union([ConversationSummaryError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.conversationSummariesExpand, {
-    payload: Schema.Struct({
-      ...ConversationSummaryExpandInput.fields,
-      ...ConversationSummaryRpcSourceFormat,
-    }),
-    success: ConversationSummaryExpansion,
-    error: Schema.Union([ConversationSummaryError, EnvironmentAuthorizationError]),
   }),
 ).middleware(RpcScopeAuthorization);
 
@@ -3469,8 +3343,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribePromptSuggestionRpc,
 )
   .middleware(RpcScopeAuthorization)
-  .merge(WsProjectKnowledgeRpcGroup)
-  .merge(WsConversationSummariesRpcGroup)
   .merge(WsModelEvaluationsRpcGroup)
   .merge(WsExternalHistoryRpcGroup)
   .merge(WsProjectCodeRpcGroup);

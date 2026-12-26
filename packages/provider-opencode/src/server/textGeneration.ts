@@ -26,12 +26,8 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateBranchName",
   "generateThreadTitle",
   "generateReviewGuide",
-  "generateKnowledgeCandidates",
-  "generateConversationSummary",
   "generateModelEvaluation",
   "generateTranscriptionPostProcessing",
-  "checkFactStanding",
-  "curateProjectMemory",
 ]);
 
 const openCodeTextGenerationErrorContext = {
@@ -204,13 +200,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     input: TextGenerationOperations.Request<S>,
   ) {
     const blindEvaluation = input.operation === "generateModelEvaluation";
-    // The standing check gets the evaluator's isolation, without its exact-model checks.
-    const blind =
-      blindEvaluation ||
-      input.operation === "checkFactStanding" ||
-      input.operation === "curateProjectMemory";
-    const isolated = BlindEvaluation.runsIsolated(input.operation);
-    if (isolated && input.operation !== "checkFactStanding") {
+    if (blindEvaluation) {
       yield* BlindEvaluation.validateBlindEvaluationSelection(
         input.modelSelection,
         input.operation,
@@ -259,7 +249,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
                 title: `T3 Code ${input.operation}`,
                 permission: [
                   { permission: "*", pattern: "*", action: "deny" },
-                  ...(!isolated
+                  ...(!blindEvaluation
                     ? [{ permission: "read", pattern: "*", action: "allow" as const }]
                     : []),
                 ],
@@ -312,7 +302,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
                 sessionID: session.data.id,
                 model: parsedModel,
                 // A custom agent brings its own prompt.
-                ...(selectedAgent && !blind ? { agent: selectedAgent } : {}),
+                ...(selectedAgent && !blindEvaluation ? { agent: selectedAgent } : {}),
                 ...(selectedVariant ? { variant: selectedVariant } : {}),
                 parts: [{ type: "text", text: input.prompt }, ...fileParts],
               },
@@ -366,7 +356,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           });
         }
         const responseParts = result.data?.parts ?? [];
-        if (blind && BlindEvaluation.hasBlindEvaluationPartActivity(responseParts)) {
+        if (blindEvaluation && BlindEvaluation.hasBlindEvaluationPartActivity(responseParts)) {
           return yield* new TextGenerationError({
             operation: input.operation,
             detail: "OpenCode reported tool activity during blind evaluation.",
@@ -442,7 +432,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       });
       return yield* runAgainstServer(server, directory);
     }).pipe(Effect.scoped);
-    const serverOutput = isolated
+    const serverOutput = blindEvaluation
       ? isolatedOutput
       : openCodeSettings.serverUrl.length > 0
         ? openCodeRuntime
@@ -486,6 +476,5 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   return TextGenerationOperations.fromRunner("OpenCodeTextGeneration", runOpenCodeJson, {
     supportsInvestigation: false,
     supportsBlindEvaluation: ownsServer,
-    supportsConversationSummary: ownsServer,
   });
 });

@@ -9,7 +9,6 @@ import {
 } from "./composerPreparation";
 import { ComposerContextActions } from "./ComposerContextActions";
 import { resolveComposerContext, resolveInlineComposerContexts } from "./composerContextAction";
-import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
@@ -515,7 +514,6 @@ export interface ChatComposerHandle {
     previewAnnotations: PreviewAnnotationPayload[];
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
-    knowledgeContexts: ReadonlyArray<ProjectKnowledgeContextRecord>;
     environmentContexts: EnvironmentContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
@@ -1179,7 +1177,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     reviewComments: composerReviewComments,
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
-    knowledgeContexts: composerDraft.knowledgeContexts ?? [],
     pluginContexts: inlinePluginContexts,
     environmentContexts: composerEnvironmentContexts,
     images: composerImages,
@@ -1839,7 +1836,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .filter((c) => wanted.has(terminalContextReference(c).contextId))
         .map(terminalContextRecord),
       ...composerThreadContexts.filter((record) => wanted.has(record.contextId)),
-      ...(composerDraft.knowledgeContexts ?? []).filter((record) => wanted.has(record.contextId)),
       ...composerEnvironmentContexts.filter((record) => wanted.has(record.contextId)),
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
@@ -2202,11 +2198,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     const referenced = new Set(contextIds);
-    const knowledgeRecord = draft?.knowledgeContexts?.[0];
     const previousReferencedContextIds = new Set(
-      draft && (draft.files.length > 0 || knowledgeRecord)
-        ? collectInlineContextIds(draft.prompt)
-        : [],
+      draft && draft.files.length > 0 ? collectInlineContextIds(draft.prompt) : [],
     );
 
     const composerTerminalContexts = draft?.terminalContexts ?? [];
@@ -2230,20 +2223,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (nextTerminals.length !== composerTerminalContexts.length || restoredTerminals.length > 0) {
       setComposerDraftTerminalContexts(composerDraftTarget, nextTerminals);
-    }
-
-    if (
-      !knowledgeRecord ||
-      (previousReferencedContextIds.has(knowledgeRecord.contextId) &&
-        !referenced.has(knowledgeRecord.contextId))
-    ) {
-      if (knowledgeRecord) retained.knowledge.set(knowledgeRecord.contextId, knowledgeRecord);
-      const restored = contextIds.flatMap((id) => retained.knowledge.get(id) ?? [])[0];
-      if (knowledgeRecord || restored) {
-        store.setKnowledgeContext(composerDraftTarget, restored ?? null, {
-          appendReference: false,
-        });
-      }
     }
 
     const composerThreadContexts = draft?.threadContexts ?? [];
@@ -4965,7 +4944,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         previewAnnotations: composerPreviewAnnotations,
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
-        knowledgeContexts: composerDraft.knowledgeContexts ?? [],
         environmentContexts: composerEnvironmentContexts,
         selectedPromptEffort,
         selectedModelSelection,

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
+import type { FeatureProviderSelection } from "./featureGeneration.ts";
 import type { FeatureState } from "./featureState.ts";
 import type {
   FeatureProjectStorage,
@@ -190,6 +191,12 @@ export class FeatureServiceInvocation extends Context.Service<
     /** Only for project operations that declare `openPullRequests`. Uses the host's credentials,
      * cache and rate limits. */
     readonly readOpenPullRequests?: Effect.Effect<FeatureOpenPullRequests, FeatureServiceError>;
+    /** Project-enabled choices for declared generation tasks. Listing does not dispatch a model.
+     * Available during local project operations on hosts that support this read. */
+    readonly generationModels?: Effect.Effect<
+      ReadonlyArray<FeatureProviderSelection>,
+      FeatureServiceError
+    >;
     /** Available only during admitted project operations that declare open issue evidence. */
     readonly readOpenIssues?: Effect.Effect<
       {

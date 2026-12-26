@@ -1,6 +1,5 @@
-import { ProjectKnowledgeContextChip } from "./projectKnowledge/ProjectKnowledgeContextChip";
 import { PluginContextChip } from "./PluginContextChip";
-import type { PluginContextRecord, ProjectKnowledgeContextRecord } from "@t3tools/contracts";
+import type { PluginContextRecord } from "@t3tools/contracts";
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
@@ -101,7 +100,6 @@ export type ComposerDraftContextRecord =
       contextId?: ComposerContextId | undefined;
     }
   | { kind: "thread"; record: ThreadContextRecord }
-  | { kind: "project-knowledge"; record: ProjectKnowledgeContextRecord }
   | { kind: "plugin"; record: PluginContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord };
 
@@ -131,7 +129,6 @@ export function composerContextRecordsFromDraft(input: {
   reviewComments?: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
-  knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   pluginContexts?: ReadonlyArray<PluginContextRecord> | undefined;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
@@ -202,8 +199,6 @@ export function composerContextRecordsFromDraft(input: {
       screenshot: imagesById.get(record.id),
     });
   }
-  for (const record of input.knowledgeContexts ?? [])
-    records.set(record.contextId, { kind: "project-knowledge", record });
   for (const record of input.pluginContexts ?? [])
     records.set(record.contextId, { kind: "plugin", record });
   for (const record of input.threadContexts ?? []) {
@@ -618,16 +613,6 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "environment",
   ],
   handlers: [
-    {
-      kind: "project-knowledge",
-      canRender: (entry) => entry.kind === "project-knowledge",
-      render: (entry, context) =>
-        entry.kind === "project-knowledge" ? (
-          <ProjectKnowledgeContextChip record={entry.record} />
-        ) : (
-          <UnresolvedContextChip label={context.label} />
-        ),
-    },
     {
       kind: "terminal",
       canRender: (entry) => entry.kind === "terminal",

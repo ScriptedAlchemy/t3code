@@ -97,16 +97,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   pluginGenerationControls: Schema.optionalKey(Schema.Boolean),
   /** Saves pluginModelRoles and pluginModelPreferences, and runs delegated tasks by role. */
   pluginModelRoles: Schema.optionalKey(Schema.Boolean),
-  projectKnowledge: Schema.optionalKey(Schema.Boolean),
-  /** projectKnowledge.readFact, projectKnowledge.status and the supersede mutation. */
-  projectKnowledgeHistory: Schema.optionalKey(Schema.Boolean),
-  /** projectKnowledge.readDeliveries and the recorded copy delivered with sent messages. */
-  projectKnowledgeDeliveries: Schema.optionalKey(Schema.Boolean),
-  /** Automatic facts from settled runs, the origin list filter and status.assistedLearning. */
-  projectKnowledgeAssistedLearning: Schema.optionalKey(Schema.Boolean),
-  /** Fact verdicts from the blind standing check and the set_aside list filter. */
-  projectKnowledgeStandingCheck: Schema.optionalKey(Schema.Boolean),
-  projectKnowledgeCuration: Schema.optionalKey(Schema.Boolean),
   projectCode: Schema.optionalKey(Schema.Boolean),
   /** Extended queries are absent from servers that only advertise the original code index. */
   projectCodeFreshness: Schema.optionalKey(Schema.Boolean),
@@ -114,10 +104,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectCodeAffected: Schema.optionalKey(Schema.Boolean),
   projectCodePath: Schema.optionalKey(Schema.Boolean),
   projectCodeFileHistory: Schema.optionalKey(Schema.Boolean),
-  /** conversationSummaries.* reads and the enableConversationSummaries project setting. */
-  conversationSummaries: Schema.optionalKey(Schema.Boolean),
-  /** Ranged/tool sources, literal summary search and intra-source expansion cursors. */
-  conversationSummarySourceFormat: Schema.optionalKey(Schema.Literal(2)),
   externalHistory: Schema.optionalKey(Schema.Literal(1)),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),

@@ -2,14 +2,11 @@ import {
   ComposerContextId,
   EnvironmentId,
   MessageId,
-  ProjectId,
-  ProjectFactId,
   RunId,
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { projectKnowledgeContextRecord } from "@t3tools/client-runtime/projectKnowledge";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -79,45 +76,6 @@ const uploadedFile = {
 };
 
 describe("queued message file edits", () => {
-  it("saves newly attached knowledge references in the queued message context", async () => {
-    const record = projectKnowledgeContextRecord({
-      environmentId,
-      projectId: ProjectId.make("project"),
-      selections: [{ kind: "fact", factId: ProjectFactId.make("fact"), revision: 1 }],
-      maxBytes: 48000,
-    });
-    const editQueuedRun = rs.fn().mockResolvedValue({ _tag: "Success", value: undefined });
-    const error = await submitQueuedRunEdit({
-      environmentId,
-      draftTarget: editTarget,
-      editing: {
-        threadId: threadTarget.threadId,
-        runId: RunId.make("run"),
-        messageId: MessageId.make("message"),
-        originalText: "Original message",
-        followsThreadSelection: true,
-        originalAttachments: [],
-        existingAttachments: [],
-      },
-      content: {
-        prompt: "Edited with project memory",
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        images: [],
-        files: [],
-        terminalContexts: [],
-        reviewComments: [],
-        previewAnnotations: [],
-        threadContexts: [],
-        knowledgeContexts: [record],
-        environmentContexts: [],
-      },
-      editQueuedRun,
-      draftChanged: () => false,
-    });
-    expect(error).toBeNull();
-    expect(editQueuedRun.mock.calls[0]?.[0].input.edit.context.records).toEqual([record]);
-  });
-
   it("does not save a plugin receipt back through a link in backticks", async () => {
     const editQueuedRun = rs.fn().mockResolvedValue({ _tag: "Success", value: undefined });
     const save = (contextId: string) =>

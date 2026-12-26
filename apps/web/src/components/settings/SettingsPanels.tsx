@@ -2131,14 +2131,7 @@ export function ThreadsSettingsPanel() {
   const textGenerationModelDisabledReason = useScopedModelDisabledReason(
     settings,
     textGenerationModelInstanceEntries,
-    [
-      "generateCommitMessage",
-      "generatePrContent",
-      "generateBranchName",
-      "generateThreadTitle",
-      "generateKnowledgeCandidates",
-      "generateConversationSummary",
-    ],
+    ["generateCommitMessage", "generatePrContent", "generateBranchName", "generateThreadTitle"],
   );
   const textGenerationSelectionIssue = textGenerationModelDisabledReason(
     textGenInstanceId,

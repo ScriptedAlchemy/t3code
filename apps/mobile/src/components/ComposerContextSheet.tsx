@@ -1,4 +1,3 @@
-import { part, plural } from "gt-react-native";
 import { T, useGT, useMessages, Var, select } from "gt-react-native";
 
 import { Button } from "./ui/Button";
@@ -11,21 +10,9 @@ import type {
   ComposerContextRecord,
   ElementContextSource,
   EnvironmentId,
-  MessageId,
   ProjectId,
-  ProjectKnowledgeContextRecord,
   ScopedThreadRef,
-  ThreadId,
 } from "@t3tools/contracts";
-import {
-  deliveredKnowledgeNotes,
-  deliveredKnowledgeSnapshot,
-  KNOWLEDGE_DELIVERY_OMISSION_LABEL,
-} from "@t3tools/client-runtime/projectKnowledge";
-import { projectKnowledge } from "../state/projectKnowledge";
-import { useAtomValue } from "@effect/atom-react";
-import { serverEnvironment } from "../state/server";
-import { useEnvironmentQuery } from "../state/query";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -109,70 +96,6 @@ function ContextSource(props: { source: ElementContextSource | null }) {
   );
 }
 
-// Shows the recorded copy a sent message delivered, never a fresh read that may have changed.
-function DeliveredProjectKnowledge(props: {
-  readonly record: ProjectKnowledgeContextRecord;
-  readonly sent: { readonly threadId: ThreadId; readonly messageId: MessageId };
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const config = useAtomValue(
-    serverEnvironment.configValueAtom(props.record.knowledge.environmentId),
-  );
-  const supportsDeliveries = config?.environment?.capabilities.projectKnowledgeDeliveries === true;
-  const query = useEnvironmentQuery(
-    supportsDeliveries
-      ? projectKnowledge.readDeliveries({
-          environmentId: props.record.knowledge.environmentId,
-          input: { projectId: props.record.knowledge.projectId, ...props.sent },
-        })
-      : null,
-  );
-  const snapshot = query.data
-    ? deliveredKnowledgeSnapshot(query.data, props.record.contextId)
-    : null;
-  if (!supportsDeliveries)
-    return (
-      <Text className="text-sm text-foreground-muted">
-        <T>This server can't show what was sent</T>
-      </Text>
-    );
-  if (query.error) return <Text className="text-sm text-foreground-muted">{query.error}</Text>;
-  if (query.data === null)
-    return (
-      <Text className="text-sm text-foreground-muted">
-        <T>Reading delivery record…</T>
-      </Text>
-    );
-  if (snapshot === null)
-    return (
-      <Text className="text-sm text-foreground-muted">
-        <T>No delivery was recorded for this reference.</T>
-      </Text>
-    );
-  return (
-    <View className="gap-2">
-      <Text className="text-sm text-foreground-muted">
-        <T>The copy T3 delivered with this message. It does not show whether the agent used it.</T>
-      </Text>
-      {deliveredKnowledgeNotes(snapshot, m).map((note) => (
-        <Text key={note} className="text-sm text-foreground-muted">
-          {note}
-        </Text>
-      ))}
-      {snapshot.omission ? (
-        <Text className="text-sm text-foreground">
-          {gt`Not sent: ${{
-            reason: m(KNOWLEDGE_DELIVERY_OMISSION_LABEL[snapshot.omission.reason]),
-          }}`}
-        </Text>
-      ) : snapshot.item.contentRemoved ? null : (
-        <ContextField label={gt`As sent`} value={snapshot.item.text} code />
-      )}
-    </View>
-  );
-}
-
 export function ComposerContextSheet(props: {
   readonly label: string;
   readonly record: ComposerContextRecord | undefined;
@@ -187,7 +110,6 @@ export function ComposerContextSheet(props: {
   readonly projectId?: ProjectId;
   readonly records?: ReadonlyArray<ComposerContextRecord>;
   readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
-  readonly sent?: { readonly threadId: ThreadId; readonly messageId: MessageId };
 }) {
   const openPullRequest = useOpenPullRequest({
     context:
@@ -492,35 +414,6 @@ export function ComposerContextSheet(props: {
                     fullWidth
                   />
                 ) : null}
-              </View>
-            ) : null}
-            {record.kind === "project-knowledge" ? (
-              <View className="gap-2">
-                <ContextField label={gt`Project`} value={record.knowledge.projectId} code />
-                <ContextField label={gt`Environment`} value={record.knowledge.environmentId} code />
-                <ContextField
-                  label={gt`Selected evidence`}
-                  value={gt`${plural(
-                    {
-                      count: record.knowledge.selections.length,
-                    },
-                    {
-                      one: part`${{
-                        count: record.knowledge.selections.length,
-                      }} reference`,
-                      other: part`${{
-                        count: record.knowledge.selections.length,
-                      }} references`,
-                    },
-                  )}`}
-                />
-                {props.sent && "knowledge" in record ? (
-                  <DeliveredProjectKnowledge record={record} sent={props.sent} />
-                ) : (
-                  <Text className="text-sm text-foreground-muted">
-                    <T>The current evidence is loaded when this message is sent.</T>
-                  </Text>
-                )}
               </View>
             ) : null}
             {record.kind === "environment" ? (

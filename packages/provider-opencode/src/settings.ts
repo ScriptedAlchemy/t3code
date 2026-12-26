@@ -31,7 +31,7 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Server URL",
         description:
-          "Leave blank for a managed server with T3 agent tools. Configured servers do not receive T3 agent tools, including project memory and code graph.",
+          "Leave blank for a managed server with T3 agent tools. Configured servers do not receive T3 agent tools, including code graph.",
         providerSettingsForm: {
           placeholder: "http://127.0.0.1:4096",
           clearWhenEmpty: "omit",

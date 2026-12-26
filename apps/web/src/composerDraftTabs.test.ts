@@ -1,6 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { projectKnowledgeContextRecord } from "@t3tools/client-runtime/projectKnowledge";
-import { EnvironmentId, ProjectFactId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { hydrateImagesFromPersisted, type useComposerDraftStore } from "./composerDraftStore";
@@ -156,12 +155,6 @@ const annotation = {
   screenshot: null,
   createdAt: "2026-12-22T10:00:00.000Z",
 };
-const knowledge = projectKnowledgeContextRecord({
-  environmentId: threadRef.environmentId,
-  projectId: ProjectId.make("project"),
-  selections: [{ kind: "fact", factId: ProjectFactId.make("Attached in A"), revision: 1 }],
-  maxBytes: 48_000,
-});
 const reply = { kind: "response", contextId: "reply", text: "Attached in A" } as never;
 
 describe("what one tab attached while the other typed", () => {
@@ -173,7 +166,6 @@ describe("what one tab attached while the other typed", () => {
     ["an annotation", (tab) => tab.addPreviewAnnotation(threadRef, annotation)],
     ["a file", (tab) => tab.addFiles(threadRef, [file])],
     ["a reply", (tab) => tab.setReplyTo(threadRef, reply)],
-    ["project knowledge", (tab) => tab.setKnowledgeContext(threadRef, knowledge)],
     [
       "an image",
       (tab) => {

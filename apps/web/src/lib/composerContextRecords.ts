@@ -1,4 +1,3 @@
-import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import {
   capitalizeTerm,
   sourceControlClients,
@@ -661,7 +660,6 @@ export function buildMessageContext(input: {
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
-  knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   pluginContexts?: ReadonlyArray<ComposerContextRecord> | undefined;
   replyTo?: ResponseContextRecord | null;
@@ -676,7 +674,6 @@ export function buildMessageContext(input: {
     ...input.terminalContexts.map(terminalContextRecord),
     ...input.reviewComments.map(reviewCommentContextRecord),
     ...(input.threadContexts ?? []),
-    ...(input.knowledgeContexts ?? []),
     ...(input.environmentContexts ?? []),
     ...(input.pluginContexts ?? []),
     ...(input.replyTo ? [input.replyTo] : []),

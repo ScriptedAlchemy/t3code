@@ -3,15 +3,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { isLikelyTestPath } from "@t3tools/shared/testPaths";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  CommandId,
   type EnvironmentId,
   type ProjectCodeEdge,
   type ProjectCodeQueryResult,
   type ProjectCodeSymbol,
-  type ProjectFact,
   type ProjectId,
-  type ProjectKnowledgeSearchInput,
-  type ProjectKnowledgeSearchResult,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -26,11 +22,9 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { Button } from "~/components/ui/button";
 import type { MessageResolver } from "~/i18n/messages";
-import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell } from "~/state/entities";
 import { projectCode } from "~/state/projectCode";
-import { projectKnowledge } from "~/state/projectKnowledge";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -48,11 +42,9 @@ import {
 
 // Each section is one bounded page; the panel is a pointer into source, not a graph browser.
 const RESULT_LIMIT = 50;
-// Project knowledge accepts at most 32 entity labels per search.
-const MAX_ENTITIES = 32;
 
 type RelationMode = "callers" | "callees" | "references" | "impact" | "tests";
-type Tab = "symbols" | "decisions" | "history";
+type Tab = "symbols" | "history";
 
 interface Location {
   readonly key: string;
@@ -462,222 +454,6 @@ function SymbolsTab(props: {
   );
 }
 
-function basename(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
-
-/** Which of this file's names a fact's entities carry, path names first. */
-function factMatch(
-  fact: Extract<ProjectFact, { readonly content: string }>,
-  pathNames: ReadonlySet<string>,
-  symbolNames: ReadonlySet<string>,
-): { readonly by: "path" | "name"; readonly label: string } | null {
-  const entities = fact.entities.map((entity) => entity.toLowerCase());
-  const path = entities.find((entity) => pathNames.has(entity));
-  if (path !== undefined) return { by: "path", label: path };
-  const name = fact.entities.find((entity) => symbolNames.has(entity.toLowerCase()));
-  return name === undefined ? null : { by: "name", label: name };
-}
-
-/**
- * Facts whose entities name this file or one of its declarations. A declaration name is not
- * an identity: another `render` elsewhere in the project carries the same entity, so name
- * matches say so on every row.
- */
-function DecisionsTab(props: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly threadId: ThreadId;
-  readonly relativePath: string;
-  readonly canReadCode: boolean;
-}) {
-  const m = useMessages();
-  const outline = useEnvironmentQuery(
-    props.canReadCode
-      ? outlineQuery(props.environmentId, props.projectId, props.threadId, props.relativePath)
-      : null,
-    m,
-  );
-  const outlineSettled = !props.canReadCode || outline.data !== null || outline.error !== null;
-  const pathNames = new Set([
-    props.relativePath.toLowerCase(),
-    basename(props.relativePath).toLowerCase(),
-  ]);
-  const symbolNames = new Set(
-    (outline.data?.nodes ?? [])
-      .map((node) => node.name)
-      .filter((name) => name.length >= 2)
-      .map((name) => name.toLowerCase())
-      .filter((name) => !pathNames.has(name)),
-  );
-  const entities = [...pathNames, ...symbolNames].slice(0, MAX_ENTITIES);
-  if (!outlineSettled)
-    return (
-      <QueryState
-        pending
-        error={null}
-        onRetry={outline.refresh}
-        pendingLabel={m(msg("Searching project knowledge…"))}
-      />
-    );
-  return (
-    <DecisionPages
-      key={JSON.stringify([props.environmentId, props.projectId, props.relativePath, entities])}
-      {...props}
-      entities={entities}
-      pathNames={pathNames}
-      symbolNames={symbolNames}
-    />
-  );
-}
-
-type FactSearchPage = Extract<ProjectKnowledgeSearchResult["facts"], { state: "available" }>;
-
-function DecisionPages(props: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly relativePath: string;
-  readonly canReadCode: boolean;
-  readonly entities: string[];
-  readonly pathNames: ReadonlySet<string>;
-  readonly symbolNames: ReadonlySet<string>;
-}) {
-  const m = useMessages();
-  const [page, setPage] = useState(() => ({
-    id: CommandId.make(randomUUID()),
-    cursor: null as FactSearchPage["nextCursor"],
-    previous: [] as FactSearchPage["matches"],
-  }));
-  const input: ProjectKnowledgeSearchInput = {
-    projectId: props.projectId,
-    // Entities filter the facts; the query only ranks them and must be two characters.
-    query: basename(props.relativePath).padEnd(2, "_").slice(0, 200),
-    requestId: page.id,
-    ...(page.cursor ? { factCursor: page.cursor } : {}),
-    entities: props.entities,
-    entityMatch: "any",
-    limit: 10,
-    // Old servers ignore this additive option and still return a bounded page.
-    messageLimit: 1,
-    // Opening a file preview is not recall; it must not reinforce ranking.
-    recordRetrieval: false,
-  };
-  const search = useEnvironmentQuery(
-    projectKnowledge.search({ environmentId: props.environmentId, input }),
-    m,
-  );
-  if (search.data === null && page.previous.length === 0) {
-    return (
-      <QueryState
-        pending
-        error={search.error}
-        onRetry={search.refresh}
-        pendingLabel={m(msg("Searching project knowledge…"))}
-      />
-    );
-  }
-  const facts = search.data?.facts;
-  if (facts?.state === "unavailable") {
-    return (
-      <EmptyNote>
-        {m(msg("Project knowledge search is unavailable on this server right now."))}
-      </EmptyNote>
-    );
-  }
-  const matches = [
-    ...new Map(
-      [...page.previous, ...(facts?.matches ?? [])].map((match) => [match.fact.id, match]),
-    ).values(),
-  ];
-  const rows = matches.flatMap(({ fact }) => {
-    if (fact.status === "forgotten") return [];
-    const match = factMatch(fact, props.pathNames, props.symbolNames);
-    return match === null ? [] : [{ fact, match }];
-  });
-  return (
-    <div className="flex flex-col gap-1">
-      <p className="px-2 text-2xs text-muted-foreground">
-        {props.canReadCode
-          ? props.symbolNames.size > 0
-            ? m(msg("Facts whose entities name this file or one of its symbols."))
-            : m(msg("Facts whose entities name this file."))
-          : m(
-              msg(
-                "Facts whose entities name this file. Symbol names need file access, so only the path is matched.",
-              ),
-            )}
-      </p>
-      {rows.length === 0 ? (
-        <EmptyNote>{m(msg("No project knowledge names this file or its symbols."))}</EmptyNote>
-      ) : (
-        <ul aria-label={m(msg("Decisions for this file"))} className="flex flex-col gap-1">
-          {rows.map(({ fact, match }) => (
-            <li key={fact.id} className="flex flex-col gap-0.5 rounded-sm px-2 py-1 text-xs">
-              <span className="flex items-baseline gap-2 text-2xs text-muted-foreground">
-                <span className="font-medium text-foreground">{fact.kind}</span>
-                <span className="min-w-0 flex-1 truncate">
-                  {match.by === "path"
-                    ? m(
-                        msg`matched by path ${{
-                          label: match.label,
-                        }}`,
-                      )
-                    : m(
-                        msg`matched by name ${{
-                          label: match.label,
-                        }}`,
-                      )}
-                </span>
-              </span>
-              <span className="line-clamp-3 text-foreground">{fact.content}</span>
-              {match.by === "name" ? (
-                <span className="text-2xs text-warning-foreground">
-                  {m(
-                    msg`Name, not identity: a fact about another ${{
-                      name: match.label,
-                    }} elsewhere in the project matches too.`,
-                  )}
-                </span>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
-      {search.data === null ? (
-        <QueryState
-          pending
-          error={search.error}
-          onRetry={search.refresh}
-          pendingLabel={m(msg("Searching project knowledge…"))}
-        />
-      ) : null}
-      {facts?.nextCursor ? (
-        <div className="px-2">
-          <Button
-            variant="ghost-muted"
-            size="micro"
-            disabled={search.isPending}
-            onClick={() =>
-              setPage({
-                id: CommandId.make(randomUUID()),
-                cursor: facts.nextCursor,
-                previous: matches,
-              })
-            }
-          >
-            <T>Show more</T>
-          </Button>
-        </div>
-      ) : null}
-      {facts?.coverage === "partial" ? (
-        <EmptyNote>
-          {m(msg("Only the most relevant facts were ranked; some may be missing."))}
-        </EmptyNote>
-      ) : null}
-    </div>
-  );
-}
-
 /**
  * Threads whose turn checkpoints listed this file. A checkpoint records every change in its
  * workspace, including other people's, so rows say "present at checkpoint", never "authored".
@@ -783,7 +559,6 @@ function PriorWorkTab(props: {
 
 const TAB_LABEL: Record<Tab, string> = {
   symbols: msg("Symbols"),
-  decisions: msg("Decisions"),
   history: msg("Prior work"),
 };
 
@@ -800,7 +575,6 @@ export function FileCodeRelationships(props: {
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canQueryCode = useAtomValue(projectCode.query.permissionAtom(props.environmentId));
-  // File history and knowledge search both need thread read; history's guard carries it.
   const canReadThreads = useAtomValue(projectCode.fileHistory.permissionAtom(props.environmentId));
   const thread = useQuietThreadShell(props.threadRef);
   const [expanded, setExpanded] = useState(false);
@@ -808,7 +582,6 @@ export function FileCodeRelationships(props: {
   const capabilities = config?.environment.capabilities;
   const available: Record<Tab, boolean> = {
     symbols: capabilities?.projectCode === true && canQueryCode,
-    decisions: capabilities?.projectKnowledge === true && canReadThreads,
     history:
       canReadThreads &&
       (capabilities?.projectCodeFileHistory ?? capabilities?.projectCode) === true,
@@ -864,14 +637,6 @@ export function FileCodeRelationships(props: {
                 threadRef={props.threadRef}
                 relativePath={props.relativePath}
                 canQueryTests={capabilities?.projectCodeTests === true}
-              />
-            ) : tab === "decisions" ? (
-              <DecisionsTab
-                environmentId={props.environmentId}
-                projectId={thread.projectId}
-                threadId={thread.id}
-                relativePath={props.relativePath}
-                canReadCode={available.symbols}
               />
             ) : capabilities?.projectCodeFileHistory !== true ? (
               <EmptyNote>{m(msg("Update the server to use prior work."))}</EmptyNote>

@@ -9,16 +9,11 @@ import {
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { deliveredKnowledgeForHistory } from "../project/knowledge/composer.ts";
-import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import { isBuiltinChatPolicy, sameThreadPolicy, threadPolicyOf } from "@t3tools/contracts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
-import { prepareKnowledgeDelivery } from "../project/knowledge/delivery.ts";
-import { ConversationSummaryRuntime } from "../project/conversationSummaries/conversationSummarySchedule.ts";
 import {
   CommandId,
-  ComposerContextId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
@@ -66,7 +61,6 @@ import {
 import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -99,7 +93,6 @@ import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffBudget,
-  handoffBudgetAssumptions,
   historyCost,
   contextUsageForHandoff,
   historicalMessage,
@@ -112,10 +105,13 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { transitionCoverage } from "./ContextSessionTransition.ts";
 import { contextRestartDue, contextRestartRefusal } from "./ContextRestart.ts";
 import {
+  changedSummaryPlugins,
   ContextHandoffEvidenceChangedError,
   deliverContextHandoffs,
   formatHistoricalSummary,
   isSlashCommandMessage,
+  type MissingHandoffSummary,
+  type PluginHandoffSummary,
   refreshHistoricalMessageSources,
   sameContextMessage,
   scheduledResponseContext,
@@ -601,8 +597,6 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
-  | ManagedProjectFolders.ManagedProjectFolders
-  | ProjectKnowledge.ProjectKnowledge
   | ProjectStore.ProjectStoreV2
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
   | ProviderAuthService.ProviderAuthService
@@ -625,9 +619,6 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
-    const managedProjectFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
-    const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
-    const conversationSummaries = yield* ConversationSummaryRuntime;
 
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -2250,20 +2241,10 @@ export const layer: Layer.Layer<
         );
         const nativeContextEstimate = Effect.gen(function* () {
           if (!sameNativeThread) return 0;
-          const knowledgeEstimate = yield* knowledge.nativeDeliveryEstimate({
-            projectId: projection.thread.projectId,
-            threadId: projection.thread.id,
-            providerInstanceId: loadedProviderThread.providerInstanceId,
-            providerThreadId: providerThread.id,
-            nativeThreadId: loadedProviderThread.nativeThreadRef?.nativeId ?? null,
-          });
-          return (
-            knowledgeEstimate +
-            estimate(
-              (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
-                (item) => item.runId !== run.id,
-              ),
-            )
+          return estimate(
+            (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
+              (item) => item.runId !== run.id,
+            ),
           );
         });
         const modelContextWindow =
@@ -2313,43 +2294,40 @@ export const layer: Layer.Layer<
         };
       };
       const stalePluginIds = new Set<string>();
-      const summariesFor = (
-        handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
-        replaysEarlierRuns: boolean,
-      ) => ({
-        summaries: (itemIds: ReadonlySet<string>) =>
-          conversationSummaries.forHandoff({
-            projectId: projection.thread.projectId,
-            handoffs,
+      // The answers a replacement session was approved with. Asking again could get a worse one
+      // after the old session is gone, so only a plugin whose sources changed is asked again.
+      let approvedSummaries: ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary> = [];
+      const summariesFor = (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>) => ({
+        pluginSummaries: Effect.fn("ProviderTurnStartService.pluginSummaries")(function* (
+          itemIds: ReadonlySet<string>,
+        ) {
+          if (Option.isNone(featureContext)) return [];
+          const approved = approvedSummaries;
+          const changed = new Set(yield* changedSummaryPlugins(approved));
+          if (approved.length > 0 && changed.size === 0) return approved;
+          const answers = yield* featureContext.value.summarizeHandoff({
+            turn: {
+              threadId,
+              projectId: projection.thread.projectId,
+              runId,
+              attemptId: attempt.id,
+              messageId: message.id,
+              providerThreadId: providerThread.id,
+              phase: "start",
+              text: message.text,
+            },
             itemIds,
-            // A summary may cite a source this handoff did not carry, for runs the caller names.
-            ...(replaysEarlierRuns && run.ordinal > 1
-              ? { replayed: { threadId: projection.thread.id, from: 1, to: run.ordinal - 1 } }
-              : {}),
-          }),
-        pluginSummaries: (itemIds: ReadonlySet<string>) =>
-          Option.isNone(featureContext)
-            ? Effect.succeed([])
-            : featureContext.value.summarizeHandoff({
-                turn: {
-                  threadId,
-                  projectId: projection.thread.projectId,
-                  runId,
-                  attemptId: attempt.id,
-                  messageId: message.id,
-                  providerThreadId: providerThread.id,
-                  phase: "start",
-                  text: message.text,
-                },
-                itemIds,
-                stalePluginIds,
-                threadIds: new Set(
-                  handoffs.flatMap((handoff) => [
-                    handoff.threadId,
-                    ...(handoff.history?.messages ?? []).map((item) => item.threadId),
-                  ]),
-                ),
-              }),
+            stalePluginIds,
+            ...(approved.length > 0 && { pluginIds: changed }),
+            threadIds: new Set(
+              handoffs.flatMap((handoff) => [
+                handoff.threadId,
+                ...(handoff.history?.messages ?? []).map((item) => item.threadId),
+              ]),
+            ),
+          });
+          return [...approved.filter(({ pluginId }) => !changed.has(pluginId)), ...answers];
+        }),
       });
       /** The context restart this turn is large enough for, or undefined. */
       const dueContextRestart = Effect.gen(function* () {
@@ -2364,8 +2342,7 @@ export const layer: Layer.Layer<
         const due = contextRestartDue({
           aboveTokens: settings.contextRestartAboveTokens,
           summariesAvailable:
-            settings.enableConversationSummaries ||
-            (Option.isSome(featureContext) && (yield* featureContext.value.hasHandoffSummaries)),
+            Option.isSome(featureContext) && (yield* featureContext.value.hasHandoffSummaries),
           driver: session.driver,
           usage: measured && {
             usedTokens: measured.usage.usedTokens,
@@ -2573,7 +2550,6 @@ export const layer: Layer.Layer<
                 isGenerationCurrent: transition.isGenerationCurrent,
               },
             };
-      let recordForkMemory: Effect.Effect<void> = Effect.void;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       let recoveryTransfer: OrchestrationV2ContextTransfer | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
@@ -2862,48 +2838,6 @@ export const layer: Layer.Layer<
                 ),
             );
             if (forked._tag === "Success" && Option.isSome(forked.success)) {
-              // A native fork already contains the accepted source attachments through its fork
-              // point. Exclude later runs and receipts from replaced native conversations.
-              recordForkMemory = Effect.gen(function* () {
-                const nativeThreadId = sourceProviderThread.nativeThreadRef?.nativeId;
-                if (nativeThreadId === undefined) return;
-                const receipts = yield* knowledge.readSentDeliveries({
-                  projectId: projection.thread.projectId,
-                  threadIds: [sourceProjection.thread.id],
-                  runIds: sourceProjection.runs
-                    .filter(
-                      (candidate) =>
-                        candidate.ordinal <= sourceRun.ordinal &&
-                        candidate.status !== "rolled_back",
-                    )
-                    .map((candidate) => candidate.id),
-                });
-                yield* knowledge.recordViews(
-                  projection.thread.projectId,
-                  projection.thread.id,
-                  receipts
-                    .filter(
-                      (receipt) =>
-                        receipt.providerThreadId === sourceProviderThread.id &&
-                        receipt.nativeThreadId === nativeThreadId,
-                    )
-                    .flatMap((receipt) =>
-                      receipt.items.flatMap((item) =>
-                        item.context.selections.flatMap((selection) =>
-                          selection.kind === "fact" ? [selection.factId] : [],
-                        ),
-                      ),
-                    ),
-                );
-              }).pipe(
-                Effect.catchCause((cause) =>
-                  Cause.hasInterrupts(cause)
-                    ? Effect.interrupt
-                    : Effect.logWarning("Failed to record inherited native-fork project memory", {
-                        runId: run.id,
-                      }),
-                ),
-              );
               return forked.success.value;
             }
             if (forked._tag === "Failure") {
@@ -3060,30 +2994,9 @@ export const layer: Layer.Layer<
             }),
           );
         }
-        const knowledgeTarget = {
-          projectId: projection.thread.projectId,
-          threadId: projection.thread.id,
-          messageId: message.id,
-          attemptId: attempt.id,
-          providerInstanceId: providerThread.providerInstanceId,
-          providerThreadId: providerThread.id,
-          nativeThreadId: providerThread.nativeThreadRef.nativeId,
-        };
-        // Recall adds facts the saved message does not list, so the receipts decide, not its records.
-        let uncertainKnowledge = false;
-        // Legacy receipts can identify the attempt without a native destination.
-        // Quarantine that old attempt before a genuinely fresh conversation starts.
-        for (const scope of ["native-conversation", "attempt"] as const) {
-          const target = { ...knowledgeTarget, scope };
-          if (!(yield* knowledge.readDeliveryState(target)).uncertain) continue;
-          yield* knowledge.markDeliveryUncertain(target);
-          uncertainKnowledge = true;
-          break;
-        }
         // A crash after dispatch leaves prepared indistinguishable from an accepted prompt.
         // Like pending handoff injection, recover onto a fresh native conversation.
         const uncertainDelivery =
-          uncertainKnowledge ||
           pendingRecovery ||
           projection.contextHandoffs.some(
             (handoff) =>
@@ -3303,11 +3216,7 @@ export const layer: Layer.Layer<
               phase: "start",
               text: message.text,
             };
-            if (
-              !transitionCoverage(projection, turn) ||
-              (yield* hasPendingWork(resumed.success)) ||
-              (yield* conversationSummaries.hasPendingPass({ threadId }))
-            )
+            if (!transitionCoverage(projection, turn) || (yield* hasPendingWork(resumed.success)))
               return resumed.success;
             const proposed = yield* featureContext.value.prepareSessionTransition({
               turn,
@@ -3327,6 +3236,8 @@ export const layer: Layer.Layer<
               handoff.coveredRunOrdinals.to !== transition.coverage.throughRunOrdinal)
           )
             return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          let answers: typeof approvedSummaries = [];
+          const { pluginSummaries } = summariesFor(withRecoveryHandoff(handoff));
           const freshDelivery = yield* deliverContextHandoffs({
             ...(transition === undefined ? {} : { transitionSummary: transition.summary }),
             refreshSources,
@@ -3334,7 +3245,14 @@ export const layer: Layer.Layer<
             providerThread: freshThread,
             budget: freshContext.budget,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
-            ...summariesFor(withRecoveryHandoff(handoff), true),
+            pluginSummaries: (itemIds) =>
+              pluginSummaries(itemIds).pipe(
+                Effect.tap((offers) =>
+                  Effect.sync(() => {
+                    answers = offers;
+                  }),
+                ),
+              ),
             persist: () => Effect.void,
           }).pipe(
             Effect.asSome,
@@ -3352,9 +3270,6 @@ export const layer: Layer.Layer<
                 parseNativeGoalCommand(providerMessage) !== null,
               restartContinuation:
                 run.restartContinuationOfRunId !== undefined || turnContext !== "",
-              summaryPassPending: yield* conversationSummaries.hasPendingPass({
-                threadId: projection.thread.id,
-              }),
               pendingBackgroundWork,
               uncoveredItems: freshDelivery.value.uncoveredItems,
             });
@@ -3371,6 +3286,7 @@ export const layer: Layer.Layer<
           } else if (pendingBackgroundWork) {
             return yield* failForPendingWork;
           }
+          approvedSummaries = answers;
         }
         resumedHandoffContext = undefined;
         resumedRetryHandoff = undefined;
@@ -3418,11 +3334,21 @@ export const layer: Layer.Layer<
         if (
           providerThread.nativeHistory?.replacing !== nativeHistory?.replacing ||
           providerThread.status !== "error" ||
-          transitionRecords !== undefined
+          transitionRecords !== undefined ||
+          contextRestart !== undefined
         ) {
           const abandonedAt = yield* DateTime.now;
           const abandoned = yield* eventSink.writeIfRunCurrent({
             ...transitionGuard(),
+            ...(contextRestart !== undefined && {
+              contextTransition: {
+                isCurrent: Effect.map(
+                  changedSummaryPlugins(approvedSummaries),
+                  (changed) => changed.length === 0,
+                ),
+                isGenerationCurrent: () => true,
+              },
+            }),
             threadId: projection.thread.id,
             runId: run.id,
             activeAttemptId: attempt.id,
@@ -3448,6 +3374,21 @@ export const layer: Layer.Layer<
           if (!abandoned.committed) {
             if (transition && (yield* isCurrentAttemptInStatus("starting")))
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            // The old session is still intact, so a restart whose summaries changed is called off.
+            if (
+              contextRestart !== undefined &&
+              resumed._tag === "Success" &&
+              (yield* isCurrentAttemptInStatus("starting"))
+            ) {
+              yield* Effect.logDebug("Continuing a large provider conversation", {
+                providerThreadId: providerThread.id,
+                runId,
+                refusal: "summaries_changed",
+              });
+              contextRestart = undefined;
+              approvedSummaries = [];
+              return resumed.success;
+            }
             return undefined;
           }
           transitionSequence = abandoned.storedEvents.at(-1)?.sequence;
@@ -3802,947 +3743,685 @@ export const layer: Layer.Layer<
         return;
       }
       transitionSequence = runningWrite.storedEvents.at(-1)?.sequence;
-      return yield* Effect.gen(function* () {
-        // The fork must belong to this thread before its inherited facts count as seen.
-        yield* recordForkMemory;
-        // Delegated (app_owned) children run their own runs; getTurnStartContext selects only routable provider-native routes.
-        const { routableSubagents } = projection;
-        const supportsT3Tools =
-          session.supportsT3Tools ?? session.providerSession.capabilities.tools.supportsMcpTools;
-        const pstackComposer = yield* pstack.expandComposer(
-          {
-            projectId: projection.thread.projectId,
-            parentModelSelection: projection.thread.modelSelection,
-            supportsOrchestrationTools: supportsT3Tools,
-            text: providerMessage.text,
-            records: providerMessage.context?.records ?? [],
-          },
-          message,
-        );
-        const prepareDelivery = (input: Pick<typeof pstackComposer, "text" | "records">) =>
-          prepareKnowledgeDelivery({
-            target: {
-              attemptId: attempt.id,
-              runId: run.id,
-              threadId: projection.thread.id,
-              messageId: message.id,
-              projectId: projection.thread.projectId,
-              providerInstanceId: run.providerInstanceId,
-              providerThreadId: runningProviderThread.id,
-              nativeThreadId: runningProviderThread.nativeThreadRef?.nativeId ?? null,
-            },
-            ...input,
-          }).pipe(Effect.provideService(ProjectKnowledge.ProjectKnowledge, knowledge));
-        const attachedKnowledgeDelivery = yield* prepareDelivery(pstackComposer);
-        let knowledgeDelivery = attachedKnowledgeDelivery;
-        let { composer } = knowledgeDelivery;
-        if (composer.byteLength > 0 && !(yield* isCurrentAttemptInStatus("running"))) return;
-        let initialDeliveryState = yield* knowledgeDelivery.readState;
-        userText = renderMessage(initialDeliveryState.sent ? composer.baseText : composer.text);
-        const budget = handoffBudgetAssumptions({
-          tokenCap,
-          modelContextWindow,
-          userText:
-            turnContext === ""
-              ? renderMessage(composer.baseText)
-              : `${turnContext}\n\n${renderMessage(composer.baseText)}`,
-          attachments: promptAttachments,
-          providerThread: budgetProviderThread,
-          nativeContextEstimate:
-            budgetProviderThread.contextUsage?.usedTokens === undefined
-              ? yield* nativeContextEstimate
-              : 0,
-        });
-        let recalledComposer: Pick<typeof pstackComposer, "text" | "records"> | null = null;
+      // Delegated (app_owned) children run their own runs; getTurnStartContext selects only routable provider-native routes.
+      const { routableSubagents } = projection;
+      const supportsT3Tools =
+        session.supportsT3Tools ?? session.providerSession.capabilities.tools.supportsMcpTools;
+      const pstackComposer = yield* pstack.expandComposer(
         {
-          // Recall adds related saved facts to the message, so no one has to pick them by hand.
-          // Its text tells the agent to call T3 tools, so a session without them gets none.
-          if (supportsT3Tools && !noteContinuation && !initialDeliveryState.sent) {
-            const recalled = yield* knowledge.recall({
-              projectId: projection.thread.projectId,
-              threadId: projection.thread.id,
-              requestId: CommandId.make(`memory-recall:${attempt.id}`),
-              query: providerMessage.text,
-              ...(providerMessage.notification === undefined
-                ? {}
-                : { notification: providerMessage.notification }),
-              ...(providerMessage.delegatedCompletion === undefined
-                ? {}
-                : { delegatedCompletion: providerMessage.delegatedCompletion }),
-              ...(provenance === undefined ? {} : { provenance }),
-              scratchProject: yield* managedProjectFolders.isScratchProject(
-                projection.thread.projectId,
-              ),
-              composer: pstackComposer,
-              knowledgeAllowance: budget.knowledgeAllowance,
-              turn: {
-                messageId: providerMessage.id,
-                attemptId: attempt.id,
-                providerInstanceId: run.providerInstanceId,
-                providerThreadId: runningProviderThread.id,
-                nativeThreadId: runningProviderThread.nativeThreadRef?.nativeId ?? null,
-              },
-            });
-            switch (recalled._tag) {
-              case "Attached": {
-                const withRecall = yield* prepareDelivery(recalled.composer).pipe(Effect.option);
-                if (Option.isSome(withRecall)) {
-                  recalledComposer = recalled.composer;
-                  knowledgeDelivery = withRecall.value;
-                  composer = knowledgeDelivery.composer;
-                  initialDeliveryState = yield* knowledgeDelivery.readState;
-                  userText = renderMessage(
-                    initialDeliveryState.sent ? composer.baseText : composer.text,
-                  );
-                }
-                break;
-              }
-              case "Omitted":
-                composer.omissions.push({
-                  contextId: ComposerContextId.make("recall"),
-                  label: "Recalled project memory",
-                  reason: "recall_failed",
-                });
-                break;
-              case "Skipped":
-                break;
-              default:
-                recalled satisfies never;
-            }
-          }
-          yield* knowledgeDelivery.checkBudget(budget, initialDeliveryState.sent);
-          if (!(yield* isCurrentAttemptInStatus("running"))) return;
-        }
-        const dropRecall = Effect.fn("ProviderTurnStartService.dropRecall")(function* (
-          reason: "recall_failed" | "not_referenced",
-        ) {
-          const omissions = [
-            ...composer.omissions,
-            ...composer.items
-              .filter(ProjectKnowledge.isRecalledMemory)
-              .map(({ contextId, label }) => ({ contextId, label, reason })),
-          ];
-          knowledgeDelivery = attachedKnowledgeDelivery;
-          composer = knowledgeDelivery.composer;
-          composer.omissions.push(...omissions);
-          recalledComposer = null;
-          userText = renderMessage(initialDeliveryState.sent ? composer.baseText : composer.text);
-          yield* knowledgeDelivery.revalidate;
-          yield* knowledgeDelivery.checkBudget(budget, initialDeliveryState.sent);
-        });
-        const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
-          handoff: OrchestrationV2ContextHandoff,
-        ) {
-          const updatedAt = yield* DateTime.now;
-          const updated: OrchestrationV2DomainEvent = {
-            id: yield* idAllocator.allocate.event({ threadId }),
-            type: "context-handoff.updated",
+          projectId: projection.thread.projectId,
+          parentModelSelection: projection.thread.modelSelection,
+          supportsOrchestrationTools: supportsT3Tools,
+          text: providerMessage.text,
+          records: providerMessage.context?.records ?? [],
+        },
+        message,
+      );
+      userText = renderMessage(projectComposerContextForProvider(pstackComposer));
+      const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
+        handoff: OrchestrationV2ContextHandoff,
+      ) {
+        const updatedAt = yield* DateTime.now;
+        const updated: OrchestrationV2DomainEvent = {
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "context-handoff.updated",
+          threadId,
+          runId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: updatedAt,
+          payload: { ...handoff, updatedAt },
+        };
+        if (transition && handoff.delivery?.status === "pending") {
+          const pending = yield* eventSink.writeIfRunCurrent({
+            ...transitionGuard(),
             threadId,
             runId,
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: updatedAt,
-            payload: { ...handoff, updatedAt },
-          };
-          if (transition && handoff.delivery?.status === "pending") {
-            const pending = yield* eventSink.writeIfRunCurrent({
-              ...transitionGuard(),
-              threadId,
-              runId,
-              activeAttemptId: attempt.id,
-              expectedStatus: "running",
-              events: [updated],
-            });
-            if (!pending.committed)
-              return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
-            transitionSequence = pending.storedEvents.at(-1)?.sequence;
-          } else yield* eventSink.write({ events: [updated] });
-        });
-        let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
-        let promptDroppedOnTerminal = false;
-        let featureDeliveryId: string | undefined;
-        const inlineDeliveryLock = yield* Semaphore.make(1);
-        // A turn recovered in a fresh native session delivers to that session instead.
-        let deliveryTarget = {
-          providerThread: runningProviderThread,
-          modelContextWindow,
-          nativeContextEstimate,
-          budget: Effect.gen(function* () {
-            return handoffBudget({
-              tokenCap: resumeFellBack ? REPLACEMENT_HANDOFF_TOKEN_CAP : tokenCap,
-              modelContextWindow,
-              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
-              attachments: promptAttachments,
-              providerThread: budgetProviderThread,
-              nativeContextEstimate:
-                budgetProviderThread.contextUsage?.usedTokens === undefined
-                  ? yield* nativeContextEstimate
-                  : 0,
-            });
-          }),
-          deliveredItemIds: new Set([...deliveredItemIds, ...summarizedItemIds]),
-          retryHandoff,
-        };
-        // Host reads only: final plugin context delivery runs this inside its source transaction.
-        const featureTargetIsCurrent = Effect.fn("ProviderTurnStartService.featureTargetIsCurrent")(
-          function* (targetThread: OrchestrationV2ProviderThread) {
-            const current = yield* projectionStore.getThreadRecords(
-              projection.thread.id,
-              ["runs", "providerThreads", "messages"],
-              {
-                runIds: [run.id],
-                providerThreadIds: [targetThread.id],
-                messageIds: unsentResumeMessage
-                  ? [message.id, unsentResumeMessage.id]
-                  : [message.id],
-              },
-            );
-            const currentRun = current.runs.find((entry) => entry.id === run.id);
-            const currentTarget = current.providerThreads.find(
-              (entry) => entry.id === targetThread.id,
-            );
-            return (
-              current.thread.deletedAt === null &&
-              current.thread.projectId === projection.thread.projectId &&
-              currentRun?.activeAttemptId === attempt.id &&
-              currentRun.status === "running" &&
-              currentRun.userMessageId === message.id &&
-              sameContextMessage(
-                current.messages.find((entry) => entry.id === message.id),
-                message,
-              ) &&
-              (!unsentResumeMessage ||
-                sameContextMessage(
-                  current.messages.find((entry) => entry.id === unsentResumeMessage.id),
-                  unsentResumeMessage,
-                )) &&
-              currentTarget !== undefined &&
-              currentTarget.providerSessionId === targetThread.providerSessionId &&
-              (currentTarget.nativeThreadRef?.nativeId ?? null) ===
-                (targetThread.nativeThreadRef?.nativeId ?? null)
-            );
-          },
-          Effect.catchCause(() => Effect.succeed(false)),
-        );
-        let policyRejection: ProviderAdapter.ProviderAdapterTurnStartError | undefined;
-        const authorizePrompt = checkPolicy.pipe(
-          Effect.mapError((cause) => {
-            const error = new ProviderAdapter.ProviderAdapterTurnStartError({
-              driver: session.driver,
-              threadId,
-              providerThreadId: providerThread.id,
-              runId,
-              cause,
-              refusedBeforePrompt: true,
-            });
-            if (cause._tag === "ThreadPolicyResolutionError") policyRejection = error;
-            return error;
-          }),
-        );
-        const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
-          function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
-            const { providerThread: targetThread, retryHandoff } = deliveryTarget;
-            const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
-            // The wrapper can be retried without rebuilding turn-start context. Read the
-            // committed receipt here, before any native history or prompt injection.
-            const deliveryState = yield* knowledgeDelivery.readState;
-            if (deliveryState.sentThisAttempt) return;
-            if (deliveryState.uncertain) {
-              return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
-                driver: session.driver,
-                threadId: projection.thread.id,
-                providerThreadId: runningProviderThread.id,
-                runId: run.id,
-                cause: "Uncertain native history injection",
-              });
-            }
-            const coordinator =
-              compact || slashCommand ? undefined : Option.getOrUndefined(featureContext);
-            const featureTurn: ContextCoordinator.ContextTurn = {
-              threadId: projection.thread.id,
-              projectId: projection.thread.projectId,
-              runId: run.id,
-              attemptId: attempt.id,
-              messageId: turnInput.message.messageId,
-              providerThreadId: targetThread.id,
-              ...(targetThread.nativeThreadRef?.nativeId == null
-                ? {}
-                : { nativeThreadId: targetThread.nativeThreadRef.nativeId }),
-              phase: "start",
-              text: providerMessage.text,
-            };
-            // Plugin context already accepted for this exact attempt and message must not resend.
-            if (coordinator !== undefined) {
-              const replay = yield* coordinator.checkReplay(featureTurn).pipe(
-                Effect.as("fresh" as const),
-                Effect.catchTags({
-                  ContextDeliveryError: (error) =>
-                    error.reason === "already-delivered"
-                      ? Effect.succeed("delivered" as const)
-                      : Effect.fail(error),
-                }),
-              );
-              if (replay === "delivered") return;
-              yield* authorizePrompt;
-            }
-            let historicalKnowledge:
-              | Effect.Success<ReturnType<typeof deliveredKnowledgeForHistory>>
-              | undefined;
-            if (
-              transition &&
-              (!coordinator ||
-                !hasFeatureContext ||
-                !transition.isGenerationCurrent() ||
-                turnInput.threadId !== threadId ||
-                turnInput.runId !== runId ||
-                turnInput.attemptId !== attempt.id ||
-                turnInput.message.messageId !== message.id ||
-                turnInput.providerThread.id !== targetThread.id ||
-                turnInput.providerThread.nativeThreadRef?.nativeId !==
-                  targetThread.nativeThreadRef?.nativeId)
-            )
-              return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
-            const delivery = yield* deliverContextHandoffs({
-              ...(transition === undefined ? {} : { transitionSummary: transition.summary }),
-              refreshSources,
-              handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
-              deferInline: compact || slashCommand,
-              providerThread: targetThread,
-              runId: run.id,
-              budget: deliveryTarget.budget,
-              alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
-              ...summariesFor([...effectiveHandoffs, ...retryHandoff.handoffs], resumeFellBack),
-              evidence: (messages) =>
-                deliveredKnowledgeForHistory({
-                  projectId: projection.thread.projectId,
-                  messages,
-                  userItemId: (messageId) => idAllocator.derive.userTurnItem({ messageId }),
-                }).pipe(
-                  Effect.map((evidence) => {
-                    historicalKnowledge = evidence;
-                    return evidence.textByItem;
-                  }),
-                  Effect.provideService(ProjectKnowledge.ProjectKnowledge, knowledge),
-                  // Missing evidence degrades the replay; it must not block the turn.
-                  Effect.catchCause((cause) => {
-                    if (Cause.hasInterrupts(cause)) return Effect.interrupt;
-                    for (const historical of messages) {
-                      if (historical.kind !== "user_message") continue;
-                      composer.omissions.push({
-                        contextId: historical.itemId,
-                        label: "Historical project knowledge",
-                        reason: "recall_failed",
-                      });
-                    }
-                    return Effect.logWarning(
-                      "Failed to read delivered project knowledge for handoff",
-                      {
-                        runId: run.id,
-                      },
-                    ).pipe(Effect.as(new Map<string, string>()));
-                  }),
-                ),
-              onDelivered: (messages, summaryFactIds) =>
-                knowledge
-                  .recordViews(projection.thread.projectId, projection.thread.id, [
-                    ...new Set([
-                      ...summaryFactIds,
-                      ...messages.flatMap(
-                        (historical) =>
-                          historicalKnowledge?.factIdsByItem.get(historical.itemId) ?? [],
-                      ),
-                    ]),
-                  ])
-                  .pipe(
-                    Effect.catchCause((cause) =>
-                      Cause.hasInterrupts(cause)
-                        ? Effect.interrupt
-                        : Effect.logWarning("Failed to record delivered project memory", {
-                            runId: run.id,
-                          }),
-                    ),
-                  ),
-              // A plugin context turn sends history inline in its single prompt, after admission.
-              ...(session.injectHistory === undefined ||
-              (coordinator !== undefined && hasFeatureContext)
-                ? {}
-                : {
-                    authorizeInject: authorizePrompt,
-                    inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
-                      session.injectHistory!({
-                        providerThread: targetThread,
-                        ...history,
-                      }),
-                  }),
-              persist: persistHandoff,
-            });
-            const inheritedFactIds = new Set([
-              ...delivery.summaryFactIds,
-              ...delivery.messages.flatMap(
-                (historical) => historicalKnowledge?.factIdsByItem.get(historical.itemId) ?? [],
-              ),
-            ]);
-            if (recalledComposer !== null && inheritedFactIds.size > 0) {
-              let removed = false;
-              const records = recalledComposer.records.flatMap((record) => {
-                if (
-                  record.kind !== "project-knowledge" ||
-                  !("knowledge" in record) ||
-                  !ProjectKnowledge.isRecalledMemory(record)
-                )
-                  return [record];
-                const selections = record.knowledge.selections.filter(
-                  (selection) =>
-                    selection.kind !== "fact" || !inheritedFactIds.has(selection.factId),
-                );
-                removed ||= selections.length !== record.knowledge.selections.length;
-                return selections.length === 0
-                  ? []
-                  : [{ ...record, knowledge: { ...record.knowledge, selections } }];
-              });
-              if (removed) {
-                if (!records.some(ProjectKnowledge.isRecalledMemory)) {
-                  yield* dropRecall("not_referenced");
-                } else {
-                  recalledComposer = { ...recalledComposer, records };
-                  const updated = yield* prepareDelivery(recalledComposer).pipe(Effect.option);
-                  if (Option.isNone(updated)) {
-                    yield* dropRecall("recall_failed");
-                  } else {
-                    knowledgeDelivery = updated.value;
-                    composer = knowledgeDelivery.composer;
-                    userText = renderMessage(
-                      initialDeliveryState.sent ? composer.baseText : composer.text,
-                    );
-                    yield* knowledgeDelivery.checkBudget(budget, initialDeliveryState.sent);
-                  }
-                }
-              }
-            }
-            yield* knowledgeDelivery.revalidate.pipe(
-              Effect.catchTags({
-                ProjectKnowledgeError: (error) =>
-                  recalledComposer === null ? Effect.fail(error) : dropRecall("recall_failed"),
-              }),
-              Effect.tapError(() => delivery.unsent),
-            );
-            if (!(yield* isCurrentAttemptInStatus("running"))) return;
-            if ((yield* knowledgeDelivery.readState).sentThisAttempt) return;
-            yield* knowledgeDelivery
-              .record("prepared")
-              .pipe(Effect.tapError(() => delivery.unsent));
-            yield* Effect.tapError(delivery.revalidate, () => knowledgeDelivery.record("failed"));
-            const start = compact ? session.compactThread! : session.startTurn;
-            const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
-            const pendingSideChatHandoff =
-              activeSideChatHandoff === undefined
-                ? undefined
-                : {
-                    ...Struct.omit(activeSideChatHandoff, ["delivery"]),
-                    targetRunId: run.id,
-                    toProviderThreadId: targetThread.id,
-                  };
-            // A handoff an earlier session took goes back to pending until this session takes it.
-            const redeliveredSideChatHandoff =
-              activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
-            const deferSideChatContext =
-              activeSideChatHandoff !== undefined && (compact || slashCommand);
-            // Like history, the side chat context waits for a turn that sends a prompt.
-            const sideChatContext =
-              activeSideChatHandoff === undefined || deferSideChatContext
-                ? ""
-                : formatHistoricalSummary(activeSideChatHandoff.summaryText);
-            // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
-            inlineDeliveredHandoffs = [
-              ...delivery.inlineHandoffs.map((handoff) =>
-                retryHandoffIds.has(handoff.id)
-                  ? { ...handoff, status: "superseded" as const }
-                  : handoff,
-              ),
-              ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
-            ];
-            const builtinContext = [delivery.context, sideChatContext, turnContext]
-              .filter((part) => part !== "")
-              .join("\n\n");
-            const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-            const startInput = noteContinuation ? promptedInput : turnInput;
-            const { resume: _resume, ...contextInput } = startInput;
-            const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
-            const missedAttachments =
-              compact || slashCommand
-                ? []
-                : retryHandoff.attachments.filter(
-                    (missed) =>
-                      !turnInput.message.attachments.some((current) => current.id === missed.id),
-                  );
-            const sendWithContext = Effect.fn("ProviderTurnStartService.sendWithContext")(
-              function* (pluginContext: string) {
-                yield* authorizePrompt;
-                const context = [builtinContext, pluginContext]
-                  .filter((part) => part !== "")
-                  .join("\n\n");
-                // Like pending history, pending images need a prompt; native resume carries none.
-                const prompted = context !== "" || missedAttachments.length > 0;
-                const requestText =
-                  turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-                const text = slashCommand ? userText : withInlineContext(context, requestText);
-                return yield* turnInput.resume && !prompted
-                  ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
-                    Effect.fail(
-                      new ProviderAdapter.ProviderResumeUnsupportedError({
-                        driver: session.driver,
-                        providerThreadId: providerThread.id,
-                      }),
-                    ))
-                  : start({
-                      ...(prompted ? contextInput : startInput),
-                      message: {
-                        ...turnInput.message,
-                        text,
-                        ...(missedAttachments.length === 0
-                          ? {}
-                          : {
-                              attachments: [...missedAttachments, ...turnInput.message.attachments],
-                            }),
-                      },
-                      ...(text === userText
-                        ? {}
-                        : { inlineContextLength: text.length - userText.length }),
-                    });
-              },
-            );
-            const refused = (error: unknown) =>
-              refusedBeforePrompt(error) || nativeSessionLoadFailed(error);
-            // Plugin context failures happen before any prompt leaves the host.
-            const unsentBeforePrompt = (error: unknown) =>
-              Predicate.isTagged(error, "ContextPreparationError") ||
-              Predicate.isTagged(error, "ContextDeliveryError") ||
-              isEvidenceChanged(error) ||
-              refused(error);
-            // Keep historical estimation out of the final SQLite transaction. Charge the actual
-            // outgoing prompt, including replayed attachments, and count the inline handoffs once.
-            const estimate =
-              coordinator !== undefined && targetThread.contextUsage?.usedTokens === undefined
-                ? yield* deliveryTarget.nativeContextEstimate
-                : 0;
-            const remaining = (providerThread: OrchestrationV2ProviderThread) =>
-              handoffBudget({
-                tokenCap: resumeFellBack ? REPLACEMENT_HANDOFF_TOKEN_CAP : tokenCap,
-                modelContextWindow: deliveryTarget.modelContextWindow,
-                userText: turnInput.resume && userText === "" ? RESUME_PROMPT : userText,
-                attachments: [...missedAttachments, ...turnInput.message.attachments],
-                providerThread,
-                nativeContextEstimate: estimate,
-              });
-            const originalBudget = coordinator === undefined ? 0 : remaining(targetThread);
-            const budgetBytes = Effect.gen(function* () {
-              const { providerThreads } = yield* projectionStore.getThreadRecords(
-                threadId,
-                ["providerThreads"],
-                { providerThreadIds: [targetThread.id] },
-              );
-              const current = providerThreads.find((entry) => entry.id === targetThread.id);
-              if (!current) return 0;
-              // The original allowance includes estimated native history when telemetry is absent.
-              // A newer usage report may narrow it, but must never restore already spent bytes.
-              const available = Math.min(originalBudget, remaining(current));
-              return Math.max(0, available - Buffer.byteLength(builtinContext) - 32);
-            }).pipe(Effect.orElseSucceed(() => 0));
-            let staleSummaries: ContextHandoffEvidenceChangedError | undefined;
-            const operation =
-              coordinator === undefined
-                ? sendWithContext("")
-                : coordinator
-                    .deliver(
-                      {
-                        turn: featureTurn,
-                        budgetBytes,
-                        ...(transition && { transitionCurrent: transition.isGenerationCurrent }),
-                        isCurrent: Effect.gen(function* () {
-                          if (!(yield* featureTargetIsCurrent(targetThread))) return false;
-                          staleSummaries = yield* delivery.checkPluginSummaries.pipe(
-                            Effect.as(undefined),
-                            Effect.catch((error) => Effect.succeed(error)),
-                          );
-                          if (staleSummaries !== undefined) return false;
-                          return transition
-                            ? yield* transition.isCurrent(transitionSequence)
-                            : true;
-                        }),
-                        onPrepared: (deliveryId) => {
-                          featureDeliveryId = deliveryId;
-                        },
-                      },
-                      sendWithContext,
-                      (error) => (refused(error) ? "unsent" : "uncertain"),
-                    )
-                    .pipe(Effect.mapError((error) => staleSummaries ?? error));
-            yield* operation.pipe(
-              // Clear pending handoff markers for refused prompts so the next turn retains the native session.
-              Effect.tapError((error) =>
-                unsentBeforePrompt(error)
-                  ? Effect.catchCause(delivery.unsent, () =>
-                      Effect.logWarning("Failed to restore unsent context handoffs", {
-                        runId: run.id,
-                      }),
-                    )
-                  : Effect.void,
-              ),
-              Effect.tapError((error) =>
-                knowledgeDelivery.settle(unsentBeforePrompt(error) ? "failed" : "uncertain"),
-              ),
-              // The policy and a required context contributor may retire together before send.
-              Effect.tapError((error) =>
-                Predicate.isTagged(error, "ContextPreparationError")
-                  ? authorizePrompt
-                  : Effect.void,
-              ),
-            );
-            yield* knowledgeDelivery.settle("sent");
-            // Acceptance bookkeeping must not overwrite a dropped terminal's restoration.
-            yield* inlineDeliveryLock.withPermits(1)(
-              Effect.gen(function* () {
-                if (promptDroppedOnTerminal) return;
-                // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
-                const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
-                yield* Effect.forEach(
-                  [
-                    delivery.delivered,
-                    ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
-                      ? [persistHandoff(redeliveredSideChatHandoff)]
-                      : sideChatContext === "" ||
-                          activeSideChatHandoff === undefined ||
-                          nativeThreadId == null
-                        ? []
-                        : [
-                            persistHandoff({
-                              ...activeSideChatHandoff,
-                              toProviderThreadId: targetThread.id,
-                              delivery: {
-                                nativeThreadId,
-                                status: "inline" as const,
-                                runId: run.id,
-                                itemIds: [],
-                                estimatedTokens: historyCost([], sideChatContext),
-                              },
-                            }),
-                          ]),
-                  ],
-                  (record) =>
-                    record.pipe(
-                      Effect.catchCause(() =>
-                        Effect.logWarning("Failed to record accepted context handoff delivery", {
-                          runId: run.id,
-                          deliveryStatus: "pending",
-                        }),
-                      ),
-                    ),
-                  { discard: true },
-                );
-              }),
-            );
-          },
-          Effect.tapError((error) =>
-            Effect.sync(() => {
-              if (isEvidenceChanged(error))
-                for (const id of error.stalePluginIds ?? []) stalePluginIds.add(id);
-            }),
-          ),
-          // Each retry leaves out at least one more plugin, so a plugin never fails the turn.
-          Effect.retry({
-            while: (error) => isEvidenceChanged(error) && error.stalePluginIds !== undefined,
-          }),
-          Effect.retry({ while: isEvidenceChanged, times: 1 }),
-          Effect.mapError((cause) =>
-            cause._tag === "ProviderAdapterTurnStartError"
-              ? cause
-              : new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: session.driver,
-                  threadId: projection.thread.id,
-                  providerThreadId: providerThread.id,
-                  runId: run.id,
-                  cause,
-                }),
-          ),
-        );
-        // The start, not the resume, found the native session gone (resume was skipped for a loaded
-        // thread), and nothing was prompted. Recover as a failed resume does, within this run.
-        const recoverLostNativeSession = Effect.fn(
-          "ProviderTurnStartService.recoverLostNativeSession",
-        )(
-          function* (
-            turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-            error: ProviderAdapter.ProviderAdapterError,
-          ) {
-            if (
-              resumeFellBack ||
-              !nativeSessionLoadFailed(error) ||
-              outcomeUnknown(error) ||
-              !(yield* isCurrentAttemptInStatus("running")) ||
-              (yield* hasPendingWork(runningProviderThread))
-            )
-              return undefined;
-            yield* Effect.logWarning("Recovering provider context in a fresh native session", {
-              driver: session.driver,
-              providerThreadId: providerThread.id,
-              runId,
-              reason: "native_session_lost_on_start",
-              errorTag: error._tag,
-            });
-            const replacement = yield* session.ensureThread({
-              threadId: projection.thread.id,
-              title: projection.thread.title,
-              modelSelection: run.modelSelection,
-              runtimePolicy: resolvedRuntimePolicy,
-              providerSessionId,
-              existingProviderThread: {
-                ...runningProviderThread,
-                nativeHistory: replacementHistory(runningProviderThread),
-                nativeThreadRef: null,
-              },
-              forceNewNativeThread: true,
-            });
-            if (
-              replacement.nativeThreadRef?.nativeId == null ||
-              replacement.nativeThreadRef.nativeId ===
-                runningProviderThread.nativeThreadRef?.nativeId
-            )
-              return undefined;
-            const freshContext = handoffContextForThread(
-              replacement,
-              REPLACEMENT_HANDOFF_TOKEN_CAP,
-            );
-            const { nativeMetadata: _lostMetadata, ...running } = runningProviderThread;
-            const recoveredThread: OrchestrationV2ProviderThread = {
-              ...running,
-              ...(replacement.nativeMetadata === undefined
-                ? {}
-                : { nativeMetadata: replacement.nativeMetadata }),
-              nativeHistory: continuedHistory(replacement),
-              nativeThreadRef: replacement.nativeThreadRef,
-              nativeConversationHeadRef: replacement.nativeConversationHeadRef,
-              contextUsage: freshContext.handoffUsage,
-              updatedAt: yield* DateTime.now,
-            };
-            const {
-              handoff,
-              turnItem,
-              transfer,
-              events: recoveryEventList,
-            } = yield* recoveryRecords();
-            const recoveryWrite = yield* eventSink.writeIfRunCurrent({
-              threadId: projection.thread.id,
-              runId: run.id,
-              activeAttemptId: attempt.id,
-              expectedStatus: "running",
-              events: [
-                ...recoveryEventList,
-                ...(yield* replacementEvents(transfer, recoveredThread)),
-                ...(yield* Effect.forEach(
-                  [
-                    ...(turnItem === undefined
-                      ? []
-                      : [{ type: "turn-item.updated" as const, payload: turnItem }]),
-                    { type: "provider-thread.updated" as const, payload: recoveredThread },
-                    {
-                      type: "run-attempt.updated" as const,
-                      payload: {
-                        ...runningAttempt,
-                        nativeThreadId: replacement.nativeThreadRef.nativeId,
-                      },
-                    },
-                  ],
-                  (event) =>
-                    Effect.map(
-                      idAllocator.allocate.event({ threadId: projection.thread.id }),
-                      (id): OrchestrationV2DomainEvent => ({
-                        id,
-                        threadId: projection.thread.id,
-                        runId: run.id,
-                        nodeId: rootNode.id,
-                        driver: session.driver,
-                        providerInstanceId: run.providerInstanceId,
-                        occurredAt: recoveredThread.updatedAt,
-                        ...event,
-                      }),
-                    ),
-                )),
-              ],
-            });
-            if (!recoveryWrite.committed) return undefined;
-            resumeFellBack = true;
-            effectiveHandoffs = withRecoveryHandoff(handoff);
-            deliveryTarget = {
-              providerThread: recoveredThread,
-              modelContextWindow: freshContext.modelContextWindow,
-              nativeContextEstimate: freshContext.nativeContextEstimate,
-              budget: freshContext.budget,
-              deliveredItemIds: new Set([
-                ...freshContext.deliveredItemIds,
-                ...freshContext.summarizedItemIds,
-              ]),
-              retryHandoff: yield* prepareRetryHandoff(freshContext),
-            };
-            yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
-            return recoveredThread;
-          },
-          Effect.mapError((cause) =>
-            cause._tag === "ProviderAdapterTurnStartError"
-              ? cause
-              : new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: session.driver,
-                  threadId: projection.thread.id,
-                  providerThreadId: providerThread.id,
-                  runId: run.id,
-                  cause,
-                }),
-          ),
-        );
-        const deliverySession =
-          policy !== undefined ||
-          carriesPendingContext ||
-          composer.byteLength > 0 ||
-          composer.omissions.length > 0
-            ? makeDeliverySession(session, startWithHandoffs)
-            : session;
-        const commandId = CommandId.make(`command:effect:provider-turn.start:${run.id}`);
-        return runExecution.startRootRun({
-          commandId,
-          appThread: projection.thread,
-          providerSessionId,
-          session: deliverySession,
-          ...(policy === undefined
-            ? {}
-            : {
-                deferUnsentStart: Effect.fn("ProviderTurnStartService.deferUnsentStart")(function* (
-                  cause: unknown,
-                ) {
-                  if (
-                    policyRejection === undefined ||
-                    cause !== policyRejection ||
-                    run.startedAt !== null ||
-                    attempt.providerTurnId !== null
-                  )
-                    return "unhandled" as const;
-                  const occurredAt = yield* DateTime.now;
-                  const restored = yield* eventSink.writeIfRunCurrent({
-                    threadId,
-                    runId,
-                    activeAttemptId: attempt.id,
-                    expectedStatus: "running",
-                    unlessInterruptRequested: {
-                      requestId: idAllocator.derive.runSignalTurnItem({
-                        runId,
-                        signal: "interrupt-request",
-                      }),
-                      resultId: idAllocator.derive.runSignalTurnItem({
-                        runId,
-                        signal: "interrupt-result",
-                      }),
-                    },
-                    events: yield* Effect.forEach(
-                      [
-                        { type: "run.updated" as const, payload: run },
-                        { type: "run-attempt.updated" as const, payload: attempt },
-                        { type: "node.updated" as const, payload: rootNode },
-                      ],
-                      (event) =>
-                        Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
-                          ...event,
-                          id,
-                          threadId,
-                          runId,
-                          nodeId: rootNode.id,
-                          providerInstanceId: run.providerInstanceId,
-                          occurredAt,
-                        })),
-                    ),
-                  });
-                  if (!restored.committed) return "superseded" as const;
-                  return yield* new RunExecutionService.RunExecutionStartError({
-                    commandId,
-                    runId,
-                    cause: policyRejection.cause,
-                  });
-                }),
-              }),
-          run: runningRun,
-          rootNode: runningRootNode,
-          checkpointScope,
-          providerThread: runningProviderThread,
-          attempt: runningAttempt,
-          attemptId: attempt.id,
-          baseline: providerSessions.holdForTurnStart(
-            {
-              providerSessionId,
-              providerThreadId: runningProviderThread.id,
-              runOrdinal: runningRun.ordinal,
-            },
-            baseline,
-          ),
-          recoverLostNativeSession,
-          loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
-          relatedThreadIds: routableSubagents.flatMap((subagent) =>
-            subagent.childThreadId === null ? [] : [subagent.childThreadId],
-          ),
-          relatedProviderThreadIds: routableSubagents.flatMap((subagent) =>
-            subagent.providerThreadId === null ? [] : [subagent.providerThreadId],
-          ),
-          providerTurnOrdinal: nextProviderTurnOrdinal(projection, providerThread.id, attempt.id),
-          resume: manualResume && unsentResumeMessage === undefined,
-          nativeThreadHasTurns:
-            nativeInputRunIds.size > 0 ||
-            (legacyInputRunIds.size > 0 &&
-              sameNativeThread &&
-              !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
-          readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,
-          shouldStartProviderTurn: runControls.shouldStartProviderTurn,
-          shouldFinalizeRun: runControls.shouldFinalizeRun,
-          hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
-          loadRunInterrupt: runControls.loadRunInterrupt,
-          loadRunOpenItems: runControls.loadRunOpenItems,
-          loadUnsettledWork: runControls.loadUnsettledWork,
-          hasWorkspaceMoved: runControls.hasWorkspaceMoved,
-          loadDroppedInlineHandoffs: () =>
-            inlineDeliveryLock.withPermits(1)(
-              Effect.gen(function* () {
-                promptDroppedOnTerminal = true;
-                if (featureDeliveryId !== undefined && Option.isSome(featureContext))
-                  yield* featureContext.value.dropped(featureDeliveryId);
-                return inlineDeliveredHandoffs;
-              }),
-            ),
-          message: {
-            messageId: message.id,
-            text: userText,
+            activeAttemptId: attempt.id,
+            expectedStatus: "running",
+            events: [updated],
+          });
+          if (!pending.committed)
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          transitionSequence = pending.storedEvents.at(-1)?.sequence;
+        } else yield* eventSink.write({ events: [updated] });
+      });
+      let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
+      let promptDroppedOnTerminal = false;
+      let featureDeliveryId: string | undefined;
+      const inlineDeliveryLock = yield* Semaphore.make(1);
+      // A turn recovered in a fresh native session delivers to that session instead.
+      let deliveryTarget = {
+        providerThread: runningProviderThread,
+        modelContextWindow,
+        nativeContextEstimate,
+        budget: Effect.gen(function* () {
+          return handoffBudget({
+            tokenCap: resumeFellBack ? REPLACEMENT_HANDOFF_TOKEN_CAP : tokenCap,
+            modelContextWindow,
+            userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
             attachments: promptAttachments,
-            ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
-            createdBy: providerMessage.createdBy,
-            creationSource: providerMessage.creationSource,
-            ...(providerMessage.scheduledTaskId === undefined
-              ? {}
-              : { scheduledTaskId: providerMessage.scheduledTaskId }),
-            ...(providerMessage.senderThreadId === undefined
-              ? {}
-              : { senderThreadId: providerMessage.senderThreadId }),
-            ...(providerMessage.linkedSender === undefined
-              ? {}
-              : { linkedSender: providerMessage.linkedSender }),
-          },
-          modelSelection: run.modelSelection,
-          runtimePolicy: resolvedRuntimePolicy,
-        });
-      }).pipe(
-        Effect.catchTags({
-          ProjectKnowledgeError: (error) =>
-            settleStartFailure({
-              signal: "project-knowledge-failed",
-              title: "Could not prepare selected memory",
-              expectedStatus: "running",
-              startedAt: now,
-              error,
-            }),
+            providerThread: budgetProviderThread,
+            nativeContextEstimate:
+              budgetProviderThread.contextUsage?.usedTokens === undefined
+                ? yield* nativeContextEstimate
+                : 0,
+          });
+        }),
+        deliveredItemIds: new Set([...deliveredItemIds, ...summarizedItemIds]),
+        retryHandoff,
+      };
+      // Host reads only: final plugin context delivery runs this inside its source transaction.
+      const featureTargetIsCurrent = Effect.fn("ProviderTurnStartService.featureTargetIsCurrent")(
+        function* (targetThread: OrchestrationV2ProviderThread) {
+          const current = yield* projectionStore.getThreadRecords(
+            projection.thread.id,
+            ["runs", "providerThreads", "messages"],
+            {
+              runIds: [run.id],
+              providerThreadIds: [targetThread.id],
+              messageIds: unsentResumeMessage ? [message.id, unsentResumeMessage.id] : [message.id],
+            },
+          );
+          const currentRun = current.runs.find((entry) => entry.id === run.id);
+          const currentTarget = current.providerThreads.find(
+            (entry) => entry.id === targetThread.id,
+          );
+          return (
+            current.thread.deletedAt === null &&
+            current.thread.projectId === projection.thread.projectId &&
+            currentRun?.activeAttemptId === attempt.id &&
+            currentRun.status === "running" &&
+            currentRun.userMessageId === message.id &&
+            sameContextMessage(
+              current.messages.find((entry) => entry.id === message.id),
+              message,
+            ) &&
+            (!unsentResumeMessage ||
+              sameContextMessage(
+                current.messages.find((entry) => entry.id === unsentResumeMessage.id),
+                unsentResumeMessage,
+              )) &&
+            currentTarget !== undefined &&
+            currentTarget.providerSessionId === targetThread.providerSessionId &&
+            (currentTarget.nativeThreadRef?.nativeId ?? null) ===
+              (targetThread.nativeThreadRef?.nativeId ?? null)
+          );
+        },
+        Effect.catchCause(() => Effect.succeed(false)),
+      );
+      let policyRejection: ProviderAdapter.ProviderAdapterTurnStartError | undefined;
+      const authorizePrompt = checkPolicy.pipe(
+        Effect.mapError((cause) => {
+          const error = new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: session.driver,
+            threadId,
+            providerThreadId: providerThread.id,
+            runId,
+            cause,
+            refusedBeforePrompt: true,
+          });
+          if (cause._tag === "ThreadPolicyResolutionError") policyRejection = error;
+          return error;
         }),
       );
+      const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
+        function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
+          const { providerThread: targetThread, retryHandoff } = deliveryTarget;
+          const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
+          const coordinator =
+            compact || slashCommand ? undefined : Option.getOrUndefined(featureContext);
+          const featureTurn: ContextCoordinator.ContextTurn = {
+            threadId: projection.thread.id,
+            projectId: projection.thread.projectId,
+            runId: run.id,
+            attemptId: attempt.id,
+            messageId: turnInput.message.messageId,
+            providerThreadId: targetThread.id,
+            ...(targetThread.nativeThreadRef?.nativeId == null
+              ? {}
+              : { nativeThreadId: targetThread.nativeThreadRef.nativeId }),
+            phase: "start",
+            text: providerMessage.text,
+          };
+          // Plugin context already accepted for this exact attempt and message must not resend.
+          if (coordinator !== undefined) {
+            const replay = yield* coordinator.checkReplay(featureTurn).pipe(
+              Effect.as("fresh" as const),
+              Effect.catchTags({
+                ContextDeliveryError: (error) =>
+                  error.reason === "already-delivered"
+                    ? Effect.succeed("delivered" as const)
+                    : Effect.fail(error),
+              }),
+            );
+            if (replay === "delivered") return;
+            yield* authorizePrompt;
+          }
+          if (
+            transition &&
+            (!coordinator ||
+              !hasFeatureContext ||
+              !transition.isGenerationCurrent() ||
+              turnInput.threadId !== threadId ||
+              turnInput.runId !== runId ||
+              turnInput.attemptId !== attempt.id ||
+              turnInput.message.messageId !== message.id ||
+              turnInput.providerThread.id !== targetThread.id ||
+              turnInput.providerThread.nativeThreadRef?.nativeId !==
+                targetThread.nativeThreadRef?.nativeId)
+          )
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          const delivery = yield* deliverContextHandoffs({
+            ...(transition === undefined ? {} : { transitionSummary: transition.summary }),
+            refreshSources,
+            handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
+            deferInline: compact || slashCommand,
+            providerThread: targetThread,
+            runId: run.id,
+            budget: deliveryTarget.budget,
+            alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
+            ...summariesFor([...effectiveHandoffs, ...retryHandoff.handoffs]),
+            // A plugin context turn sends history inline in its single prompt, after admission.
+            ...(session.injectHistory === undefined ||
+            (coordinator !== undefined && hasFeatureContext)
+              ? {}
+              : {
+                  authorizeInject: authorizePrompt,
+                  inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
+                    session.injectHistory!({
+                      providerThread: targetThread,
+                      ...history,
+                    }),
+                }),
+            persist: persistHandoff,
+          });
+          if (!(yield* isCurrentAttemptInStatus("running"))) return;
+          yield* delivery.revalidate;
+          const start = compact ? session.compactThread! : session.startTurn;
+          const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
+          const pendingSideChatHandoff =
+            activeSideChatHandoff === undefined
+              ? undefined
+              : {
+                  ...Struct.omit(activeSideChatHandoff, ["delivery"]),
+                  targetRunId: run.id,
+                  toProviderThreadId: targetThread.id,
+                };
+          // A handoff an earlier session took goes back to pending until this session takes it.
+          const redeliveredSideChatHandoff =
+            activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
+          const deferSideChatContext =
+            activeSideChatHandoff !== undefined && (compact || slashCommand);
+          // Like history, the side chat context waits for a turn that sends a prompt.
+          const sideChatContext =
+            activeSideChatHandoff === undefined || deferSideChatContext
+              ? ""
+              : formatHistoricalSummary(activeSideChatHandoff.summaryText);
+          // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
+          inlineDeliveredHandoffs = [
+            ...delivery.inlineHandoffs.map((handoff) =>
+              retryHandoffIds.has(handoff.id)
+                ? { ...handoff, status: "superseded" as const }
+                : handoff,
+            ),
+            ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
+          ];
+          const builtinContext = [delivery.context, sideChatContext, turnContext]
+            .filter((part) => part !== "")
+            .join("\n\n");
+          const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
+          const startInput = noteContinuation ? promptedInput : turnInput;
+          const { resume: _resume, ...contextInput } = startInput;
+          const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
+          const missedAttachments =
+            compact || slashCommand
+              ? []
+              : retryHandoff.attachments.filter(
+                  (missed) =>
+                    !turnInput.message.attachments.some((current) => current.id === missed.id),
+                );
+          const sendWithContext = Effect.fn("ProviderTurnStartService.sendWithContext")(function* (
+            pluginContext: string,
+          ) {
+            yield* authorizePrompt;
+            const context = [builtinContext, pluginContext]
+              .filter((part) => part !== "")
+              .join("\n\n");
+            // Like pending history, pending images need a prompt; native resume carries none.
+            const prompted = context !== "" || missedAttachments.length > 0;
+            const requestText =
+              turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
+            const text = slashCommand ? userText : withInlineContext(context, requestText);
+            return yield* turnInput.resume && !prompted
+              ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
+                Effect.fail(
+                  new ProviderAdapter.ProviderResumeUnsupportedError({
+                    driver: session.driver,
+                    providerThreadId: providerThread.id,
+                  }),
+                ))
+              : start({
+                  ...(prompted ? contextInput : startInput),
+                  message: {
+                    ...turnInput.message,
+                    text,
+                    ...(missedAttachments.length === 0
+                      ? {}
+                      : {
+                          attachments: [...missedAttachments, ...turnInput.message.attachments],
+                        }),
+                  },
+                  ...(text === userText
+                    ? {}
+                    : { inlineContextLength: text.length - userText.length }),
+                });
+          });
+          const refused = (error: unknown) =>
+            refusedBeforePrompt(error) || nativeSessionLoadFailed(error);
+          // Plugin context failures happen before any prompt leaves the host.
+          const unsentBeforePrompt = (error: unknown) =>
+            Predicate.isTagged(error, "ContextPreparationError") ||
+            Predicate.isTagged(error, "ContextDeliveryError") ||
+            isEvidenceChanged(error) ||
+            refused(error);
+          // Keep historical estimation out of the final SQLite transaction. Charge the actual
+          // outgoing prompt, including replayed attachments, and count the inline handoffs once.
+          const estimate =
+            coordinator !== undefined && targetThread.contextUsage?.usedTokens === undefined
+              ? yield* deliveryTarget.nativeContextEstimate
+              : 0;
+          const remaining = (providerThread: OrchestrationV2ProviderThread) =>
+            handoffBudget({
+              tokenCap: resumeFellBack ? REPLACEMENT_HANDOFF_TOKEN_CAP : tokenCap,
+              modelContextWindow: deliveryTarget.modelContextWindow,
+              userText: turnInput.resume && userText === "" ? RESUME_PROMPT : userText,
+              attachments: [...missedAttachments, ...turnInput.message.attachments],
+              providerThread,
+              nativeContextEstimate: estimate,
+            });
+          const originalBudget = coordinator === undefined ? 0 : remaining(targetThread);
+          const budgetBytes = Effect.gen(function* () {
+            const { providerThreads } = yield* projectionStore.getThreadRecords(
+              threadId,
+              ["providerThreads"],
+              { providerThreadIds: [targetThread.id] },
+            );
+            const current = providerThreads.find((entry) => entry.id === targetThread.id);
+            if (!current) return 0;
+            // The original allowance includes estimated native history when telemetry is absent.
+            // A newer usage report may narrow it, but must never restore already spent bytes.
+            const available = Math.min(originalBudget, remaining(current));
+            return Math.max(0, available - Buffer.byteLength(builtinContext) - 32);
+          }).pipe(Effect.orElseSucceed(() => 0));
+          let staleSummaries: ContextHandoffEvidenceChangedError | undefined;
+          const operation =
+            coordinator === undefined
+              ? sendWithContext("")
+              : coordinator
+                  .deliver(
+                    {
+                      turn: featureTurn,
+                      budgetBytes,
+                      ...(transition && { transitionCurrent: transition.isGenerationCurrent }),
+                      isCurrent: Effect.gen(function* () {
+                        if (!(yield* featureTargetIsCurrent(targetThread))) return false;
+                        staleSummaries = yield* delivery.checkPluginSummaries.pipe(
+                          Effect.as(undefined),
+                          Effect.catch((error) => Effect.succeed(error)),
+                        );
+                        if (staleSummaries !== undefined) return false;
+                        return transition ? yield* transition.isCurrent(transitionSequence) : true;
+                      }),
+                      onPrepared: (deliveryId) => {
+                        featureDeliveryId = deliveryId;
+                      },
+                    },
+                    sendWithContext,
+                    (error) => (refused(error) ? "unsent" : "uncertain"),
+                  )
+                  .pipe(Effect.mapError((error) => staleSummaries ?? error));
+          yield* operation.pipe(
+            // Clear pending handoff markers for refused prompts so the next turn retains the native session.
+            Effect.tapError((error) =>
+              unsentBeforePrompt(error)
+                ? Effect.catchCause(delivery.unsent, () =>
+                    Effect.logWarning("Failed to restore unsent context handoffs", {
+                      runId: run.id,
+                    }),
+                  )
+                : Effect.void,
+            ),
+            // The policy and a required context contributor may retire together before send.
+            Effect.tapError((error) =>
+              Predicate.isTagged(error, "ContextPreparationError") ? authorizePrompt : Effect.void,
+            ),
+          );
+          // Acceptance bookkeeping must not overwrite a dropped terminal's restoration.
+          yield* inlineDeliveryLock.withPermits(1)(
+            Effect.gen(function* () {
+              if (promptDroppedOnTerminal) return;
+              // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
+              const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
+              yield* Effect.forEach(
+                [
+                  delivery.delivered,
+                  ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
+                    ? [persistHandoff(redeliveredSideChatHandoff)]
+                    : sideChatContext === "" ||
+                        activeSideChatHandoff === undefined ||
+                        nativeThreadId == null
+                      ? []
+                      : [
+                          persistHandoff({
+                            ...activeSideChatHandoff,
+                            toProviderThreadId: targetThread.id,
+                            delivery: {
+                              nativeThreadId,
+                              status: "inline" as const,
+                              runId: run.id,
+                              itemIds: [],
+                              estimatedTokens: historyCost([], sideChatContext),
+                            },
+                          }),
+                        ]),
+                ],
+                (record) =>
+                  record.pipe(
+                    Effect.catchCause(() =>
+                      Effect.logWarning("Failed to record accepted context handoff delivery", {
+                        runId: run.id,
+                        deliveryStatus: "pending",
+                      }),
+                    ),
+                  ),
+                { discard: true },
+              );
+            }),
+          );
+        },
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            if (isEvidenceChanged(error))
+              for (const id of error.stalePluginIds ?? []) stalePluginIds.add(id);
+          }),
+        ),
+        // Each retry leaves out at least one more plugin, so a plugin never fails the turn.
+        Effect.retry({
+          while: (error) => isEvidenceChanged(error) && error.stalePluginIds !== undefined,
+        }),
+        Effect.retry({ while: isEvidenceChanged, times: 1 }),
+        Effect.mapError((cause) =>
+          cause._tag === "ProviderAdapterTurnStartError"
+            ? cause
+            : new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: session.driver,
+                threadId: projection.thread.id,
+                providerThreadId: providerThread.id,
+                runId: run.id,
+                cause,
+              }),
+        ),
+      );
+      // The start, not the resume, found the native session gone (resume was skipped for a loaded
+      // thread), and nothing was prompted. Recover as a failed resume does, within this run.
+      const recoverLostNativeSession = Effect.fn(
+        "ProviderTurnStartService.recoverLostNativeSession",
+      )(
+        function* (
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+          error: ProviderAdapter.ProviderAdapterError,
+        ) {
+          if (
+            resumeFellBack ||
+            !nativeSessionLoadFailed(error) ||
+            outcomeUnknown(error) ||
+            !(yield* isCurrentAttemptInStatus("running")) ||
+            (yield* hasPendingWork(runningProviderThread))
+          )
+            return undefined;
+          yield* Effect.logWarning("Recovering provider context in a fresh native session", {
+            driver: session.driver,
+            providerThreadId: providerThread.id,
+            runId,
+            reason: "native_session_lost_on_start",
+            errorTag: error._tag,
+          });
+          const replacement = yield* session.ensureThread({
+            threadId: projection.thread.id,
+            title: projection.thread.title,
+            modelSelection: run.modelSelection,
+            runtimePolicy: resolvedRuntimePolicy,
+            providerSessionId,
+            existingProviderThread: {
+              ...runningProviderThread,
+              nativeHistory: replacementHistory(runningProviderThread),
+              nativeThreadRef: null,
+            },
+            forceNewNativeThread: true,
+          });
+          if (
+            replacement.nativeThreadRef?.nativeId == null ||
+            replacement.nativeThreadRef.nativeId === runningProviderThread.nativeThreadRef?.nativeId
+          )
+            return undefined;
+          const freshContext = handoffContextForThread(replacement, REPLACEMENT_HANDOFF_TOKEN_CAP);
+          const { nativeMetadata: _lostMetadata, ...running } = runningProviderThread;
+          const recoveredThread: OrchestrationV2ProviderThread = {
+            ...running,
+            ...(replacement.nativeMetadata === undefined
+              ? {}
+              : { nativeMetadata: replacement.nativeMetadata }),
+            nativeHistory: continuedHistory(replacement),
+            nativeThreadRef: replacement.nativeThreadRef,
+            nativeConversationHeadRef: replacement.nativeConversationHeadRef,
+            contextUsage: freshContext.handoffUsage,
+            updatedAt: yield* DateTime.now,
+          };
+          const {
+            handoff,
+            turnItem,
+            transfer,
+            events: recoveryEventList,
+          } = yield* recoveryRecords();
+          const recoveryWrite = yield* eventSink.writeIfRunCurrent({
+            threadId: projection.thread.id,
+            runId: run.id,
+            activeAttemptId: attempt.id,
+            expectedStatus: "running",
+            events: [
+              ...recoveryEventList,
+              ...(yield* replacementEvents(transfer, recoveredThread)),
+              ...(yield* Effect.forEach(
+                [
+                  ...(turnItem === undefined
+                    ? []
+                    : [{ type: "turn-item.updated" as const, payload: turnItem }]),
+                  { type: "provider-thread.updated" as const, payload: recoveredThread },
+                  {
+                    type: "run-attempt.updated" as const,
+                    payload: {
+                      ...runningAttempt,
+                      nativeThreadId: replacement.nativeThreadRef.nativeId,
+                    },
+                  },
+                ],
+                (event) =>
+                  Effect.map(
+                    idAllocator.allocate.event({ threadId: projection.thread.id }),
+                    (id): OrchestrationV2DomainEvent => ({
+                      id,
+                      threadId: projection.thread.id,
+                      runId: run.id,
+                      nodeId: rootNode.id,
+                      driver: session.driver,
+                      providerInstanceId: run.providerInstanceId,
+                      occurredAt: recoveredThread.updatedAt,
+                      ...event,
+                    }),
+                  ),
+              )),
+            ],
+          });
+          if (!recoveryWrite.committed) return undefined;
+          resumeFellBack = true;
+          effectiveHandoffs = withRecoveryHandoff(handoff);
+          deliveryTarget = {
+            providerThread: recoveredThread,
+            modelContextWindow: freshContext.modelContextWindow,
+            nativeContextEstimate: freshContext.nativeContextEstimate,
+            budget: freshContext.budget,
+            deliveredItemIds: new Set([
+              ...freshContext.deliveredItemIds,
+              ...freshContext.summarizedItemIds,
+            ]),
+            retryHandoff: yield* prepareRetryHandoff(freshContext),
+          };
+          yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
+          return recoveredThread;
+        },
+        Effect.mapError((cause) =>
+          cause._tag === "ProviderAdapterTurnStartError"
+            ? cause
+            : new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: session.driver,
+                threadId: projection.thread.id,
+                providerThreadId: providerThread.id,
+                runId: run.id,
+                cause,
+              }),
+        ),
+      );
+      const deliverySession =
+        policy !== undefined || carriesPendingContext
+          ? makeDeliverySession(session, startWithHandoffs)
+          : session;
+      const commandId = CommandId.make(`command:effect:provider-turn.start:${run.id}`);
+      return runExecution.startRootRun({
+        commandId,
+        appThread: projection.thread,
+        providerSessionId,
+        session: deliverySession,
+        ...(policy === undefined
+          ? {}
+          : {
+              deferUnsentStart: Effect.fn("ProviderTurnStartService.deferUnsentStart")(function* (
+                cause: unknown,
+              ) {
+                if (
+                  policyRejection === undefined ||
+                  cause !== policyRejection ||
+                  run.startedAt !== null ||
+                  attempt.providerTurnId !== null
+                )
+                  return "unhandled" as const;
+                const occurredAt = yield* DateTime.now;
+                const restored = yield* eventSink.writeIfRunCurrent({
+                  threadId,
+                  runId,
+                  activeAttemptId: attempt.id,
+                  expectedStatus: "running",
+                  unlessInterruptRequested: {
+                    requestId: idAllocator.derive.runSignalTurnItem({
+                      runId,
+                      signal: "interrupt-request",
+                    }),
+                    resultId: idAllocator.derive.runSignalTurnItem({
+                      runId,
+                      signal: "interrupt-result",
+                    }),
+                  },
+                  events: yield* Effect.forEach(
+                    [
+                      { type: "run.updated" as const, payload: run },
+                      { type: "run-attempt.updated" as const, payload: attempt },
+                      { type: "node.updated" as const, payload: rootNode },
+                    ],
+                    (event) =>
+                      Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+                        ...event,
+                        id,
+                        threadId,
+                        runId,
+                        nodeId: rootNode.id,
+                        providerInstanceId: run.providerInstanceId,
+                        occurredAt,
+                      })),
+                  ),
+                });
+                if (!restored.committed) return "superseded" as const;
+                return yield* new RunExecutionService.RunExecutionStartError({
+                  commandId,
+                  runId,
+                  cause: policyRejection.cause,
+                });
+              }),
+            }),
+        run: runningRun,
+        rootNode: runningRootNode,
+        checkpointScope,
+        providerThread: runningProviderThread,
+        attempt: runningAttempt,
+        attemptId: attempt.id,
+        baseline: providerSessions.holdForTurnStart(
+          {
+            providerSessionId,
+            providerThreadId: runningProviderThread.id,
+            runOrdinal: runningRun.ordinal,
+          },
+          baseline,
+        ),
+        recoverLostNativeSession,
+        loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
+        relatedThreadIds: routableSubagents.flatMap((subagent) =>
+          subagent.childThreadId === null ? [] : [subagent.childThreadId],
+        ),
+        relatedProviderThreadIds: routableSubagents.flatMap((subagent) =>
+          subagent.providerThreadId === null ? [] : [subagent.providerThreadId],
+        ),
+        providerTurnOrdinal: nextProviderTurnOrdinal(projection, providerThread.id, attempt.id),
+        resume: manualResume && unsentResumeMessage === undefined,
+        nativeThreadHasTurns:
+          nativeInputRunIds.size > 0 ||
+          (legacyInputRunIds.size > 0 &&
+            sameNativeThread &&
+            !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
+        readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,
+        shouldStartProviderTurn: runControls.shouldStartProviderTurn,
+        shouldFinalizeRun: runControls.shouldFinalizeRun,
+        hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
+        loadRunInterrupt: runControls.loadRunInterrupt,
+        loadRunOpenItems: runControls.loadRunOpenItems,
+        loadUnsettledWork: runControls.loadUnsettledWork,
+        hasWorkspaceMoved: runControls.hasWorkspaceMoved,
+        loadDroppedInlineHandoffs: () =>
+          inlineDeliveryLock.withPermits(1)(
+            Effect.gen(function* () {
+              promptDroppedOnTerminal = true;
+              if (featureDeliveryId !== undefined && Option.isSome(featureContext))
+                yield* featureContext.value.dropped(featureDeliveryId);
+              return inlineDeliveredHandoffs;
+            }),
+          ),
+        message: {
+          messageId: message.id,
+          text: userText,
+          attachments: promptAttachments,
+          ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
+          createdBy: providerMessage.createdBy,
+          creationSource: providerMessage.creationSource,
+          ...(providerMessage.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: providerMessage.scheduledTaskId }),
+          ...(providerMessage.senderThreadId === undefined
+            ? {}
+            : { senderThreadId: providerMessage.senderThreadId }),
+          ...(providerMessage.linkedSender === undefined
+            ? {}
+            : { linkedSender: providerMessage.linkedSender }),
+        },
+        modelSelection: run.modelSelection,
+        runtimePolicy: resolvedRuntimePolicy,
+      });
     });
 
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(

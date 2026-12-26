@@ -401,7 +401,7 @@ describe("code queries through a plugin", () => {
       const ws = yield* Effect.forkChild(Effect.flip(client.ws("hang")));
       yield* Deferred.await(dispatchStarted);
       yield* TestClock.adjust("18 seconds");
-      expect(yield* Fiber.join(mcp)).toContain(`'${pluginId}' did not answer within 18 seconds`);
+      expect(yield* Fiber.join(mcp)).toContain(`'${pluginId}' did not answer in time`);
       expect(yield* Fiber.join(ws)).toMatchObject({
         _tag: "analysis-failed",
         reason: "worker-failed",
@@ -558,7 +558,7 @@ it.effect.each(["mcp", "ws"] as const)("bounds a draft worker read on %s", (tran
     yield* TestClock.adjust("18 seconds");
     const result = yield* Fiber.join(pending);
     if (transport === "mcp") {
-      expect(result).toContain(`'${pluginId}' did not answer within 18 seconds`);
+      expect(result).toContain(`'${pluginId}' did not answer in time`);
     } else {
       expect(result).toMatchObject({ plugin: { id: pluginId, failure: "timed-out" } });
     }
@@ -566,19 +566,25 @@ it.effect.each(["mcp", "ws"] as const)("bounds a draft worker read on %s", (tran
   }).pipe(Effect.scoped),
 );
 
-it.effect.each(["plugin-error", "too-large"] as const)(
-  "refuses a draft worker response with %s on both transports",
-  (failure) =>
+it.effect.each([
+  [
+    "plugin-error",
+    "failed to answer",
+    Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+  ],
+  ["plugin-error", "failed to answer", Effect.succeed({ state: "unavailable" })],
+  [
+    "timed-out",
+    "did not answer in time",
+    Effect.succeed({ state: "unavailable", cause: "timeout" }),
+  ],
+  ["too-large", "Retry with a lower limit", Effect.succeed({ oversized: "x".repeat(65536) })],
+] as const)(
+  "refuses a draft worker response with %s on both transports (%s)",
+  ([failure, message, reply]) =>
     Effect.gen(function* () {
-      const code = yield* setup({
-        projectWorker: () =>
-          failure === "plugin-error"
-            ? Effect.fail(new FeatureServiceError({ reason: "unavailable" }))
-            : Effect.succeed({ oversized: "x".repeat(65536) }),
-      });
-      expect(yield* code.mcp("greet")).toContain(
-        failure === "plugin-error" ? "failed to answer" : "Retry with a lower limit",
-      );
+      const code = yield* setup({ projectWorker: () => reply });
+      expect(yield* code.mcp("greet")).toContain(message);
       expect(yield* Effect.flip(code.ws("greet"))).toMatchObject({
         plugin: { id: pluginId, failure },
       });

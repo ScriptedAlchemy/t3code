@@ -1,20 +1,10 @@
 import { referencesPstack } from "../pstack/composer.ts";
 import * as PstackPack from "../pstack/PstackPack.ts";
-import {
-  collectComposerContextReferences,
-  projectComposerContextForProvider,
-} from "@t3tools/shared/composerContextReferences";
-import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
-import {
-  prepareKnowledgeDelivery,
-  readKnowledgeDeliveryState,
-} from "../project/knowledge/delivery.ts";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffBudget,
-  handoffBudgetAssumptions,
   handoffTokenCapConfig,
-  nativeContextHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
@@ -190,7 +180,6 @@ export const layer: Layer.Layer<
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | PstackPack.PstackPack
-  | ProjectKnowledge.ProjectKnowledge
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
@@ -198,7 +187,6 @@ export const layer: Layer.Layer<
     const pstack = yield* PstackPack.PstackPack;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
-    const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     // Plugin context is optional host composition; without it steering dispatches as before.
     const threadPolicies = yield* ThreadPolicyRegistry.optionalThreadPolicyRegistry;
@@ -807,49 +795,6 @@ export const layer: Layer.Layer<
               Effect.mapError(steerError),
             );
           const context = yield* projections.getProviderControlContext(input.threadId, input);
-          const hasKnowledge =
-            context.message?.context?.records.some(
-              (record) => record.kind === "project-knowledge",
-            ) === true ||
-            collectComposerContextReferences(context.message?.text ?? "").some(
-              (reference) => reference.kind === "project-knowledge",
-            );
-          const targetAttemptId = context.providerTurn?.runAttemptId;
-          let originalAttempt = context.attempt;
-          // Check receipts before loading a live turn: completion must not turn an uncertain send into a new prompt.
-          if (
-            hasKnowledge &&
-            context.message !== undefined &&
-            context.providerThread !== undefined &&
-            targetAttemptId != null
-          ) {
-            const thread = yield* projections.getThread(input.threadId);
-            originalAttempt ??= (yield* projections.getProviderControlContext(input.threadId, {
-              ...input,
-              attemptId: targetAttemptId,
-            })).attempt;
-            const state = yield* readKnowledgeDeliveryState(
-              {
-                projectId: thread.projectId,
-                threadId: input.threadId,
-                messageId: input.messageId,
-                attemptId: targetAttemptId,
-                providerInstanceId:
-                  originalAttempt?.providerInstanceId ?? context.providerThread.providerInstanceId,
-                providerThreadId: originalAttempt?.providerThreadId ?? context.providerThread.id,
-                nativeThreadId:
-                  originalAttempt?.nativeThreadId ??
-                  context.providerThread.nativeThreadRef?.nativeId ??
-                  null,
-              },
-              "attempt",
-            ).pipe(Effect.provideService(ProjectKnowledge.ProjectKnowledge, knowledge));
-            if (state.sentThisAttempt) return;
-            if (state.uncertain) {
-              yield* updateSteer({ signal: "unknown" });
-              return;
-            }
-          }
           const ownership = context.message?.delegatedCompletion;
           if (ownership !== undefined) {
             const projection = yield* projections.getThreadRecords(input.threadId, ["runs"], {
@@ -934,128 +879,7 @@ export const layer: Layer.Layer<
               message,
             );
           }
-          let text = projectComposerContextForProvider(composer);
-          let knowledgeDelivery:
-            | Effect.Success<ReturnType<typeof prepareKnowledgeDelivery>>
-            | undefined;
-          if (hasKnowledge) {
-            const thread = yield* getThread;
-            const attemptId = loaded.providerTurn.runAttemptId;
-            if (attemptId === null)
-              return yield* new ProviderTurnControlError({
-                threadId: input.threadId,
-                operation: "steer",
-                providerTurnId: input.providerTurnId,
-                cause: "The steering target has no recorded run attempt.",
-              });
-            knowledgeDelivery = yield* prepareKnowledgeDelivery({
-              target: {
-                attemptId,
-                runId: run.id,
-                threadId: input.threadId,
-                messageId: message.id,
-                projectId: thread.projectId,
-                providerInstanceId: run.providerInstanceId,
-                providerThreadId: loaded.providerThread.id,
-                nativeThreadId: loaded.providerThread.nativeThreadRef?.nativeId ?? null,
-              },
-              ...composer,
-            }).pipe(Effect.provideService(ProjectKnowledge.ProjectKnowledge, knowledge));
-            const current = yield* load({ ...input, operation: "steer" });
-            if (
-              current.providerTurn.runAttemptId !== attemptId ||
-              current.context.run?.activeAttemptId !== attemptId
-            ) {
-              return yield* new ProviderTurnControlError({
-                threadId: input.threadId,
-                operation: "steer",
-                providerTurnId: input.providerTurnId,
-                cause: "The steering run attempt changed while resolving project knowledge.",
-              });
-            }
-            const providerThread = withTurnUsage(
-              current.providerThread,
-              current.providerTurn.tokenUsage,
-            );
-            const tokenCap = yield* handoffTokenCapConfig.pipe(
-              Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
-            );
-            let nativeContextEstimate = 0;
-            if (providerThread.contextUsage?.usedTokens === undefined) {
-              const history = yield* projections.getThreadRecords(input.threadId, [
-                "runs",
-                "attempts",
-                "providerTurns",
-                "contextHandoffs",
-              ]);
-              const knowledgeEstimate = yield* knowledge.nativeDeliveryEstimate({
-                projectId: thread.projectId,
-                threadId: input.threadId,
-                providerInstanceId: run.providerInstanceId,
-                providerThreadId: providerThread.id,
-                nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? null,
-              });
-              nativeContextEstimate =
-                knowledgeEstimate +
-                nativeContextHistory(history, providerThread).estimate(
-                  (yield* projections.getTurnStartHistory(input.threadId)).filter(
-                    (item) => item.type !== "user_message" || item.messageId !== message.id,
-                  ),
-                );
-            }
-            const state = yield* knowledgeDelivery.readState;
-            yield* knowledgeDelivery.checkBudget(
-              handoffBudgetAssumptions({
-                tokenCap,
-                userText: formatMessageWithProvenance(
-                  knowledgeDelivery.composer.baseText,
-                  provenance,
-                  purpose,
-                ),
-                attachments: message.attachments,
-                providerThread,
-                nativeContextEstimate,
-                modelContextWindow: loaded.session.value.getModelContextWindow?.(
-                  run.modelSelection,
-                  thread.worktreePath,
-                ),
-              }),
-              state.sent,
-            );
-            if (state.sentThisAttempt) return;
-            if (state.uncertain) {
-              yield* updateSteer({ signal: "unknown" });
-              return;
-            }
-            text = state.sent
-              ? knowledgeDelivery.composer.baseText
-              : knowledgeDelivery.composer.text;
-            yield* knowledgeDelivery.record("prepared");
-            // Long budget/history reads must finish before the last source check.
-            // Revalidation records a failed receipt itself when the source is stale.
-            yield* knowledgeDelivery.revalidate;
-            const refusedBeforeSend = knowledgeDelivery.settle("failed");
-            const final = yield* load({ ...input, operation: "steer" }).pipe(
-              Effect.tapError(() => refusedBeforeSend),
-            );
-            const nativeThreadId =
-              originalAttempt?.nativeThreadId ??
-              loaded.providerThread.nativeThreadRef?.nativeId ??
-              null;
-            if (
-              final.providerTurn.runAttemptId !== attemptId ||
-              final.context.run?.activeAttemptId !== attemptId ||
-              (final.providerThread.nativeThreadRef?.nativeId ?? null) !== nativeThreadId
-            ) {
-              yield* refusedBeforeSend;
-              return yield* new ProviderTurnControlError({
-                threadId: input.threadId,
-                operation: "steer",
-                providerTurnId: input.providerTurnId,
-                cause: "The steering destination changed before the message was delivered.",
-              });
-            }
-          }
+          const text = projectComposerContextForProvider(composer);
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
@@ -1139,7 +963,7 @@ export const layer: Layer.Layer<
             send: sendSteer,
           });
           if (dispatch === undefined) return;
-          const outcome = yield* dispatch.pipe(
+          yield* dispatch.pipe(
             Effect.catch((cause) =>
               Effect.gen(function* () {
                 // A declined steer, or plugin context refused at its final check, never
@@ -1148,7 +972,6 @@ export const layer: Layer.Layer<
                   Predicate.isTagged(cause, "ContextPreparationError") ||
                   Predicate.isTagged(cause, "ContextDeliveryError")
                 ) {
-                  yield* knowledgeDelivery?.settle("failed") ?? Effect.void;
                   if (Predicate.isTagged(cause, "ContextPreparationError")) yield* authorizeSteer;
                   return yield* new ProviderTurnControlError({
                     threadId: input.threadId,
@@ -1157,15 +980,11 @@ export const layer: Layer.Layer<
                     cause,
                   });
                 }
-                if (isProviderTurnControlError(cause)) {
-                  yield* knowledgeDelivery?.settle("failed") ?? Effect.void;
-                  return yield* cause;
-                }
+                if (isProviderTurnControlError(cause)) return yield* cause;
                 const refused =
                   Predicate.isTagged(cause, "ProviderAdapterSteerDeclinedError") ||
                   Predicate.isTagged(cause, "ProviderAdapterSteerRunUnsupportedError");
                 const unsent = ProviderAdapter.providerInputWasNotSent(cause);
-                yield* knowledgeDelivery?.settle(unsent ? "failed" : "uncertain") ?? Effect.void;
                 // Child results and other wakes are offered until read, so those may repeat.
                 if (userSteer) {
                   if (unsent) yield* updateSteer({ signal: "refused" });
@@ -1177,7 +996,7 @@ export const layer: Layer.Layer<
                       cause.deliveryUnknown === true
                     )
                       yield* updateSteer({ signal: "unknown" });
-                    return "unconfirmed" as const;
+                    return;
                   }
                 }
                 if (refused)
@@ -1194,13 +1013,12 @@ export const layer: Layer.Layer<
                   threadId: input.threadId,
                   operation: "steer",
                   providerTurnId: input.providerTurnId,
-                  turnCompleted: knowledgeDelivery === undefined && status === "completed",
+                  turnCompleted: status === "completed",
                   cause,
                 });
               }),
             ),
           );
-          if (outcome !== "unconfirmed") yield* knowledgeDelivery?.settle("sent") ?? Effect.void;
         },
         (effect, input) =>
           effect.pipe(

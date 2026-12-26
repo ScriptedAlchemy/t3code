@@ -494,35 +494,6 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "project-code-query",
   ),
   t3_project_file_history: tool(["Read", "Reading", "Read", "file history"], "project-read"),
-  t3_knowledge_search: tool(["Search", "Searching", "Searched", "project memory"], "project-read"),
-  t3_knowledge_list: tool(["List", "Listing", "Listed", "project memories"], "project-read"),
-  t3_knowledge_read_fact: tool(["Read", "Reading", "Read", "a project fact"], "project-read"),
-  t3_knowledge_status: tool(
-    ["Check", "Checking", "Checked", "project memory status"],
-    "project-read",
-  ),
-  t3_knowledge_read_source: tool(["Read", "Reading", "Read", "a memory source"], "project-read"),
-  t3_knowledge_prepare_context: tool(
-    ["Prepare", "Preparing", "Prepared", "project context"],
-    "project-read",
-  ),
-  t3_knowledge_mutate: tool(["Update", "Updating", "Updated", "project memory"], "project-update"),
-  t3_conversation_summary_search: tool(
-    ["Search", "Searching", "Searched", "conversation summaries"],
-    "thread-search",
-  ),
-  t3_conversation_summary_list: tool(
-    ["List", "Listing", "Listed", "conversation summaries"],
-    "thread-read",
-  ),
-  t3_conversation_summary_describe: tool(
-    ["Read", "Reading", "Read", "a conversation summary"],
-    "thread-read",
-  ),
-  t3_conversation_summary_expand: tool(
-    ["Expand", "Expanding", "Expanded", "a conversation summary"],
-    "thread-read",
-  ),
   t3_external_history: tool(["Read", "Reading", "Read", "external history"], "thread-read"),
   pull_request_status: tool(
     ["Check", "Checking", "Checked", "pull request status"],

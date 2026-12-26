@@ -192,16 +192,10 @@ rs.mock("./settings-environment-filter", () => ({
 
 import {
   SettingsThreadsRouteScreen,
-  SettingsZackRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
 
-function environment(
-  environmentId: string,
-  label: string,
-  assistedLearning?: boolean,
-  memoryCuration?: boolean,
-) {
+function environment(environmentId: string, label: string) {
   return {
     environmentId,
     label,
@@ -220,9 +214,6 @@ function environment(
         capabilities: {
           projectSettingsOverrides: true,
           threadAutoSettlement: true,
-          projectKnowledge: true,
-          projectKnowledgeAssistedLearning: assistedLearning,
-          projectKnowledgeCuration: memoryCuration,
         },
       },
     },
@@ -251,82 +242,6 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
-  it.each([undefined, false])(
-    "blocks assisted learning when the targeted server capability is %s",
-    (capability) => {
-      mocks.targets = [environment("old", "Old server", capability)];
-      act(() => root.render(<SettingsZackRouteScreen />));
-      const toggle = Array.from(
-        container.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
-      ).find((button) => button.textContent === "Save facts from finished runs")!;
-
-      act(() => toggle.click());
-
-      expect(toggle.disabled).toBe(true);
-      expect(mocks.updateSettings).not.toHaveBeenCalled();
-      expect(container.textContent).toContain("Automatic memory is not supported on Old server.");
-    },
-  );
-
-  it("blocks assisted learning and explains mixed environment support for a grouped project", () => {
-    mocks.targets = [environment("new", "New server", true), environment("old", "Old server")];
-    mocks.projectSelected = true;
-    act(() => root.render(<SettingsZackRouteScreen />));
-    const toggle = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
-    ).find((button) => button.textContent === "Save facts from finished runs")!;
-
-    act(() => toggle.click());
-
-    expect(toggle.disabled).toBe(true);
-    expect(mocks.updateSettings).not.toHaveBeenCalled();
-    expect(container.textContent).toContain(
-      "Automatic memory is supported on only some selected environments.",
-    );
-    expect(container.textContent).toContain("Old server");
-  });
-
-  it.each(["enableAssistedLearning", "enableMemoryCuration"] as const)(
-    "turns %s off for a supported project without targeting unrelated older environments",
-    async (setting) => {
-      mocks.targets = [
-        environment("new", "New server", true, true),
-        environment("old", "Old server"),
-      ];
-      mocks.projectSelected = true;
-      mocks.projectEnvironmentIds = ["new"];
-      act(() => root.render(<SettingsZackRouteScreen />));
-      const toggle = Array.from(
-        container.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
-      ).find(
-        (button) =>
-          button.textContent ===
-          (setting === "enableMemoryCuration"
-            ? "Curate project memories"
-            : "Save facts from finished runs"),
-      )!;
-
-      await act(async () => toggle.click());
-
-      expect(toggle.disabled).toBe(false);
-      expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
-        environmentId: "new",
-        input: {
-          patch: {
-            projectSettingsOverrides: {
-              project: { [setting]: false },
-              "second-checkout": { [setting]: false },
-            },
-            projectSettingsOverrideKeys: {
-              project: [setting],
-              "second-checkout": [setting],
-            },
-          },
-        },
-      });
-    },
-  );
-
   it("sends a draft saved during a pending write once that write settles", async () => {
     const pending = Promise.withResolvers<AsyncResult.Success<void>>();
     mocks.updateSettings.mockReturnValueOnce(pending.promise);

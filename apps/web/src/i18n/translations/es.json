@@ -6775,6 +6775,7 @@
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
   "d9bbb9ad8b910a4f": "Tu próximo mensaje reinicia el agente. Esta conversación se conserva.",
   "8253bf01dd74b3f5": "Ir al archivo",
+  "52311a487d373697": "Buscar conversaciones y símbolos",
   "a98430e73239726f": "Añadir proyecto",
   "5e80a98bcdfca4b7": "Abrir carpeta de WSL",
   "62b66356b58cb841": "Abrir pull requests",
@@ -11449,6 +11450,7 @@
   "bc3eb65b3b8e1dd9": "Linaje",
   "ae019410a77801db": "Tareas del agente",
   "8adb8d5bf0dd8021": "Carga del equipo",
+  "41da2c7fbcee4ea6": "Contexto del proyecto",
   "65ffeb57c792abf4": "Linaje y chats laterales",
   "be81ceabbb653b72": ["Editando ", ["label"]],
   "0f8f5455c3cd666f": ["Se creó ", ["label"]],
@@ -17618,6 +17620,7 @@
   "b9dfc7a0e0eda610": "Reabrir pestaña cerrada",
   "e18fd44f484b3828": "Vista previa: enfocar URL",
   "12d674360d35e41c": "Vista previa: buscar en la página",
+  "1a5ab5b575416e70": "Buscar conversaciones y símbolos",
   "1ff0e38c0910f5b9": ["Hilo: saltar: ", ["n"]],
   "e4578896f73e2944": ["Selector de modelos: saltar: ", ["n"]],
   "c173c8bbc749f2b9": ["Ejecutar script: ", ["name"]],
@@ -24167,36 +24170,9 @@
   ],
   "65d55fb46e72d3e8": "For a LAN connection on macOS, open System Settings > Privacy & Security > Local Network and allow T3 Code (or your browser). Return here and retry; you do not need to pair again.",
   "1d5628897052f209": "Discovered endpoint could not prove its identity.",
-  "822606f4825c19d8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " older source waits for a summary."],
-        "other": [["count"], " older sources wait for a summary."]
-      }
-    ]
-  ],
-  "a826ce66a11b5237": [
-    "Last pass wrote ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " summary"],
-        "other": [["count"], " summaries"]
-      }
-    ],
-    "."
-  ],
-  "9d7d23da81bf98fb": "Last pass wrote nothing.",
-  "48db15170b086f06": "Last pass failed.",
-  "8c459cec2836515b": ["Agent: ", ["title"], " (", ["environment"], ")"],
-  "911acc70f6c678a6": ["Agent (", ["thread"], ")"],
   "6d9e35f578d63286": "User",
   "9e7efc7aa9e65225": "Assistant",
   "19b5de43dfdebc14": "Tool",
-  "1c8d815da2ff7a15": ["Summary ", ["id"]],
   "062c8ac9b4b2c90f": [
     "Characters ",
     ["start", "number"],
@@ -24244,115 +24220,6 @@
   "85af5a165188d20b": "Otra consulta de código está indexando esta copia de trabajo.",
   "602895fa8be50fe2": "Sin indexar",
   "d23f60ac53510265": "Esta copia de trabajo aún no se ha indexado. La primera consulta de código la indexa.",
-  "d104c721d225d850": "Optional knowledge recall failed; historical evidence was omitted.",
-  "d3669889afb408b6": "Delivery to the provider was not confirmed.",
-  "0e275ea7488176f6": "This turn was not sent to the provider.",
-  "bd0a6f989bcc747d": [
-    "Prepared for ",
-    [
-      "attempts",
-      "plural",
-      {
-        "one": [["attempts"], " provider attempt"],
-        "other": [["attempts"], " provider attempts"]
-      }
-    ],
-    "."
-  ],
-  "93743f40176b1f1f": "This knowledge has changed since it was sent.",
-  "a9b2e10e72ced86c": "This knowledge has since been forgotten. Its content was removed from this record.",
-  "0016cef88e98a3b5": "This knowledge has since been forgotten.",
-  "8fbd569728048663": "A source for this knowledge is no longer available.",
-  "3d830435ab959b42": "not referenced in the message",
-  "2fb56ee0c4fcd5e6": "exceeds the context allowance",
-  "7da982d14f31b258": "source unavailable",
-  "63d45512f4d99816": "selected revision could not be verified",
-  "729a674c5a098d75": "source not permitted for this project",
-  "30b10de1f95c9fb1": "optional knowledge recall failed",
-  "de31dde245490f9b": "Source missing",
-  "c109bf1ccee0788e": "Source deleted",
-  "2f2b18e2a80b7f48": "Source archived",
-  "7e4fff8d85297d31": "Source moved",
-  "c730c9b2861b2e88": "Source still streaming",
-  "c0b2949d359e1d66": "Source changed",
-  "4bd449c3db7faa1a": "decision",
-  "f09af955b2d5cd09": "constraint",
-  "651dd9541569794f": "convention",
-  "f8e34dd4ef207dc1": "note",
-  "5ac9f7b49c078675": "saved",
-  "9e6ea355dd5eae12": "forgotten",
-  "0397d973c61f6f3d": "User assertion",
-  "1488737ea5256d67": ["Agent observation in thread ", ["threadId"]],
-  "4f4f2ddd89f7a68e": ["Agent observation from ", ["label"]],
-  "c85440b1b3bed88e": "Learned from a finished run",
-  "d921bcbed0140617": "Learned from a run that failed",
-  "9fc5ecbd45def6b0": "Learned from a run that was interrupted",
-  "488ebb75f2302cf7": "Memory curator",
-  "48b7a8752493541b": "Origin not recognized by this version",
-  "e19fa320ad7603db": ["Last run: nothing saved.", ["reason"]],
-  "4712fa24ad99c8e9": ["Last run: saved ", ["saved"], ".", ["reason"]],
-  "1383ad20c8da14c1": ["Last run skipped. ", ["reason"]],
-  "5d2972da450ddc52": ["Last run failed. ", ["reason"]],
-  "986096b414e4b2b8": [
-    "Standing, recalled into related work · ",
-    [
-      "by",
-      "select",
-      {
-        "check": "checked",
-        "other": "marked by an agent",
-        "person": "marked by you"
-      }
-    ]
-  ],
-  "7159e43fdaebfc24": [
-    "Set aside as a task note, never recalled automatically · ",
-    [
-      "by",
-      "select",
-      {
-        "check": "checked",
-        "other": "marked by an agent",
-        "person": "marked by you"
-      }
-    ]
-  ],
-  "d2789ed95e79cc10": [
-    "Set aside as a code description, never recalled automatically · ",
-    [
-      "by",
-      "select",
-      {
-        "check": "checked",
-        "other": "marked by an agent",
-        "person": "marked by you"
-      }
-    ]
-  ],
-  "bb95ed8c47fced98": "Memory curation is turned off for this project.",
-  "8c9c761bf225fe4f": "The selected model does not support memory curation.",
-  "6c9d73bdbfbcef28": "The project is archived or unavailable.",
-  "03f4503216747b9a": "No eligible memories to review.",
-  "a2f6b93a4551a6d3": "The model returned an unusable review.",
-  "1d48ec0f0c3c0e81": "The review was interrupted.",
-  "6459e7d3b33f2311": "Reviewing project memory…",
-  "b723d184cab52314": ["Last review: ", ["reviewed"], " reviewed, ", ["changed"], " changed."],
-  "f5edcd94292472f4": ["Last review skipped. ", ["explanation"]],
-  "4d74b1e899408ee9": ["Last review could not finish. ", ["explanation"]],
-  "f62d0f180b42b97e": "Removed automatically",
-  "d81c59f89288f5e3": "Restored to recall",
-  "3b52572e2a7a6d8f": ["History begins at revision ", ["revision"]],
-  "ece16363c9bc9e56": "Created",
-  "a02532a191611047": "Created as a replacement",
-  "2d67654c8e68f328": ["Edited to revision ", ["revision"]],
-  "be0e6cf0d8b0610a": "Confirmed",
-  "e5c65aec8f157f2b": "Forgotten",
-  "1bb7da6706a278b2": "Marked unhelpful",
-  "e007d678acf7a20a": "Marked helpful",
-  "494aa1cee6c42f10": "Superseded",
-  "3ca8922e0f9c77bc": "Same as an existing fact",
-  "3e4657cd915c0232": "Possible duplicate of",
-  "ce45d35e136e4c9e": "Possible conflict with",
   "81e64f12fe6f658a": [
     [
       "status",
@@ -24367,22 +24234,12 @@
       }
     ]
   ],
-  "2ab7a38cb7ea4ef3": "Project memory removed",
-  "14c2ded2d3c7655b": "This draft moved to another machine or project. Attach memory from the current project before sending.",
   "ef2f3cd95f739947": "Implement plan",
   "66c52d7f87b9abab": ["Implement ", ["title"]],
   "2b0c600a89b5727a": "Choose a project before compacting",
   "238d3300cf35c7ab": "Compaction is unavailable for this provider",
   "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
   "f8f02bbf35118155": "Project search",
-  "d442dd52cd54bc7f": "Open project memory",
-  "7249be2479c082c6": "Search facts, conversations, and symbols",
-  "e6a26e148e451b3e": "Decision",
-  "c6a4c380cb5456f3": "Constraint",
-  "a90bd1dd783aa9d9": "Convention",
-  "17f67de1eb687e54": "Project memory is not available on this server.",
-  "644432085f7e985b": "Fact ranking is unavailable on this server.",
-  "49f45c07eee0d735": [["kind"], " · ", ["status"], " · trust ", ["trust"]],
   "7cce0e18c3b34eb8": "You:",
   "8a8014097c2994b2": "Agent:",
   "9f1a4c1885b5a348": "Este hilo pertenece a otro proyecto.",
@@ -24425,18 +24282,16 @@
   "0d63e08e57084f71": "El índice de código de este proyecto aún no está listo.",
   "05553073ce882da5": ["Explore ", ["name"]],
   "d5c8832b2b4728fd": ["Callers and callees · ", ["path"]],
-  "bca4e3b83faa3a26": "No matching facts.",
   "d069c54d2534822a": "No matching messages.",
   "3a9260ed092e824b": "No matching symbols.",
-  "d6cf1b164302ad4b": "Facts",
   "6d2537bcb225589c": "Conversations",
   "e196777ce0095f9a": "Symbols",
   "d4cae3734ba27aff": "Code explorer",
   "7b0aa21dde485b57": "Open",
-  "2214e3d168197ef9": ["Search ", ["project"], " facts, conversations, and symbols…"],
+  "b4e2add4b5a871fd": ["Buscar conversaciones y símbolos en ", ["project"], "…"],
   "f84d65733968b577": "Type at least two characters to search this project.",
   "e7f294bc1d78fa8b": "Search project…",
-  "848e4471efb6b1d4": "Abre un proyecto para buscar en sus datos, conversaciones y símbolos.",
+  "0fc2f19e2b515552": "Abre un proyecto para buscar en sus conversaciones y símbolos.",
   "1c72f2d6821a1c24": "Ejecuta el comando en tu equipo con la CLI de esta bifurcación:",
   "47235cbfdfaa7503": "Descargar la CLI o la app de escritorio de esta bifurcación",
   "11675f94e1fcbc68": "This server does not support release lookups. Update it before switching tracks.",
@@ -24478,17 +24333,13 @@
   ],
   "04a989ea33654f1c": "Reanudar al terminar el turno",
   "077ec446d7cd1a4c": "Índice de código",
-  "18ade595c88e8fc6": "Conversation summaries",
   "229317c0629b6961": "Usage reset",
   "0e23e678febad6df": "Could not reset usage",
   "ff90a19fd9cf5719": "Send a message to continue.",
   "8f83ff0e890e129f": "Resetting...",
   "723ea071fb9a1191": "Reset usage",
-  "ff502d0343301b2f": "Attached project memory belongs to another machine or project. Remove it, then attach memory from the current project before sending.",
-  "41c78e5f7adb11e2": "Project memory",
   "fb2a21609106322d": "Switch this thread into plan mode",
   "0c40f93cd2ec8bba": "Switch this thread back to normal build mode",
-  "5413607a2f0b7d97": "Project memory cannot be sent",
   "bc26a5ba95afff44": "Failed to send plan follow-up.",
   "f8f5840c4772f720": "Could not start implementation thread",
   "19b5a4139e1cbf9c": "An error occurred while creating the new thread.",
@@ -24599,43 +24450,6 @@
   "ea77097dfb4735fe": "Explorador de código",
   "1d636c9e8d8b6823": "Funciones llamantes y llamadas estáticas alrededor de un símbolo, leídas del índice de código de esta copia de trabajo.",
   "5bff7662be1c7a67": "Abriendo el explorador de código…",
-  "95ef6d44c836d051": "Summarize older messages",
-  "8cac190638e6feb5": "After turns complete in this project, your text generation model summarizes settled stretches of older messages and tool output. Each summary costs one model call.",
-  "8fc5121873d3929e": "This connection cannot change project settings.",
-  "84d1a0842c7127d3": "Previous sources",
-  "a8c917be8af0dc15": "Next sources",
-  "50892e988fe7f28c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " source"],
-        "other": [["count"], " sources"]
-      }
-    ],
-    " · written ",
-    ["date"]
-  ],
-  "452d0d777faf777d": "Summary unavailable until its sources can be checked.",
-  "d485b20afcbc49fb": "Checking sources…",
-  "3cac09f5b062f879": [
-    "Outdated: ",
-    ["reason"],
-    ". The summary text is hidden and agents no longer receive it."
-  ],
-  "2976fb94746481e9": "Hide sources",
-  "c0b39e7bf67c6a9c": "Show sources",
-  "bc3c91075ef2434b": "Loading sources…",
-  "6cb5d5d09a2a98f8": "Search summaries",
-  "f7574697dade9f24": "Search summary text",
-  "3ec5fb24a1d31358": "Clear",
-  "89e1af6f5741f42e": "Update this server to search summaries.",
-  "1891667289c7071b": "Loading summaries…",
-  "93685ce967c84a18": "The first summary is written after a turn completes and enough older messages have settled.",
-  "f5344ad026a66da3": "No summaries match your search.",
-  "ff8822cc1634c4de": "This thread has no summaries yet.",
-  "6df1ea6bc820ea5f": "Earlier",
-  "b51b07269e3eed3b": "Model-written summaries of this thread's older messages and tool output. When the thread moves to another provider or is forked, agents receive them in place of messages that no longer fit, and can open the exact sources behind each one.",
   "91dfbd10157dd3cd": [
     "The ",
     ["platform"],
@@ -24748,21 +24562,6 @@
   "1d3f2213fc8a77c1": [["kind"], " · line ", ["line"]],
   "12a9b323d096f91d": "exported",
   "c38f015107bc2dd9": ["Open ", ["name"], " in explorer"],
-  "2f981a3fe9a50cb4": "Searching project knowledge…",
-  "45d884ff9aeae7a5": "Project knowledge search is unavailable on this server right now.",
-  "834240a9c6e37da7": "Facts whose entities name this file or one of its symbols.",
-  "ac9fab86bf91b4cf": "Facts whose entities name this file.",
-  "6f6871bc4866e7da": "Facts whose entities name this file. Symbol names need file access, so only the path is matched.",
-  "28a5791c8c011bdf": "No project knowledge names this file or its symbols.",
-  "eca9f4dee03051b1": "Decisions for this file",
-  "540e0d31d76c11bd": ["matched by path ", ["label"]],
-  "3a698f48efdc137e": ["matched by name ", ["label"]],
-  "f3b76eb595226513": [
-    "Name, not identity: a fact about another ",
-    ["name"],
-    " elsewhere in the project matches too."
-  ],
-  "7dbeb6f878216203": "Only the most relevant facts were ranked; some may be missing.",
   "e13d115730044fb8": "Reading checkpoint history…",
   "c9d1a2f162456cd6": "No thread checkpoint in this project has listed this file.",
   "1afcf8c934670d7c": "Threads present at checkpoints",
@@ -24782,13 +24581,11 @@
   "2a7dee8e5c0b7d03": "archived",
   "e4566b0bc0ed49d0": "Showing the 20 most recent threads.",
   "496007835e0e06a4": [["count"], " older checkpoints are not indexed yet."],
-  "76761b7ac7ebd970": "Decisions",
   "745dc9636771095c": "Prior work",
   "f517c4eeacd8ad05": "Code relationships",
   "909bfe9ca0b5aca9": "Code relationship views",
   "dfc5d76d02dff39a": "Update the server to use prior work.",
   "887c0a3e718a0e87": "Abrir en el explorador",
-  "58a56cb3f0905132": "Mostrar más",
   "67906a9bd56aa200": "Presente en el punto de control: el archivo cambió en el espacio de trabajo de ese hilo durante un turno, por el agente o por cualquier persona que comparta el espacio de trabajo.",
   "8e7a552def2810b7": "Relaciones de código",
   "1a27113b13c6ca6a": "compiler indexed",
@@ -24806,240 +24603,6 @@
   "1e029de90d40132c": "Stale · some returned files changed since indexing. Verify in source.",
   "ce430e506110694e": "The code index is not ready for this checkout.",
   "a3675577dd4f0b69": "Indexing… the first query on a checkout can take a while.",
-  "c84ff8fee28fe032": "Automatic memory",
-  "d70dbd53d07539c6": "Save facts from finished runs",
-  "62ccf7d50cc643ea": "Guardar datos de ejecuciones finalizadas",
-  "4b1b7364d48ad5e1": "Las ejecuciones finalizadas se agrupan en lotes de aprendizaje en segundo plano. Tu modelo de generación de texto guarda hasta tres datos con sus fuentes por lote; los lotes aptos requieren como máximo una llamada al modelo.",
-  "35bf57426d844e11": "Esta conexión no puede cambiar los ajustes del proyecto.",
-  "35bc7fd0c736a970": ["Trust from ", ["first"], " to ", ["last"]],
-  "eed60eeb52660882": "Hide comparison",
-  "8331678a3c8ec14c": "Compare",
-  "a594a2863206971a": ["Existing fact, revision ", ["revision"]],
-  "5b6e79b2a6fad3b0": [
-    ["label"],
-    ": ",
-    ["excerpt"],
-    " (revision ",
-    ["revision"],
-    ", ",
-    ["status"],
-    ")"
-  ],
-  "a7b310184d283288": "Forgotten fact",
-  "35f7b8eb4e5d2c43": ["Trust ", ["before"], " → ", ["after"]],
-  "a3e132d6768ecbb9": ["Revision ", ["revision"], " content"],
-  "9beddd5de09d9318": ["Message ", ["messageId"]],
-  "a995a365839277a4": "Supersedes",
-  "96b790413e0e56c2": "Superseded by",
-  "eeebeb0458bfb412": "Fact history",
-  "7ff0cc9977c168be": "Saved",
-  "cf056a5830384ff8": "Superseded",
-  "cc583b85bc7a50cd": "Below recall threshold",
-  "967a11091d6c0ea4": "Retrievals",
-  "8dc699cffee57944": "Helpful",
-  "da96f3b16745a3df": "Unhelpful",
-  "f8b33906998bcf0b": "Memory health",
-  "950687628f5ba400": "Abrir ese dato",
-  "c0e6acda07626d0b": "Este dato",
-  "2c910687ca6e7d68": "Abrir",
-  "71f16fe44dcdf166": "Historial",
-  "3217da8a440394b2": "No se muestra el historial anterior",
-  "0b1ae51d78b5464f": "Supersede fact",
-  "89efd108f310de37": "Edit fact",
-  "e6e36011de83b340": "Save a fact",
-  "0610d3f5ce1d5ddb": "Fact content",
-  "7c8fffe59e7014f6": "Entities, comma separated",
-  "a5f2c2a602601431": "Tags, comma separated",
-  "0e2251a4c1e59dc0": "Saved with the selected message citation.",
-  "e034b6bfaaa2209a": "Saved as your assertion.",
-  "76a10a2add0e6936": "Save replacement",
-  "bbd760f9963c41c8": "Save edit",
-  "653e023254b67390": "Save fact",
-  "bdb008c168ecbb9f": "Edit instead",
-  "584c2cc1567ae548": "Supersede instead",
-  "0a51fb8c078babec": "El original sigue siendo legible, pero deja de recuperarse una vez sustituido.",
-  "26c94ed5b8368438": "Tipo",
-  "f313d7324b726dfc": "Este entorno solo concede acceso de lectura.",
-  "57251e72f6c7761c": "Inspect selected project knowledge",
-  "ac5d49f80442fba6": ["Not sent: ", ["reason"]],
-  "81e58397fa9703a2": "Conocimiento del proyecto seleccionado",
-  "b55e41413c5ce28f": "Material de origen actual de esta referencia. Las selecciones modificadas u olvidadas no están disponibles.",
-  "a9ab4c28ae623e28": "Leyendo fuentes…",
-  "b0dcf368fedf760c": "Conocimiento del proyecto tal como se envió",
-  "4e771e402f8cfe54": "La copia que T3 envió con este mensaje. No indica si el agente la utilizó.",
-  "49b5109557980d29": "Este servidor no puede mostrar lo que se envió",
-  "2f4814e189ed5bd9": "Leyendo el registro de envío…",
-  "a705a193f155e5ab": "No se registró ningún envío para esta referencia.",
-  "849d2e5541ed2ffa": [
-    [
-      "count",
-      "plural",
-      {
-        "=0": "Nothing selected",
-        "other": [["count"], " selected"]
-      }
-    ],
-    [
-      "atLimit",
-      "select",
-      {
-        "other": "",
-        "yes": [" (maximum ", ["maximum"], ")"]
-      }
-    ],
-    [
-      "attached",
-      "select",
-      {
-        "other": "",
-        "yes": " · attached to draft"
-      }
-    ]
-  ],
-  "207bfb017189d124": "Selected for draft",
-  "abed28ce0722febc": ["Remove ", ["label"], " from draft selection"],
-  "32c7fa5113713b9f": "Attached preview",
-  "66b9369da8f6ef49": "Exact payload",
-  "624510b61ed1be7e": "Selección del borrador",
-  "19ea460d1af9085e": "Marca un dato o selecciona un mensaje para añadirlo. Inspeccionarlo no lo selecciona.",
-  "89d35f96068fbc93": "Borrar selección",
-  "43cbb516acefceb5": "Previsualizar y adjuntar",
-  "3d9e7ccdca93833e": "Este servidor no puede proporcionar una vista previa legible. Expande el contenido exacto para revisar lo que se enviará.",
-  "3d85dac71793f80b": "Mostrar contenido exacto",
-  "de946e0a52d3e826": "Project facts",
-  "70f7dd769203405f": ["Superseded by ", ["factId"]],
-  "d2aa345569a0ea41": ["Select for draft: ", ["excerpt"]],
-  "764e58ca9d7b0b05": "Automático",
-  "8ede93b4b85b5676": "Conversaciones",
-  "6ca215333e738e36": ["Fact ", ["factId"], " is not part of the current list or search."],
-  "18e835e277ceb492": ["Supersedes ", ["factId"]],
-  "8c49cab92974e8e2": "Entities and tags",
-  "ff7d5bdbd3ba0893": "Why this matched",
-  "197008d977a88b50": [
-    "Holographic ",
-    ["holographic"],
-    " · Text ",
-    ["text"],
-    " · Overlap ",
-    ["overlap"],
-    " · Age ",
-    ["age"],
-    " · Use ",
-    ["use"],
-    " · Trust signal ",
-    ["trust"],
-    " · Match score ",
-    ["score"]
-  ],
-  "cdc79f89cc7f2c36": "Technical details",
-  "ec5e946f8e38bbb3": ["Source unavailable. ", ["reason"]],
-  "a69d912b0f5e8be6": " · archived",
-  "ae5e63cdb6554171": "Remove message from draft",
-  "7265b7fba3893937": "Select message for draft",
-  "fcd669545c30f1bf": "Selecciona un dato para inspeccionarlo",
-  "810eecd5ba59f899": "Lee aquí sus pruebas e historial. Inspeccionar un dato no lo añade al borrador.",
-  "efa9b50e0894ac63": "Leyendo dato…",
-  "8a47a9a29cd2cd69": "El dato no está en estos resultados",
-  "904848454af4fa23": "Volver a los resultados",
-  "c97016efabfa6821": "Restaurar para la recuperación",
-  "f164be4dd7f357d7": "Editar",
-  "86e14d784ba800e5": "Sustituir",
-  "e7f8592dd604839f": "Útil",
-  "4721db0b624f8f2b": "No útil",
-  "e690c6cf3e5e4f8d": "Olvidar",
-  "1e67630ae630d598": "Pruebas",
-  "a84cd92624d402c5": "La clasificación combina pruebas léxicas y similitud holográfica determinista. No establece la veracidad.",
-  "3ffb3575e8318896": "Revisión",
-  "a114788aa996176a": "Señal de confianza",
-  "46536496c4376653": "Recuperaciones",
-  "16ade6fe1e2536b6": "Actualizado",
-  "3212d31e5c74b7aa": "ID del dato",
-  "e19cf4be91903521": "Volver al dato",
-  "0b64b80ff5be865e": "Fuente exacta",
-  "8e6d871416e7517c": "Guardar como dato",
-  "7c0507d08af4de6c": "Leyendo fuente…",
-  "70dfe164271141c2": "Its content, history and every copy sent to agents are removed and cannot be restored. If the fact changed rather than became wrong, supersede it instead.",
-  "4bd04c1cff889e92": "Saved",
-  "32346152f00738b3": "Automatic",
-  "e1008d927940c62e": "Forgotten",
-  "5a98e16441fe7238": ["Forget this fact permanently?\n", ["detail"]],
-  "dacd82f979b5884b": [
-    [
-      "coverage",
-      "select",
-      {
-        "other": ["Lost source (", ["count"], ")"],
-        "partial": ["Lost source (at least ", ["count"], ")"]
-      }
-    ]
-  ],
-  "9223f182c0c9db91": "Reading project knowledge…",
-  "31bbe951c8e1c66b": [
-    [
-      "facts",
-      "plural",
-      {
-        "one": [["facts"], " fact"],
-        "other": [["facts"], " facts"]
-      }
-    ],
-    " · ",
-    [
-      "conversations",
-      "plural",
-      {
-        "one": [["conversations"], " conversation"],
-        "other": [["conversations"], " conversations"]
-      }
-    ]
-  ],
-  "3035568a2cd255ef": [
-    [
-      "facts",
-      "plural",
-      {
-        "one": [["facts"], " fact"],
-        "other": [["facts"], " facts"]
-      }
-    ]
-  ],
-  "de7731c108e80465": ["Fact ", ["factId"]],
-  "55662ae15c13d4ea": "Search project knowledge",
-  "1f518873111e0b6a": "Search facts and conversations",
-  "4dc26f895c367adb": "Filter facts",
-  "189f0ba3e3edc4ca": "Search results",
-  "b4c4fdd9c752cb94": ["No matches for “", ["query"], "”."],
-  "4ae1f0eb7dcb4949": "No facts have lost their source.",
-  "02e029db5e1bf245": [
-    [
-      "filter",
-      "select",
-      {
-        "automatic": "No automatic facts.",
-        "other": "No forgotten facts.",
-        "saved": "No saved facts."
-      }
-    ]
-  ],
-  "a6e695ce69401fdb": "Inspector",
-  "4b9b5eca28ff4e46": "Possible conflicts",
-  "a080582b0b529b95": "Memoria del proyecto",
-  "2b23bca10f617556": "Explora los datos guardados del proyecto y sus pruebas, y elige qué incluir en este borrador.",
-  "a004eba22d1d4a9e": "Buscar",
-  "a37949e4b83363bc": "Incluir conversaciones archivadas",
-  "ffd68b9e6b228918": "Mostrar sustituidos",
-  "81473b33fe91a54d": "Estado de la memoria",
-  "40c8afaa33ae36a8": "Nuevo dato",
-  "5b1a0c0ad5a12bb8": "Datos cuyo mensaje citado cambió, se movió o se eliminó.",
-  "514dc906639288f7": "La clasificación de datos no está disponible en este entorno. La búsqueda de conversaciones y los datos guardados siguen disponibles.",
-  "4f1539f94b52600d": "Cobertura parcial. Acota la consulta para encontrar más datos.",
-  "ec9a8ada35596297": "Siguientes datos",
-  "bc0143eb33ececa6": "Primeros datos",
-  "97a47a626ad9922a": "Siguientes datos coincidentes",
-  "87dfb01476fbbb82": "Siguientes conversaciones",
-  "48b52b569d4c3826": "Volver a la lista",
-  "fe063339d706bdd4": "Saved",
-  "7afa1e4abaa4fe0c": "Forgotten",
   "622b6426815e5d73": "Total sin archivos de prueba",
   "35fcdd965684b855": "Archivos de prueba excluidos",
   "c2a7b55d489cdcd1": "El recuento de líneas de prueba no está disponible. Se muestra el total completo.",
@@ -25114,8 +24677,6 @@
   "f746f8dd911b3d7b": "Codex update available",
   "9b6270295aed9be3": ["Version ", ["version"], " is available."],
   "460f477516fd71e4": "On macOS, check System Settings > Privacy & Security > Local Network and allow T3 Code, then retry. Also check that the host is awake and on the same network.",
-  "87e4064c6d79bd4c": "Search Facts, Conversations, and Symbols",
-  "2f9b5862cca7b098": "Open Project Memory",
   "1fdf38562bbcf86e": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno de Claude o Codex. Tab lo usa. Cada uno es una solicitud extra en caché de tu plan. Requiere Codex 0.165+. Los hilos de Claude se actualizan al reiniciar.",
   "350fa079e97eac51": [
     "Clear model evaluations for ",
@@ -25227,21 +24788,7 @@
   ],
   "4e74ea5f57a0048f": "Reset cleanup model to default",
   "8c03a66ace346ff7": "Zack",
-  "fbef319597b07c04": "Holographic memory",
   "eb56b0ff3d131f6e": "LCM (lossless context management)",
-  "49d52071d953a828": "Completed runs in this project are grouped into background learning batches. Your text generation model saves up to three cited facts per batch; eligible batches use at most one model call.",
-  "f349dff730aad667": "Completed runs are grouped into background learning batches. Your text generation model saves up to three cited facts per batch; eligible batches use at most one model call. Projects can override it.",
-  "faed2932c1660094": "Reset automatic memory to default",
-  "4838edd05eb32074": "Reset automatic memory to on",
-  "f04695dde9be4036": "Review saved agent memories within each project. Background batches set aside task notes and link duplicates or replaced decisions. Original content and review reasons remain available, and you can restore a memory. Uses your text generation model.",
-  "5b4cb7d50264665e": "Reset memory curation to default",
-  "226bc0051198e8ce": "Reset memory curation to on",
-  "bb5b6037d8c5697c": "Curate project memories",
-  "1994772dfc7649ad": "After turns complete in this project, your text model summarizes older messages so switches and forks keep the gist of history that no longer fits. Each summary costs one model call.",
-  "56f43e39d11e010f": "After turns complete, your text model summarizes older messages so switches and forks keep the gist of history that no longer fits. Each summary costs one model call. Projects can override it.",
-  "49011fc85a2f114a": "Reset conversation summaries to default",
-  "99aea4bd5b396ce6": "Reset conversation summaries to off",
-  "9d5d3169a9bcb164": "When a Codex thread's context reaches this many tokens, continue in a fresh conversation built from summaries and the newest messages. Needs summaries. Empty is off.",
   "7dd91f450e0c6fa7": "Reset restart from summaries to default",
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
@@ -25255,30 +24802,6 @@
   ],
   "15cd73ccc9e47001": "Reset default GitHub read gate to default",
   "3bba0dcea1296dcf": "Send agents' GitHub reads through T3",
-  "abed1980a068584f": [
-    "Automatic memory is supported on only some selected environments. Update T3 Code on ",
-    ["labels"],
-    ", or select a supported environment."
-  ],
-  "cb457b7b05427931": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": [
-          "Automatic memory is not supported on ",
-          ["labels"],
-          ". Update T3 Code on that environment."
-        ],
-        "other": [
-          "Automatic memory is not supported on ",
-          ["labels"],
-          ". Update T3 Code on those environments."
-        ]
-      }
-    ]
-  ],
-  "8aba0399a6a56111": ["Memory curation needs a newer T3 Code server on ", ["labels"], "."],
   "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
   "42f9cb92055615f2": "Restart large threads from summaries",
   "bfc709fe24d24e25": "Skills library",
@@ -25288,11 +24811,7 @@
   "a77078af66fc4b27": "thread titles",
   "789da2fb875f5af8": "review guides",
   "bfb23520dc180ae0": "dictation cleanup",
-  "501f9d0d24b6c2ca": "project knowledge",
-  "d0b39885386d1e6b": "conversation summaries",
   "ac0505bfb0a0cf3b": "model evaluations",
-  "da17aabca992d6fb": "project knowledge checks",
-  "1aafe12843e33638": "project memory curation",
   "87b509b351313757": "Choose a coding agent for this setting.",
   "8dcdce24ae0cb818": ["This model is unavailable on ", ["environment"], ". Choose another model."],
   "161d27ee4dd48513": [
@@ -25588,8 +25107,6 @@
   "29f5104462190c5a": "Inteligencia del proyecto",
   "3f687a40d4eca48a": "Los cambios se aplican a todos los proyectos después de reiniciar. Si se desactiva este plugin, las funciones seleccionadas aquí dejarán de estar disponibles.",
   "3a70b91683d91c33": "Buscar código en borradores e hilos",
-  "0c4ff1345a967361": "Buscar, recuperar y organizar recuerdos",
-  "33985120a8c4db8c": "Planificar y buscar resúmenes",
   "4dccbb243405f8e1": "Una variable de entorno controla este ajuste.",
   "57cd4c3d3a5351c0": "Conexión del proveedor",
   "9366c706e6e4abde": "cuenta de proveedor ruta perfil punto de conexión catálogo de modelos preparación proxy",
@@ -25757,5 +25274,6 @@
   "7c2f0511b1d21503": "T3 Code no puede saber de dónde viene esta copia.",
   "8a453b75f11d5817": ["Cuentas: ", ["names"]],
   "30e424362d6f310e": "Permitir cuentas",
-  "7463f235e8461310": "Requiere confirmación"
+  "7463f235e8461310": "Requiere confirmación",
+  "12bae72da99ee5a2": "Cuando el contexto de un hilo de Codex alcanza esta cantidad de tokens, continúa en una conversación nueva creada a partir de resúmenes y los mensajes más recientes. Necesita un plugin que proporcione resúmenes. Vacío significa desactivado."
 }

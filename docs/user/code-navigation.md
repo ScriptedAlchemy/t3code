@@ -6,14 +6,10 @@ worktree when it has one.
 
 Code navigation needs the TraceDecay plugin. Install it on the server that holds the project, turn on
 **Code search in drafts and threads** for it in **Settings → Plugins**, then restart the server. Until
-then, these views and your agents' code queries ask you to install it. **Decisions** and **Prior work**
-work without it.
+then, these views and your agents' code queries ask you to install it. **Prior work** works without it.
 
 - **Symbols** lists the file's declarations. Select one to see its callers, callees, references,
   impact (files that depend on it), and **Tests**: test files that reach it within a few calls.
-- **Decisions** shows project knowledge whose entities name this file's path or one of its
-  symbols. A symbol name is not unique, so a fact about another function with the same name in a
-  different file shows up too; those rows say **matched by name**.
 - **Prior work** lists threads whose turn checkpoints included this file. Choose one to open it.
   A checkpoint records every change in that thread's workspace, including changes by people or
   other threads sharing it, so a row means the file was present at a checkpoint, not that the

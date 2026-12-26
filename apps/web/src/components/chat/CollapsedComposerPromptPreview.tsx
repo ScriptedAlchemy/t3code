@@ -43,7 +43,6 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "review-comment": () => <MessageCircleIcon />,
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
-  "project-knowledge": () => <BookOpenIcon />,
   plugin: () => <BookOpenIcon />,
 };
 
@@ -109,9 +108,7 @@ function renderSegments(
         return entry ? (
           <ContextChipShell
             key={key}
-            {...(entry.kind === "project-knowledge" || entry.kind === "plugin"
-              ? {}
-              : { kind: entry.kind })}
+            {...(entry.kind === "plugin" ? {} : { kind: entry.kind })}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
             label={
               entry.kind === "file" && voiceMessageDuration(entry.record) !== null

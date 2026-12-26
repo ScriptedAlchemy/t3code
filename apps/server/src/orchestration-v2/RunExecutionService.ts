@@ -1,6 +1,4 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
-import { assistedLearningEffects } from "../project/knowledge/assistedLearningSchedule.ts";
-import { conversationSummaryEffects } from "../project/conversationSummaries/conversationSummarySchedule.ts";
 import { modelEvaluationEffects } from "../modelEvaluations/modelEvaluationSchedule.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -1018,27 +1016,6 @@ export const layer: Layer.Layer<
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
         const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
-        const assistedLearning =
-          settings === null
-            ? []
-            : assistedLearningEffects({
-                settings,
-                projectId: input.projectId,
-                threadId: input.run.threadId,
-                runId: input.run.id,
-                status: input.terminal.status,
-              });
-        // Only a completed run leaves a settled exchange; the pass covers older messages of the
-        // whole thread, so stopped runs are picked up by the next completed one.
-        const conversationSummaries =
-          settings === null || input.terminal.status !== "completed"
-            ? []
-            : conversationSummaryEffects({
-                settings,
-                projectId: input.projectId,
-                threadId: input.run.threadId,
-                runId: input.run.id,
-              });
         // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
         const finalization = {
           // Stored usage is never older than this run's snapshot, and a report that arrived
@@ -1055,8 +1032,6 @@ export const layer: Layer.Layer<
                 scopeId: input.checkpointScope.id,
               },
             },
-            ...assistedLearning,
-            ...conversationSummaries,
             ...(settings === null || input.terminal.status !== "failed"
               ? []
               : modelEvaluationEffects({

@@ -80,7 +80,6 @@
         "scripts/check-peekaboo-window.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
-        "scripts/replay-project-memory.ts",
         "scripts/seed-feature-scoring-smoke.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
@@ -135,13 +134,14 @@
     },
     "apps/web": {
       // Rsbuild loads the HMR resolver by path. Evidence fixtures run under Node. The plugin
-      // host fixture names its Federation entries by path.
+      // host fixture names its Federation entries by path, and the test configs name their setup files.
       "entry": [
         "src/epubPreviewMain.tsx!",
         "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
         "test/fixtures/plugin-host/{alpha,beta,child,context}.tsx",
         "test/*.renders.tsx",
+        "test/{browserSetup,browser-toolbar.setup,composer-ui.driver,i18n,realTabEntry}.ts",
         "test/*.rstack.config.ts",
         "rstack.config.ts",
       ],
@@ -179,6 +179,8 @@
         "scripts/generate-device-stream.mts",
         "scripts/federation-cli.cjs",
         "scripts/check-federation-bundles.mjs",
+        // rstack.config.ts names this loader by path.
+        "test/release-babel-loader.cjs",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
       ],

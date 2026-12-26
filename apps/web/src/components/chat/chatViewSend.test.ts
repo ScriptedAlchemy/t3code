@@ -5,8 +5,6 @@ import {
   type ComposerContextRecord,
   EnvironmentId,
   MessageId,
-  ProjectFactId,
-  ProjectId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -222,18 +220,6 @@ it("does not save restored words the user deleted, and puts them back when asked
 });
 
 describe("what a held message carries besides text and files", () => {
-  const knowledgeRecord = (factId: string): ComposerContextRecord => ({
-    version: 1,
-    kind: "project-knowledge",
-    contextId: ComposerContextId.make("project-knowledge"),
-    label: `Knowledge ${factId}`,
-    knowledge: {
-      environmentId: EnvironmentId.make("held-environment"),
-      projectId: ProjectId.make("held-project"),
-      selections: [{ kind: "fact", factId: ProjectFactId.make(factId), revision: 1 }],
-      maxBytes: 1000,
-    },
-  });
   const annotation = {
     version: 1 as const,
     kind: "preview-annotation" as const,
@@ -304,25 +290,20 @@ describe("what a held message carries besides text and files", () => {
     expect(draft()?.images).toHaveLength(2);
   });
 
-  it("puts back the reply and project knowledge", () => {
-    const message = held("a", `${chip(reply("one"))} Use ${chip(knowledgeRecord("one"))} here`, [
-      reply("one"),
-      knowledgeRecord("one"),
-    ]);
-    expect(restore(message)).toBe(`Use ${chip(knowledgeRecord("one"))} here`);
+  it("puts back the reply", () => {
+    const message = held("a", `${chip(reply("one"))} Use this here`, [reply("one")]);
+    expect(restore(message)).toBe("Use this here");
     expect(draft()?.replyTo).toEqual(reply("one"));
-    expect(draft()?.knowledgeContexts).toEqual([knowledgeRecord("one")]);
     expect(messagePartsLeftOut(message, draftTarget)).toEqual([]);
 
     // A dismissed reply is a missing part like any other.
     store().setReplyTo(draftTarget, null);
-    expect(restore(message)).toBe(`Use ${chip(knowledgeRecord("one"))} here`);
+    expect(restore(message)).toBe("Use this here");
     expect(draft()?.replyTo).toEqual(reply("one"));
   });
 
   it("says what the draft could not take, and leaves what it holds alone", async () => {
     store().setReplyTo(draftTarget, reply("mine"));
-    store().setKnowledgeContext(draftTarget, knowledgeRecord("mine") as never);
     const plugin = {
       version: 1 as const,
       kind: "example-ticket" as const,
@@ -330,15 +311,13 @@ describe("what a held message carries besides text and files", () => {
       label: "Ticket 7",
       payload: { id: 7 },
     };
-    const message = held(
-      "a",
-      `${chip(reply("held"))} Use ${chip(knowledgeRecord("held"))} for ${chip(plugin)} now`,
-      [reply("held"), knowledgeRecord("held"), plugin],
-    );
+    const message = held("a", `${chip(reply("held"))} Look at ${chip(plugin)} now`, [
+      reply("held"),
+      plugin,
+    ]);
     restore(message);
     expect(draft()?.replyTo).toEqual(reply("mine"));
-    expect(draft()?.knowledgeContexts).toEqual([knowledgeRecord("mine")]);
-    expect(draft()?.prompt).toBe(`${chip(knowledgeRecord("mine"))} \n\nUse for now`);
+    expect(draft()?.prompt).toBe("Look at now");
 
     // Every part that fits is in the draft, so this restore only has the rest to report.
     const { error, notice } = (await restoreHeldMessage({
@@ -349,7 +328,6 @@ describe("what a held message carries besides text and files", () => {
       createAssetUrl: undefined as never,
     })) as { error: string | null; notice?: string | null };
     expect(error).toBeNull();
-    for (const label of ["Reply held", "Knowledge held", "Ticket 7"])
-      expect(notice).toContain(label);
+    for (const label of ["Reply held", "Ticket 7"]) expect(notice).toContain(label);
   });
 });

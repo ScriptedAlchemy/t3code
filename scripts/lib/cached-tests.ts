@@ -121,25 +121,15 @@ export function cachedTestTasks(
         ? manifest.scripts.test
         : "rs test run";
     const cwd = NodePath.relative(root, directory);
-    const prepare =
-      cwd.replaceAll("\\", "/") === "apps/server"
-        ? "node ../../native/project-memory/build.mjs"
-        : undefined;
-    const command =
-      prepare && script.startsWith(`${prepare} && `) ? script.slice(prepare.length + 4) : script;
-    if (!/^rs test run(?: |$)/.test(command)) {
+    if (!/^rs test run(?: |$)/.test(script)) {
       throw new Error(`Unsupported test command in ${directory}`);
     }
     const dependencies = [runTask];
-    if (prepare) {
-      const task = "test-cache:prepare-server";
-      tasks[task] = { command: prepare, cwd, cache: false };
-      dependencies.push(task);
-    }
     // Exact includes avoid scanning unrelated directories in single-project runs.
     // Multi-project configs use their own includes to route files by environment.
     const hasSingleProject =
-      prepare || !NodeFS.existsSync(NodePath.join(directory, "rstack.config.ts"));
+      cwd.replaceAll("\\", "/") === "apps/server" ||
+      !NodeFS.existsSync(NodePath.join(directory, "rstack.config.ts"));
     const cacheable = entries.filter((file) => !uncached.includes(file));
     const groups: Array<Array<string>> = [];
     for (let index = 0; index < cacheable.length; index += request.groupSize) {
@@ -160,7 +150,7 @@ export function cachedTestTasks(
       });
       tasks[`test-cache:${key}`] = {
         dependsOn: dependencies,
-        command: `${command} ${args.join(" ")}`,
+        command: `${script} ${args.join(" ")}`,
         ...(cwd ? { cwd } : {}),
         cache: cached
           ? {

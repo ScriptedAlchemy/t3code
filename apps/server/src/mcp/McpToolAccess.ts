@@ -416,7 +416,7 @@ export const withinProject = <P, A, E, R>(
               new OrchestratorMcpFailure({
                 code: "capability_denied",
                 message:
-                  "Project memory is limited to the calling thread's project and environment. Open a thread in the target project or use a directly connected client.",
+                  "Project data is limited to the calling thread's project and environment. Open a thread in the target project or use a directly connected client.",
               }),
             )
           : Effect.void,

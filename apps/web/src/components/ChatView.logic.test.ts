@@ -43,7 +43,6 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  ProjectFactId,
   ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderInstanceId,
@@ -605,18 +604,6 @@ describe("waitForRevertedMessage", () => {
         suffix: "",
       },
     });
-    const knowledge = {
-      version: 1 as const,
-      kind: "project-knowledge" as const,
-      contextId: ComposerContextId.make("project-knowledge"),
-      label: "Project knowledge (1)",
-      knowledge: {
-        environmentId: threadRef.environmentId,
-        projectId: ProjectId.make("project"),
-        selections: [{ kind: "fact" as const, factId: ProjectFactId.make("fact"), revision: 1 }],
-        maxBytes: 1000,
-      },
-    };
     const annotation = {
       version: 1 as const,
       kind: "preview-annotation" as const,
@@ -755,14 +742,11 @@ describe("waitForRevertedMessage", () => {
       expect(toast).not.toHaveBeenCalled();
     });
 
-    it("the reply and project knowledge", async () => {
+    it("the reply", async () => {
       const { rewind, toast } = setup();
-      const { prompt } = await rewind(`${chip(reply("sent"))} Use ${chip(knowledge)} here`, [
-        reply("sent"),
-        knowledge,
-      ]);
-      expect(prompt).toBe(`Use ${chip(knowledge)} here`);
-      expect(draft()).toMatchObject({ replyTo: reply("sent"), knowledgeContexts: [knowledge] });
+      const { prompt } = await rewind(`${chip(reply("sent"))} Use this here`, [reply("sent")]);
+      expect(prompt).toBe("Use this here");
+      expect(draft()).toMatchObject({ replyTo: reply("sent") });
       expect(toast).not.toHaveBeenCalled();
     });
 

@@ -107,17 +107,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         const { stateDir, site, change, list } = yield* setup;
         const provider = yield* writeCompanion(site, {
           nodeOnly: true,
-          providedServices: [
-            {
-              localId: "rank",
-              token: {
-                id: "t3/project-memory-plan",
-                version: "1",
-                target: "node",
-                scope: "project",
-              },
-            },
-          ],
+          codeQuery: true,
         });
         const service = yield* installer(stateDir);
         const { pluginId, pin } = provider;
@@ -125,14 +115,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         const select = {
           action: "setIntelligencePlugin",
           pluginId,
-          capability: "memory",
+          capability: "code",
           selected: true,
         } as const;
         const options = (selected: boolean) => [
-          { capability: "memory", selected, overridden: false },
+          { capability: "code", selected, overridden: false },
         ];
         expect((yield* list()).plugins[0]?.intelligence).toEqual(options(false));
-        yield* change({ ...select, capability: "summaries" }).pipe(Effect.flip);
         expect((yield* change(select)).plugins[0]?.intelligence).toEqual(options(true));
         yield* change({ ...select, pluginId: "another/plugin", selected: false }).pipe(Effect.flip);
         yield* service.disable(pluginId);
@@ -144,7 +133,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         yield* service.enableInstalled(pluginId);
         const overridden = yield* installer(stateDir).pipe(
           Effect.provideService(HostProcess.Environment, {
-            T3CODE_PROJECT_MEMORY_PLUGIN: pluginId,
+            T3CODE_PROJECT_CODE_PLUGIN: pluginId,
           }),
         );
         yield* overridden.selectIntelligence(select).pipe(Effect.flip);
@@ -176,7 +165,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       );
       expect((yield* change({ action: "uninstall", pluginId })).plugins).toHaveLength(0);
       expect(yield* fs.readFileString(file)).toBe(broken);
-      const good = encodeJson({ format: 1, choices: { memory: pluginId } });
+      const good = encodeJson({ format: 1, choices: { code: pluginId } });
       yield* fs.writeFileString(file, good);
       yield* change(reset).pipe(Effect.flip);
       expect(yield* fs.readFileString(file)).toBe(good);

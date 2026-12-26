@@ -1,0 +1,163 @@
+// oxlint-disable effecttsgo/node-builtin-import -- uses a disposable Git repository to exercise the real merge index.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { expect } from "@rstest/core";
+import { describe, it } from "effect-rstest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import { convertUpstreamTest } from "./convert-upstream-test.ts";
+import { mergeUpstreamTests } from "./merge-upstream-tests.ts";
+
+describe("upstream test conversion", () => {
+  it("rewrites the runner and mock binding without touching shadowed names, comments, or strings", () => {
+    const before = `import { it, vi } from "vite-plus/test";
+import { it as effectIt } from "@effect/vitest";
+vi.mock(import("./settings"), async (original) => ({
+  ...await original(),
+  read: vi.fn(),
+}));
+// vi.fn()
+const source = "vite-plus/test";
+function unrelated(vi: { fn(): void }) { vi.fn(); }
+`;
+    const after = `import { it, rs } from "@rstest/core";
+import { it as effectIt } from "effect-rstest";
+rs.mock(import("./settings"), () => ({
+  ...rs.requireActual<typeof import("./settings")>("./settings"),
+  read: rs.fn(),
+}));
+// vi.fn()
+const source = "vite-plus/test";
+function unrelated(vi: { fn(): void }) { vi.fn(); }
+`;
+    const result = convertUpstreamTest("example.test.ts", before);
+    expect(result).toEqual({ code: after, diagnostics: [] });
+    expect(convertUpstreamTest("example.test.ts", after)).toEqual(result);
+  });
+
+  it("uses locator actions and moves the timeout onto the browser matcher", () => {
+    const source = `import { expect } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+await userEvent.click(page.getByLabelText("Run"));
+await expect.element(page.getByText("Complete"), { timeout: 200 }).toBeInTheDocument();
+`;
+    const result = convertUpstreamTest("apps/web/src/ui.browser.test.ts", source);
+    expect(result).toEqual({
+      code: `import { expect } from "@rstest/core";
+import { page } from "@rstest/browser";
+await page.getByLabel("Run").click();
+await expect.element(page.getByText("Complete")).toBeAttached({ timeout: 200 });
+`,
+      diagnostics: [],
+    });
+  });
+
+  it("reports synchronous-mock and browser cases that require a fixture rewrite", () => {
+    const mock = `import { vi } from "vitest";
+vi.mock("./db", async () => ({ client: await connect() }));
+`;
+    const browser = `import { page } from "vite-plus/test/browser";
+const elm = page.getByText("hello").element();
+`;
+    expect(convertUpstreamTest("example.test.ts", mock)).toEqual({
+      code: mock,
+      diagnostics: [
+        { line: 2, message: "await in a synchronous Rstest mock factory needs a manual rewrite" },
+      ],
+    });
+    expect(convertUpstreamTest("apps/web/src/ui.browser.test.ts", browser)).toEqual({
+      code: browser,
+      diagnostics: [{ line: 2, message: "review the Rstest locator equivalent for .element()" }],
+    });
+  });
+});
+
+describe("upstream test merge", () => {
+  it.effect(
+    "resolves a converted ancestor and a new test while retaining Git and worktree conflicts",
+    () =>
+      Effect.gen(function* () {
+        const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-upstream-test-merge-"));
+        try {
+          const git = (...args: string[]) =>
+            NodeChildProcess.execFileSync(
+              "git",
+              ["-c", "core.hooksPath=/dev/null", "-c", "rerere.enabled=false", ...args],
+              {
+                cwd: root,
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+          const write = (file: string, code: string) =>
+            NodeFS.writeFileSync(NodePath.join(root, file), code);
+          const read = (file: string) => NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+          const testSource = (module: string, fixture: string) =>
+            `import { it } from "${module}";\nit("${fixture}", () => {});\n`;
+          const vitest = "vite-plus/test";
+          const rstest = "@rstest/core";
+          git("init", "--initial-branch", "fork");
+          git("config", "user.name", "Test");
+          git("config", "user.email", "test@example.com");
+          for (const file of ["clean.test.ts", "edited.test.ts", "overlap.test.ts"])
+            write(file, testSource(vitest, "base"));
+          write("main.ts", "before\n");
+          write("package.json", '{"scripts":{"test":"vp test"}}\n');
+          git("add", ".");
+          git("commit", "-m", "base");
+          git("branch", "upstream");
+
+          for (const file of ["clean.test.ts", "edited.test.ts"])
+            write(file, testSource(rstest, "base"));
+          write("overlap.test.ts", testSource(rstest, "fork"));
+          write("main.ts", "fork\n");
+          write("package.json", '{"scripts":{"test":"rs test"}}\n');
+          git("commit", "-am", "fork");
+          git("switch", "upstream");
+          for (const file of [
+            "clean.test.ts",
+            "edited.test.ts",
+            "overlap.test.ts",
+            "added.test.ts",
+          ]) {
+            write(file, testSource(vitest, "updated"));
+          }
+          write("main.ts", "upstream\n");
+          write("package.json", '{"scripts":{"test":"vitest run"}}\n');
+          git("add", ".");
+          git("commit", "-m", "upstream");
+          git("switch", "fork");
+          expect(() => git("merge", "--no-commit", "--no-ff", "upstream")).toThrow();
+          write("edited.test.ts", "// hand-edited conflict\n");
+          const initial = git("ls-files", "--stage");
+          const productConflict = read("main.ts");
+          const run = (apply: boolean) =>
+            mergeUpstreamTests(root, apply).pipe(Effect.provide(NodeServices.layer));
+
+          expect(yield* run(false)).toEqual({ remaining: 2, cleanReview: 0, otherConflicts: 2 });
+          expect(git("ls-files", "--stage")).toBe(initial);
+
+          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 0, otherConflicts: 2 });
+          expect(git("show", ":clean.test.ts")).toBe(testSource(rstest, "updated"));
+          expect(git("show", ":added.test.ts")).toBe(testSource(rstest, "updated"));
+          expect(read("edited.test.ts")).toBe("// hand-edited conflict\n");
+          expect(read("main.ts")).toBe(productConflict);
+          expect(read("overlap.test.ts")).toContain("||||||| converted base");
+          expect(read("overlap.test.ts")).not.toContain(vitest);
+          expect(git("diff", "--name-only", "--diff-filter=U").trim().split("\n")).toEqual([
+            "edited.test.ts",
+            "main.ts",
+            "overlap.test.ts",
+            "package.json",
+          ]);
+          const final = git("ls-files", "--stage");
+          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 0, otherConflicts: 2 });
+          expect(git("ls-files", "--stage")).toBe(final);
+        } finally {
+          NodeFS.rmSync(root, { recursive: true, force: true });
+        }
+      }),
+  );
+});

@@ -1,4 +1,3 @@
-import { ProjectKnowledgeError } from "@t3tools/contracts";
 import { graphemeSegmenter } from "./graphemes.ts";
 
 import {
@@ -22,8 +21,6 @@ import * as Option from "effect/Option";
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
-
-const isProjectKnowledgeError = Schema.is(ProjectKnowledgeError);
 
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
@@ -137,10 +134,6 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof cause !== "object") break;
       const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
-        case "ProjectKnowledgeError":
-          if (isProjectKnowledgeError(cause))
-            return { known: cause.message, category: categoryMessage() };
-          break;
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
         case "ContextHandoffBackgroundWorkError":

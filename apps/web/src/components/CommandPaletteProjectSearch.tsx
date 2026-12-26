@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  CommandId,
   type EnvironmentId,
   type ProjectCodeError,
   type ProjectId,
@@ -9,18 +8,16 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { BrainIcon, BracesIcon, MessageSquareIcon, NetworkIcon } from "lucide-react";
+import { BracesIcon, MessageSquareIcon, NetworkIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { msg, T, useMessages } from "gt-react";
 
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import type { MessageResolver } from "~/i18n/messages";
-import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjects, usePaletteThreadShells } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { projectCode } from "~/state/projectCode";
-import { projectKnowledge } from "~/state/projectKnowledge";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
@@ -35,7 +32,6 @@ import { CommandPaletteContent } from "./CommandPaletteContent";
 import { CommandPaletteResults } from "./CommandPaletteResults";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import { useOpenCodeExplorer } from "./codeExplorer/openCodeExplorer";
-import { useOpenProjectMemory } from "./projectKnowledge/ProjectMemoryPanel";
 
 const SEARCH_DEBOUNCE_MS = 250;
 const GROUP_LIMIT = 8;
@@ -111,89 +107,6 @@ function HighlightedTerms(props: { readonly text: string; readonly terms: Readon
 
 function Snippet(props: { readonly children: ReactNode }) {
   return <span className="block truncate">{props.children}</span>;
-}
-
-const FACT_KIND_LABEL = {
-  decision: msg("Decision"),
-  constraint: msg("Constraint"),
-  convention: msg("Convention"),
-  note: msg("Note"),
-} as const;
-
-function useFactGroup(target: ProjectSearchTarget, query: string | null): GroupState {
-  const m = useMessages();
-  const config = useAtomValue(serverEnvironment.configValueAtom(target.environmentId));
-  const available = config?.environment.capabilities.projectKnowledge === true;
-  const openProjectMemory = useOpenProjectMemory();
-  // A search request id names one ranking, so it changes with the query and not per render.
-  const [request, setRequest] = useState<{ query: string; requestId: CommandId } | null>(null);
-  if (available && query !== null && request?.query !== query) {
-    setRequest({ query, requestId: CommandId.make(randomUUID()) });
-  }
-  const active = available && query !== null && request?.query === query ? request : null;
-  const search = useEnvironmentQuery(
-    active
-      ? projectKnowledge.search({
-          environmentId: target.environmentId,
-          input: {
-            projectId: target.projectId,
-            query: active.query,
-            requestId: active.requestId,
-            limit: GROUP_LIMIT,
-            // As-you-type results are browsing, not recall; they must not reinforce ranking.
-            recordRetrieval: false,
-          },
-        })
-      : null,
-    m,
-  );
-  if (!available) {
-    return {
-      status: "unavailable",
-      message: m(msg("Project memory is not available on this server.")),
-    };
-  }
-  if (search.error) return { status: "error", message: search.error };
-  if (!search.data || search.isPending) return { status: "pending" };
-  if (search.data.facts.state === "unavailable") {
-    return {
-      status: "unavailable",
-      message: m(msg("Fact ranking is unavailable on this server.")),
-    };
-  }
-  const terms = queryTerms(active?.query ?? "");
-  return {
-    status: "ready",
-    items: search.data.facts.matches.slice(0, GROUP_LIMIT).flatMap(({ fact }) =>
-      fact.content === null
-        ? []
-        : [
-            {
-              kind: "action" as const,
-              value: `fact:${fact.id}`,
-              searchTerms: [],
-              title: <HighlightedTerms text={fact.content} terms={terms} />,
-              description: m(
-                msg`${{
-                  kind: m(FACT_KIND_LABEL[fact.kind]),
-                }} · ${{
-                  status: fact.status,
-                }} · trust ${{
-                  trust: fact.trust.toFixed(2),
-                }}`,
-              ),
-              icon: <BrainIcon className={ITEM_ICON_CLASS} />,
-              run: async () => {
-                openProjectMemory({
-                  environmentId: target.environmentId,
-                  projectId: target.projectId,
-                  fact: { id: fact.id, query: active?.query ?? fact.content },
-                });
-              },
-            },
-          ],
-    ),
-  };
 }
 
 function useConversationGroup(target: ProjectSearchTarget, query: string | null): GroupState {
@@ -370,7 +283,6 @@ function useSymbolGroups(target: ProjectSearchTarget, query: string | null): Sym
 }
 
 const EMPTY_MESSAGE = {
-  facts: msg("No matching facts."),
   conversations: msg("No matching messages."),
   symbols: msg("No matching symbols."),
 } as const;
@@ -420,21 +332,13 @@ export function OpenProjectSearchPalette(props: {
   const normalized = query.trim();
   const debounced = useDebouncedValue(normalized, SEARCH_DEBOUNCE_MS);
   const searchable = normalized.length >= MIN_QUERY_LENGTH && normalized.length <= MAX_QUERY_LENGTH;
-  // Every group reads the same settled query; a newer keystroke drops all three back to pending.
+  // Every group reads the same settled query; a newer keystroke drops both back to pending.
   const settled = searchable && debounced === normalized ? normalized : null;
-  const facts = useFactGroup(props.target, settled);
   const conversations = useConversationGroup(props.target, settled);
   const { symbols, explore } = useSymbolGroups(props.target, settled);
   const pending: GroupState = { status: "pending" };
   const groups = searchable
     ? [
-        toGroup(
-          "facts",
-          m(msg("Facts")),
-          <BrainIcon className={ITEM_ICON_CLASS} />,
-          settled ? facts : pending,
-          m,
-        ),
         toGroup(
           "conversations",
           m(msg("Conversations")),
@@ -465,7 +369,7 @@ export function OpenProjectSearchPalette(props: {
         placeholder: m(
           msg`Search ${{
             project: props.target.projectName,
-          }} facts, conversations, and symbols…`,
+          }} conversations and symbols…`,
         ),
         maxLength: MAX_QUERY_LENGTH,
       }}
@@ -511,7 +415,7 @@ export function ProjectSearchPalette(props: { readonly setOpen: (open: boolean) 
         value=""
       >
         <div className="py-10 text-center text-sm text-muted-foreground">
-          <T>Open a project to search its facts, conversations, and symbols.</T>
+          <T>Open a project to search its conversations and symbols.</T>
         </div>
       </CommandPaletteContent>
     );

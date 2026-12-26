@@ -568,7 +568,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             intelligenceProblem: {
               canReset,
               message: canReset
-                ? "T3 Code cannot read intelligence.json. Reset saves a backup and restores the default code, memory and summary choices after restart."
+                ? "T3 Code cannot read intelligence.json. Reset saves a backup and restores the default code choice after restart."
                 : "T3 Code cannot read intelligence.json. Check the file and its permissions on the server, then refresh the list.",
             },
           }

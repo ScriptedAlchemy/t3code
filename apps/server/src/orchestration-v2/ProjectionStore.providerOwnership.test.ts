@@ -245,12 +245,11 @@ it.effect(
       const su = yield* write(
         providerThreadUpdatedEvent("event:ownership:u", provider(providerU, threadU, 1)),
       );
-      const unrelated = change(threadU, su, null);
       yield* expectState({
         step: "unrelated",
         active: { [threadU]: providerU, [threadA]: null, [threadB]: null, [threadC]: null },
         evidenceOwners: { [providerU]: threadU },
-        changes: [unrelated],
+        changes: [],
         revisions: {
           [threadU]: rev(su),
           [threadA]: rev(created[threadA]!),
@@ -265,7 +264,7 @@ it.effect(
         step: "P owned by A",
         active: { [threadA]: providerP, [threadB]: null, [threadU]: providerU },
         evidenceOwners: { [providerP]: threadA },
-        changes: [change(threadA, s1, null), unrelated],
+        changes: [],
         revisions: { [threadA]: rev(s1), [threadB]: rev(created[threadB]!), [threadU]: rev(su) },
       });
 
@@ -282,7 +281,7 @@ it.effect(
         step: "P moves from A to B on C",
         active: { [threadA]: null, [threadB]: providerP, [threadC]: null, [threadU]: providerU },
         evidenceOwners: { [providerP]: threadB },
-        changes: [change(threadA, s2, s2), change(threadB, s2, s2), unrelated],
+        changes: [change(threadA, s2, s2), change(threadB, s2, s2)],
         revisions: {
           [threadA]: rev(s2),
           [threadB]: rev(s2),
@@ -307,7 +306,7 @@ it.effect(
         step: "queued placeholder on B",
         active: { [threadB]: providerP, [threadA]: null },
         evidenceOwners: { [placeholderQ]: threadB, [providerP]: threadB },
-        changes: [change(threadA, s2, s2), change(threadB, s3, s2), unrelated],
+        changes: [change(threadA, s2, s2), change(threadB, s2, s2)],
         revisions: { [threadA]: rev(s2), [threadB]: rev(s3), [threadU]: rev(su) },
       });
 
@@ -324,7 +323,7 @@ it.effect(
         step: "P detached",
         active: { [threadA]: null, [threadB]: null, [threadU]: providerU },
         evidenceOwners: { [providerP]: null },
-        changes: [change(threadA, s2, s2), change(threadB, s4, s2), unrelated],
+        changes: [change(threadA, s2, s2), change(threadB, s4, s2)],
         revisions: { [threadA]: rev(s2), [threadB]: rev(s4), [threadU]: rev(su) },
       });
 
@@ -338,7 +337,7 @@ it.effect(
         step: "A selects newer R",
         active: { [threadA]: providerR, [threadB]: null },
         evidenceOwners: { [providerR]: threadA },
-        changes: [change(threadA, s5, s2), change(threadB, s4, s2), unrelated],
+        changes: [change(threadA, s2, s2), change(threadB, s4, s2)],
         revisions: { [threadA]: rev(s5), [threadB]: rev(s4), [threadU]: rev(su) },
       });
 
@@ -356,7 +355,7 @@ it.effect(
         step: "P returns to A",
         active: { [threadA]: providerR, [threadB]: null, [threadC]: null },
         evidenceOwners: { [providerP]: threadA, [providerR]: threadA },
-        changes: [change(threadA, s6, s2), change(threadB, s4, s2), unrelated],
+        changes: [change(threadA, s6, s2), change(threadB, s4, s2)],
         revisions: {
           [threadA]: rev(s5, s6),
           [threadB]: rev(s4),
@@ -381,7 +380,7 @@ it.effect(
         step: "B snapshot selects unknown S",
         active: { [threadB]: nodeProviderS },
         evidenceOwners: {},
-        changes: [change(threadA, s6, s2), change(threadB, s4, s2), unrelated],
+        changes: [change(threadA, s6, s2), change(threadB, s4, s2)],
         revisions: { [threadA]: rev(s5, s6), [threadB]: rev(s7), [threadU]: rev(su) },
       });
 
@@ -398,7 +397,7 @@ it.effect(
         step: "S arrives before its node",
         active: { [threadB]: nodeProviderS, [threadA]: providerR },
         evidenceOwners: { [nodeProviderS]: null },
-        changes: [change(threadA, s6, s2), change(threadB, s4, s2), unrelated],
+        changes: [change(threadA, s6, s2), change(threadB, s4, s2)],
         revisions: {
           [threadA]: rev(s5, s6),
           [threadB]: rev(s7),
@@ -416,7 +415,7 @@ it.effect(
         step: "late owner node places S in A",
         active: { [threadA]: providerR, [threadB]: null, [threadU]: providerU },
         evidenceOwners: { [nodeProviderS]: threadA },
-        changes: [change(threadA, s9, s2), change(threadB, s9, s9), unrelated],
+        changes: [change(threadA, s9, s2), change(threadB, s9, s9)],
         revisions: { [threadA]: rev(s9), [threadB]: rev(s9), [threadU]: rev(su) },
       });
       assert.deepEqual(
@@ -440,7 +439,7 @@ it.effect(
         step: "B selects T",
         active: { [threadB]: providerT },
         evidenceOwners: { [providerT]: threadB },
-        changes: [change(threadA, s9, s2), change(threadB, s10, s9), unrelated],
+        changes: [change(threadA, s9, s2), change(threadB, s9, s9)],
         revisions: { [threadA]: rev(s9), [threadB]: rev(s10), [threadU]: rev(su) },
       });
 
@@ -473,7 +472,7 @@ it.effect(
           [providerT]: threadB,
           [providerU]: threadU,
         },
-        changes: [change(threadA, s9, s2), change(threadB, s11, s11), unrelated],
+        changes: [change(threadA, s9, s2), change(threadB, s11, s11)],
         revisions: {
           [threadA]: rev(s9),
           [threadB]: rev(s11),

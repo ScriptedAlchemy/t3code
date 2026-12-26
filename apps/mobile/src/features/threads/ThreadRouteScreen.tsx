@@ -1,5 +1,4 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { requestProjectMemory } from "../../components/ProjectKnowledgeEntry";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -22,7 +21,6 @@ import {
 import {
   createContext,
   use,
-  useCallback,
   useEffect,
   useEffectEvent,
   useRef,
@@ -853,28 +851,6 @@ function ThreadRouteContent(
     };
   })();
   const navigation = useNavigation();
-  const summaryEnvironmentId = selectedThread?.environmentId;
-  const summaryProjectId = selectedThread?.projectId;
-  const summaryThreadId = selectedThread?.id;
-  const openConversationSummaries = useCallback(() => {
-    if (!summaryEnvironmentId || !summaryProjectId || !summaryThreadId) return;
-    navigation.navigate("ThreadConversationSummaries", {
-      environmentId: summaryEnvironmentId,
-      projectId: summaryProjectId,
-      threadId: summaryThreadId,
-    });
-  }, [navigation, summaryEnvironmentId, summaryProjectId, summaryThreadId]);
-  const memoryDraftKey = composer.composerDraftKey;
-  const openProjectMemory = useCallback(() => {
-    if (!summaryEnvironmentId || !summaryProjectId || !summaryThreadId) return;
-    requestProjectMemory({
-      environmentId: summaryEnvironmentId,
-      projectId: summaryProjectId,
-      // ThreadComposer falls back to the thread's own key the same way.
-      draftKey: memoryDraftKey ?? scopedThreadKey(summaryEnvironmentId, summaryThreadId),
-      message: null,
-    });
-  }, [summaryEnvironmentId, summaryProjectId, summaryThreadId, memoryDraftKey]);
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -1674,16 +1650,6 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
-              onOpenConversationSummaries={
-                serverConfig?.environment.capabilities.conversationSummaries === true
-                  ? openConversationSummaries
-                  : undefined
-              }
-              onOpenProjectMemory={
-                serverConfig?.environment.capabilities.projectKnowledge === true
-                  ? openProjectMemory
-                  : undefined
-              }
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
               project={selectedThreadProject}

@@ -63,7 +63,7 @@ async function emit(input: {
 }
 
 /** Emits both plugins as separate Federation builds, laid out as the installer leaves them. */
-export async function emitPluginHostFixture(output: string) {
+async function emitPluginHostFixture(output: string) {
   const directory = (plugin: "alpha" | "beta") =>
     NodePath.join(output, NodePath.dirname(installedEntry(plugin)));
   await emit({

@@ -39,6 +39,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly invalidExpansion?: boolean;
     readonly conflictingPath?: string;
     readonly nodeOnly?: boolean;
+    readonly codeQuery?: boolean;
     readonly resourceTarget?: string;
     readonly providedServices?: FeaturePluginRelease["providedServices"];
     readonly finalizations?: Pick<FeaturePluginRelease, "domains" | "finalizations">;
@@ -117,7 +118,21 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
         scope: options.hosted ? "thread" : "project",
         access: "read",
       },
+      ...(options.codeQuery
+        ? [{ localId: "code-query", version: "1", scope: "thread", access: "read" }]
+        : []),
     ],
+    ...(options.codeQuery && {
+      tools: [
+        {
+          localId: "code-query",
+          title: "Query code",
+          description: "Query code.",
+          access: "read",
+          operationId: "code-query",
+        },
+      ],
+    }),
     contributions: options.hosted ? [{ kind: "toolbar", localId: "tools", order: 0 }] : [],
     artifacts: {
       node: { entry: "http://127.0.0.1:1/unavailable/mf-manifest.json", expose: "./feature" },

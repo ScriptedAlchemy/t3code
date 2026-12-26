@@ -72,8 +72,6 @@ function environment(
     loaded?: boolean;
     settings?: Partial<ServerSettings>;
     projectOverrides?: boolean;
-    assistedLearning?: boolean | undefined;
-    memoryCuration?: boolean | undefined;
     modelPlugin?: string;
   } = {},
 ) {
@@ -104,9 +102,6 @@ function environment(
               capabilities: {
                 ...(options.modelPlugin !== undefined && { pluginGenerationControls: true }),
                 projectSettingsOverrides: options.projectOverrides !== false,
-                projectKnowledge: true,
-                projectKnowledgeAssistedLearning: options.assistedLearning,
-                projectKnowledgeCuration: options.memoryCuration,
               },
             },
           },
@@ -226,78 +221,6 @@ describe("scoped settings writes", () => {
       ["Laptop", pause],
       ["Server", pause],
     ]);
-  });
-  it("scopes curation overrides to the chosen checkout and refuses unsupported targets", () => {
-    const older = environment("Laptop");
-    const supported = environment("Server", { memoryCuration: true });
-    expect(
-      planScopedSettingsPatch(checkout, [older, supported], { enableMemoryCuration: false }),
-    ).toMatchObject({
-      serverWrites: [
-        {
-          environmentId: supported.environmentId,
-          patch: {
-            projectSettingsOverrides: { [projectId]: { enableMemoryCuration: false } },
-            projectSettingsOverrideKeys: { [projectId]: ["enableMemoryCuration"] },
-          },
-        },
-      ],
-      unavailableReason: null,
-    });
-    expect(
-      planScopedSettingsPatch(all, [older, supported], { enableMemoryCuration: true }),
-    ).toMatchObject({
-      serverWrites: [],
-      unavailableReason: "Memory curation needs a newer T3 Code server on Laptop.",
-    });
-  });
-  it.each([undefined, false])(
-    "blocks assisted learning when the targeted server capability is %s",
-    (assistedLearning) => {
-      const older = environment("Older", { assistedLearning });
-      const scope = resolveSettingsScope({ machine: older.environmentId }, [], [older]);
-
-      expect(
-        planScopedSettingsPatch(scope, [older], { enableAssistedLearning: true }),
-      ).toMatchObject({
-        serverWrites: [],
-        unavailableReason:
-          "Automatic memory is not supported on Older. Update T3 Code on that environment.",
-      });
-    },
-  );
-
-  it("blocks an assisted-learning write across environments with mixed support", () => {
-    const supported = environment("Laptop", { assistedLearning: true });
-    const older = environment("Server");
-
-    expect(
-      planScopedSettingsPatch(all, [supported, older], { enableAssistedLearning: true }),
-    ).toMatchObject({
-      serverWrites: [],
-      unavailableReason:
-        "Automatic memory is supported on only some selected environments. Update T3 Code on Server, or select a supported environment.",
-    });
-  });
-
-  it("checks assisted-learning support only on the targeted project checkout", () => {
-    const supported = environment("Server", { assistedLearning: true });
-    const older = environment("Laptop");
-
-    expect(
-      planScopedSettingsPatch(checkout, [older, supported], { enableAssistedLearning: true }),
-    ).toMatchObject({
-      serverWrites: [
-        {
-          environmentId: supported.environmentId,
-          patch: {
-            projectSettingsOverrides: { [projectId]: { enableAssistedLearning: true } },
-            projectSettingsOverrideKeys: { [projectId]: ["enableAssistedLearning"] },
-          },
-        },
-      ],
-      unavailableReason: null,
-    });
   });
 
   it("edits the effective machine policy without changing other machines' rules", () => {

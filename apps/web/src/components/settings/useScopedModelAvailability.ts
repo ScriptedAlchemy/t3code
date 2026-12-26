@@ -29,11 +29,7 @@ const OPERATION_LABELS: Record<TextGenerationOperation, string> = {
   generateThreadTitle: msg("thread titles"),
   generateReviewGuide: msg("review guides"),
   generateTranscriptionPostProcessing: msg("dictation cleanup"),
-  generateKnowledgeCandidates: msg("project knowledge"),
-  generateConversationSummary: msg("conversation summaries"),
   generateModelEvaluation: msg("model evaluations"),
-  checkFactStanding: msg("project knowledge checks"),
-  curateProjectMemory: msg("project memory curation"),
 };
 
 export function useScopedModelDisabledReason(

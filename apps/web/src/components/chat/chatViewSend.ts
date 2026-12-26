@@ -1,7 +1,5 @@
 import {
   CommandId,
-  type ComposerContextRecord,
-  type ProjectKnowledgeContextRecord,
   type EnvironmentId,
   type ModelSelection,
   type ProviderInteractionMode,
@@ -33,7 +31,6 @@ import {
   rewindCopyErasures,
   saveRewindCopy,
 } from "../../rewindCopies";
-import { removeInlineContextReference } from "../../lib/composerContextReferences";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -81,7 +78,6 @@ import {
   fileContextReference,
   imageContextReference,
   isResponseContextRecord,
-  isSameComposerContextPayload,
   previewAnnotationContextId,
   previewAnnotationContextReference,
   previewAnnotationFromRecord,
@@ -206,11 +202,6 @@ export async function startFanoutThread(input: {
     return false;
   }
 }
-
-const isKnowledgeRecord = (
-  record: ComposerContextRecord,
-): record is ProjectKnowledgeContextRecord =>
-  record.kind === "project-knowledge" && "knowledge" in record;
 
 /** A message's page annotations as draft entries, with the attachment that is each one's screenshot. */
 function annotationsForDraft(
@@ -368,18 +359,6 @@ function addSentMessageToDraft(input: {
       formatInlineContextReference(previewAnnotationContextReference(annotation)),
     );
   }
-  // A draft holds one selection of project knowledge, and a different one there is the user's.
-  const currentKnowledge = store.getComposerDraft(draftTarget)?.knowledgeContexts?.[0];
-  const knowledge = message.context?.records.find(isKnowledgeRecord);
-  const placesKnowledge =
-    knowledge !== undefined &&
-    (currentKnowledge === undefined || isSameComposerContextPayload(currentKnowledge, knowledge));
-  if (placesKnowledge) {
-    attachmentChips.set(
-      knowledge.contextId,
-      formatInlineContextReference(currentKnowledge ?? knowledge),
-    );
-  }
   const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
   const { prompt: restoredPrompt, mentions } = recallComposerMessage(
     message,
@@ -414,13 +393,6 @@ function addSentMessageToDraft(input: {
     if (restoredPrompt.includes(previewAnnotationContextId(annotation.id))) {
       store.addPreviewAnnotation(draftTarget, annotation, { appendReference: false });
     }
-  }
-  if (
-    placesKnowledge &&
-    currentKnowledge === undefined &&
-    restoredPrompt.includes(knowledge.contextId)
-  ) {
-    store.setKnowledgeContext(draftTarget, knowledge, { appendReference: false });
   }
   store.addImages(draftTarget, images, { allowDuplicates: true });
   store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
@@ -466,14 +438,11 @@ export function messagePartsLeftOut(
   const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   return (message.context?.records ?? []).flatMap((record) => {
     const known = asKnownContextRecord(record);
-    const knowledge = draft?.knowledgeContexts?.[0];
     const isLeftOut =
-      known === undefined || known.kind === "mention" || known.kind === "skill"
-        ? true
-        : known.kind === "response"
-          ? draft?.replyTo?.contextId !== known.contextId
-          : known.kind === "project-knowledge" &&
-            !(knowledge && isSameComposerContextPayload(knowledge, known));
+      known === undefined ||
+      known.kind === "mention" ||
+      known.kind === "skill" ||
+      (known.kind === "response" && draft?.replyTo?.contextId !== known.contextId);
     return isLeftOut ? [record.label] : [];
   });
 }
@@ -856,15 +825,9 @@ export function restoreComposerDraft(
   const store = useComposerDraftStore.getState();
   const current = store.getComposerDraft(draftTarget);
   const images = snapshot.images.map(cloneComposerImageForRetry);
-  const currentKnowledge = current?.knowledgeContexts?.[0];
-  const priorKnowledge = snapshot.knowledgeContexts?.[0];
-  const restoredPrompt =
-    currentKnowledge && priorKnowledge && currentKnowledge.contextId !== priorKnowledge.contextId
-      ? removeInlineContextReference(snapshot.draftText, priorKnowledge.contextId).prompt
-      : snapshot.draftText;
   store.setPrompt(
     draftTarget,
-    current?.prompt.trim() ? `${current.prompt}\n\n${restoredPrompt}` : restoredPrompt,
+    current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
   store.addImages(draftTarget, images);
@@ -885,9 +848,6 @@ export function restoreComposerDraft(
     draftTarget,
     withRestored(current?.threadContexts, snapshot.threadContexts, (record) => record.contextId),
   );
-  if (!currentKnowledge && priorKnowledge) {
-    store.setKnowledgeContext(draftTarget, priorKnowledge);
-  }
   store.setEnvironmentContexts(
     draftTarget,
     withRestored(

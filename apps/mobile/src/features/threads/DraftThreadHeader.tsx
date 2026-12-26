@@ -15,8 +15,6 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
-import { scopedThreadKey } from "../../lib/scopedEntities";
-import { useOpenProjectMemory } from "../../components/ProjectKnowledgeEntry";
 import { ThreadHeader } from "./ThreadHeader";
 
 export function DraftThreadHeader(props: {
@@ -48,12 +46,6 @@ export function DraftThreadHeader(props: {
       projectName: props.project.title,
     });
   };
-  const openProjectMemory = useOpenProjectMemory(
-    environmentId,
-    props.project.id,
-    // ThreadComposer falls back to the thread's own key the same way.
-    props.draftKey ?? scopedThreadKey(environmentId, props.thread.id),
-  );
   const requiresThread = () =>
     Dialog.alert(gt`Available after the first message`, gt`This action needs a saved thread.`);
   return (
@@ -65,7 +57,6 @@ export function DraftThreadHeader(props: {
       cwd={props.cwd}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
-      onOpenProjectMemory={openProjectMemory}
       gitControls={{
         environmentId,
         threadId: props.thread.id,

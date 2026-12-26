@@ -251,7 +251,6 @@ import {
   type MediaVideoPreviewSource,
 } from "../../lib/videoPreviewSource";
 import { CopyTextButton } from "./CopyTextButton";
-import { useRememberMessage } from "../../components/useRememberMessage";
 import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useBarInset, useContentTopInset } from "../../components/ui/useBarInset";
@@ -526,17 +525,10 @@ const COPY_PROMPT_LINK_ACTION = {
   title: msg("Copy prompt link"),
   image: "link",
 };
-const REMEMBER_MESSAGE_ACTION = {
-  id: "remember-message",
-  title: msg("Remember for this project"),
-  image: "brain",
-};
-
 function UserMessageCopyButton(props: {
   readonly text: string;
   readonly onBeforeCopy: () => void;
   readonly onCopy: (() => Promise<void>) | undefined;
-  readonly onRemember?: (() => void) | undefined;
   readonly tintColor: ColorValue;
 }) {
   const gt = useGT();
@@ -553,26 +545,19 @@ function UserMessageCopyButton(props: {
     />
   );
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
-  const actions = [
-    ...(linkText.length <= PROMPT_LINK_MAX_PROMPT_LENGTH &&
-    sanitizeLinkedPrompt(linkText).text.length > 0
-      ? [COPY_PROMPT_LINK_ACTION]
-      : []),
-    ...(props.onRemember ? [REMEMBER_MESSAGE_ACTION] : []),
-  ];
-  if (actions.length === 0) return button;
+  if (
+    linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH ||
+    sanitizeLinkedPrompt(linkText).text.length === 0
+  )
+    return button;
   return (
     <Menu
-      actions={actions.map((action) => ({
-        ...action,
-        title: m(action.title),
-      }))}
+      actions={[{ ...COPY_PROMPT_LINK_ACTION, title: m(COPY_PROMPT_LINK_ACTION.title) }]}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === COPY_PROMPT_LINK_ACTION.id) {
           props.onBeforeCopy();
           void copyPromptLink(linkText);
         }
-        if (nativeEvent.event === REMEMBER_MESSAGE_ACTION.id) props.onRemember?.();
       }}
       shouldOpenOnLongPress
     >
@@ -2173,7 +2158,6 @@ const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
 );
 
 type AssistantMessageRowProps = {
-  readonly onRememberMessage: ReturnType<typeof useRememberMessage>;
   readonly message: Extract<ThreadFeedRow, { type: "message" }>["message"];
   readonly detailRef: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId;
@@ -2255,37 +2239,14 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       />
       {showAssistantMeta ? (
         <View className="mt-1 flex-row items-center gap-1">
-          {props.onRememberMessage ? (
-            <Menu
-              actions={[{ ...REMEMBER_MESSAGE_ACTION, title: m(REMEMBER_MESSAGE_ACTION.title) }]}
-              onPressAction={({ nativeEvent }) => {
-                if (nativeEvent.event === REMEMBER_MESSAGE_ACTION.id)
-                  props.onRememberMessage?.({
-                    threadId: message.sourceThreadId,
-                    messageId: message.id,
-                  });
-              }}
-              shouldOpenOnLongPress
-            >
-              <CopyTextButton
-                accessibilityLabel={m(msg("Copy message"))}
-                text={renderedText}
-                onBeforeCopy={props.onCancelPendingWorkRowCopy}
-                tintColor={iconSubtleColor}
-                buttonSize={props.replyActionSize.button}
-                iconSize={props.replyActionSize.icon}
-              />
-            </Menu>
-          ) : (
-            <CopyTextButton
-              accessibilityLabel={m(msg("Copy message"))}
-              text={renderedText}
-              onBeforeCopy={props.onCancelPendingWorkRowCopy}
-              tintColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-            />
-          )}
+          <CopyTextButton
+            accessibilityLabel={m(msg("Copy message"))}
+            text={renderedText}
+            onBeforeCopy={props.onCancelPendingWorkRowCopy}
+            tintColor={iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
           <AssistantShareButton
             text={renderedText}
             iconColor={iconSubtleColor}
@@ -2389,7 +2350,6 @@ function renderFeedEntry(
     readonly contentWidth: number;
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
-    readonly onRememberMessage: ReturnType<typeof useRememberMessage>;
     readonly userMessageGrouping: GroupedThreadFeedRow["userMessageGrouping"];
     readonly m: ReturnType<typeof useMessages>;
   },
@@ -3111,15 +3071,6 @@ function renderFeedEntry(
                           })
                       : undefined
                   }
-                  onRemember={
-                    props.onRememberMessage && !entry.pendingMessage
-                      ? () =>
-                          props.onRememberMessage?.({
-                            threadId: message.sourceThreadId,
-                            messageId: message.id,
-                          })
-                      : undefined
-                  }
                   tintColor={iconSubtleColor}
                 />
               ) : null}
@@ -3131,7 +3082,6 @@ function renderFeedEntry(
 
     return (
       <AssistantMessageRow
-        onRememberMessage={props.onRememberMessage}
         message={message}
         detailRef={props.detailRef}
         environmentId={props.environmentId}
@@ -3384,7 +3334,6 @@ function UserMessageContent(props: UserMessageContentProps) {
           environmentId={props.environmentId}
           records={props.context?.records}
           record={props.context?.records.find((record) => record.contextId === selected.contextId)}
-          {...(props.sent ? { sent: props.sent } : {})}
           onClose={() => setSelected(null)}
         />
       ) : null}
@@ -3660,11 +3609,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
-  const onRememberMessage = useRememberMessage(
-    props.environmentId,
-    props.threadId,
-    props.composerDraftKey,
-  );
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
@@ -5369,7 +5313,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             skills: props.skills,
             workspaceRoot: props.workspaceRoot,
             workflowOpening,
-            onRememberMessage,
           })}
           {props.worktreeSetup && info.index === setupAnchorIndex ? (
             <WorktreeSetupCard

@@ -395,11 +395,6 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
-import {
-  ProjectMemoryDialogHost,
-  useOpenProjectMemory,
-  useProjectMemoryAvailable,
-} from "./projectKnowledge/ProjectMemoryPanel";
 import { CodeExplorerDialogHost } from "./codeExplorer/CodeExplorerDialogHost";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -3417,8 +3412,6 @@ export default function ChatView(props: ChatViewProps) {
   );
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
-  const projectMemoryAvailable = useProjectMemoryAvailable(activeThread?.environmentId ?? null);
-  const openProjectMemory = useOpenProjectMemory();
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey);
@@ -3469,10 +3462,6 @@ export default function ChatView(props: ChatViewProps) {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
         openThreadFind(activeThreadKey);
-      },
-      "projectMemory.open": ({ event }) => {
-        if (!activeThread || !projectMemoryAvailable) return false;
-        if (!event.repeat) openProjectMemory(activeThread);
       },
       "composer.cycleHost": ({ event }) => {
         if (!canChangeEnvironment) return false;
@@ -4944,12 +4933,6 @@ export default function ChatView(props: ChatViewProps) {
                     contextWindow: activeContextWindow,
                   }}
                   taskList={detailsTaskList}
-                />
-
-                <ProjectMemoryDialogHost
-                  environmentId={activeThread.environmentId}
-                  projectId={activeThread.projectId}
-                  composerDraftTarget={composerDraftTarget}
                 />
 
                 <CodeExplorerDialogHost

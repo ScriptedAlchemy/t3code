@@ -12,7 +12,6 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
-  afterBuild,
   changedInputCategories,
   checkInputFiles,
   compactStepOutput,
@@ -28,12 +27,12 @@ describe("check:changed", () => {
       checkInputFiles([
         ".repos/effect/src/Effect.ts",
         "apps/server/src/server.ts",
-        "native/project-memory/kernel.test.mjs",
+        "native/kde-snap-shot/tests/helper.test.mjs",
         "scripts/sync-reference-repos.ts",
       ]),
       [
         "apps/server/src/server.ts",
-        "native/project-memory/kernel.test.mjs",
+        "native/kde-snap-shot/tests/helper.test.mjs",
         "scripts/sync-reference-repos.ts",
       ],
     );
@@ -101,44 +100,6 @@ describe("check:changed", () => {
       }),
   );
 
-  it.effect.each([true, false])(
-    "runs a shared build once before the steps that need it (build ok: %s)",
-    (buildOk) =>
-      Effect.gen(function* () {
-        const events: Array<string> = [];
-        const record = (name: string, ok = true) =>
-          Effect.sync(() => {
-            events.push(name);
-            return { ok, output: "" };
-          });
-        const build: Step<never> = {
-          name: "addon",
-          run: yield* Effect.cached(
-            Effect.sleep("1 second").pipe(Effect.andThen(record("addon", buildOk))),
-          ),
-        };
-        const fiber = yield* runSteps(
-          [
-            build,
-            { name: "format", run: record("format") },
-            afterBuild(build, { name: "server tests", run: record("server tests") }),
-            afterBuild(build, { name: "native tests", run: record("native tests") }),
-          ],
-          { concurrency: 4, timeoutSeconds: 60 },
-        ).pipe(Effect.forkChild);
-        yield* TestClock.adjust("1 second");
-        const results = yield* Fiber.join(fiber);
-
-        assert.deepStrictEqual(
-          events,
-          buildOk ? ["format", "addon", "server tests", "native tests"] : ["format", "addon"],
-        );
-        assert.deepStrictEqual(
-          results.map((result) => result.outcome),
-          buildOk ? ["pass", "pass", "pass", "pass"] : ["FAIL", "pass", "FAIL", "FAIL"],
-        );
-      }),
-  );
   it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
     const packages = readWorkspace();
     const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;

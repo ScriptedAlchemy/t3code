@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { purgeDeletedProjects } from "../plugins/ProjectPluginData.ts";
@@ -97,6 +98,14 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;
+
+// Left by servers that wrote conversation summaries. These tables have no rowid to batch by.
+export const DELETED_THREAD_SUMMARY_TABLES = [
+  "conversation_summaries",
+  "conversation_summary_passes",
+] as const;
+const REMOVED_MEMORY_EXCERPT = "[Source unavailable: removed or changed.]";
+const DELETED_THREAD_TABLES = [...DELETED_THREAD_CONTENT_TABLES, ...DELETED_THREAD_SUMMARY_TABLES];
 
 type MetadataRow = {
   readonly projection_name: string;
@@ -610,7 +619,7 @@ export const layerFromEventStore = Layer.effect(
     // every live thread that shows it is deleted too.
     const purgeableThreads = (
       deletedThreadId: ThreadId | undefined,
-      contentTables: ReadonlyArray<string> = DELETED_THREAD_CONTENT_TABLES,
+      contentTables: ReadonlyArray<string> = DELETED_THREAD_TABLES,
     ) =>
       sql<{
         readonly thread_id: ThreadId;
@@ -820,6 +829,13 @@ export const layerFromEventStore = Layer.effect(
             RETURNING 1 AS purged
           `);
         }
+        for (const table of DELETED_THREAD_SUMMARY_TABLES) {
+          const rows = yield* sql`
+            DELETE FROM ${sql(table)} WHERE thread_id = ${threadId} AND ${stillDeleted}
+            RETURNING 1 AS purged
+          `;
+          purged += rows.length;
+        }
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
         yield* drain(sql`
           DELETE FROM orchestration_events
@@ -891,8 +907,8 @@ export const layerFromEventStore = Layer.effect(
       `;
       const contentTables =
         deliveries.length > 0
-          ? DELETED_THREAD_CONTENT_TABLES
-          : DELETED_THREAD_CONTENT_TABLES.filter((table) => table !== "plugin_context_deliveries");
+          ? DELETED_THREAD_TABLES
+          : DELETED_THREAD_TABLES.filter((table) => table !== "plugin_context_deliveries");
       const threads = yield* purgeableThreads(undefined, contentTables);
       if (threads.length === 0) return 0;
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -986,8 +1002,75 @@ export const layerFromEventStore = Layer.effect(
       );
     });
 
+    // Receipts of the former project memory copied text from the messages and facts they cite. The
+    // facts themselves are never touched. A fork can keep a deleted thread's own content alive, but
+    // these copies belong to other threads, so they go as soon as the thread is deleted.
+    const blankDeletedMemoryExcerpts = Effect.fnUntraced(function* () {
+      const deleted = (threadId: Statement.Fragment) => sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads AS cited
+        WHERE cited.thread_id = ${threadId} AND cited.deleted_at IS NOT NULL
+      )`;
+      const blanked = sql`(
+        json_extract(item.value, '$.text') <> ${REMOVED_MEMORY_EXCERPT}
+        AND json_extract(item.value, '$.contentRemoved') IS NOT 1
+        AND (
+          EXISTS (
+            SELECT 1 FROM projection_projects AS project
+            WHERE project.project_id = project_knowledge_deliveries.project_id
+              AND project.deleted_at IS NOT NULL
+          )
+          OR EXISTS (
+            SELECT 1 FROM json_each(item.value, '$.context.selections') AS selection
+            WHERE ${deleted(sql`json_extract(selection.value, '$.threadId')`)}
+              OR EXISTS (
+                -- The sources of the fact revision that was sent, not of its latest edit.
+                SELECT 1 FROM json_each(COALESCE(
+                  (
+                    SELECT fact.sources_json FROM project_knowledge_facts AS fact
+                    WHERE fact.id = json_extract(selection.value, '$.factId')
+                      AND fact.revision = json_extract(selection.value, '$.revision')
+                  ),
+                  (
+                    SELECT history.sources_json FROM project_knowledge_fact_history AS history
+                    WHERE history.project_id = project_knowledge_deliveries.project_id
+                      AND history.fact_id = json_extract(selection.value, '$.factId')
+                      AND history.revision <= json_extract(selection.value, '$.revision')
+                      AND history.event IN ('baseline', 'created', 'edited')
+                    ORDER BY history.sequence DESC LIMIT 1
+                  )
+                )) AS source
+                WHERE ${deleted(sql`json_extract(source.value, '$.threadId')`)}
+              )
+          )
+        )
+      )`;
+      const found = yield* sql<{ readonly attempt_id: string }>`
+        SELECT attempt_id FROM project_knowledge_deliveries
+        WHERE EXISTS (SELECT 1 FROM json_each(items_json) AS item WHERE ${blanked})
+      `.pipe(NodeSqliteClient.readOnly);
+      for (let start = 0; start < found.length; start += PURGE_BATCH_SIZE) {
+        const attemptIds = found
+          .slice(start, start + PURGE_BATCH_SIZE)
+          .map(({ attempt_id }) => attempt_id);
+        yield* sql`
+          UPDATE project_knowledge_deliveries
+          SET items_json = (
+            SELECT json_group_array(json(
+              CASE WHEN ${blanked}
+                THEN json_set(item.value, '$.text', ${REMOVED_MEMORY_EXCERPT})
+                ELSE item.value END
+            ))
+            FROM json_each(items_json) AS item
+          )
+          WHERE ${sql.in("attempt_id", attemptIds)}
+        `;
+        yield* Effect.yieldNow;
+      }
+    });
+
     const purgeDeletedThread: ProjectionMaintenanceV2Shape["purgeDeletedThread"] = (threadId) =>
-      purgeThreads(threadId, Effect.void).pipe(
+      blankDeletedMemoryExcerpts().pipe(
+        Effect.andThen(purgeThreads(threadId, Effect.void)),
         Effect.withSpan("ProjectionMaintenance.purgeDeletedThread"),
         Effect.mapError(
           (cause) => new ProjectionMaintenanceError({ operation: "purge deleted thread", cause }),
@@ -1004,7 +1087,8 @@ export const layerFromEventStore = Layer.effect(
     const purgeProjectPluginData: ProjectionMaintenanceV2Shape["purgeProjectPluginData"] = (
       projectId,
     ) =>
-      purgePluginData(projectId).pipe(
+      blankDeletedMemoryExcerpts().pipe(
+        Effect.andThen(purgePluginData(projectId)),
         Effect.mapError(
           (cause) =>
             new ProjectionMaintenanceError({ operation: "purge project plugin data", cause }),
@@ -1092,6 +1176,7 @@ export const layerFromEventStore = Layer.effect(
         }
         if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
 
+        yield* blankDeletedMemoryExcerpts();
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
         const purgedThreadRows = offline

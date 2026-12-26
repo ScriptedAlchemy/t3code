@@ -1,9 +1,4 @@
-import type {
-  EnvironmentId,
-  ProjectId,
-  ProjectKnowledgeContextRecord,
-  ThreadContextRecord,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
@@ -30,32 +25,8 @@ export function composerDraftContentChanged(
     before.reviewComments !== after.reviewComments ||
     before.threadContexts !== after.threadContexts ||
     before.environmentContexts !== after.environmentContexts ||
-    (before.knowledgeContexts !== after.knowledgeContexts &&
-      ((before.knowledgeContexts?.length ?? 0) > 0 ||
-        (after.knowledgeContexts?.length ?? 0) > 0)) ||
     before.replyTo !== after.replyTo
   );
-}
-
-export function knowledgeContextSendBlock(
-  input: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
-    readonly knowledgeContexts: ReadonlyArray<ProjectKnowledgeContextRecord>;
-  },
-  m: MessageResolver = mSource,
-): string | null {
-  return input.knowledgeContexts.some(
-    (record) =>
-      record.knowledge.environmentId !== input.environmentId ||
-      record.knowledge.projectId !== input.projectId,
-  )
-    ? m(
-        msg(
-          "Attached project memory belongs to another machine or project. Remove it, then attach memory from the current project before sending.",
-        ),
-      )
-    : null;
 }
 
 /** Attached threads the prompt still links to; replacing linked text leaves stale records. */

@@ -5,7 +5,6 @@ import type {
   PluginContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
-  ProjectKnowledgeContextRecord,
 } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
@@ -40,7 +39,6 @@ export interface RetainedContextPayloads extends RetainedAttachmentContextPayloa
   terminals: Map<string, TerminalContextDraft>;
   reviewComments: Map<string, ReviewCommentContext>;
   threads: Map<string, ThreadContextRecord>;
-  knowledge: Map<string, ProjectKnowledgeContextRecord>;
   plugins: Map<string, PluginContextRecord>;
   environments: Map<string, EnvironmentContextRecord>;
 }
@@ -50,7 +48,6 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     terminals: new Map(),
     reviewComments: new Map(),
     threads: new Map(),
-    knowledge: new Map(),
     plugins: new Map(),
     environments: new Map(),
     files: new Map(),

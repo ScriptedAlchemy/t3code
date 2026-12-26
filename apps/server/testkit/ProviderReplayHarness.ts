@@ -1,4 +1,3 @@
-import * as ProjectKnowledge from "../src/project/knowledge/ProjectKnowledge.ts";
 import * as ModelEvaluations from "../src/modelEvaluations/ModelEvaluations.ts";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
@@ -286,17 +285,9 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   return layerWithRegistry(scenario, layerRegistry, options);
 }
 
-export const layerTestIntelligence = Layer.mergeAll(
-  Layer.mock(ModelEvaluations.ModelEvaluations)({ enqueueRun: () => Effect.void }),
-  Layer.mock(ProjectKnowledge.ProjectKnowledge)({
-    nativeDeliveryEstimate: () => Effect.succeed(0),
-    readDeliveryState: () =>
-      Effect.succeed({ sent: false, sentThisAttempt: false, uncertain: false }),
-    readSentDeliveries: () => Effect.succeed([]),
-    recordViews: () => Effect.void,
-    recall: () => Effect.succeed({ _tag: "Skipped", reason: "no_match" }),
-  }),
-);
+export const layerTestIntelligence = Layer.mock(ModelEvaluations.ModelEvaluations)({
+  enqueueRun: () => Effect.void,
+});
 
 export function layerWithRegistry<Error>(
   scenario: Pick<OrchestratorV2ProviderReplayScenario, "name" | "runtimePolicyOverride">,

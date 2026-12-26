@@ -6,9 +6,7 @@ import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import * as PstackPack from "../pstack/PstackPack.ts";
 import { claudeProvider, disabledLayer, makeFixture } from "../pstack/PstackPack.testkit.ts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import * as KnowledgePersistence from "../project/knowledge/persistence.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 
@@ -20,9 +18,6 @@ import {
   TurnItemId,
   ComposerContextId,
   EnvironmentId,
-  ProjectFactId,
-  ProjectKnowledgeError,
-  type ProjectKnowledgeDelivery,
   CheckpointScopeId,
   CommandId,
   ContextTransferId,
@@ -52,7 +47,6 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -102,7 +96,6 @@ import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
-import { ConversationSummaryRuntime } from "../project/conversationSummaries/conversationSummarySchedule.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
@@ -206,7 +199,6 @@ function startWithMissingWorktree(
     Layer.provide(disabledLayer),
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: () => Effect.succeed({ status: "no-script" }),
         }),
@@ -575,15 +567,9 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly pstack?: PstackPack.PstackPack["Service"];
   readonly text: string;
-  readonly knowledgeStore?: Effect.Success<typeof KnowledgePersistence.makeStore>;
-  readonly initialDeliveries?: ReadonlyArray<ProjectKnowledgeDelivery>;
   readonly recoveryNativeId?: string;
   readonly modelContextWindow?: number;
-  readonly recallKnowledge?: ProjectKnowledge.ProjectKnowledge["Service"]["recall"];
   readonly supportsT3Tools?: boolean;
-  readonly resolveKnowledge?: ProjectKnowledge.ProjectKnowledge["Service"]["resolveForTurn"];
-  readonly readSentDeliveries?: ProjectKnowledge.ProjectKnowledge["Service"]["readSentDeliveries"];
-  readonly recordKnowledgeViews?: ProjectKnowledge.ProjectKnowledge["Service"]["recordViews"];
   readonly contextCoordinator?: ContextCoordinator.ContextCoordinator["Service"];
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -1524,31 +1510,6 @@ function makeLocalCommandHarness(input: {
       projection.runs.find((candidate) => candidate.id === id),
     ),
   );
-  const knowledgeDeliveries: Array<ProjectKnowledgeDelivery> = [...(input.initialDeliveries ?? [])];
-  const matchingKnowledgeDeliveries = (target: KnowledgePersistence.DeliveryStateInput) => {
-    const latest = [
-      ...new Map(
-        knowledgeDeliveries.map((receipt) => [
-          JSON.stringify([receipt.attemptId, receipt.messageId]),
-          receipt,
-        ]),
-      ).values(),
-    ];
-    return latest.filter(
-      (receipt) =>
-        receipt.projectId === target.projectId &&
-        receipt.threadId === target.threadId &&
-        receipt.messageId === target.messageId &&
-        receipt.providerInstanceId === target.providerInstanceId &&
-        (target.scope === "attempt"
-          ? receipt.attemptId === target.attemptId &&
-            (receipt.providerThreadId === undefined ||
-              receipt.providerThreadId === target.providerThreadId)
-          : receipt.providerThreadId === target.providerThreadId &&
-            receipt.nativeThreadId === target.nativeThreadId &&
-            (receipt.nativeThreadId != null || receipt.attemptId === target.attemptId)),
-    );
-  };
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
   const markSetupPending = rs.fn(() => Effect.void);
   const setupDone = rs.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
@@ -1568,74 +1529,6 @@ function makeLocalCommandHarness(input: {
     ),
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProjectKnowledge.ProjectKnowledge)({
-          recall:
-            input.recallKnowledge ??
-            (() => Effect.succeed({ _tag: "Skipped", reason: "no_match" })),
-          recordViews: input.recordKnowledgeViews ?? (() => Effect.void),
-          ...(input.resolveKnowledge ? { resolveForTurn: input.resolveKnowledge } : {}),
-          readSentDeliveries: input.readSentDeliveries ?? (() => Effect.succeed([])),
-          nativeDeliveryEstimate: (target) =>
-            input.knowledgeStore
-              ? input.knowledgeStore.nativeDeliveryEstimate(target).pipe(Effect.orDie)
-              : Effect.succeed(0),
-          markDeliveryUncertain: (target) =>
-            Effect.gen(function* () {
-              const updatedAt = DateTime.formatIso(yield* DateTime.now);
-              if (input.knowledgeStore)
-                return yield* input.knowledgeStore
-                  .markDeliveryUncertain(target, updatedAt)
-                  .pipe(Effect.orDie);
-              for (const receipt of matchingKnowledgeDeliveries(target)) {
-                if (receipt.status === "prepared")
-                  knowledgeDeliveries.push({ ...receipt, status: "uncertain", updatedAt });
-              }
-            }),
-          readDeliveryState: (target) =>
-            input.knowledgeStore
-              ? input.knowledgeStore.readDeliveryState(target).pipe(Effect.orDie)
-              : Effect.sync(() => {
-                  const matching = matchingKnowledgeDeliveries(target);
-                  return {
-                    sent: matching.some((receipt) => receipt.status === "sent"),
-                    sentThisAttempt: matching.some(
-                      (receipt) =>
-                        receipt.status === "sent" && receipt.attemptId === target.attemptId,
-                    ),
-                    uncertain: matching.some(
-                      (receipt) => receipt.status === "prepared" || receipt.status === "uncertain",
-                    ),
-                  };
-                }),
-          readDeliveries: (request) =>
-            input.knowledgeStore
-              ? input.knowledgeStore
-                  .deliveries(request.projectId, request.threadId, request.messageId)
-                  .pipe(
-                    Effect.orDie,
-                    Effect.map((deliveries) => ({
-                      deliveries: deliveries.map((delivery) => ({
-                        ...delivery,
-                        items: delivery.items.map((item) => ({
-                          ...item,
-                          current: "current" as const,
-                        })),
-                      })),
-                    })),
-                  )
-              : Effect.succeed({
-                  deliveries: knowledgeDeliveries.map((delivery) => ({
-                    ...delivery,
-                    items: delivery.items.map((item) => ({ ...item, current: "current" as const })),
-                  })),
-                }),
-          recordDelivery: (delivery) =>
-            input.knowledgeStore
-              ? input.knowledgeStore.recordDelivery(delivery).pipe(Effect.orDie)
-              : Effect.sync(() => {
-                  knowledgeDeliveries.push(delivery);
-                }),
-        }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),
@@ -1756,7 +1649,6 @@ function makeLocalCommandHarness(input: {
     getThreadRecords,
     getTurnStartContext,
     nativeStart,
-    knowledgeDeliveries,
     getInheritedBackgroundTurnItems,
     getThread,
     getRun,
@@ -2376,103 +2268,6 @@ effectIt.effect("recovers an abandoned failed turn before continuing its native 
   }),
 );
 
-effectIt.effect.each(["current", "stale", "stale-before-dispatch"] as const)(
-  "sends recalled project memory with every user turn, and drops it when it cannot resolve: %s",
-  (resolution) =>
-    Effect.gen(function* () {
-      const text = "Review SQLite migrations for project memory.";
-      const projectId = ProjectId.make("project-native-account-command");
-      const record = {
-        version: 1 as const,
-        kind: "project-knowledge" as const,
-        contextId: ComposerContextId.make("recall"),
-        label: "Recalled project memory",
-        knowledge: {
-          environmentId: EnvironmentId.make("test"),
-          projectId,
-          selections: [
-            { kind: "fact" as const, factId: ProjectFactId.make("fact-migrations"), revision: 1 },
-          ],
-          maxBytes: 9216,
-        },
-      };
-      const recall = rs.fn<ProjectKnowledge.ProjectKnowledge["Service"]["recall"]>((input) =>
-        Effect.succeed({
-          _tag: "Attached",
-          composer: {
-            text: `${input.composer.text}\n\n${formatComposerContextReference(record)}`,
-            records: [...input.composer.records, record],
-          },
-        }),
-      );
-      for (const [source, ordinal] of [
-        ["web", 1],
-        ["mobile", 2],
-        ["mcp", 1],
-      ] as const) {
-        recall.mockClear();
-        let resolutions = 0;
-        const harness = makeLocalCommandHarness({
-          text,
-          previousTurn: { runStatus: "completed", turnStatus: "completed" },
-          recallKnowledge: recall,
-          resolveKnowledge: (context) =>
-            Effect.suspend(() => {
-              resolutions += 1;
-              return resolution === "stale" ||
-                (resolution === "stale-before-dispatch" && resolutions > 1)
-                ? Effect.fail(new ProjectKnowledgeError({ reason: "stale_context", projectId }))
-                : Effect.succeed({
-                    context,
-                    text: "Migrations run in one transaction.",
-                    byteLength: 34,
-                  });
-            }),
-        });
-        const projection = harness.projection();
-        harness.setProjection({
-          ...projection,
-          runs: projection.runs.map((run) =>
-            run.status === "starting" ? { ...run, ordinal } : run,
-          ),
-          messages: projection.messages.map((message) => ({ ...message, creationSource: source })),
-        });
-        yield* harness.start;
-        yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]);
-        expect(recall).toHaveBeenCalledOnce();
-        expect(recall.mock.calls[0]?.[0]).toMatchObject({ projectId, query: text });
-        const prompt = harness.nativeStart.mock.calls[0]?.[0].message.text;
-        if (resolution === "current") {
-          expect(prompt).toContain(text);
-          expect(prompt).toContain("Migrations run in one transaction.");
-        } else {
-          expect(prompt).toBe(text);
-        }
-        if (resolution === "stale-before-dispatch") {
-          yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]);
-          expect(harness.nativeStart).toHaveBeenCalledOnce();
-          expect(harness.knowledgeDeliveries.at(-1)).toMatchObject({
-            status: "sent",
-            items: [],
-            omissions: [{ contextId: record.contextId, reason: "recall_failed" }],
-          });
-        }
-      }
-      // The recalled block names T3 tools, so a session without them gets no recall.
-      recall.mockClear();
-      const toolless = makeLocalCommandHarness({
-        text,
-        previousTurn: { runStatus: "completed", turnStatus: "completed" },
-        recallKnowledge: recall,
-        supportsT3Tools: false,
-      });
-      yield* toolless.start;
-      yield* dispatchKnowledge(toolless.startRootRun.mock.calls[0]![0]);
-      expect(recall).not.toHaveBeenCalled();
-      expect(toolless.nativeStart.mock.calls[0]?.[0].message.text).toBe(text);
-    }),
-);
-
 effectIt.effect(
   "recovers a running turn its interrupted run left behind on a superseded attempt",
   () =>
@@ -2817,7 +2612,6 @@ effectIt.effect.each([
 
 effectIt.effect.each([
   {
-    memoryFails: false,
     forkFails: false,
     commitFork: true,
     nativeForkFrom: "idle",
@@ -2826,17 +2620,6 @@ effectIt.effect.each([
     forks: true,
     transferStatus: "consumed",
     handoffIds: [],
-  },
-  {
-    sourceBoundary: "native",
-    canForkWhileSourceRunning: false,
-    nativeForkFrom: "idle",
-    forks: true,
-    transferStatus: "consumed",
-    handoffIds: [],
-    memoryFails: true,
-    forkFails: false,
-    commitFork: true,
   },
   {
     sourceBoundary: "native",
@@ -2845,7 +2628,6 @@ effectIt.effect.each([
     forks: true,
     transferStatus: "resolved_portable",
     handoffIds: ["side-chat-fork-context"],
-    memoryFails: false,
     forkFails: true,
     commitFork: true,
   },
@@ -2856,7 +2638,6 @@ effectIt.effect.each([
     forks: true,
     transferStatus: "pending",
     handoffIds: [],
-    memoryFails: false,
     forkFails: false,
     commitFork: false,
   },
@@ -2867,7 +2648,6 @@ effectIt.effect.each([
     forks: true,
     transferStatus: "resolved_portable",
     handoffIds: ["side-chat-fork-context"],
-    memoryFails: false,
     forkFails: "protocol",
     commitFork: true,
   },
@@ -2878,12 +2658,10 @@ effectIt.effect.each([
     forks: true,
     transferStatus: "resolved_portable",
     handoffIds: ["side-chat-fork-context"],
-    memoryFails: false,
     forkFails: "missing_transcript",
     commitFork: true,
   },
   {
-    memoryFails: false,
     forkFails: false,
     commitFork: true,
     nativeForkFrom: "busy",
@@ -2900,12 +2678,10 @@ effectIt.effect.each([
     forks: false,
     transferStatus: "resolved_portable",
     handoffIds: ["side-chat-fork-context"],
-    memoryFails: false,
     forkFails: false,
     commitFork: true,
   },
   {
-    memoryFails: false,
     forkFails: false,
     commitFork: true,
     nativeForkFrom: "busy",
@@ -2916,7 +2692,6 @@ effectIt.effect.each([
     handoffIds: ["side-chat-fork-context"],
   },
   {
-    memoryFails: false,
     forkFails: false,
     commitFork: true,
     nativeForkFrom: "busy",
@@ -2928,103 +2703,22 @@ effectIt.effect.each([
     handoffIds: [],
   },
 ] as const)(
-  "runs a planned native side chat fork when the parent is $nativeForkFrom, memoryFails=$memoryFails, forkFails=$forkFails, commitFork=$commitFork",
+  "runs a planned native side chat fork when the parent is $nativeForkFrom, forkFails=$forkFails, commitFork=$commitFork",
   ({
     nativeForkFrom,
     forks,
     transferStatus,
     handoffIds,
     sourceBoundary,
-    memoryFails,
     forkFails,
     commitFork,
     ...capability
   }) =>
     Effect.gen(function* () {
-      const projectId = ProjectId.make("project-native-account-command");
-      const sourceThreadId = ThreadId.make("side-chat-parent");
-      const factId = ProjectFactId.make("inherited-memory");
-      const viewed = new Set<ProjectFactId>();
-      const context = {
-        environmentId: EnvironmentId.make("test"),
-        projectId,
-        selections: [{ kind: "fact" as const, factId, revision: 1 }],
-        maxBytes: 48000,
-      };
-      const receipt = (
-        id: string,
-        identity: Partial<ProjectKnowledgeDelivery> = {},
-      ): ProjectKnowledgeDelivery => ({
-        projectId,
-        threadId: sourceThreadId,
-        runId: RunId.make("side-chat-parent-run"),
-        attemptId: RunAttemptId.make(`attempt-${id}`),
-        messageId: MessageId.make(`message-${id}`),
-        providerInstanceId: ProviderInstanceId.make("codex-personal"),
-        providerThreadId: ProviderThreadId.make("side-chat-parent-provider-thread"),
-        nativeThreadId: "side-chat-parent-native",
-        status: "sent",
-        items: [
-          {
-            contextId: id,
-            label: "Source memory",
-            context: {
-              ...context,
-              selections: [{ kind: "fact", factId: ProjectFactId.make(id), revision: 1 }],
-            },
-            text: "ORIGINAL source fact",
-          },
-        ],
-        omissions: [],
-        createdAt: "2026-09-04T11:00:00.000Z",
-        updatedAt: "2026-09-04T11:00:00.000Z",
-        ...identity,
-      });
-      const receipts = [
-        receipt(factId),
-        receipt("replaced-conversation", { nativeThreadId: "old-source-native" }),
-        receipt("different-provider-thread", {
-          providerThreadId: ProviderThreadId.make("other-source"),
-        }),
-        receipt("future-memory", { runId: RunId.make("side-chat-parent-rolled-back-run") }),
-      ];
       const harness = makeLocalCommandHarness({
         text: "What is the main thread doing?",
         sideChat: { contextRun: "current", nativeForkFrom, sourceBoundary },
         ...capability,
-        readSentDeliveries: (input) =>
-          memoryFails
-            ? Effect.fail(new ProjectKnowledgeError({ projectId, reason: "storage" }))
-            : Effect.succeed(
-                receipts.filter(
-                  (row) =>
-                    input.threadIds.includes(row.threadId) && input.runIds.includes(row.runId),
-                ),
-              ),
-        recordKnowledgeViews: (_projectId, threadId, factIds) =>
-          Effect.sync(() => {
-            if (threadId !== "thread-native-account-command") return;
-            for (const id of factIds) viewed.add(id);
-          }),
-        recallKnowledge: (input) => {
-          if (viewed.has(factId)) return Effect.succeed({ _tag: "Skipped", reason: "no_match" });
-          const record = {
-            version: 1 as const,
-            kind: "project-knowledge" as const,
-            contextId: ComposerContextId.make("recall"),
-            label: "Recalled project memory",
-            knowledge: context,
-          };
-          return Effect.succeed({
-            _tag: "Attached",
-            composer: {
-              text: `${input.composer.text}\n\n${formatComposerContextReference(record)}`,
-              records: [...input.composer.records, record],
-            },
-          });
-        },
-        resolveKnowledge: (context) =>
-          Effect.succeed({ context, text: "RECALLED source fact", byteLength: 20 }),
       });
       if (forkFails)
         harness.forkThread.mockReturnValue(
@@ -3064,7 +2758,6 @@ effectIt.effect.each([
       expect(harness.forkThread).toHaveBeenCalledTimes(forks ? 1 : 0);
       if (!commitFork) {
         expect(harness.startTurn).not.toHaveBeenCalled();
-        expect([...viewed]).toEqual([]);
         return;
       }
       // The parent's rolled-back turn is gone from its native conversation.
@@ -3087,10 +2780,6 @@ effectIt.effect.each([
       expect(harness.startTurn.mock.calls[0]?.[0].message.text.includes("PARENT_HISTORY")).toBe(
         !adoptedNativeFork,
       );
-      expect(
-        harness.startTurn.mock.calls[0]?.[0].message.text.includes("RECALLED source fact"),
-      ).toBe(!adoptedNativeFork || memoryFails);
-      expect([...viewed]).toEqual(adoptedNativeFork && !memoryFails ? [factId] : []);
       expect(harness.projection().providerThreads[0]?.handoffIds).toEqual(handoffIds);
     }),
 );
@@ -3721,306 +3410,7 @@ for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
   );
 }
 
-effectIt.effect.each(["superseded", "stopped", "account failover"] as const)(
-  "does not start a provider after selected knowledge resolves for a %s attempt",
-  (state) =>
-    Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const record = {
-        version: 1 as const,
-        kind: "project-knowledge" as const,
-        contextId: ComposerContextId.make("project-knowledge"),
-        label: "Project knowledge",
-        knowledge: {
-          environmentId: EnvironmentId.make("test"),
-          projectId: ProjectId.make("project-native-account-command"),
-          selections: [{ kind: "fact" as const, factId: ProjectFactId.make("fact"), revision: 1 }],
-          maxBytes: 48000,
-        },
-      };
-      const harness = makeLocalCommandHarness({
-        text: `Explain ${formatComposerContextReference(record)}`,
-        previousTurn: { runStatus: "completed", turnStatus: "completed" },
-        resolveKnowledge: (context) =>
-          Effect.gen(function* () {
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(release);
-            return { context, text: "canonical knowledge", byteLength: 19 };
-          }),
-      });
-      const projection = harness.projection();
-      harness.setProjection({
-        ...projection,
-        messages: projection.messages.map((message) => ({
-          ...message,
-          context: { version: 1, records: [record] },
-        })),
-      });
-      const fiber = yield* harness.start.pipe(Effect.forkChild);
-      yield* Deferred.await(entered);
-      const current = harness.projection();
-      harness.setProjection({
-        ...current,
-        runs: current.runs.map((run) => ({
-          ...run,
-          ...(state === "stopped"
-            ? { status: "interrupted" as const }
-            : { activeAttemptId: RunAttemptId.make("replacement") }),
-        })),
-      });
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(fiber);
-      expect(harness.startRootRun).not.toHaveBeenCalled();
-    }),
-);
-
-effectIt.effect("settles stale selected knowledge before native startup", () =>
-  Effect.gen(function* () {
-    const record = {
-      version: 1 as const,
-      kind: "project-knowledge" as const,
-      contextId: ComposerContextId.make("project-knowledge"),
-      label: "Project knowledge",
-      knowledge: {
-        environmentId: EnvironmentId.make("test"),
-        projectId: ProjectId.make("project-native-account-command"),
-        selections: [{ kind: "fact" as const, factId: ProjectFactId.make("fact"), revision: 1 }],
-        maxBytes: 48000,
-      },
-    };
-    const harness = makeLocalCommandHarness({
-      text: `Preserve my question. ${formatComposerContextReference(record)}`,
-      previousTurn: { runStatus: "completed", turnStatus: "completed" },
-      resolveKnowledge: (context) =>
-        Effect.fail(
-          new ProjectKnowledgeError({
-            reason: "stale_context",
-            projectId: context.projectId,
-          }),
-        ),
-    });
-    const projection = harness.projection();
-    harness.setProjection({
-      ...projection,
-      messages: projection.messages.map((message) => ({
-        ...message,
-        context: { version: 1, records: [record] },
-      })),
-    });
-    yield* harness.start;
-    yield* harness.start;
-    expect(harness.startRootRun).not.toHaveBeenCalled();
-    expect(harness.nativeStart).not.toHaveBeenCalled();
-    const failed = harness.projection();
-    expect(failed.runs.find((run) => run.id === projection.runs.at(-1)?.id)?.status).toBe("failed");
-    expect(failed.turnItems).toContainEqual(
-      expect.objectContaining({
-        type: "error",
-        failure: expect.objectContaining({
-          message: expect.stringContaining("Selected knowledge changed"),
-        }),
-      }),
-    );
-    expect(harness.settledRuns).toHaveLength(1);
-  }),
-);
-
-effectIt.effect.each([false, true, "with-recall"] as const)(
-  "rehydrates selected knowledge at native delivery, stale=%s",
-  (stale) =>
-    Effect.gen(function* () {
-      let dispatching = false;
-      const record = {
-        version: 1 as const,
-        kind: "project-knowledge" as const,
-        contextId: ComposerContextId.make("project-knowledge"),
-        label: "Project knowledge",
-        knowledge: {
-          environmentId: EnvironmentId.make("test"),
-          projectId: ProjectId.make("project-native-account-command"),
-          selections: [{ kind: "fact" as const, factId: ProjectFactId.make("fact"), revision: 1 }],
-          maxBytes: 48000,
-        },
-      };
-      const harness = makeLocalCommandHarness({
-        text: `Preserve my question. ${formatComposerContextReference(record)}`,
-        previousTurn: { runStatus: "completed", turnStatus: "completed" },
-        ...(stale === "with-recall"
-          ? {
-              recallKnowledge: (
-                input: Parameters<ProjectKnowledge.ProjectKnowledge["Service"]["recall"]>[0],
-              ) => {
-                const recalled = {
-                  ...record,
-                  contextId: ComposerContextId.make("recall"),
-                  label: "Recalled project memory",
-                };
-                return Effect.succeed({
-                  _tag: "Attached",
-                  composer: {
-                    text: `${input.composer.text}\n\n${formatComposerContextReference(recalled)}`,
-                    records: [...input.composer.records, recalled],
-                  },
-                });
-              },
-            }
-          : {}),
-        resolveKnowledge: (context) =>
-          Effect.suspend(() => {
-            return stale && dispatching
-              ? Effect.fail(
-                  new ProjectKnowledgeError({
-                    reason: "stale_context",
-                    projectId: context.projectId,
-                  }),
-                )
-              : Effect.succeed({ context, text: "Quoted </context> content.", byteLength: 26 });
-          }),
-      });
-      const projection = harness.projection();
-      harness.setProjection({
-        ...projection,
-        messages: projection.messages.map((message) => ({
-          ...message,
-          context: { version: 1, records: [record] },
-        })),
-      });
-      yield* harness.start;
-      dispatching = true;
-      const start = harness.startRootRun.mock.calls[0]![0];
-      const result = yield* start.session
-        .startTurn({
-          appThread: start.appThread,
-          threadId: start.appThread.id,
-          runId: start.run.id,
-          runOrdinal: start.run.ordinal,
-          providerTurnOrdinal: start.providerTurnOrdinal,
-          attemptId: start.attemptId,
-          rootNodeId: start.rootNode.id,
-          providerThread: start.providerThread,
-          message: start.message,
-          modelSelection: start.modelSelection,
-          runtimePolicy: start.runtimePolicy,
-        })
-        .pipe(Effect.result);
-      if (stale) {
-        expect(result._tag).toBe("Failure");
-        expect(harness.nativeStart).not.toHaveBeenCalled();
-        expect(harness.knowledgeDeliveries.at(-1)?.omissions[0]?.reason).toBe("stale_revision");
-      } else {
-        expect(
-          harness.knowledgeDeliveries.map((delivery) => [
-            delivery.attemptId,
-            delivery.status,
-            delivery.items,
-          ]),
-        ).toEqual(
-          ["prepared", "sent"].map((status) => [
-            harness.attemptId,
-            status,
-            [
-              {
-                contextId: record.contextId,
-                label: record.label,
-                context: record.knowledge,
-                text: "Quoted </context> content.",
-              },
-            ],
-          ]),
-        );
-        expect(result._tag).toBe("Success");
-        expect(harness.knowledgeDeliveries.at(-1)?.providerThreadId).toBe(
-          harness.projection().providerThreads[0]?.id,
-        );
-        expect(harness.knowledgeDeliveries.at(-1)?.nativeThreadId).toBe(
-          harness.projection().providerThreads[0]?.nativeThreadRef?.nativeId,
-        );
-        yield* harness.start;
-        expect(harness.nativeStart).toHaveBeenCalledOnce();
-        yield* start.session.startTurn({
-          appThread: start.appThread,
-          threadId: start.appThread.id,
-          runId: start.run.id,
-          runOrdinal: start.run.ordinal,
-          providerTurnOrdinal: start.providerTurnOrdinal,
-          attemptId: start.attemptId,
-          rootNodeId: start.rootNode.id,
-          providerThread: start.providerThread,
-          message: start.message,
-          modelSelection: start.modelSelection,
-          runtimePolicy: start.runtimePolicy,
-        });
-        expect(harness.nativeStart).toHaveBeenCalledOnce();
-        expect(harness.nativeStart.mock.calls[0]?.[0].message.text).toContain(
-          "Preserve my question.",
-        );
-        expect(harness.nativeStart.mock.calls[0]?.[0].message.text).toContain(
-          "Quoted &lt;/context> content.",
-        );
-      }
-    }),
-);
-
-const knowledgeRetryHarness = (
-  options: {
-    knowledgeStore?: Effect.Success<typeof KnowledgePersistence.makeStore>;
-    initialDeliveries?: ReadonlyArray<ProjectKnowledgeDelivery>;
-    recoveryNativeId?: string;
-    modelContextWindow?: number;
-    evidenceText?: string;
-    // Recall supplies the record at turn start; the saved message carries none.
-    recalled?: boolean;
-  } = {},
-) => {
-  const record = {
-    version: 1 as const,
-    kind: "project-knowledge" as const,
-    contextId: ComposerContextId.make("retry-knowledge"),
-    label: "Evidence",
-    knowledge: {
-      environmentId: EnvironmentId.make("test"),
-      projectId: ProjectId.make("project-native-account-command"),
-      selections: [{ kind: "fact" as const, factId: ProjectFactId.make("fact"), revision: 1 }],
-      maxBytes: 48000,
-    },
-  };
-  const harness = makeLocalCommandHarness({
-    ...options,
-    text: options.recalled ? "A plain question" : formatComposerContextReference(record),
-    previousTurn: { runStatus: "completed", turnStatus: "completed" },
-    ...(options.recalled
-      ? {
-          recallKnowledge: (
-            input: Parameters<ProjectKnowledge.ProjectKnowledge["Service"]["recall"]>[0],
-          ) =>
-            Effect.succeed({
-              _tag: "Attached",
-              composer: {
-                text: `${input.composer.text}\n\n${formatComposerContextReference(record)}`,
-                records: [...input.composer.records, record],
-              },
-            }),
-        }
-      : {}),
-    resolveKnowledge: (context) => {
-      const text = options.evidenceText ?? "Evidence";
-      return Effect.succeed({ context, text, byteLength: Buffer.byteLength(text) });
-    },
-  });
-  if (options.recalled) return harness;
-  const projection = harness.projection();
-  harness.setProjection({
-    ...projection,
-    messages: projection.messages.map((message) => ({
-      ...message,
-      context: { version: 1, records: [record] },
-    })),
-  });
-  return harness;
-};
-
-const dispatchKnowledge = (start: RunExecutionService.RunExecutionServiceV2StartRootRunInput) =>
+const dispatchTurn = (start: RunExecutionService.RunExecutionServiceV2StartRootRunInput) =>
   start.session.startTurn({
     appThread: start.appThread,
     threadId: start.appThread.id,
@@ -4034,108 +3424,6 @@ const dispatchKnowledge = (start: RunExecutionService.RunExecutionServiceV2Start
     modelSelection: start.modelSelection,
     runtimePolicy: start.runtimePolicy,
   });
-
-effectIt.effect("reserves accepted knowledge before another turn without native telemetry", () =>
-  Effect.gen(function* () {
-    const store = yield* KnowledgePersistence.makeStore;
-    const first = knowledgeRetryHarness({
-      knowledgeStore: store,
-      modelContextWindow: 200_000,
-      evidenceText: "e".repeat(14_000),
-    });
-    const projection = first.projection();
-    const originalMessageId = MessageId.make("earlier-knowledge-message");
-    first.setProjection({
-      ...projection,
-      runs: projection.runs.map((run) => ({ ...run, userMessageId: originalMessageId })),
-      messages: projection.messages.map((message) => ({ ...message, id: originalMessageId })),
-    });
-    yield* first.start;
-    yield* dispatchKnowledge(first.startRootRun.mock.calls[0]![0]);
-    const original = (yield* store.deliveries(
-      projection.thread.projectId,
-      projection.thread.id,
-      originalMessageId,
-    ))[0]!;
-    // Cursor exposes a 200k window without turn usage. Ten earlier accepted
-    // attachments must consume the same fallback budget as their canonical text.
-    for (let index = 1; index < 10; index++) {
-      yield* store.recordDelivery({
-        ...original,
-        attemptId: RunAttemptId.make(`earlier-knowledge-attempt-${index}`),
-        runId: RunId.make(`earlier-knowledge-run-${index}`),
-        messageId: MessageId.make(`earlier-knowledge-message-${index}`),
-      });
-    }
-    const next = knowledgeRetryHarness({
-      knowledgeStore: store,
-      modelContextWindow: 200_000,
-      evidenceText: "e".repeat(14_000),
-    });
-    yield* next.start.pipe(Effect.result);
-    expect(next.startRootRun).not.toHaveBeenCalled();
-    const rejected = (yield* store.deliveries(
-      projection.thread.projectId,
-      projection.thread.id,
-      next.projection().messages[0]!.id,
-    ))[0]!;
-    expect(rejected.status).toBe("failed");
-    expect(rejected.omissions[0]?.reason).toBe("over_budget");
-    expect(rejected.budget?.occupancy).toBeGreaterThan(140_000);
-    expect(rejected.budget!.knowledgeAllowance).toBeLessThan(10_000);
-
-    const retry = knowledgeRetryHarness({
-      knowledgeStore: store,
-      modelContextWindow: 200_000,
-      evidenceText: "e".repeat(14_000),
-    });
-    const retryProjection = retry.projection();
-    const retryAttemptId = RunAttemptId.make("same-native-knowledge-retry");
-    retry.setProjection({
-      ...retryProjection,
-      runs: retryProjection.runs.map((run) =>
-        run.activeAttemptId === retry.attemptId
-          ? { ...run, userMessageId: originalMessageId, activeAttemptId: retryAttemptId }
-          : run,
-      ),
-      attempts: retryProjection.attempts.map((attempt) =>
-        attempt.id === retry.attemptId ? { ...attempt, id: retryAttemptId } : attempt,
-      ),
-      messages: retryProjection.messages.map((message) => ({ ...message, id: originalMessageId })),
-    });
-    const occupied = yield* store.nativeDeliveryEstimate(original);
-    yield* retry.start;
-    yield* dispatchKnowledge(retry.startRootRun.mock.calls[0]![0]);
-    expect(retry.nativeStart).toHaveBeenCalledOnce();
-    expect(retry.nativeStart.mock.calls[0]![0].message.text).not.toContain("e".repeat(100));
-    const receipts = yield* store.deliveries(
-      projection.thread.projectId,
-      projection.thread.id,
-      originalMessageId,
-    );
-    const suppressed = receipts.find((receipt) => receipt.attemptId === retryAttemptId)!;
-    expect(suppressed.status).toBe("sent");
-    expect(suppressed.items).toEqual([]);
-    expect(suppressed.budget?.estimatedTokens).toBe(0);
-    expect(receipts.find((receipt) => receipt.attemptId === original.attemptId)).toEqual(original);
-    expect(yield* store.nativeDeliveryEstimate(original)).toBe(occupied);
-  }).pipe(
-    Effect.provide(SqlitePersistence.layerMemory.pipe(Layer.provideMerge(NodeServices.layer))),
-  ),
-);
-
-effectIt.effect(
-  "same-attempt retry does not resend knowledge to the same native conversation",
-  () =>
-    Effect.gen(function* () {
-      const harness = knowledgeRetryHarness();
-      yield* harness.start;
-      const start = harness.startRootRun.mock.calls[0]![0];
-      yield* dispatchKnowledge(start);
-      yield* dispatchKnowledge(start);
-      expect(harness.nativeStart).toHaveBeenCalledOnce();
-    }),
-);
 
 // Plugin context reaches the provider only through the coordinator's final source check.
 const fakeContextCoordinator = (
@@ -4265,7 +3553,7 @@ effectIt.effect(
       });
       const start = harness.startRootRun.mock.calls[0]![0];
       expect(start.providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
-      yield* dispatchKnowledge(start);
+      yield* dispatchTurn(start);
       expect(harness.nativeStart).toHaveBeenCalledOnce();
       expect(harness.nativeStart.mock.calls[0]![0].message.text).toContain(
         "PRIVATE_TRANSITION_SUMMARY",
@@ -4286,7 +3574,7 @@ effectIt.effect("refuses a retired transition before dispatch to the replacement
     const harness = transitionHarness();
     yield* harness.start;
     harness.retire();
-    expect(yield* Effect.isFailure(dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]))).toBe(
+    expect(yield* Effect.isFailure(dispatchTurn(harness.startRootRun.mock.calls[0]![0]))).toBe(
       true,
     );
     expect(harness.nativeStart).not.toHaveBeenCalled();
@@ -4349,7 +3637,7 @@ const expectCanonicalReplacementStart = (harness: ReturnType<typeof transitionHa
     expect(harness.startRootRun).toHaveBeenCalledOnce();
     const start = harness.startRootRun.mock.calls[0]![0];
     expect(start.providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
-    yield* dispatchKnowledge(start);
+    yield* dispatchTurn(start);
     expect(harness.nativeStart).toHaveBeenCalledOnce();
     const prompt = harness.nativeStart.mock.calls[0]![0].message.text;
     expect(prompt).not.toContain("PRIVATE_TRANSITION_SUMMARY");
@@ -4654,7 +3942,7 @@ effectIt.effect("resumes a non-truncating replacement with the latest owed summa
     expect(harness.readyCompaction).not.toHaveBeenCalled();
     const start = harness.startRootRun.mock.calls[0]![0];
     expect(start.providerThread.nativeThreadRef?.nativeId).toBe(thread.nativeThreadRef!.nativeId);
-    yield* dispatchKnowledge(start);
+    yield* dispatchTurn(start);
     expect(
       harness
         .projection()
@@ -4787,7 +4075,7 @@ effectIt.effect("dispatches plugin context in the provider prompt after its fina
     const coordinator = fakeContextCoordinator();
     const harness = pluginContextHarness(coordinator);
     yield* harness.start;
-    yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]);
+    yield* dispatchTurn(harness.startRootRun.mock.calls[0]![0]);
     expect(harness.nativeStart).toHaveBeenCalledOnce();
     const text = harness.nativeStart.mock.calls[0]![0].message.text;
     expect(text).toContain("PLUGIN_CONTEXT_MARKER");
@@ -4870,7 +4158,7 @@ effectIt.effect.each(["sender", "text", "payload", "removed", "resume source"] a
       });
       yield* harness.start;
       const start = harness.startRootRun.mock.calls[0]![0];
-      const result = yield* Effect.result(dispatchKnowledge(start));
+      const result = yield* Effect.result(dispatchTurn(start));
       expect(coordinator.deliveries).toHaveLength(1);
       expect(result).toMatchObject({
         failure: { cause: { _tag: "ContextPreparationError", reason: "stale" } },
@@ -4897,9 +4185,7 @@ effectIt.effect(
       });
       const harness = pluginContextHarness(coordinator);
       yield* harness.start;
-      const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(
-        Effect.exit,
-      );
+      const exit = yield* dispatchTurn(harness.startRootRun.mock.calls[0]![0]).pipe(Effect.exit);
       expect(exit._tag).toBe("Failure");
       expect(coordinator.deliveries).toHaveLength(1);
       expect(coordinator.budgets[0]).toBeGreaterThan(0);
@@ -4915,7 +4201,7 @@ effectIt.effect("stale required plugin context keeps the prompt from the provide
     });
     const harness = pluginContextHarness(coordinator);
     yield* harness.start;
-    const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(Effect.exit);
+    const exit = yield* dispatchTurn(harness.startRootRun.mock.calls[0]![0]).pipe(Effect.exit);
     expect(exit._tag).toBe("Failure");
     expect(harness.nativeStart).not.toHaveBeenCalled();
   }),
@@ -4928,9 +4214,7 @@ effectIt.effect.each(["already-delivered", "uncertain"] as const)(
       const coordinator = fakeContextCoordinator({ replay });
       const harness = pluginContextHarness(coordinator);
       yield* harness.start;
-      const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(
-        Effect.exit,
-      );
+      const exit = yield* dispatchTurn(harness.startRootRun.mock.calls[0]![0]).pipe(Effect.exit);
       expect(exit._tag).toBe(replay === "already-delivered" ? "Success" : "Failure");
       expect(harness.nativeStart).not.toHaveBeenCalled();
       expect(coordinator.deliveries).toEqual([]);
@@ -4943,642 +4227,9 @@ effectIt.effect("a dropped prompt terminal marks its plugin context receipt drop
     const harness = pluginContextHarness(coordinator);
     yield* harness.start;
     const start = harness.startRootRun.mock.calls[0]![0];
-    yield* dispatchKnowledge(start);
+    yield* dispatchTurn(start);
     yield* start.loadDroppedInlineHandoffs!();
     expect(coordinator.dropped).toEqual(["delivery:fake"]);
-  }),
-);
-
-effectIt.effect(
-  "lost acknowledgement leaves uncertain knowledge and refuses blind same-conversation retry",
-  () =>
-    Effect.gen(function* () {
-      const harness = knowledgeRetryHarness();
-      harness.nativeStart.mockImplementationOnce((request) =>
-        Effect.gen(function* () {
-          expect(request.message.text).toContain("Evidence");
-          return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
-            driver: request.providerThread.driver,
-            threadId: request.threadId,
-            providerThreadId: request.providerThread.id,
-            runId: request.runId,
-            cause: "lost injection acknowledgement",
-          });
-        }),
-      );
-      yield* harness.start;
-      const start = harness.startRootRun.mock.calls[0]![0];
-      expect((yield* dispatchKnowledge(start).pipe(Effect.result))._tag).toBe("Failure");
-      expect(harness.knowledgeDeliveries.at(-1)?.status).toBe("uncertain");
-      expect((yield* dispatchKnowledge(start).pipe(Effect.result))._tag).toBe("Failure");
-      expect(harness.nativeStart).toHaveBeenCalledOnce();
-    }),
-);
-
-effectIt.effect(
-  "replacement native conversation receives knowledge once while the old receipt stays bound",
-  () =>
-    Effect.gen(function* () {
-      const old = knowledgeRetryHarness();
-      yield* old.start;
-      yield* dispatchKnowledge(old.startRootRun.mock.calls[0]![0]);
-      const receipt = old.knowledgeDeliveries.at(-1)!;
-      const replacement = knowledgeRetryHarness({
-        initialDeliveries: [{ ...receipt, attemptId: RunAttemptId.make("old-attempt") }],
-        recoveryNativeId: "replacement-native-conversation",
-      });
-      const projection = replacement.projection();
-      replacement.setProjection({
-        ...projection,
-        providerThreads: projection.providerThreads.map((thread) => ({
-          ...thread,
-          nativeThreadRef: {
-            driver: thread.driver,
-            nativeId: "replacement-native-conversation",
-            strength: "strong",
-          },
-        })),
-      });
-      yield* replacement.start;
-      const start = replacement.startRootRun.mock.calls[0]![0];
-      yield* dispatchKnowledge(start);
-      yield* dispatchKnowledge(start);
-      expect(replacement.nativeStart).toHaveBeenCalledOnce();
-      expect(replacement.nativeStart.mock.calls[0]![0].message.text).toContain("Evidence");
-      expect(replacement.knowledgeDeliveries[0]?.nativeThreadId).toBe(
-        "existing-native-conversation",
-      );
-      expect(replacement.knowledgeDeliveries.at(-1)?.nativeThreadId).toBe(
-        "replacement-native-conversation",
-      );
-      expect(replacement.knowledgeDeliveries.at(-1)?.status).toBe("sent");
-    }),
-);
-
-effectIt.effect.each([
-  ["prepared", false],
-  ["uncertain", false],
-  ["prepared", true],
-  ["uncertain", true],
-] as const)(
-  "recovers a %s knowledge receipt through the native handoff fallback without resuming the ambiguous conversation, recalled=%s",
-  ([status, recalled]) =>
-    Effect.gen(function* () {
-      const old = knowledgeRetryHarness({ recalled });
-      yield* old.start;
-      yield* dispatchKnowledge(old.startRootRun.mock.calls[0]![0]);
-      const receipt = old.knowledgeDeliveries.at(-1)!;
-      const recovery = knowledgeRetryHarness({
-        recalled,
-        initialDeliveries: [{ ...receipt, attemptId: RunAttemptId.make("old-attempt"), status }],
-        recoveryNativeId: "fresh-native-conversation",
-      });
-      yield* recovery.start;
-      expect(recovery.events.some((event) => event.type === "context-handoff.updated")).toBe(true);
-      expect(recovery.events.some((event) => event.type === "context-transfer.updated")).toBe(true);
-      expect(recovery.knowledgeDeliveries.at(-1)?.status).toBe("uncertain");
-      const start = recovery.startRootRun.mock.calls[0]![0];
-      yield* dispatchKnowledge(start);
-      yield* dispatchKnowledge(start);
-      expect(recovery.nativeStart).toHaveBeenCalledOnce();
-      expect(recovery.nativeStart.mock.calls[0]![0].message.text).toContain("Evidence");
-      expect(recovery.knowledgeDeliveries[0]?.nativeThreadId).toBe("existing-native-conversation");
-      expect(recovery.knowledgeDeliveries.at(-1)?.nativeThreadId).toBe("fresh-native-conversation");
-    }),
-);
-
-effectIt.effect.each(["current", "legacy"] as const)(
-  "recovers a %s prepared native delivery omitted by the inspector receipt page",
-  (identity) =>
-    Effect.gen(function* () {
-      const old = knowledgeRetryHarness();
-      yield* old.start;
-      yield* dispatchKnowledge(old.startRootRun.mock.calls[0]![0]);
-      const original = old.knowledgeDeliveries.at(-1)!;
-      const { providerThreadId: _destination, ...legacy } = original;
-      const receipt = identity === "legacy" ? { ...legacy, nativeThreadId: null } : original;
-      const store = yield* KnowledgePersistence.makeStore;
-      for (let index = 0; index < 25; index++)
-        yield* store.recordDelivery({
-          ...receipt,
-          attemptId: RunAttemptId.make(`older-delivery-${index}`),
-          status: "failed",
-          createdAt: "1900-01-01T00:00:00.000Z",
-          updatedAt: "1900-01-01T00:00:00.000Z",
-        });
-      yield* store.recordDelivery({ ...receipt, status: "prepared" });
-      const page = yield* store.deliveries(receipt.projectId, receipt.threadId, receipt.messageId);
-      expect(page).toHaveLength(20);
-      expect(page.every((row) => row.status === "failed")).toBe(true);
-      const recovery = knowledgeRetryHarness({
-        knowledgeStore: store,
-        recoveryNativeId: "fresh-after-paged-receipts",
-      });
-      yield* recovery.start;
-      expect(recovery.events.some((event) => event.type === "context-handoff.updated")).toBe(true);
-      const sql = yield* SqlClient.SqlClient;
-      const [recovered] = yield* sql<{
-        status: string;
-      }>`SELECT status FROM project_knowledge_deliveries
-      WHERE attempt_id = ${receipt.attemptId} AND message_id = ${receipt.messageId}`;
-      expect(recovered?.status).toBe("uncertain");
-      const start = recovery.startRootRun.mock.calls[0]![0];
-      yield* dispatchKnowledge(start);
-      yield* dispatchKnowledge(start);
-      expect(recovery.nativeStart).toHaveBeenCalledOnce();
-      expect(
-        (yield* store.readDeliveryState({
-          ...original,
-          nativeThreadId: "fresh-after-paged-receipts",
-          scope: "native-conversation",
-        })).sentThisAttempt,
-      ).toBe(true);
-    }).pipe(
-      Effect.provide(SqlitePersistence.layerMemory.pipe(Layer.provideMerge(NodeServices.layer))),
-    ),
-);
-
-effectIt.effect(
-  "SQLite restart mid-delivery recovers prepared knowledge onto a fresh native handoff exactly once",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped();
-      const database = () =>
-        SqlitePersistence.layerFromPath(directory + "/knowledge.sqlite").pipe(
-          Layer.provide(NodeServices.layer),
-        );
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* KnowledgePersistence.makeStore;
-          const harness = knowledgeRetryHarness({ knowledgeStore: store });
-          harness.nativeStart.mockImplementationOnce(() => Effect.interrupt);
-          yield* harness.start;
-          const start = harness.startRootRun.mock.calls[0]![0];
-          yield* dispatchKnowledge(start).pipe(Effect.exit);
-          const receipts = yield* store.deliveries(
-            start.appThread.projectId,
-            start.appThread.id,
-            MessageId.make("message-native-account-command"),
-          );
-          expect(receipts[0]?.status).toBe("prepared");
-        }).pipe(Effect.provide(database())),
-      );
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* KnowledgePersistence.makeStore;
-          const harness = knowledgeRetryHarness({
-            knowledgeStore: store,
-            recoveryNativeId: "restarted-native-conversation",
-          });
-          yield* harness.start;
-          const start = harness.startRootRun.mock.calls[0]![0];
-          const receipts = yield* store.deliveries(
-            start.appThread.projectId,
-            start.appThread.id,
-            MessageId.make("message-native-account-command"),
-          );
-          expect(receipts[0]?.status).toBe("uncertain");
-          expect(receipts[0]?.nativeThreadId).toBe("existing-native-conversation");
-          expect(harness.events.some((event) => event.type === "context-handoff.updated")).toBe(
-            true,
-          );
-          yield* dispatchKnowledge(start);
-          yield* dispatchKnowledge(start);
-          expect(harness.nativeStart).toHaveBeenCalledOnce();
-          expect(harness.nativeStart.mock.calls[0]![0].message.text).toContain("Evidence");
-          const delivered = yield* store.deliveries(
-            start.appThread.projectId,
-            start.appThread.id,
-            MessageId.make("message-native-account-command"),
-          );
-          expect(delivered[0]?.status).toBe("sent");
-          expect(delivered[0]?.nativeThreadId).toBe("restarted-native-conversation");
-        }).pipe(Effect.provide(database())),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-effectIt.effect("records a delivery receipt when every attached knowledge record is omitted", () =>
-  Effect.gen(function* () {
-    const record = {
-      version: 1 as const,
-      kind: "project-knowledge" as const,
-      contextId: ComposerContextId.make("project-knowledge"),
-      label: "Project knowledge",
-      knowledge: {
-        environmentId: EnvironmentId.make("test"),
-        projectId: ProjectId.make("project-native-account-command"),
-        selections: [{ kind: "fact" as const, factId: ProjectFactId.make("fact"), revision: 1 }],
-        maxBytes: 48000,
-      },
-    };
-    const harness = makeLocalCommandHarness({
-      text: "The reference token was deleted from this message.",
-      previousTurn: { runStatus: "completed", turnStatus: "completed" },
-    });
-    const projection = harness.projection();
-    harness.setProjection({
-      ...projection,
-      messages: projection.messages.map((message) => ({
-        ...message,
-        context: { version: 1, records: [record] },
-      })),
-    });
-    yield* harness.start;
-    const start = harness.startRootRun.mock.calls[0]![0];
-    yield* start.session.startTurn({
-      appThread: start.appThread,
-      threadId: start.appThread.id,
-      runId: start.run.id,
-      runOrdinal: start.run.ordinal,
-      providerTurnOrdinal: start.providerTurnOrdinal,
-      attemptId: start.attemptId,
-      rootNodeId: start.rootNode.id,
-      providerThread: start.providerThread,
-      message: start.message,
-      modelSelection: start.modelSelection,
-      runtimePolicy: start.runtimePolicy,
-    });
-    expect(
-      harness.knowledgeDeliveries.map((delivery) => [
-        delivery.status,
-        delivery.items,
-        delivery.omissions,
-      ]),
-    ).toEqual(
-      ["prepared", "sent"].map((status) => [
-        status,
-        [],
-        [{ contextId: record.contextId, label: record.label, reason: "not_referenced" }],
-      ]),
-    );
-
-    const timedOut = makeLocalCommandHarness({
-      text: "Review SQLite migrations for project memory.",
-      previousTurn: { runStatus: "completed", turnStatus: "completed" },
-      recallKnowledge: () => Effect.succeed({ _tag: "Omitted", reason: "timed_out" }),
-    });
-    yield* timedOut.start;
-    const timedOutStart = timedOut.startRootRun.mock.calls[0]![0];
-    yield* timedOutStart.session.startTurn({
-      appThread: timedOutStart.appThread,
-      threadId: timedOutStart.appThread.id,
-      runId: timedOutStart.run.id,
-      runOrdinal: timedOutStart.run.ordinal,
-      providerTurnOrdinal: timedOutStart.providerTurnOrdinal,
-      attemptId: timedOutStart.attemptId,
-      rootNodeId: timedOutStart.rootNode.id,
-      providerThread: timedOutStart.providerThread,
-      message: timedOutStart.message,
-      modelSelection: timedOutStart.modelSelection,
-      runtimePolicy: timedOutStart.runtimePolicy,
-    });
-    expect(timedOut.nativeStart).toHaveBeenCalled();
-    expect(timedOut.knowledgeDeliveries.at(-1)).toMatchObject({
-      status: "sent",
-      omissions: [
-        {
-          contextId: ComposerContextId.make("recall"),
-          label: "Recalled project memory",
-          reason: "recall_failed",
-        },
-      ],
-    });
-  }),
-);
-
-effectIt.effect.each(["none", "overlap", "mixed", "forgotten"] as const)(
-  "replays earlier knowledge once without recalling it again in the same turn: %s",
-  (recallMode) =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("project-native-account-command");
-      const sourceRunId = RunId.make("run-knowledge-source");
-      const sourceMessageId = MessageId.make("message-knowledge-source");
-      const requestedRuns: Array<ReadonlyArray<RunId>> = [];
-      const store = recallMode === "forgotten" ? yield* KnowledgePersistence.makeStore : undefined;
-      const deliveryStatuses: Array<ProjectKnowledgeDelivery["status"]> = [];
-      let removed = false;
-      let recalled = false;
-      const harness = makeLocalCommandHarness({
-        text: "Continue on the new provider",
-        previousTurn: { runStatus: "completed", turnStatus: "completed" },
-        ...(store === undefined
-          ? {}
-          : {
-              knowledgeStore: {
-                ...store,
-                recordDelivery: (delivery) =>
-                  store.recordDelivery(delivery).pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        deliveryStatuses.push(delivery.status);
-                        if (delivery.status === "prepared") removed = true;
-                      }),
-                    ),
-                  ),
-              },
-            }),
-        recallKnowledge: (input) => {
-          if (recallMode === "none" || recalled)
-            return Effect.succeed({ _tag: "Skipped", reason: "no_match" });
-          recalled = true;
-          const record = {
-            version: 1 as const,
-            kind: "project-knowledge" as const,
-            contextId: ComposerContextId.make("recall"),
-            label: "Recalled project memory",
-            knowledge: {
-              environmentId: EnvironmentId.make("test"),
-              projectId,
-              selections: (recallMode === "mixed"
-                ? ["fact", "unseen"]
-                : recallMode === "forgotten"
-                  ? ["unseen"]
-                  : ["fact"]
-              ).map((factId) => ({
-                kind: "fact" as const,
-                factId: ProjectFactId.make(factId),
-                revision: 1,
-              })),
-              maxBytes: 48000,
-            },
-          };
-          return Effect.succeed({
-            _tag: "Attached",
-            composer: {
-              text: `${input.composer.text}\n\n${formatComposerContextReference(record)}`,
-              records: [...input.composer.records, record],
-            },
-          });
-        },
-        // The fact was edited after the earlier message was sent; the handoff must not re-hydrate.
-        resolveKnowledge: (context) => {
-          const text = context.selections
-            .map((selection) =>
-              selection.kind === "fact" && selection.factId === "unseen"
-                ? "UNSEEN fact text"
-                : "EDITED fact text",
-            )
-            .join("\n");
-          return Effect.succeed({ context, text, byteLength: Buffer.byteLength(text) });
-        },
-        readSentDeliveries: (input) =>
-          Effect.sync(() => {
-            requestedRuns.push(input.runIds);
-            return [
-              {
-                attemptId: RunAttemptId.make("attempt-knowledge-source"),
-                runId: sourceRunId,
-                threadId: harness.projection().thread.id,
-                messageId: sourceMessageId,
-                projectId,
-                providerInstanceId: harness.oldInstanceId,
-                status: "sent" as const,
-                items: [
-                  {
-                    contextId: "project-knowledge",
-                    label: "Deploy rule",
-                    context: {
-                      environmentId: EnvironmentId.make("test"),
-                      projectId,
-                      selections: [
-                        { kind: "fact" as const, factId: ProjectFactId.make("fact"), revision: 1 },
-                      ],
-                      maxBytes: 48000,
-                    },
-                    text: removed ? "" : "ORIGINAL fact text",
-                    ...(removed ? { contentRemoved: true } : {}),
-                  },
-                ],
-                omissions: [],
-                createdAt: "2026-09-04T11:00:00.000Z",
-                updatedAt: "2026-09-04T11:00:00.000Z",
-              },
-            ];
-          }),
-      });
-      const projection = harness.projection();
-      const run = projection.runs.at(-1)!;
-      const historical = (
-        id: string,
-        role: "user" | "assistant",
-        text: string,
-      ): OrchestrationV2HistoricalMessage => ({
-        itemId: TurnItemId.make(id),
-        role,
-        text,
-        threadId: projection.thread.id,
-        runId: sourceRunId,
-        providerThreadId: ProviderThreadId.make("existing-native-provider-thread"),
-        status: "completed",
-        kind: role === "user" ? "user_message" : "assistant_message",
-      });
-      const handoff: OrchestrationV2ContextHandoff = {
-        id: ContextHandoffId.make("handoff-provider-switch"),
-        transferId: null,
-        threadId: projection.thread.id,
-        targetRunId: run.id,
-        fromProviderThreadIds: [ProviderThreadId.make("existing-native-provider-thread")],
-        toProviderThreadId: run.providerThreadId!,
-        coveredRunOrdinals: { from: 1, to: 1 },
-        strategy: "full_thread_summary",
-        status: "ready",
-        summaryMessageId: null,
-        summaryText: "",
-        history: {
-          messages: [
-            historical(
-              IdAllocator.derive.userTurnItem({ messageId: sourceMessageId }),
-              "user",
-              "Follow the deploy rule",
-            ),
-            historical("turn-item-knowledge-answer", "assistant", "Done"),
-          ],
-          coverage: "Provider context handoff.",
-          omittedItems: 0,
-          omittedItemIds: [],
-        },
-        createdByProviderInstanceId: null,
-        createdAt: run.requestedAt,
-        updatedAt: run.requestedAt,
-      };
-      harness.setProjection({ ...projection, contextHandoffs: [handoff] });
-
-      const startNativeTurn = Effect.gen(function* () {
-        yield* harness.start;
-        const start = harness.startRootRun.mock.calls.at(-1)![0];
-        yield* start.session.startTurn({
-          appThread: start.appThread,
-          threadId: start.appThread.id,
-          runId: start.run.id,
-          runOrdinal: start.run.ordinal,
-          providerTurnOrdinal: start.providerTurnOrdinal,
-          attemptId: start.attemptId,
-          rootNodeId: start.rootNode.id,
-          providerThread: start.providerThread,
-          message: start.message,
-          modelSelection: start.modelSelection,
-          runtimePolicy: start.runtimePolicy,
-        });
-        return harness.nativeStart.mock.calls.at(-1)![0].message.text;
-      });
-
-      const sent = yield* startNativeTurn;
-      expect(requestedRuns.every((runs) => runs.length === 1 && runs[0] === sourceRunId)).toBe(
-        true,
-      );
-      expect(sent.split("ORIGINAL fact text")).toHaveLength(recallMode === "forgotten" ? 1 : 2);
-      expect(sent.includes('<t3_delivered_knowledge label="Deploy rule">')).toBe(
-        recallMode !== "forgotten",
-      );
-      expect(sent.includes("reproduced as sent")).toBe(recallMode !== "forgotten");
-      expect(sent).not.toContain("EDITED fact text");
-      expect(sent.includes("UNSEEN fact text")).toBe(
-        recallMode === "mixed" || recallMode === "forgotten",
-      );
-      if (recallMode !== "forgotten")
-        expect(sent.indexOf("Follow the deploy rule")).toBeLessThan(sent.indexOf("ORIGINAL"));
-      expect(harness.nativeStart).toHaveBeenCalledOnce();
-      if (recallMode === "forgotten")
-        expect(deliveryStatuses).toEqual(["prepared", "failed", "prepared", "sent"]);
-      expect(harness.projection().contextHandoffs[0]?.delivery?.status).toBe("inline");
-      // The persisted handoff keeps the message as authored; the excerpt lives in its delivery record.
-      expect(harness.projection().contextHandoffs[0]?.history?.messages[0]?.text).toBe(
-        "Follow the deploy rule",
-      );
-
-      // A retried start of the same attempt reaches the native conversation that already has it.
-      const current = harness.projection();
-      harness.setProjection({
-        ...current,
-        runs: current.runs.map((candidate) =>
-          candidate.id === run.id ? { ...candidate, status: "starting" } : candidate,
-        ),
-      });
-      const retried = yield* startNativeTurn;
-      expect(harness.nativeStart).toHaveBeenCalledTimes(2);
-      expect(retried).not.toContain("ORIGINAL fact text");
-      expect(retried).toContain("Continue on the new provider");
-    }).pipe(
-      Effect.provide(SqlitePersistence.layerMemory.pipe(Layer.provideMerge(NodeServices.layer))),
-    ),
-);
-effectIt.effect("records optional recall failure while starting the provider turn", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project-native-account-command");
-    const sourceRunId = RunId.make("run-knowledge-source");
-    const sourceMessageId = MessageId.make("message-knowledge-source");
-
-    const harness = makeLocalCommandHarness({
-      text: "Continue on the new provider",
-      previousTurn: { runStatus: "completed", turnStatus: "completed" },
-      // The fact was edited after the earlier message was sent; the handoff must not re-hydrate.
-      resolveKnowledge: (context) =>
-        Effect.succeed({ context, text: "EDITED fact text", byteLength: 16 }),
-      readSentDeliveries: () =>
-        Effect.fail(new ProjectKnowledgeError({ reason: "storage", projectId })),
-    });
-    const projection = harness.projection();
-    const run = projection.runs.at(-1)!;
-    const historical = (
-      id: string,
-      role: "user" | "assistant",
-      text: string,
-    ): OrchestrationV2HistoricalMessage => ({
-      itemId: TurnItemId.make(id),
-      role,
-      text,
-      threadId: projection.thread.id,
-      runId: sourceRunId,
-      providerThreadId: ProviderThreadId.make("existing-native-provider-thread"),
-      status: "completed",
-      kind: role === "user" ? "user_message" : "assistant_message",
-    });
-    const handoff: OrchestrationV2ContextHandoff = {
-      id: ContextHandoffId.make("handoff-provider-switch"),
-      transferId: null,
-      threadId: projection.thread.id,
-      targetRunId: run.id,
-      fromProviderThreadIds: [ProviderThreadId.make("existing-native-provider-thread")],
-      toProviderThreadId: run.providerThreadId!,
-      coveredRunOrdinals: { from: 1, to: 1 },
-      strategy: "full_thread_summary",
-      status: "ready",
-      summaryMessageId: null,
-      summaryText: "",
-      history: {
-        messages: [
-          historical(
-            IdAllocator.derive.userTurnItem({ messageId: sourceMessageId }),
-            "user",
-            "Follow the deploy rule",
-          ),
-          historical("turn-item-knowledge-answer", "assistant", "Done"),
-        ],
-        coverage: "Provider context handoff.",
-        omittedItems: 0,
-        omittedItemIds: [],
-      },
-      createdByProviderInstanceId: null,
-      createdAt: run.requestedAt,
-      updatedAt: run.requestedAt,
-    };
-    harness.setProjection({ ...projection, contextHandoffs: [handoff] });
-
-    const startNativeTurn = Effect.gen(function* () {
-      yield* harness.start;
-      const start = harness.startRootRun.mock.calls.at(-1)![0];
-      yield* start.session.startTurn({
-        appThread: start.appThread,
-        threadId: start.appThread.id,
-        runId: start.run.id,
-        runOrdinal: start.run.ordinal,
-        providerTurnOrdinal: start.providerTurnOrdinal,
-        attemptId: start.attemptId,
-        rootNodeId: start.rootNode.id,
-        providerThread: start.providerThread,
-        message: start.message,
-        modelSelection: start.modelSelection,
-        runtimePolicy: start.runtimePolicy,
-      });
-      return harness.nativeStart.mock.calls.at(-1)![0].message.text;
-    });
-
-    yield* startNativeTurn;
-    expect(harness.nativeStart).toHaveBeenCalled();
-    expect(
-      harness.knowledgeDeliveries.at(-1)?.omissions.some((item) => item.reason === "recall_failed"),
-    ).toBe(true);
-    expect(harness.knowledgeDeliveries.at(-1)?.status).toBe("sent");
-  }),
-);
-
-effectIt.effect("records an over-budget mandatory attachment without starting the provider", () =>
-  Effect.gen(function* () {
-    const harness = knowledgeRetryHarness();
-    const projection = harness.projection();
-    harness.setProjection({
-      ...projection,
-      messages: projection.messages.map((message) => ({
-        ...message,
-        context: {
-          version: 1,
-          records: (message.context?.records ?? []).map((record) =>
-            record.kind === "project-knowledge" && "knowledge" in record
-              ? { ...record, knowledge: { ...record.knowledge, maxBytes: 1 } }
-              : record,
-          ),
-        },
-      })),
-    });
-    yield* harness.start.pipe(Effect.result);
-    expect(harness.nativeStart).not.toHaveBeenCalled();
-    expect(harness.knowledgeDeliveries.at(-1)?.omissions[0]?.reason).toBe("over_budget");
-    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
-    expect(harness.projection().turnItems).toContainEqual(
-      expect.objectContaining({ type: "error" }),
-    );
   }),
 );
 
@@ -5703,161 +4354,29 @@ effectIt.effect.each([
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-effectIt.effect("declares no replayed runs to the summary lookup on a provider switch back", () =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Return to this provider",
-      previousTurn: { runStatus: "completed", turnStatus: "completed" },
-    });
-    const projection = harness.projection();
-    const targetRun = projection.runs.at(-1)!;
-    const sourceRunId = RunId.make("peer-run");
-    const peerThreadId = ProviderThreadId.make("peer-thread");
-    // More history than the handoff budget holds, so delivery asks for summaries.
-    const messages: Array<OrchestrationV2HistoricalMessage> = Array.from(
-      { length: 16 },
-      (_, index) => ({
-        itemId: TurnItemId.make(`peer-item-${index}`),
-        role: index % 2 === 0 ? "user" : "assistant",
-        // The handoff budget counts four bytes per configured token.
-        text: `Peer message ${index}. ${"Detail. ".repeat(720)}`,
-        threadId: projection.thread.id,
-        runId: sourceRunId,
-        providerThreadId: peerThreadId,
-        status: "completed",
-        kind: index % 2 === 0 ? "user_message" : "assistant_message",
-      }),
-    );
-    const handoff: OrchestrationV2ContextHandoff = {
-      id: ContextHandoffId.make("return-handoff"),
-      transferId: null,
-      threadId: projection.thread.id,
-      targetRunId: targetRun.id,
-      fromProviderThreadIds: [peerThreadId],
-      toProviderThreadId: targetRun.providerThreadId!,
-      coveredRunOrdinals: { from: 2, to: 2 },
-      strategy: "delta_since_target_last_seen",
-      status: "ready",
-      summaryMessageId: null,
-      summaryText: "",
-      history: {
-        messages,
-        coverage: "History from the provider used in between.",
-        omittedItems: 0,
-        omittedItemIds: [],
-      },
-      createdByProviderInstanceId: null,
-      createdAt: targetRun.requestedAt,
-      updatedAt: targetRun.requestedAt,
-    };
-    harness.setProjection({
-      ...projection,
-      runs: [
-        projection.runs[0]!,
-        {
-          ...projection.runs[0]!,
-          id: sourceRunId,
-          ordinal: 2,
-          providerThreadId: peerThreadId,
-          providerInstanceId: harness.oldInstanceId,
-        },
-        { ...targetRun, ordinal: 3 },
-      ],
-      contextHandoffs: [handoff],
-    });
-    const lookups: Array<unknown> = [];
-    yield* harness.start.pipe(
-      Effect.provideService(ConversationSummaryRuntime, {
-        stalledThreads: () => Effect.succeed([]),
-        hasPendingPass: () => Effect.succeed(false),
-        summarizeThread: () => Effect.succeed({ hasMore: false }),
-        forHandoff: (input) =>
-          Effect.sync(() => {
-            lookups.push(input.replayed);
-            return [];
-          }),
-      }),
-    );
-    const start = harness.startRootRun.mock.calls.at(-1)![0];
-    yield* start.session.startTurn({
-      appThread: start.appThread,
-      threadId: start.appThread.id,
-      runId: start.run.id,
-      runOrdinal: start.run.ordinal,
-      providerTurnOrdinal: start.providerTurnOrdinal,
-      attemptId: start.attemptId,
-      rootNodeId: start.rootNode.id,
-      providerThread: start.providerThread,
-      message: start.message,
-      modelSelection: start.modelSelection,
-      runtimePolicy: start.runtimePolicy,
-    });
-    // Only a recovery replays earlier runs. Anything else here would admit history that the
-    // handoff does not carry into an ordinary switch.
-    expect(lookups).toEqual([undefined]);
-  }),
-);
-effectIt.effect.each([false, true])(
-  "manual resume recalls with the original unsent message metadata (%s)",
-  (notified) =>
-    Effect.gen(function* () {
-      const recall = rs.fn<ProjectKnowledge.ProjectKnowledge["Service"]["recall"]>(() =>
-        Effect.succeed({ _tag: "Skipped", reason: "no_match" }),
-      );
-      const harness = makeLocalCommandHarness({
-        text: "",
-        manualContinuation: true,
-        sideChat: { contextRun: "delivered", unsentResume: true },
-        recallKnowledge: recall,
-      });
-      const projection = harness.projection();
-      harness.setProjection({
-        ...projection,
-        messages: projection.messages.map((m) =>
-          m.id === "message-native-account-command"
-            ? {
-                ...m,
-                notification: {
-                  source: { kind: "system" as const },
-                  outcome: "updated" as const,
-                  summary: "Resumed thread",
-                },
-              }
-            : {
-                ...m,
-                ...(notified
-                  ? {
-                      notification: {
-                        source: { kind: "monitor" as const },
-                        outcome: "updated" as const,
-                        summary: "Checks changed",
-                      },
-                    }
-                  : {}),
-              },
-        ),
-      });
-      yield* harness.start;
-      expect(recall).toHaveBeenCalledOnce();
-      const input = recall.mock.calls[0]![0];
-      const original = projection.messages.find(
-        (m) => m.id !== "message-native-account-command" && m.text === input.query,
-      );
-      expect(original).toBeDefined();
-      expect(input.notification).toEqual(
-        notified
-          ? { source: { kind: "monitor" }, outcome: "updated", summary: "Checks changed" }
-          : undefined,
-      );
-      expect(input.turn?.messageId).toEqual(original!.id);
-    }),
-);
-
 effectIt.effect("copies the delivered summary receipt onto the handoff activity item", () =>
   Effect.gen(function* () {
+    const coordinator = fakeContextCoordinator();
     const harness = makeLocalCommandHarness({
       text: "Return to this provider",
       previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      contextCoordinator: {
+        ...coordinator.service,
+        hasContributors: () => Effect.succeed(false),
+        deliver: (_input, send) => send(""),
+        hasHandoffSummaries: Effect.succeed(true),
+        summarizeHandoff: () =>
+          Effect.succeed([
+            {
+              pluginId: "example/memory",
+              coveredItemIds: Array.from({ length: 8 }, (_, index) =>
+                TurnItemId.make(`receipt-item-${index + 16}`),
+              ),
+              text: `RECENT ${"r".repeat(1_200)}`,
+              isCurrent: Effect.succeed(true),
+            },
+          ]),
+      },
     });
     const projection = harness.projection();
     const targetRun = projection.runs.at(-1)!;
@@ -5865,7 +4384,6 @@ effectIt.effect("copies the delivered summary receipt onto the handoff activity 
     const interruptedRunId = RunId.make("interrupted-run");
     const peerThreadId = ProviderThreadId.make("peer-thread");
     const now = targetRun.requestedAt;
-    const summaryId = `summary:${"c".repeat(64)}`;
     const messages: Array<OrchestrationV2HistoricalMessage> = Array.from(
       { length: 30 },
       (_, index) => ({
@@ -5948,23 +4466,7 @@ effectIt.effect("copies the delivered summary receipt onto the handoff activity 
         })),
       ),
     );
-    yield* harness.start.pipe(
-      Effect.provideService(ConversationSummaryRuntime, {
-        stalledThreads: () => Effect.succeed([]),
-        hasPendingPass: () => Effect.succeed(false),
-        summarizeThread: () => Effect.succeed({ hasMore: false }),
-        forHandoff: () =>
-          Effect.succeed([
-            {
-              id: summaryId,
-              projectId: projection.thread.projectId,
-              threadId: projection.thread.id,
-              coveredItemIds: messages.slice(16, 24).map((entry) => entry.itemId),
-              text: `RECENT ${"r".repeat(1_200)}`,
-            },
-          ]),
-      }),
-    );
+    yield* harness.start;
     const start = harness.startRootRun.mock.calls.at(-1)![0];
     yield* start.session.startTurn({
       appThread: start.appThread,
@@ -5979,7 +4481,7 @@ effectIt.effect("copies the delivered summary receipt onto the handoff activity 
       modelSelection: start.modelSelection,
       runtimePolicy: start.runtimePolicy,
     });
-    const line = `Replaced earlier spans with ${summaryId}; read one with t3_conversation_summary_list and t3_conversation_summary_expand.`;
+    const line = "Replaced earlier items with a summary from the plugin example/memory.";
     const stored = harness.projection().contextHandoffs[0];
     const shown = harness.projection().turnItems.find((item) => item.type === "handoff");
     expect(stored?.summaryText).toBe(`Coverage.\n${line}`);

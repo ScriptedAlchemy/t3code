@@ -1,4 +1,3 @@
-import { part, plural } from "gt-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
@@ -51,8 +50,6 @@ interface ScopedSettingsEnvironment {
       readonly serverVersion?: string;
       readonly capabilities?: {
         readonly projectSettingsOverrides?: boolean | undefined;
-        readonly projectKnowledgeAssistedLearning?: boolean | undefined;
-        readonly projectKnowledgeCuration?: boolean | undefined;
         readonly pluginGenerationControls?: boolean;
       };
     };
@@ -252,57 +249,6 @@ export function scopedSettingsAreMixed(
   );
 }
 
-export function scopedAssistedLearningUnavailableReason(
-  environments: readonly Pick<ScopedSettingsEnvironment, "label" | "serverConfig">[],
-  resolve: M = mSource,
-): string | null {
-  const unsupported = environments.filter(
-    (environment) =>
-      environment.serverConfig?.environment?.capabilities?.projectKnowledgeAssistedLearning !==
-      true,
-  );
-  if (unsupported.length === 0) return null;
-  const labels = unsupported.map((environment) => environment.label).join(", ");
-  return unsupported.length < environments.length
-    ? resolve(
-        msg`Automatic memory is supported on only some selected environments. Update T3 Code on ${{
-          labels,
-        }}, or select a supported environment.`,
-      )
-    : resolve(
-        msg`${plural(
-          {
-            count: unsupported.length,
-          },
-          {
-            "=1": part`Automatic memory is not supported on ${{
-              labels,
-            }}. Update T3 Code on that environment.`,
-            other: part`Automatic memory is not supported on ${{
-              labels,
-            }}. Update T3 Code on those environments.`,
-          },
-        )}`,
-      );
-}
-
-export function scopedMemoryCurationUnavailableReason(
-  environments: readonly Pick<ScopedSettingsEnvironment, "label" | "serverConfig">[],
-  resolve: M = mSource,
-): string | null {
-  const unsupported = environments.filter(
-    (environment) =>
-      environment.serverConfig?.environment?.capabilities?.projectKnowledgeCuration !== true,
-  );
-  return unsupported.length === 0
-    ? null
-    : resolve(
-        msg`Memory curation needs a newer T3 Code server on ${{
-          labels: unsupported.map((environment) => environment.label).join(", "),
-        }}.`,
-      );
-}
-
 /**
  * Servers store the idle compaction mode differently by version, so selected
  * environments are compared by the mode each resolves to, and "Never" is offered
@@ -410,34 +356,6 @@ export function planScopedSettingsPatch(
   const clientPatch = Object.fromEntries(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
-  if (
-    serverPatch.enableAssistedLearning !== undefined ||
-    serverPatch.enableMemoryCuration !== undefined
-  ) {
-    const targetIds = new Set(
-      resolveScopedSettingsTargets(scope, connectedEnvironments).map(
-        (target) => target.environmentId,
-      ),
-    );
-    const selected = connectedEnvironments.filter((environment) =>
-      targetIds.has(environment.environmentId),
-    );
-    const unavailableReason =
-      (serverPatch.enableAssistedLearning !== undefined
-        ? scopedAssistedLearningUnavailableReason(selected)
-        : null) ??
-      (serverPatch.enableMemoryCuration !== undefined
-        ? scopedMemoryCurationUnavailableReason(selected)
-        : null);
-    if (unavailableReason !== null) {
-      return {
-        clientPatch,
-        hasClientWrite: Object.keys(clientPatch).length > 0,
-        serverWrites: [],
-        unavailableReason,
-      };
-    }
-  }
   const serverWrites: ScopedServerWrite[] =
     serverKeys.length === 0
       ? []

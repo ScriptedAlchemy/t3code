@@ -401,14 +401,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       protect("generateModelEvaluation", nativeGeneration.generateModelEvaluation(value)),
     generateReviewGuide: (value) =>
       protect("generateReviewGuide", nativeGeneration.generateReviewGuide(value)),
-    generateKnowledgeCandidates: (value) =>
-      protect("generateKnowledgeCandidates", nativeGeneration.generateKnowledgeCandidates(value)),
-    generateConversationSummary: (value) =>
-      protect("generateConversationSummary", nativeGeneration.generateConversationSummary(value)),
-    checkFactStanding: (value) =>
-      protect("checkFactStanding", nativeGeneration.checkFactStanding(value)),
-    curateProjectMemory: (value) =>
-      protect("curateProjectMemory", nativeGeneration.curateProjectMemory(value)),
     generateTranscriptionPostProcessing: (value) =>
       protect(
         "generateTranscriptionPostProcessing",

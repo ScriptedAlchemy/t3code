@@ -51,12 +51,6 @@ function mergeConfig(target: Config, source: Config): Config {
   return result;
 }
 
-export const runsIsolated = (operation: TextGenerationOperation) =>
-  operation === "generateModelEvaluation" ||
-  operation === "generateConversationSummary" ||
-  operation === "checkFactStanding" ||
-  operation === "curateProjectMemory";
-
 export const makeIsolatedGenerationEnvironment = Effect.fn(
   "OpenCode.makeBlindEvaluationEnvironment",
 )(

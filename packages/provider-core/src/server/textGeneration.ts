@@ -4,7 +4,6 @@ import type {
   ChatAttachment,
   ModelSelection,
   ModelEvaluationVerdict,
-  ProjectFactVerdict,
   ProjectId,
   ServerProviderAuth,
   PullRequestReviewGuide,
@@ -13,25 +12,11 @@ import type {
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type * as Schema from "effect/Schema";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
-import type {
-  ProjectMemoryCurationDecision,
-  ProjectMemoryCurationFact,
-} from "./textGenerationCuration.ts";
-export type {
-  ProjectMemoryCurationDecision,
-  ProjectMemoryCurationFact,
-} from "./textGenerationCuration.ts";
-export { validateProjectMemoryCuration } from "./textGenerationCuration.ts";
-import type {
-  ConversationSummaryPromptMessage,
-  FactStandingCheckStatement,
-  KnowledgeCandidatesPromptMessage,
-  ChangeProducer,
-  ThreadTitleForkSource,
-} from "./textGenerationPrompts.ts";
+import type { ChangeProducer, ThreadTitleForkSource } from "./textGenerationPrompts.ts";
 
 export interface CommitMessageGenerationInput {
   cwd: string;
@@ -132,63 +117,6 @@ export type ReviewGuideGenerationResult = Omit<
   "headSha" | "generatedAt" | "modelSelection"
 >;
 
-export interface KnowledgeCandidatesGenerationInput {
-  cwd: string;
-  runOutcome: "completed" | "failed" | "interrupted";
-  /** Finalized new evidence from one thread family, oldest first; `ref` is what citations name. */
-  messages: ReadonlyArray<KnowledgeCandidatesPromptMessage>;
-  modelSelection: ModelSelection;
-}
-
-export interface KnowledgeCandidatesGenerationResult {
-  candidates: ReadonlyArray<{
-    readonly kind: "decision" | "constraint" | "convention";
-    readonly content: string;
-    readonly entities: ReadonlyArray<string>;
-    readonly citations: ReadonlyArray<string>;
-  }>;
-}
-
-export interface FactStandingCheckInput {
-  /** An empty directory: the check must not see the repository or its instructions. */
-  cwd: string;
-  statements: ReadonlyArray<FactStandingCheckStatement>;
-  modelSelection: ModelSelection;
-}
-
-export interface FactStandingCheckResult {
-  /** One per statement, in order. */
-  verdicts: ReadonlyArray<ProjectFactVerdict>;
-}
-
-export interface ProjectMemoryCurationInput {
-  /** An empty directory keeps project-local configuration out of the curator. */
-  cwd: string;
-  modelSelection: ModelSelection;
-  facts: ReadonlyArray<ProjectMemoryCurationFact>;
-}
-
-export interface ProjectMemoryCurationResult {
-  decisions: ReadonlyArray<ProjectMemoryCurationDecision>;
-}
-
-export interface ConversationSummaryGenerationInput {
-  cwd: string;
-  /**
-   * Consecutive finalized source ranges, or consecutive summaries for a roll-up, oldest first;
-   * `ref` is what citations name.
-   */
-  messages: ReadonlyArray<ConversationSummaryPromptMessage>;
-  modelSelection: ModelSelection;
-}
-
-export interface ConversationSummaryGenerationResult {
-  statements: ReadonlyArray<{
-    readonly text: string;
-    readonly citations: ReadonlyArray<string>;
-  }>;
-}
-
 export interface TranscriptionPostProcessingInput {
   cwd: string;
   prompt: string;
@@ -229,22 +157,6 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
-
-  readonly generateKnowledgeCandidates: (
-    input: KnowledgeCandidatesGenerationInput,
-  ) => Effect.Effect<KnowledgeCandidatesGenerationResult, TextGenerationError>;
-
-  readonly generateConversationSummary: (
-    input: ConversationSummaryGenerationInput,
-  ) => Effect.Effect<ConversationSummaryGenerationResult, TextGenerationError>;
-
-  readonly checkFactStanding: (
-    input: FactStandingCheckInput,
-  ) => Effect.Effect<FactStandingCheckResult, TextGenerationError>;
-
-  readonly curateProjectMemory: (
-    input: ProjectMemoryCurationInput,
-  ) => Effect.Effect<ProjectMemoryCurationResult, TextGenerationError>;
 }
 
 export interface FeatureGenerationInput {
@@ -261,6 +173,9 @@ export interface ProviderTextGenerationRuntime extends ProviderTextGeneration {
   readonly supportedOperations: ReadonlyArray<TextGenerationOperation>;
   /** Filter the choices shown for consent and recheck the same restriction before dispatch. */
   readonly supportsFeatureGeneration?: (model: string, auth: ServerProviderAuth) => boolean;
+  /** Effective route and credential material, only when the driver can pin both at dispatch.
+   * The host signs this server-only value before including it in a consent revision. */
+  readonly featureGenerationRoute?: Redacted.Redacted<string>;
   /** Opt in only when one fresh, noninteractive, tool-less invocation runs the exact selected
    * model on this instance's own login, without model fallback or transport retries. Feature
    * providers call it directly; the application text generation facade never routes to it. */

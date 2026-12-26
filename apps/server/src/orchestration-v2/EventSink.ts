@@ -60,7 +60,6 @@ import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import { purgePluginDataEffect } from "../plugins/ProjectPluginData.ts";
 import * as RemovalGuards from "./RemovalGuards.ts";
-import { deliveryScrubEffect } from "../project/knowledge/deliveryScrubSchedule.ts";
 
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
@@ -541,7 +540,7 @@ const layerBase: Layer.Layer<
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
-      outcomes: { readonly runs: ReadonlyArray<RunOutcome>; readonly scrub: boolean },
+      outcomes: { readonly runs: ReadonlyArray<RunOutcome> },
     ) =>
       (events.some(
         ({ event }) => event.type === "run.updated" && event.payload.completedAt !== null,
@@ -550,9 +549,6 @@ const layerBase: Layer.Layer<
         : Effect.void
       ).pipe(
         Effect.andThen(runOutcomes.record(outcomes.runs)),
-        Effect.andThen(
-          outcomes.scrub ? effectOutbox.notifyAvailable(["maintenance"]) : Effect.void,
-        ),
         Effect.andThen(eventStore.publishCommitted(events)),
         Effect.andThen(publishLiveEvents(events)),
       );
@@ -836,31 +832,7 @@ const layerBase: Layer.Layer<
           )
             startingPolicyRuns.set(run.id, run);
         }
-        const removals = new Map<ProjectId, string>();
-        let start = 0;
-        for (const [index, stored] of storedEvents.entries()) {
-          const event = stored.event;
-          let removed = event.type === "thread.deleted";
-          if (event.type === "message.updated") {
-            const existing = yield* sql<{ text: string }>`
-              SELECT json_extract(payload_json, '$.text') AS text
-              FROM orchestration_v2_projection_messages WHERE message_id = ${event.payload.id}
-            `;
-            removed = existing.length > 0 && existing[0]!.text !== event.payload.text;
-          } else if (event.type === "run.updated" && event.payload.status === "rolled_back") {
-            const existing = yield* sql<{ status: string }>`
-              SELECT status FROM orchestration_v2_projection_runs WHERE run_id = ${event.payload.id}
-            `;
-            removed = existing[0]?.status !== "rolled_back";
-          }
-          if (!removed) continue;
-          yield* projectionStore.applyStoredEvents(storedEvents.slice(start, index + 1));
-          start = index + 1;
-          const thread = yield* projectionStore.getThread(event.threadId);
-          removals.set(thread.projectId, String(stored.sequence));
-        }
-        if (start < storedEvents.length)
-          yield* projectionStore.applyStoredEvents(storedEvents.slice(start));
+        yield* projectionStore.applyStoredEvents(storedEvents);
         // A policy-owned run leaves the queue only while its owner still holds the work.
         for (const starting of startingPolicyRuns.values()) {
           const run = yield* projectionStore.getRun(starting.threadId, starting.id);
@@ -876,12 +848,6 @@ const layerBase: Layer.Layer<
             );
           }
         }
-        if (removals.size > 0)
-          yield* effectOutbox.enqueue(
-            [...removals].map(([projectId, removalId]) =>
-              deliveryScrubEffect({ projectId, removalId }),
-            ),
-          );
         if (continuations !== undefined && continuationTriggers.length > 0)
           yield* continuations.capture(continuationTriggers);
         if (featureHooks?.recordHostEvents !== undefined && storedEvents.length > 0)
@@ -902,7 +868,7 @@ const layerBase: Layer.Layer<
           ]);
         }
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
-        return { runs: yield* runOutcomes.prepare(storedEvents), scrub: removals.size > 0 };
+        return { runs: yield* runOutcomes.prepare(storedEvents) };
       });
 
     // The enclosing write or commit span already traces this per-event projection merge.
@@ -1001,9 +967,7 @@ const layerBase: Layer.Layer<
           ),
         (events: ReadonlyArray<ProgressResult>) => {
           const committed = events.filter((event) => event !== undefined && "sequence" in event);
-          return committed.length > 0
-            ? publishStoredEvents(committed, { runs: [], scrub: false })
-            : Effect.void;
+          return committed.length > 0 ? publishStoredEvents(committed, { runs: [] }) : Effect.void;
         },
       );
 
@@ -1166,9 +1130,9 @@ const layerBase: Layer.Layer<
             input.events.length === 1 &&
             (yield* projectionStore.isNodeStored(event.payload))
           )
-            return { committed: [], outcomes: { runs: [], scrub: false } };
+            return { committed: [], outcomes: { runs: [] } };
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
-            return { committed: [], outcomes: { runs: [], scrub: false } };
+            return { committed: [], outcomes: { runs: [] } };
           }
           yield* checkThreadPolicyPins(input);
           // Check ownership in the same transaction that claims the native session.
@@ -1183,7 +1147,7 @@ const layerBase: Layer.Layer<
                 AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${imported.nativeThreadRef.nativeId}
               LIMIT 1
             `;
-            if (owners.length > 0) return { committed: [], outcomes: { runs: [], scrub: false } };
+            if (owners.length > 0) return { committed: [], outcomes: { runs: [] } };
           }
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
@@ -2189,7 +2153,7 @@ const layerBase: Layer.Layer<
               return {
                 receipt,
                 storedEvents: [],
-                outcomes: { runs: [], scrub: false },
+                outcomes: { runs: [] },
                 committed: true as const,
                 cancelledEffectIds: [],
               };
@@ -3128,7 +3092,7 @@ const layerBase: Layer.Layer<
               receipt: previous,
               replayed: true,
               events: [],
-              outcomes: { runs: [], scrub: false },
+              outcomes: { runs: [] },
               cancelled: [],
             };
           }
@@ -3368,13 +3332,7 @@ const layerBase: Layer.Layer<
           const event = yield* eventStore.appendProjectEvent(input.event);
           yield* projectStore.apply(event);
           if (event.type === "project.deleted") {
-            yield* effectOutbox.enqueue([
-              deliveryScrubEffect({
-                projectId: input.projectId,
-                removalId: String(event.sequence),
-              }),
-              purgePluginDataEffect(input.projectId),
-            ]);
+            yield* effectOutbox.enqueue([purgePluginDataEffect(input.projectId)]);
           }
           const receipt = { ...reserved, resultSequence: event.sequence };
           yield* commandReceipts.upsert(receipt);

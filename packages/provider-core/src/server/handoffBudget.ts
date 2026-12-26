@@ -258,14 +258,14 @@ export function handoffByteCap(tokenCap: number): number {
 
 // One UTF-8 byte per remaining token keeps the native context window reservation pessimistic.
 // It is not a tokenizer or a guarantee for arbitrary custom models.
-export function handoffBudgetAssumptions(input: {
+export function handoffBudget(input: {
   readonly tokenCap: number;
   readonly userText: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly nativeContextEstimate: number;
   readonly modelContextWindow?: number | undefined;
-}) {
+}): number {
   const usage = input.providerThread.contextUsage;
   const window = Math.min(
     input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
@@ -281,23 +281,10 @@ export function handoffBudgetAssumptions(input: {
     Math.max(16_000, usage == null ? Math.ceil(window / 4) : 0),
     Math.ceil(window / 2),
   );
-  const knowledgeAllowance = Math.max(
+  return Math.max(
     0,
     Math.min(handoffByteCap(input.tokenCap), window - native - current - headroom),
   );
-  return {
-    capacity: window,
-    occupancy: native,
-    requestSize: current,
-    headroom,
-    knowledgeAllowance,
-    tokenCap: input.tokenCap,
-    byteCap: handoffByteCap(input.tokenCap),
-  };
-}
-
-export function handoffBudget(input: Parameters<typeof handoffBudgetAssumptions>[0]): number {
-  return handoffBudgetAssumptions(input).knowledgeAllowance;
 }
 
 const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;

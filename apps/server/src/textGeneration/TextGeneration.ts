@@ -29,14 +29,6 @@ import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 export type {
-  ProjectMemoryCurationFact,
-  ProjectMemoryCurationDecision,
-  ProjectMemoryCurationInput,
-  ProjectMemoryCurationResult,
-  ConversationSummaryGenerationInput,
-  ConversationSummaryGenerationResult,
-  KnowledgeCandidatesGenerationInput,
-  KnowledgeCandidatesGenerationResult,
   BranchNameGenerationInput,
   BranchNameGenerationResult,
   CommitMessageGenerationInput,
@@ -69,7 +61,6 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
   operation: TextGenerationOperation,
   instanceId: ProviderInstanceId,
-  model?: string,
 ): Effect.fn.Return<ProviderInstance["textGeneration"], TextGenerationError> {
   const instance = yield* registry.getInstance(instanceId);
   if (!instance) {
@@ -81,27 +72,10 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
   if (!supports(instance, operation)) {
     return yield* new TextGenerationError({
       operation,
-      detail:
-        operation === "generateConversationSummary"
-          ? `Provider '${instanceId}' does not support isolated conversation summaries. Choose another model in Settings → Threads → Text generation.`
-          : `Provider '${instanceId}' does not support this text generation operation. Choose a model from a provider that supports it.`,
+      detail: `Provider '${instanceId}' does not support this text generation operation. Choose a model from a provider that supports it.`,
     });
   }
-  if (
-    operation === "generateKnowledgeCandidates" ||
-    operation === "checkFactStanding" ||
-    operation === "curateProjectMemory"
-  ) {
-    const snapshot = yield* instance.snapshot.getSnapshot;
-    if (exhaustedUsageWindow(snapshot, DateTime.toEpochMillis(yield* DateTime.now), model)) {
-      return yield* new TextGenerationError({
-        operation,
-        detail:
-          "Automatic memory skipped because the selected provider's usage allowance is exhausted.",
-      });
-    }
-  }
-  if (operation === "generateModelEvaluation" || operation === "curateProjectMemory") {
+  if (operation === "generateModelEvaluation") {
     const snapshot = yield* instance.snapshot.getSnapshot;
     if (
       !instance.enabled ||
@@ -114,9 +88,7 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
       return yield* new TextGenerationError({
         operation,
         detail:
-          operation === "curateProjectMemory"
-            ? "The selected memory model is unavailable. Choose an enabled, installed, authenticated provider that supports isolated memory curation."
-            : "The selected evaluator is unavailable. Choose an enabled, installed, authenticated provider that supports blind evaluation.",
+          "The selected evaluator is unavailable. Choose an enabled, installed, authenticated provider that supports blind evaluation.",
       });
     }
   }
@@ -245,11 +217,6 @@ export const make = Effect.gen(function* () {
   return TextGeneration.of({
     supportsOperation: Effect.fn("TextGeneration.supportsOperation")(
       function* (operation, instanceId) {
-        if (
-          operation === "curateProjectMemory" &&
-          (yield* textGenerators.runner(instanceId)) !== undefined
-        )
-          return true;
         const instance = yield* registry.getInstance(instanceId);
         return instance !== undefined && supports(instance, operation);
       },
@@ -301,53 +268,6 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generateReviewGuide({ ...input, modelSelection }),
       );
     }),
-    generateKnowledgeCandidates: Effect.fn("TextGeneration.generateKnowledgeCandidates")(
-      function (input) {
-        return resolveInstance(
-          registry,
-          "generateKnowledgeCandidates",
-          input.modelSelection.instanceId,
-          input.modelSelection.model,
-        ).pipe(
-          Effect.flatMap((textGeneration) => textGeneration.generateKnowledgeCandidates(input)),
-        );
-      },
-    ),
-    checkFactStanding: Effect.fn("TextGeneration.checkFactStanding")(function (input) {
-      return resolveInstance(
-        registry,
-        "checkFactStanding",
-        input.modelSelection.instanceId,
-        input.modelSelection.model,
-      ).pipe(Effect.flatMap((textGeneration) => textGeneration.checkFactStanding(input)));
-    }),
-    curateProjectMemory: Effect.fn("TextGeneration.curateProjectMemory")(function* (input) {
-      const textGenerator = yield* textGenerators.runner(input.modelSelection.instanceId);
-      const curator =
-        textGenerator === undefined
-          ? yield* resolveInstance(
-              registry,
-              "curateProjectMemory",
-              input.modelSelection.instanceId,
-              input.modelSelection.model,
-            )
-          : TextGenerationOperations.fromRunner("TextGenerator", textGenerator, {
-              supportsInvestigation: false,
-              supportsBlindEvaluation: true,
-            });
-      return yield* curator.curateProjectMemory(input);
-    }),
-    generateConversationSummary: Effect.fn("TextGeneration.generateConversationSummary")(
-      function (input) {
-        return resolveInstance(
-          registry,
-          "generateConversationSummary",
-          input.modelSelection.instanceId,
-        ).pipe(
-          Effect.flatMap((textGeneration) => textGeneration.generateConversationSummary(input)),
-        );
-      },
-    ),
     generateTranscriptionPostProcessing: Effect.fn(
       "TextGeneration.generateTranscriptionPostProcessing",
     )(function (input) {

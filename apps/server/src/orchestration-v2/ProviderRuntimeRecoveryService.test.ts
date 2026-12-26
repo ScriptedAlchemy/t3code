@@ -395,77 +395,6 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("schedules assisted learning for a run the restart interrupted", () => {
-  const threadId = ThreadId.make("thread_restart_learning");
-  const runId = RunId.make("run_restart_learning");
-  let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
-    null;
-  const projection = {
-    thread: { id: threadId, projectId: "project_restart_learning" },
-    runtimeRequests: [],
-    providerSessions: [],
-    providerThreads: [],
-    // An accepted provider turn; without one, recovery treats the prompt as unanswered.
-    providerTurns: [
-      { runAttemptId: RunAttemptId.make("attempt_restart_learning"), status: "running" },
-    ],
-    runs: [
-      {
-        id: runId,
-        status: "running",
-        activeAttemptId: RunAttemptId.make("attempt_restart_learning"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-      },
-    ],
-    attempts: [],
-    nodes: [],
-    subagents: [],
-    messages: [],
-    turnItems: [],
-  } as unknown as OrchestrationV2ThreadProjection;
-  const layer = ProviderRuntimeRecovery.layer.pipe(
-    Layer.provide(ServerSettings.layerTest({ enableAssistedLearning: true })),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getRecoveryThreadIds: () => Effect.succeed([threadId]),
-          getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-        }),
-        Layer.mock(EventSink.EventSinkV2)({
-          settleSteersAfterProcessLoss: () => Effect.succeed(0),
-          commitCommand: (input) => {
-            committedInput = input;
-            return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
-          },
-        }),
-        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
-        Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
-          runRecoveryOnce: Effect.succeed(false),
-        }),
-        Layer.mock(EffectOutbox.EffectOutboxV2)({
-          listByCommandId: () => Effect.succeed([]),
-          listUnsettledSteerThreadIds: () => Effect.succeed([]),
-          reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-        }),
-      ),
-    ),
-  );
-
-  return Effect.gen(function* () {
-    yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
-    // The effect id is derived from the run, so a job already queued for it coalesces.
-    assert.deepEqual(
-      committedInput?.effects.map((effect) => [effect.id, effect.request]),
-      [
-        [
-          `effect:project-knowledge.extract:${runId}`,
-          { type: "project-knowledge.extract", runId, runOutcome: "interrupted" },
-        ],
-      ],
-    );
-  }).pipe(Effect.provide(layer));
-});
-
 it.effect(
   "recovery closes a secret card but leaves link and feedback cards and an unread steer open",
   () => {
@@ -789,7 +718,7 @@ it.effect.each([
           : [],
   } as unknown as OrchestrationV2ThreadProjection;
   const layer = ProviderRuntimeRecovery.layer.pipe(
-    Layer.provide(ServerSettings.layerTest({ enableAssistedLearning: false })),
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({

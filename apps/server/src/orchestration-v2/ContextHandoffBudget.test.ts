@@ -1,12 +1,10 @@
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "effect-rstest";
 import {
-  ProjectId,
   EnvironmentId,
   MessageId,
   ContextHandoffId,
   NodeId,
-  ProjectFactId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -39,7 +37,7 @@ import {
   renderHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
-import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
+import { deliverContextHandoffs, type PluginHandoffSummary } from "./ContextHandoffDelivery.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ContextHandoff);
@@ -49,7 +47,7 @@ const threadId = ThreadId.make("thread:handoff");
 const thread = {
   lineage: { relationshipToParent: null, parentThreadId: null, rootThreadId: threadId },
 };
-const summaryScope = { projectId: ProjectId.make("project:handoff"), threadId };
+const fromPlugin = { pluginId: "example/memory", isCurrent: Effect.succeed(true) };
 const providerThread: OrchestrationV2ProviderThread = {
   id: ProviderThreadId.make("provider-thread:target"),
   driver: ProviderDriverKind.make("codex"),
@@ -813,11 +811,10 @@ describe("handoff delivery", () => {
             providerThread,
             budget: 16_000,
             alreadyDeliveredItemIds: new Set(),
-            summaries: () =>
+            pluginSummaries: () =>
               Effect.succeed([
                 {
-                  id: `summary:${"a".repeat(64)}`,
-                  ...summaryScope,
+                  ...fromPlugin,
                   coveredItemIds,
                   text: `Generated conversation summary with as-sent project evidence: ${"x".repeat(14_000)}`,
                 },
@@ -900,61 +897,27 @@ describe("handoff delivery", () => {
         const ids = (from: number, to: number) =>
           history.slice(from, to + 1).map((entry) => entry.itemId);
         const deliver = Effect.fn("test.deliverWithSummaries")(function* (
-          summaries: ReadonlyArray<{
-            readonly id: `summary:${string}`;
-            readonly projectId: ProjectId;
-            readonly threadId: ThreadId;
-            readonly coveredItemIds: ReadonlyArray<TurnItemId>;
-            readonly text: string;
-            readonly knowledgeFactIds?: ReadonlyArray<ProjectFactId>;
-          }>,
-          forgetDuringPreparation = false,
+          summaries: ReadonlyArray<PluginHandoffSummary>,
         ) {
           let verbatim: ReadonlyArray<TurnItemId> = [];
           let context = "";
           let summarized: ReadonlyArray<TurnItemId> = [];
-          let deliveredFactIds: ReadonlyArray<ProjectFactId> = [];
-          let currentSummaries = summaries;
-          const input = {
+          const delivery = yield* deliverContextHandoffs({
             handoffs: [source],
             providerThread,
             budget: 16_000,
             alreadyDeliveredItemIds: new Set<string>(),
-            summaries: () => Effect.sync(() => currentSummaries),
+            pluginSummaries: () => Effect.succeed(summaries),
             inject: (input: ProviderAdapter.ProviderAdapterHistoricalContext) => {
               verbatim = input.messages.map((entry) => entry.itemId);
               context = input.context;
               return Effect.succeed(native);
             },
-            onDelivered: (
-              _messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
-              factIds: ReadonlyArray<ProjectFactId>,
-            ) =>
-              Effect.sync(() => {
-                deliveredFactIds = factIds;
-              }),
             persist: (value: OrchestrationV2ContextHandoff) =>
               Effect.sync(() => {
                 summarized = value.delivery?.summarizedItemIds ?? [];
-                if (forgetDuringPreparation && value.delivery?.status === "pending")
-                  currentSummaries = summaries.map((summary) => ({
-                    ...summary,
-                    text: "Summary retained after forgetting its attached evidence.",
-                    knowledgeFactIds: [],
-                  }));
               }),
-          };
-          const preparation = yield* deliverContextHandoffs(input).pipe(Effect.result);
-          if (forgetDuringPreparation) {
-            assert.equal(preparation._tag, "Failure");
-            assert.equal(context, "");
-            assert.deepEqual(summarized, []);
-          } else assert.equal(preparation._tag, "Success");
-          const delivery =
-            preparation._tag === "Success"
-              ? preparation.success
-              : yield* deliverContextHandoffs(input);
-          if (!native) assert.deepEqual(deliveredFactIds, []);
+          });
           yield* delivery.revalidate;
           yield* delivery.delivered;
           return {
@@ -962,17 +925,13 @@ describe("handoff delivery", () => {
             verbatim,
             summarized,
             context,
-            summaryFactIds: delivery.summaryFactIds,
-            deliveredFactIds,
           };
         });
         const baseline = yield* deliver([]);
         const old = {
-          id: `summary:${"a".repeat(64)}` as const,
-          ...summaryScope,
+          ...fromPlugin,
           coveredItemIds: ids(1, 8),
           text: `OLD ${"o".repeat(8_000)}`,
-          knowledgeFactIds: [ProjectFactId.make("fact:old")],
         };
         const withOld = yield* deliver([old]);
         assert.deepEqual(
@@ -981,11 +940,9 @@ describe("handoff delivery", () => {
           "history that fit without summaries must still arrive",
         );
         const recent = {
-          id: `summary:${"b".repeat(64)}` as const,
-          ...summaryScope,
+          ...fromPlugin,
           coveredItemIds: ids(16, 23),
           text: `RECENT ${"r".repeat(1_200)}`,
-          knowledgeFactIds: [ProjectFactId.make("fact:recent")],
         };
         const chained = yield* deliver([recent, old]);
         assert.deepEqual(chained.summarized, ids(16, 23));
@@ -995,19 +952,6 @@ describe("handoff delivery", () => {
           [],
         );
         assert.isAbove(chained.represented.size, baseline.represented.size);
-        assert.deepEqual(baseline.summaryFactIds, []);
-        assert.deepEqual(withOld.summaryFactIds, []);
-        assert.deepEqual(chained.summaryFactIds, recent.knowledgeFactIds);
-        assert.deepEqual(chained.deliveredFactIds, recent.knowledgeFactIds);
-        const forgotten = yield* deliver([recent], true);
-        assert.notInclude(forgotten.context, "RECENT");
-        assert.include(
-          forgotten.context,
-          "Summary retained after forgetting its attached evidence.",
-        );
-        assert.deepEqual(forgotten.summarized, recent.coveredItemIds);
-        assert.deepEqual(forgotten.summaryFactIds, []);
-        assert.deepEqual(forgotten.deliveredFactIds, []);
         for (const delivery of [baseline, withOld, chained])
           assert.includeMembers([...delivery.verbatim], ids(24, 29), "the six newest messages");
       }),
@@ -1052,11 +996,10 @@ describe("handoff delivery", () => {
         // Room for the first request and the whole tail, and little else.
         budget: historyCost([older[0]!, ...tail], "c".repeat(600)) + 200,
         alreadyDeliveredItemIds: new Set(),
-        summaries: () =>
+        pluginSummaries: () =>
           Effect.succeed([
             {
-              id: `summary:${"c".repeat(64)}` as const,
-              ...summaryScope,
+              ...fromPlugin,
               coveredItemIds: older.slice(1).map((entry) => entry.itemId),
               text: `OLDER ${"s".repeat(1_600)}`,
             },
@@ -1141,7 +1084,7 @@ describe("handoff delivery", () => {
   it.effect.each([
     { native: true, label: "native" },
     { native: false, label: "inline" },
-  ])("restores old sender attribution before evidence and $label history budgeting", ({ native }) =>
+  ])("restores old sender attribution before $label history budgeting", ({ native }) =>
     Effect.gen(function* () {
       const unknown = message("item:unknown", "user", "Unverified legacy message");
       const savedMessages = [...messages, unknown];
@@ -1168,12 +1111,6 @@ describe("handoff delivery", () => {
                   : candidate,
             ),
           ),
-        evidence: (candidates) => {
-          assert.equal(candidates[0]?.provenance?.senderThreadId, "thread:coordinator");
-          const unverified = candidates.find((candidate) => candidate.itemId === unknown.itemId);
-          if (unverified !== undefined) assert.isTrue(unverified.senderUnknown);
-          return Effect.succeed(new Map([[messages[0]!.itemId, "AS-SENT EVIDENCE"]]));
-        },
         inject: (value) => {
           captured = value;
           return Effect.succeed(native);
@@ -1188,7 +1125,6 @@ describe("handoff delivery", () => {
       assert.include(text, "thread:coordinator");
       assert.include(text, "not a direct message from the human user");
       assert.include(text, "unknown sender");
-      assert.include(text, "AS-SENT EVIDENCE");
       assert.include(text, "Unverified legacy message");
       assert.isUndefined(savedMessages[0]?.provenance);
       assert.isUndefined(savedMessages[2]?.senderUnknown);
@@ -1326,16 +1262,11 @@ describe("handoff delivery", () => {
         },
       };
       let durable = original;
-      let views = 0;
       let injections = 0;
       const input = {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
-        onDelivered: () =>
-          Effect.sync(() => {
-            views++;
-          }),
         inject: () =>
           Effect.sync(() => {
             injections++;
@@ -1356,13 +1287,11 @@ describe("handoff delivery", () => {
       }).pipe(Effect.flip);
       assert.equal(refused, "generation retired");
       assert.equal(injections, 0);
-      assert.equal(views, 0);
       assert.deepEqual(durable, original);
       const delivered = yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
       yield* delivered.unsent;
       yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
       assert.equal(injections, 1);
-      assert.equal(views, 1);
       assert.equal(durable.delivery?.status, "injected");
     }),
   );
@@ -1430,113 +1359,6 @@ describe("handoff delivery", () => {
       assert.include(serialized, "item=item:three");
       assert.include(serialized, "run=run:next");
     }),
-  );
-
-  it.effect.each([false, true])(
-    "renders as-sent evidence once and honors forgetting during preparation (%s)",
-    (forgetDuringPreparation) =>
-      Effect.gen(function* () {
-        let durable = handoff;
-        let forgotten = false;
-        const evidenceRequests: Array<ReadonlyArray<string>> = [];
-        const viewed: Array<ReadonlyArray<string>> = [];
-        const injected: Array<ProviderAdapter.ProviderAdapterHistoricalContext> = [];
-        const input = {
-          providerThread,
-          budget: 2_500,
-          alreadyDeliveredItemIds: new Set<string>(),
-          evidence: (candidates: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
-            Effect.sync(() => {
-              evidenceRequests.push(candidates.map((candidate) => candidate.itemId));
-              return forgotten
-                ? new Map<string, string>()
-                : new Map([["item:one", "AS-SENT EXCERPT"]]);
-            }),
-          onDelivered: (selected: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
-            Effect.sync(() => {
-              viewed.push(selected.map((candidate) => candidate.itemId));
-            }),
-          inject: (value: ProviderAdapter.ProviderAdapterHistoricalContext) =>
-            Effect.sync(() => {
-              injected.push(value);
-              return true;
-            }),
-          persist: (value: OrchestrationV2ContextHandoff) =>
-            Effect.sync(() => {
-              durable = value;
-              if (forgetDuringPreparation && value.delivery?.status === "pending") forgotten = true;
-            }),
-        };
-        const preparation = yield* deliverContextHandoffs({
-          ...input,
-          handoffs: [durable, durable],
-        }).pipe(Effect.result);
-        if (forgetDuringPreparation) {
-          assert.equal(preparation._tag, "Failure");
-          if (preparation._tag === "Failure")
-            assert.equal(preparation.failure._tag, "ContextHandoffEvidenceChangedError");
-          assert.lengthOf(injected, 0);
-          assert.deepEqual(durable.delivery, handoff.delivery);
-          yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
-        } else assert.equal(preparation._tag, "Success");
-        const serialized = yield* encodeJson(
-          historyResponseItems(injected[0]!.messages, injected[0]!.context),
-        );
-        assert.equal(
-          serialized.split("AS-SENT EXCERPT").length - 1,
-          forgetDuringPreparation ? 0 : 1,
-        );
-        assert.equal(
-          injected[0]!.messages.find((item) => item.itemId === "item:one")?.text,
-          forgetDuringPreparation ? messages[0]!.text : `${messages[0]!.text}\n\nAS-SENT EXCERPT`,
-        );
-        assert.isAtMost(historyCost(injected[0]!.messages, injected[0]!.context), 2_500);
-        if (forgetDuringPreparation)
-          assert.equal(
-            durable.delivery?.estimatedTokens,
-            historyCost(injected[0]!.messages, injected[0]!.context),
-          );
-        assert.equal(durable.history?.messages[0]?.text, messages[0]!.text);
-        const reads = evidenceRequests.length;
-        yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
-        assert.lengthOf(injected, 1);
-        assert.equal(evidenceRequests.length, reads);
-        assert.deepEqual(evidenceRequests[0], ["item:one", "item:two"]);
-        assert.deepEqual(viewed, [["item:one", "item:two"]]);
-
-        // A native conversation that already holds the message never asks for its evidence.
-        const { inject: _inject, ...inline } = input;
-        const fresh = yield* deliverContextHandoffs({
-          ...inline,
-          handoffs: [handoff],
-          alreadyDeliveredItemIds: new Set(["item:one"]),
-        });
-        assert.notInclude(fresh.context, "AS-SENT EXCERPT");
-        assert.deepEqual(evidenceRequests.at(-1), ["item:two"]);
-        assert.lengthOf(viewed, 1);
-        yield* fresh.delivered;
-        assert.deepEqual(viewed.at(-1), ["item:two"]);
-
-        const oversized = yield* deliverContextHandoffs({
-          ...inline,
-          handoffs: [handoff],
-          evidence: () => Effect.succeed(new Map([["item:one", "x".repeat(5_000)]])),
-        });
-        assert.notInclude(oversized.context, messages[0]!.text);
-        assert.include(oversized.context, "Partial work");
-        assert.lengthOf(viewed, 2);
-        yield* oversized.delivered;
-        assert.deepEqual(viewed.at(-1), ["item:two"]);
-
-        const deferred = yield* deliverContextHandoffs({
-          ...input,
-          handoffs: [handoff],
-          deferInline: true,
-          inject: () => Effect.succeed(false),
-        });
-        yield* deferred.delivered;
-        assert.lengthOf(viewed, 3);
-      }),
   );
 
   it.effect.each([
@@ -1623,61 +1445,6 @@ describe("handoff delivery", () => {
     }),
   );
 
-  const summaryId = `summary:${"a".repeat(64)}` as const;
-  const summaryTools = "t3_conversation_summary_list and t3_conversation_summary_expand";
-
-  it.effect("names the summaries a delivery sent in the receipt, not in the prompt", () =>
-    Effect.gen(function* () {
-      const history = Array.from({ length: 30 }, (_, index) =>
-        message(`item:receipt-${index}`, index % 2 === 0 ? "user" : "assistant", "x".repeat(700)),
-      );
-      const covered = history.slice(16, 24).map((entry) => entry.itemId);
-      const source: OrchestrationV2ContextHandoff = {
-        ...handoff,
-        id: ContextHandoffId.make("handoff:summary-receipt"),
-        summaryText: [
-          "Coverage.",
-          `Some omitted items have conversation summaries; read one with ${summaryTools}.`,
-        ].join("\n"),
-        history: { messages: history, coverage: "Coverage.", omittedItems: 0 },
-      };
-      let durable = source;
-      let context = "";
-      const delivery = yield* deliverContextHandoffs({
-        handoffs: [source],
-        providerThread,
-        budget: 16_000,
-        alreadyDeliveredItemIds: new Set(),
-        summaries: () =>
-          Effect.succeed([
-            {
-              id: summaryId,
-              ...summaryScope,
-              coveredItemIds: covered,
-              text: `RECENT ${"r".repeat(1_200)}`,
-            },
-          ]),
-        inject: (input) => {
-          context = input.context;
-          return Effect.succeed(true);
-        },
-        persist: (value) =>
-          Effect.sync(() => {
-            durable = value;
-          }),
-      });
-      yield* delivery.delivered;
-      const line = `Replaced earlier spans with ${summaryId}; read one with ${summaryTools}.`;
-      assert.deepEqual(durable.delivery?.summaryIds, [summaryId]);
-      assert.equal(durable.summaryText, `Coverage.\n${line}`);
-      assert.notInclude(durable.summaryText, "RECENT");
-      // The delivered summary's own header names it and how to expand it.
-      assert.include(context, "RECENT");
-      assert.notInclude(context, "Replaced earlier spans");
-      assert.notInclude(context, "Not shown here");
-    }),
-  );
-
   it.effect("judges a plugin summary by its sources, not by its wording", () =>
     Effect.gen(function* () {
       const history = Array.from({ length: 30 }, (_, index) =>
@@ -1695,17 +1462,6 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set(),
-        // A saved summary with facts makes the delivery look saved summaries up again.
-        summaries: () =>
-          Effect.succeed([
-            {
-              id: summaryId,
-              ...summaryScope,
-              coveredItemIds: ids(12, 20),
-              text: "SAVED",
-              knowledgeFactIds: [ProjectFactId.make("fact:saved")],
-            },
-          ]),
         pluginSummaries: () =>
           Effect.sync(() => [
             {
@@ -1720,7 +1476,6 @@ describe("handoff delivery", () => {
             receipt = summaryText;
           }),
       });
-      assert.include(delivery.context, "SAVED");
       assert.include(delivery.context, "Wording 1");
       assert.include(receipt, "with a summary from the plugin example/memory.");
       yield* delivery.revalidate;
@@ -1729,169 +1484,6 @@ describe("handoff delivery", () => {
       const error = yield* Effect.flip(delivery.checkPluginSummaries);
       assert.deepEqual(error.stalePluginIds, ["example/memory"]);
     }),
-  );
-
-  it.effect("points at the summary holding an omitted tool result that was not sent", () =>
-    Effect.gen(function* () {
-      const omitted: OrchestrationV2HistoricalMessage = {
-        ...message("item:receipt-omitted", "assistant", `Command: vp test\n${"o".repeat(20_000)}`),
-        kind: "command_execution",
-      };
-      const kept = message("item:receipt-kept", "user", "kept");
-      const source: OrchestrationV2ContextHandoff = {
-        ...handoff,
-        id: ContextHandoffId.make("handoff:omitted-summary"),
-        summaryText: "Coverage.",
-        history: {
-          messages: [omitted, kept],
-          coverage: "Coverage.",
-          omittedItems: 0,
-        },
-      };
-      let durable = source;
-      let context = "";
-      const delivery = yield* deliverContextHandoffs({
-        handoffs: [source],
-        providerThread,
-        budget: 8_000,
-        alreadyDeliveredItemIds: new Set(),
-        summaries: () =>
-          Effect.succeed([
-            {
-              id: summaryId,
-              ...summaryScope,
-              coveredItemIds: [omitted.itemId],
-              text: "S".repeat(40_000),
-            },
-          ]),
-        inject: (input) => {
-          context = input.context;
-          return Effect.succeed(false);
-        },
-        persist: (value) =>
-          Effect.sync(() => {
-            durable = value;
-          }),
-      });
-      yield* delivery.delivered;
-      const line = `Some omitted items have conversation summaries; read one with ${summaryTools}.`;
-      assert.isUndefined(durable.delivery?.summaryIds);
-      assert.isAbove(delivery.uncoveredItems, 0);
-      assert.equal(durable.summaryText, `Coverage.\n${line}`);
-      assert.notInclude(durable.summaryText, summaryId);
-      assert.include(
-        context,
-        `Not shown here: item:receipt-omitted (command_execution: Command: vp test). ${summaryId} holds the original text; read it with t3_conversation_summary_expand({projectId:"project:handoff",threadId:"thread:handoff",summaryId:"${summaryId}"}).`,
-      );
-      assert.notInclude(context, "SSSS");
-    }),
-  );
-
-  const listCall = `t3_conversation_summary_list({projectId:"project:handoff",threadId:"thread:handoff"})`;
-  it.effect.each([
-    {
-      budget: 6_000,
-      tailCount: 0,
-      grows: false,
-      shown: ["item:many-19", "item:many-18", "item:many-17"],
-      line: `17 more summaries hold omitted items; list them with ${listCall}.`,
-    },
-    {
-      budget: 1_400,
-      tailCount: 0,
-      grows: false,
-      shown: [],
-      line: `Not shown here: 20 conversation summaries hold omitted items; list them with ${listCall}.`,
-    },
-    {
-      budget: 16_000,
-      tailCount: 50,
-      grows: false,
-      shown: [],
-      line: `Not shown here: 19 conversation summaries hold omitted items; list them with ${listCall}.`,
-    },
-    {
-      budget: 3_448,
-      tailCount: 50,
-      grows: true,
-      shown: [],
-      line: `Not shown here: 10 conversation summaries hold omitted items; list them with ${listCall}.`,
-    },
-  ])(
-    "still points at unsent summaries when their lines do not all fit: $budget",
-    ({ budget, tailCount, grows, shown, line }) =>
-      Effect.gen(function* () {
-        const indexText = (index: number) => (grows ? String(index).padStart(2, "0") : index);
-        const tools = Array.from({ length: grows ? 30 : 20 }, (_, index) => ({
-          ...message(
-            `item:many-${indexText(index)}`,
-            "assistant",
-            `Command: step ${index}\n${"o".repeat(8_000)}`,
-          ),
-          kind: "command_execution" as const,
-        }));
-        const tail =
-          tailCount === 0
-            ? [message("item:many-kept", "user", "kept")]
-            : Array.from({ length: tailCount }, (_, index) => ({
-                ...message(
-                  `item:tail-${indexText(index)}`,
-                  index % 2 === 0 ? "user" : "assistant",
-                  "k".repeat(grows ? 1 : 64),
-                ),
-                // Distinct runs keep the full source labels in this tight budget.
-                runId: RunId.make(`run:tail-${index}`),
-              }));
-        const idFor = (index: number) => `summary:${index.toString(16).padStart(64, "0")}`;
-        const source: OrchestrationV2ContextHandoff = {
-          ...handoff,
-          id: ContextHandoffId.make("handoff:many-unsent"),
-          summaryText: "Coverage.",
-          history: {
-            messages: [...tools, ...tail],
-            coverage: "Coverage.",
-            omittedItems: 0,
-          },
-        };
-        let injected = {
-          messages: [] as ReadonlyArray<OrchestrationV2HistoricalMessage>,
-          context: "",
-        };
-        const delivery = yield* deliverContextHandoffs({
-          handoffs: [source],
-          providerThread,
-          budget,
-          alreadyDeliveredItemIds: new Set(),
-          summaries: () =>
-            Effect.succeed(
-              (grows ? [...tools.slice(0, 9), tail[41]!] : tools.toReversed()).map(
-                (tool, index) => ({
-                  id: idFor(grows ? index : 19 - index),
-                  ...summaryScope,
-                  coveredItemIds: [tool.itemId],
-                  text: "S".repeat(40_000),
-                }),
-              ),
-            ),
-          inject: (input) => {
-            injected = input;
-            return Effect.succeed(false);
-          },
-          persist: () => Effect.void,
-        });
-        yield* delivery.delivered;
-        assert.include(injected.context, line);
-        assert.includeMembers(
-          injected.messages.map((entry) => entry.itemId),
-          tail.slice(-6).map((entry) => entry.itemId),
-        );
-        for (const index of [19, 18, 17, 16]) {
-          const named = `${idFor(index)} holds`;
-          if (shown.includes(`item:many-${index}`)) assert.include(injected.context, named);
-          else assert.notInclude(injected.context, named);
-        }
-        assert.isAtMost(historyCost(injected.messages, injected.context), budget);
-      }),
   );
 
   it.effect(
@@ -1905,19 +1497,17 @@ describe("handoff delivery", () => {
             "x".repeat(700),
           ),
         );
-        const firstId = `summary:${"c".repeat(64)}` as const;
-        const secondId = `summary:${"d".repeat(64)}` as const;
         let durable: OrchestrationV2ContextHandoff = {
           ...handoff,
           id: ContextHandoffId.make("handoff:redeliver"),
-          summaryText: "Coverage.",
+          summaryText: [
+            "Coverage.",
+            "Replaced earlier spans with summary:1; read one with t3_conversation_summary_expand.",
+            "Some omitted items have conversation summaries; read one with t3_conversation_summary_expand.",
+          ].join("\n"),
           history: { messages: history, coverage: "Coverage.", omittedItems: 0 },
         };
-        const deliver = (
-          summaryId: typeof firstId,
-          covered: ReadonlyArray<TurnItemId>,
-          nativeId: string,
-        ) =>
+        const deliver = (pluginId: string, covered: ReadonlyArray<TurnItemId>, nativeId: string) =>
           Effect.gen(function* () {
             const delivery = yield* deliverContextHandoffs({
               handoffs: [durable],
@@ -1931,11 +1521,11 @@ describe("handoff delivery", () => {
               },
               budget: 16_000,
               alreadyDeliveredItemIds: new Set(),
-              summaries: () =>
+              pluginSummaries: () =>
                 Effect.succeed([
                   {
-                    id: summaryId,
-                    ...summaryScope,
+                    ...fromPlugin,
+                    pluginId,
                     coveredItemIds: covered,
                     text: `OFFER ${"r".repeat(1_200)}`,
                   },
@@ -1949,20 +1539,19 @@ describe("handoff delivery", () => {
             yield* delivery.delivered;
           });
         yield* deliver(
-          firstId,
+          "example/first",
           history.slice(4, 12).map((entry) => entry.itemId),
           "native:first",
         );
-        assert.deepEqual(durable.delivery?.summaryIds, [firstId]);
+        const line = (pluginId: string) =>
+          `Coverage.\nReplaced earlier items with a summary from the plugin ${pluginId}.`;
+        assert.equal(durable.summaryText, line("example/first"));
         yield* deliver(
-          secondId,
+          "example/second",
           history.slice(16, 24).map((entry) => entry.itemId),
           "native:second",
         );
-        const line = `Replaced earlier spans with ${secondId}; read one with ${summaryTools}.`;
-        assert.equal(durable.summaryText, `Coverage.\n${line}`);
-        assert.deepEqual(durable.delivery?.summaryIds, [secondId]);
-        assert.notInclude(durable.summaryText, firstId);
+        assert.equal(durable.summaryText, line("example/second"));
       }),
   );
   // regression: #48992 Antigravity ran `/teamwork` and `/goal` quoted in inline handoff history as user commands.

@@ -12,7 +12,7 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
 
 OpenCode's native subagents inherit the parent thread's allowed T3 tools, but not
 T3's per-session tool guidance. T3 directs agents to use `delegate_task` for child
-work that needs project memory, conversation summaries, or code graph. Those
+work that needs code graph. Those
 delegated threads receive T3's tools and instructions before they start work.
 
 ## Local or external server
@@ -22,7 +22,7 @@ delegated threads receive T3's tools and instructions before they start work.
 - **Updating a local service**: When **Server URL** points to a local OpenCode background service (using its exact host/port—`127.0.0.1` for `0.0.0.0`, `[::1]` for `[::]`, not `localhost`), T3 Code upgrades the CLI and restarts the service (interrupting active turns; configure service env vars with `opencode service set env <name> <value>`). Other external servers must be restarted manually.
 
 A configured **Server URL**, including a localhost one, does not receive T3 Code's agent
-tools. Project memory, conversation summaries, code graph, delegation, and other T3 tools
+tools. Code graph, delegation, and other T3 tools
 are unavailable to the agent in that mode on both OpenCode 1.x and 2.x. Leave **Server URL**
 empty to use them.
 

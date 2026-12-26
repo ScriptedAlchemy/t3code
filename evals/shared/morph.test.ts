@@ -28,7 +28,7 @@ it.effect("times out when Morph response headers arrive but the body stalls", ()
     ).buffer;
     try {
       const result = yield* morphRunner()({
-        operation: "generateConversationSummary",
+        operation: "generateThreadTitle",
         cwd: "/project",
         modelSelection: { instanceId: ProviderInstanceId.make("morph"), model: "morph-test" },
         prompt: "Summarize the conversation.",

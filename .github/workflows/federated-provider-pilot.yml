@@ -212,8 +212,6 @@ on:
       - examples/secret-provider-fixture/**
       - packages/secret-provider-*/**
       - packages/plugin-api/**
-      - apps/server/src/project/knowledge/ProjectKnowledge*.ts
-      - apps/server/src/project/knowledge/recall*.ts
       - examples/plugin-thread-context/**
       - examples/plugin-browser-action/**
       - packages/provider-core/**
@@ -302,11 +300,6 @@ jobs:
 
       - name: Check the repository models and their counterexamples
         run: vp exec rs test run scripts/tla.test.ts
-
-      - name: Verify the default server recall planner
-        run: >-
-          vp exec rs test run apps/server/src/project/knowledge/ProjectKnowledge.test.ts
-          -t 'recall does not score with the holographic kernel|recall preserves trust order|automatic recall requires human support|a selected recall planner'
 
       - name: Verify provider context from two independent Node plugins
         run: |

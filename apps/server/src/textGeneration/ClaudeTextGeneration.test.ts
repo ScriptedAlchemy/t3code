@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { expect } from "@rstest/core";
 
@@ -143,6 +144,39 @@ const reviewGuideInput = {
 };
 
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
+  it.effect("proves a restartable feature route only with a pinned endpoint and credential", () =>
+    Effect.gen(function* () {
+      const env = {
+        T3CODE_CLAUDE_PIN_ROUTE: "1",
+        ANTHROPIC_BASE_URL: "https://fixture.invalid/api",
+        ANTHROPIC_AUTH_TOKEN: "fixture-token",
+      };
+      const config = decodeClaudeSettings({});
+      const { featureGenerationRoute } = yield* makeClaudeTextGeneration(config, env);
+      expect(featureGenerationRoute).toBeDefined();
+      expect(String(featureGenerationRoute)).not.toContain(env.ANTHROPIC_AUTH_TOKEN);
+      for (const changes of [
+        { T3CODE_CLAUDE_PIN_ROUTE: undefined },
+        { ANTHROPIC_AUTH_TOKEN: undefined },
+        { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
+        { CLAUDE_CODE_OAUTH_TOKEN: "other-account" },
+        { CLAUDE_CODE_USE_BEDROCK: "1" },
+      ]) {
+        const runtime = yield* makeClaudeTextGeneration(config, { ...env, ...changes });
+        expect(runtime.featureGenerationRoute).toBeUndefined();
+      }
+      for (const changes of [
+        { ANTHROPIC_BASE_URL: "https://fixture.invalid/other" },
+        { ANTHROPIC_AUTH_TOKEN: "replacement-token" },
+      ]) {
+        const runtime = yield* makeClaudeTextGeneration(config, { ...env, ...changes });
+        expect(Redacted.value(runtime.featureGenerationRoute!)).not.toBe(
+          Redacted.value(featureGenerationRoute!),
+        );
+      }
+    }),
+  );
+
   it.effect("reads a relative settings path for a review guide from the project folder", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -298,87 +332,6 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             );
           }),
       ),
-  );
-
-  it.effect("extracts and checks memory without checkout instructions or customizations", () =>
-    Effect.gen(function* () {
-      const isolation = {
-        cwdMustNotBe: process.cwd(),
-        argsMustContain: "--safe-mode --setting-sources",
-        // `--disallowedTools *` also blocks the tool Claude uses to return structured_output.
-        argsMustNotContain: "--bare\n--disallowedTools",
-      };
-      const modelSelection = {
-        instanceId: ProviderInstanceId.make("claudeAgent"),
-        model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
-      };
-      yield* withFakeClaudeEnv(
-        { ...isolation, output: JSON.stringify({ structured_output: { candidates: [] } }) },
-        (textGeneration) =>
-          textGeneration.generateKnowledgeCandidates({
-            cwd: process.cwd(),
-            modelSelection,
-            runOutcome: "completed",
-            messages: [
-              { ref: "M1", role: "user", text: "Use concise explanations in this project." },
-            ],
-          }),
-      );
-      const checked = yield* withFakeClaudeEnv(
-        {
-          ...isolation,
-          output: JSON.stringify({
-            structured_output: { results: [{ ref: 1, verdict: "standing", selfContained: true }] },
-          }),
-        },
-        (textGeneration) =>
-          textGeneration.checkFactStanding({
-            cwd: process.cwd(),
-            modelSelection,
-            statements: [{ kind: "convention", content: "Use concise explanations in Acme." }],
-          }),
-      );
-      expect(checked.verdicts).toEqual(["standing"]);
-      yield* withFakeClaudeEnv(
-        { ...isolation, output: JSON.stringify({ structured_output: { decisions: [] } }) },
-        (textGeneration) =>
-          textGeneration.curateProjectMemory({
-            cwd: process.cwd(),
-            modelSelection,
-            facts: [
-              {
-                id: "fact",
-                revision: 1,
-                kind: "convention",
-                content: "Acme uses pnpm.",
-                sources: [],
-                protected: false,
-              },
-            ],
-          }),
-      );
-    }),
-  );
-
-  it.effect("summarizes conversations without checkout instructions or customizations", () =>
-    withFakeClaudeEnv(
-      {
-        output: JSON.stringify({ structured_output: { statements: [] } }),
-        cwdMustNotBe: process.cwd(),
-        argsMustContain: "--safe-mode --setting-sources",
-        // `--disallowedTools *` also blocks the tool Claude uses to return structured_output.
-        argsMustNotContain: "--bare\n--disallowedTools",
-      },
-      (textGeneration) =>
-        textGeneration.generateConversationSummary({
-          cwd: process.cwd(),
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
-            model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
-          },
-          messages: [{ ref: "M1", role: "user", text: "Rename parseDate." }],
-        }),
-    ),
   );
 
   it.effect("isolates blind evaluation without disabling subscription authentication", () =>

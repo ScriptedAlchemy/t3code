@@ -3,7 +3,6 @@
  * The archive is the unit every runtime installer downloads, so nothing in it
  * may require Node, npm, or a compiler on the machine that unpacks it.
  */
-import { stageProjectMemory } from "./lib/project-memory-build.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -806,18 +805,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     platform: input.platform,
     arch: input.arch,
     companions: input.featureCompanions,
-  });
-  const rustArch = input.arch === "arm64" ? "aarch64" : "x86_64";
-  const rustSuffix =
-    input.platform === "mac"
-      ? "apple-darwin"
-      : input.platform === "win"
-        ? "pc-windows-msvc"
-        : "unknown-linux-gnu";
-  yield* stageProjectMemory({
-    repoRoot,
-    outputDir: path.join(contentDir, "project-memory"),
-    targets: [`${rustArch}-${rustSuffix}`],
   });
   yield* stageRuntimeExternals({
     repoRoot,

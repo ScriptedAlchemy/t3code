@@ -1,4 +1,3 @@
-import { ProjectKnowledgeContextChip } from "../projectKnowledge/ProjectKnowledgeContextChip";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -376,22 +375,6 @@ interface UserMessageContextRenderContext {
   locale: string | undefined;
 }
 
-function SentProjectKnowledgeContextChip(props: {
-  record: Extract<KnownComposerContextRecord, { kind: "project-knowledge" }>;
-  messageId: MessageId | undefined;
-  sourceThreadId: ThreadId | undefined;
-}) {
-  const { threadRef } = use(TimelineRowCtx);
-  // Messages folded in from another thread were delivered by that thread's run.
-  const threadId = props.sourceThreadId ?? threadRef?.threadId;
-  return (
-    <ProjectKnowledgeContextChip
-      record={props.record}
-      sent={threadId && props.messageId ? { threadId, messageId: props.messageId } : undefined}
-    />
-  );
-}
-
 function UnavailableUserMessageContextChip(props: UserMessageContextRenderContext) {
   return (
     <UnresolvedChip
@@ -409,20 +392,6 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
 >({
   requiredKinds: COMPOSER_CONTEXT_KINDS,
   handlers: [
-    {
-      kind: "project-knowledge",
-      canRender: (record) => record.kind === "project-knowledge",
-      render: (record, context) =>
-        record.kind === "project-knowledge" ? (
-          <SentProjectKnowledgeContextChip
-            record={record}
-            messageId={context.messageId}
-            sourceThreadId={context.sourceThreadId}
-          />
-        ) : (
-          <UnavailableUserMessageContextChip {...context} />
-        ),
-    },
     {
       kind: "mention",
       canRender: (record) => record.kind === "mention",

@@ -1,6 +1,5 @@
 import { FetchHttpClient } from "effect/http";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
-import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import * as Exit from "effect/Exit";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -166,7 +165,6 @@ const layerTest = Layer.mergeAll(
   ThreadCommandExecutor.layer,
   EffectOutbox.layer,
 ).pipe(
-  Layer.provide(Layer.mock(ProjectKnowledge.ProjectKnowledge)({})),
   Layer.provide(Layer.mock(ModelEvaluations.ModelEvaluations)({ enqueueRun: () => Effect.void })),
   Layer.provideMerge(RuntimeLayer.layerProjectService),
   Layer.provideMerge(Layer.merge(RuntimeLayer.layerProjectService, WorktreeSetupTracker.layer)),

@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -12,6 +13,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { type ClaudeSettings, TextGenerationError } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { stableStringify } from "@t3tools/shared/relaySigning";
 import { deepMerge } from "@t3tools/shared/Struct";
 
 import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
@@ -40,7 +42,12 @@ import {
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
-import { claudeRouteConflict, readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
+import {
+  CLAUDE_PINNED_ROUTE_ENV,
+  claudeRouteConflict,
+  customClaudeApiEndpointHost,
+  readClaudeUserSettings,
+} from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
@@ -93,10 +100,6 @@ const NO_SESSION_PERSISTENCE = "--no-session-persistence";
 // Source-only generation runs without the user's or checkout's customizations.
 const ISOLATED_OPERATIONS: ReadonlySet<TextGenerationOperations.Operation> = new Set([
   "generateModelEvaluation",
-  "generateKnowledgeCandidates",
-  "checkFactStanding",
-  "curateProjectMemory",
-  "generateConversationSummary",
   "generateFeature",
 ]);
 // Claude Code before 2.0.63 exits with this on stderr; those runs retry without the flag.
@@ -178,6 +181,16 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
+  const hasPinnedRoute =
+    claudeEnvironment.T3CODE_CLAUDE_PIN_ROUTE === "1" &&
+    customClaudeApiEndpointHost(claudeEnvironment.ANTHROPIC_BASE_URL) !== undefined &&
+    !claudeEnvironment.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
+    ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"].every(
+      (name) => !claudeEnvironment[name] || claudeEnvironment[name] === "0",
+    ) &&
+    Boolean(
+      claudeEnvironment.ANTHROPIC_AUTH_TOKEN?.trim() || claudeEnvironment.ANTHROPIC_API_KEY?.trim(),
+    );
   const scopedModelCatalog = modelCatalog.pipe(
     Effect.map((catalog) => scopeClaudeModelCatalog(catalog, claudeSettings.customModels)),
   );
@@ -619,9 +632,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
 
     const decodeOutput = Schema.decodeEffect(
       outputSchemaJson,
-      operation === "generateModelEvaluation" || operation === "curateProjectMemory"
-        ? { onExcessProperty: "error" }
-        : undefined,
+      operation === "generateModelEvaluation" ? { onExcessProperty: "error" } : undefined,
     );
     return yield* decodeOutput(envelope?.structured_output).pipe(
       Effect.catchTags({
@@ -648,6 +659,15 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         Effect.scoped(runClaudeJson(request)),
       { enforcesOutputSchema: true, supportsInvestigation: true, supportsBlindEvaluation: true },
     ),
+    ...(hasPinnedRoute && {
+      featureGenerationRoute: Redacted.make(
+        stableStringify(
+          Object.fromEntries(
+            CLAUDE_PINNED_ROUTE_ENV.map((name) => [name, claudeEnvironment[name]]),
+          ),
+        ),
+      ),
+    }),
     generateFeature,
   };
 });
