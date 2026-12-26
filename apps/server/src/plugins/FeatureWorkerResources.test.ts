@@ -147,6 +147,134 @@ describe("verified project worker resources", () => {
     ),
   );
 
+  describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("native code on macOS", () => {
+    const setupEngine = Effect.fn("FeatureWorkerResources.test.setupEngine")(function* () {
+      const context = yield* setup();
+      const { fs, path, sha, root, worker, add, prepare } = context;
+      const kept = path.join(root, "kept");
+      const engine = Effect.fnUntraced(function* (text: string) {
+        const bytes = encoder.encode(text);
+        return yield* add("addon", "engine.node.gz", NodeZlib.gzipSync(bytes), {
+          kind: "data",
+          gzip: { size: bytes.length, sha256: yield* sha(bytes) },
+        });
+      });
+      /** One server start: returns the staged path, which stays in use until `scope` closes. */
+      const start = Effect.fnUntraced(function* (
+        resource: FeatureProjectWorkerResource,
+        scope: Scope.Scope,
+      ) {
+        const prepared = yield* prepare([resource]).pipe(
+          Effect.provideService(Staging.KeptDirectory, kept),
+          Scope.provide(scope),
+        );
+        const file = yield* prepared.bind(worker, () => true, scope).dataPath("addon");
+        return { file, stage: path.basename(path.dirname(path.dirname(file))) };
+      });
+      const inode = (file: string) => fs.stat(file).pipe(Effect.map((info) => info.ino));
+      const stages = fs.readDirectory(kept);
+      return { ...context, kept, engine, start, inode, stages };
+    });
+
+    it.live("keeps one path across starts and replaces anything altered in between", () =>
+      live(
+        Effect.gen(function* () {
+          const { fs, path, root, engine, start, inode, stages } = yield* setupEngine();
+          const resource = yield* engine("engine one");
+          const { file, stage } = yield* Effect.scoped(
+            Effect.flatMap(Effect.scope, (scope) => start(resource, scope)),
+          );
+          const restart = Effect.scoped(
+            Effect.gen(function* () {
+              expect((yield* start(resource, yield* Effect.scope)).file).toBe(file);
+              expect(yield* fs.readFileString(file)).toBe("engine one");
+              expect((yield* fs.stat(file)).mode & 0o7777).toBe(0o400);
+              expect(yield* stages).toEqual([stage]);
+              return yield* inode(file);
+            }),
+          );
+          let current = yield* inode(file);
+          expect(yield* restart).toEqual(current);
+
+          const outside = path.join(root, "outside");
+          yield* fs.writeFileString(outside, "engine one", { mode: 0o400 });
+          const alterations = [
+            fs
+              .chmod(file, 0o600)
+              .pipe(
+                Effect.andThen(fs.writeFileString(file, "engine bad")),
+                Effect.andThen(fs.chmod(file, 0o400)),
+              ),
+            fs.chmod(file, 0o600),
+            fs.remove(file),
+            fs.remove(file).pipe(Effect.andThen(fs.symlink(outside, file))),
+            fs.remove(file).pipe(Effect.andThen(fs.link(outside, file))),
+            fs.writeFileString(path.join(path.dirname(file), "package.json"), "{}"),
+          ];
+          for (const alter of alterations) {
+            yield* alter;
+            const replaced = yield* restart;
+            expect(replaced).not.toEqual(current);
+            current = replaced;
+          }
+        }),
+      ),
+    );
+
+    it.live("removes an old engine only once no server uses it", () =>
+      live(
+        Effect.gen(function* () {
+          const { fs, path, kept, engine, start, stages } = yield* setupEngine();
+          const running = yield* Scope.fork(yield* Effect.scope);
+          const one = yield* engine("engine one");
+          const old = yield* start(one, running);
+          // A crash while writing leaves a partial stage, and uninstalling a plugin leaves its last one.
+          yield* fs.makeDirectory(path.join(kept, "partial-crashed", "resources"), {
+            recursive: true,
+          });
+          const uninstalled = path.join(kept, "uninstalled-engine");
+          yield* fs.makeDirectory(uninstalled);
+          yield* fs.utimes(uninstalled, 0, 0);
+
+          const two = yield* engine("engine two");
+          const updated = yield* Effect.scoped(
+            Effect.flatMap(Effect.scope, (scope) => start(two, scope)),
+          );
+          expect((yield* stages).sort()).toEqual([old.stage, updated.stage].sort());
+          expect(yield* fs.readFileString(old.file)).toBe("engine one");
+
+          yield* Scope.close(running, Exit.void);
+          yield* Effect.scoped(Effect.flatMap(Effect.scope, (scope) => start(two, scope)));
+          expect(yield* stages).toEqual([updated.stage]);
+        }),
+      ),
+    );
+
+    it.live("stages for one process when a running server holds an altered engine", () =>
+      live(
+        Effect.gen(function* () {
+          const { fs, path, staging, engine, start, inode } = yield* setupEngine();
+          const resource = yield* engine("engine one");
+          const scope = yield* Effect.scope;
+          const [first, second] = yield* Effect.all(
+            [start(resource, scope), start(resource, scope)],
+            {
+              concurrency: "unbounded",
+            },
+          );
+          expect(second).toEqual(first);
+          const held = yield* inode(first.file);
+          yield* fs.chmod(first.file, 0o600);
+          yield* fs.writeFileString(first.file, "engine bad");
+          const other = yield* start(resource, scope);
+          expect(other.file.startsWith(staging + path.sep)).toBe(true);
+          expect(yield* fs.readFileString(other.file)).toBe("engine one");
+          expect(yield* inode(first.file)).toEqual(held);
+        }),
+      ),
+    );
+  });
+
   it.live("stages a large engine without handing it to the system in one write", () =>
     live(
       Effect.gen(function* () {
@@ -192,7 +320,7 @@ describe("verified project worker resources", () => {
           { ...compressed, gzip: { size: bytes.length, sha256: badHash } },
         ]) {
           expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("integrity");
-          expect(yield* fs.readDirectory(staging)).toEqual([]);
+          expect((yield* fs.exists(staging)) ? yield* fs.readDirectory(staging) : []).toEqual([]);
         }
       }),
     ),
