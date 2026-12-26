@@ -59,7 +59,10 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(({ reason }) => new FeatureCheckoutIdentityError({ reason })));
     const root = yield* directory(checkout.root.path);
     const gitDir = yield* directory(checkout.gitDirectory.path);
-    const commonDir = yield* directory(checkout.common.path);
+    const commonDir =
+      checkout.common.path === checkout.gitDirectory.path
+        ? gitDir
+        : yield* directory(checkout.common.path);
     const key = [root, gitDir, commonDir]
       .flatMap(({ path, device, inode }) => [path, device, inode])
       .join("\0");
