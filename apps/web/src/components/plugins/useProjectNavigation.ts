@@ -20,7 +20,8 @@ import type {
   RegisteredWorkspacePanel,
 } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useLayoutEffect, useState } from "react";
 import { shallow } from "zustand/shallow";
 

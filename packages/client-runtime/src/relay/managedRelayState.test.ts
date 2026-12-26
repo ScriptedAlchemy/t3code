@@ -8,7 +8,7 @@ import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, rs } from "@rstest/core";
 
 import { hostRequestNotice, hostRequestPollMs } from "./hostRequestNotice.ts";

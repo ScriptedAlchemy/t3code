@@ -15,7 +15,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { fetch } from "expo/fetch";
 
 import { connectionAtomRuntime } from "../connection/runtime";

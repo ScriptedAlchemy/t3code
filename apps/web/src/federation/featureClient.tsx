@@ -59,7 +59,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, useLocale, useMessages, type M } from "gt-react";
 import {
   useInsertionEffect,

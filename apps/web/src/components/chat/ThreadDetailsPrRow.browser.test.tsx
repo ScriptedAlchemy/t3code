@@ -8,7 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { DraftId } from "~/composerDraftStore";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 

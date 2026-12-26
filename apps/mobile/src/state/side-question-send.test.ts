@@ -11,7 +11,8 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
@@ -156,9 +157,12 @@ rs.mock("./use-thread-selection", () => ({
 }));
 rs.mock("./use-thread-detail", () => ({
   useSelectedThreadProjection: () => null,
-  useSelectedQuietThreadStructure: () => null,
+  useSelectedThreadOutline: () => null,
+  useQuietThreadStructure: () => null,
+  useThreadStructureValue: (_ref: unknown, select: (structure: null) => unknown) => select(null),
   useSelectedThreadVisibleTurnItems: () => [],
-  useSelectedQuietVisibleTurnItems: () => [],
+  useQuietVisibleTurnItems: () => [],
+  useQuietVisibleTurnItemsValue: (_ref: unknown, select: (rows: never[]) => unknown) => select([]),
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
 rs.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));

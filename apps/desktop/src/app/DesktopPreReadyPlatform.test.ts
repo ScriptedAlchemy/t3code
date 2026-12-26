@@ -16,6 +16,7 @@ const {
   execFileSyncMock,
   readFileSyncMock,
   symlinkSyncMock,
+  readlinkSyncMock,
 } = rs.hoisted(() => ({
   appendSwitchMock: rs.fn(),
   getSwitchValueMock: rs.fn(),
@@ -28,6 +29,7 @@ const {
   execFileSyncMock: rs.fn(),
   readFileSyncMock: rs.fn(),
   symlinkSyncMock: rs.fn(),
+  readlinkSyncMock: rs.fn(),
 }));
 
 rs.mock("electron", () => ({
@@ -55,6 +57,7 @@ rs.mock("node:fs", () => ({
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
   symlinkSync: symlinkSyncMock,
+  readlinkSync: readlinkSyncMock,
 }));
 
 rs.mock("node:child_process", () => ({
@@ -77,6 +80,7 @@ describe("DesktopPreReadyPlatform", () => {
     execFileSyncMock.mockReset();
     readFileSyncMock.mockReset().mockReturnValue("{}");
     symlinkSyncMock.mockReset();
+    readlinkSyncMock.mockReset();
   });
 
   it.effect.each([
@@ -186,4 +190,32 @@ describe("DesktopPreReadyPlatform", () => {
       ).pipe(Effect.ensuring(Effect.sync(() => rs.unstubAllEnvs())));
     },
   );
+
+  it.effect("keeps the .deb entry on the link a running instance registered", () => {
+    rs.stubEnv("VITE_DEV_SERVER_URL", "");
+    getSwitchValueMock.mockReturnValue("");
+    const execPath = process.execPath;
+    process.execPath = "/opt/T3 Code (Beta)/t3code";
+    readlinkSyncMock.mockReturnValue(process.execPath);
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          DesktopPreReadyPlatform.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "/xdg" })),
+          ),
+        );
+        const entry = writeFileSyncMock.mock.calls.find(([path]) => path.endsWith(".desktop"))?.[1];
+        assert.include(String(entry), "Exec=/xdg/com.t3tools.T3Code/t3code %U");
+      }),
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.execPath = execPath;
+          rs.unstubAllEnvs();
+        }),
+      ),
+    );
+  });
 });

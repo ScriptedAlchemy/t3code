@@ -7,7 +7,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";

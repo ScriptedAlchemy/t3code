@@ -2,7 +2,8 @@ import { expect, it } from "effect-rstest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 // Load the entry in Node to catch import cycles that read a binding before initialization.
 it.live("loads the server module graph from its entry", () =>

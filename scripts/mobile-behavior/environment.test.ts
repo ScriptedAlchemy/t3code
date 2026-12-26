@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the TCP readiness regression binds an ephemeral listener.
 import * as Deferred from "effect/Deferred";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";

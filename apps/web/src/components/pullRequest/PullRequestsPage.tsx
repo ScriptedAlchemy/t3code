@@ -7,7 +7,8 @@ import {
   resetPullRequestHosts,
   type PullRequestHostRead,
 } from "@t3tools/client-runtime/pull-request-list-merge";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
@@ -1401,6 +1402,7 @@ export function PullRequestsPage() {
             search.host !== undefined
           }
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
+          searchErrors={answered?.errors ?? []}
           canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}

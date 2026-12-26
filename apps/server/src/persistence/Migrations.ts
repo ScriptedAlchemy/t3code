@@ -230,6 +230,9 @@ const migrationEntries = [
   [200, "WorkflowStepThreadIndexes", migrationProgram("core", 200)],
   [201, "ProviderAutoUpdateReleases", migrationProgram("core", 201)],
   [202, "ScheduledTaskCreatedFrom", migrationProgram("core", 202)],
+  [203, "ContextHandoffWindowIndex", migrationProgram("core", 203)],
+  [204, "ScopedMessageSearchThreadTriggers", migrationProgram("core", 204)],
+  [205, "RefreshEscapeSearchText", migrationProgram("core", 205)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -237,7 +240,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 78, 79, 80, 82, 98, 99, 102, 103, 105, 109, 111, 112, 122, 153, 156, 158, 163,
-  173, 177, 185, 187, 189, 192,
+  173, 177, 185, 187, 189, 192, 205,
 ]);
 
 // The item and event scans that a sequential read ahead of SQLite speeds up.
@@ -421,6 +424,9 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   200,
   201,
   202,
+  203,
+  204,
+  205,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(

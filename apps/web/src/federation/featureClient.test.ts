@@ -17,7 +17,7 @@ import type { FeatureReadScope } from "@t3tools/plugin-api/feature-client";
 import { defineFeatureSubscription } from "@t3tools/plugin-api/feature-subscription";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { type M, mSource } from "gt-react";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";

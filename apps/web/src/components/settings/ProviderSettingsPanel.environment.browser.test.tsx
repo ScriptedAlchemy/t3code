@@ -19,7 +19,8 @@ import {
   type ServerProviderPlugin,
   type UnifiedSettings,
 } from "@t3tools/contracts";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";

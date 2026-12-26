@@ -39,9 +39,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as McpSchema from "effect/ai/McpSchema";
 // oxlint-disable-next-line t3code/no-raw-mcp-registration -- Read the in-process server built by McpHttpServer.layerFeatureToolkit to exercise its installed tools.
-import { McpSchema, McpServer } from "effect/ai";
-import { HttpServer } from "effect/http";
+import * as McpServer from "effect/ai/McpServer";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import {

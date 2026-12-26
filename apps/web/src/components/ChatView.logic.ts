@@ -2,6 +2,7 @@ import {
   readProviderPreparationSelection,
   type ProviderInstanceConfigMap,
 } from "@t3tools/contracts";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -12,10 +13,6 @@ import {
   type OrchestrationV2ProviderTurn,
   type RunAttemptId,
 } from "@t3tools/contracts";
-import {
-  deriveLatestThreadRun,
-  deriveThreadRuntime,
-} from "@t3tools/client-runtime/state/thread-execution";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
@@ -32,6 +29,9 @@ import type {
   EnvironmentThread,
   EnvironmentThreadShell,
   ThreadStructure,
+  ThreadOutline,
+  ThreadRunSummary,
+  ThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/shell";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -674,6 +674,9 @@ export function getAntigravitySendBlockReason(
   resolve: MessageResolver = mSource,
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
+  if (isProviderCheckPending(provider)) {
+    return resolve(msg`Checking ${{ name: "Antigravity" }}.`);
+  }
   if (!provider.installed) {
     return resolve(msg("Install Antigravity in provider settings before sending."));
   }
@@ -1630,7 +1633,9 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */
     draftText: contents.replyTo
-      ? removeInlineContextReference(messageText, contents.replyTo.contextId).prompt.trimStart()
+      ? trimMessageText(
+          removeInlineContextReference(messageText, contents.replyTo.contextId).prompt,
+        )
       : messageText,
   };
 }
@@ -1807,15 +1812,19 @@ export function deriveComposerSendTitle(
 export function presentThreadShellFromProjection(
   environmentId: EnvironmentId,
   threadId: ThreadId,
-  projection: ThreadStructure,
+  projection: ThreadOutline,
   live: {
     readonly updatedAt: ThreadProjection["updatedAt"];
     readonly lastVisitedAt: ThreadProjection["thread"]["lastVisitedAt"];
+    readonly latestRun: ThreadRunSummary | null;
+    readonly runtime: ThreadStructureRuntime | null;
+    readonly itemCount: number;
+    readonly visibleItemCount: number;
   },
 ) {
-  const { updatedAt, lastVisitedAt } = live;
-  const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadRuntime({ ...projection, updatedAt });
+  const { updatedAt, lastVisitedAt, latestRun } = live;
+  const runtime =
+    live.runtime === null ? null : { ...live.runtime, updatedAt: DateTime.formatIso(updatedAt) };
   const pendingRuntimeRequest =
     projection.runtimeRequests.findLast((request) => request.status === "pending") ?? null;
   // Direct links can hydrate detail before the thread enters the shell index.
@@ -1844,8 +1853,8 @@ export function presentThreadShellFromProjection(
         projection.providerThreads.find(
           (thread) => thread.id === projection.thread.activeProviderThreadId,
         )?.goal ?? null,
-      itemCount: projection.turnItems.length,
-      visibleItemCount: projection.visibleTurnItems.length,
+      itemCount: live.itemCount,
+      visibleItemCount: live.visibleItemCount,
       updatedAt,
     }),
     latestRun,
@@ -1871,7 +1880,7 @@ export function hasThreadStartCheckpoint(
 }
 
 /** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
-export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
+export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null) {
   const available = new Map<RunId | null, number>();
   const providerThread = projection?.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,

@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
 import {
   CommandId,
   EnvironmentId,
@@ -9,7 +10,8 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "@rstest/core";
 
 import { render } from "../../../test/render";
@@ -61,7 +63,8 @@ const notice = (status: ThreadPolicyApproval["status"]): OrchestrationV2TurnItem
 function Banner({ status }: { readonly status: ThreadPolicyApproval["status"] }) {
   const item = useThreadPolicyRecoveryBanner({
     ...scope,
-    projection: { thread: { policy }, turnItems: [notice(status)] },
+    policy,
+    approvalPending: hasPendingPolicyApproval([notice(status)]),
   });
   return item && <ComposerBannerStack items={[item]} />;
 }

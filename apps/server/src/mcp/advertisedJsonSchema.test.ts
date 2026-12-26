@@ -1,6 +1,6 @@
 import { expect, it } from "effect-rstest";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import * as AgentRequests from "./AgentRequests.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
@@ -204,5 +204,18 @@ it("advertises null for t3_queue beforeRunId, which moves a queued message to th
   };
   expect(schema.properties.beforeRunId).toEqual({
     anyOf: [{ type: "string" }, { type: "null" }],
+  });
+});
+
+it("advertises null for the nested model selection ids t3_thread_import accepts as null", () => {
+  expect(
+    advertisedOptions(ProjectToolkit.tools.t3_thread_import, ["modelSelection"]),
+  ).toMatchObject({
+    properties: {
+      provider: { anyOf: [{ type: "string" }, { type: "null" }] },
+      instanceId: { anyOf: [{ type: "string" }, { type: "null" }] },
+      model: { type: "string" },
+    },
+    required: ["model"],
   });
 });

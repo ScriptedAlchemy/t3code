@@ -8,8 +8,8 @@ import {
   configuredSecretSources,
   secretProviderReferenceIsValid,
   secretProviderText,
+  supportsSecretReferences,
 } from "@t3tools/client-runtime/secret-request";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -45,8 +45,7 @@ export function useSecretSources(environmentId: EnvironmentId): ReadonlyArray<Se
   const messages = useMessages();
   const providers = useEnvironmentSettings(environmentId, (settings) => settings.secretProviders);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  if (!hasFeatureFlag(config, "secretProviders") || config?.secretReferences !== true)
-    return NO_SECRET_SOURCES;
+  if (config == null || !supportsSecretReferences(config)) return NO_SECRET_SOURCES;
   return configuredSecretSources(providers, messages, config, { includeUnavailable: true });
 }
 

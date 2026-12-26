@@ -2,7 +2,7 @@ import { type SettledAsyncResult, settlePromise } from "@t3tools/client-runtime/
 import type { UnconfirmedSideChatFork } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { CommandId, MessageId, ThreadId, type RuntimeMode } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { uuidv4 } from "../lib/uuid";
 import {

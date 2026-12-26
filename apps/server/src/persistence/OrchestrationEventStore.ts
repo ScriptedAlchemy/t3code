@@ -24,7 +24,7 @@ import type * as Statement from "effect/sql/Statement";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
-import { identity } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
@@ -35,6 +35,7 @@ import * as Stream from "effect/Stream";
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
 import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
 
+import { bumpDomainCoreRevision } from "./DomainCoreRevision.ts";
 import {
   toPersistenceDecodeError,
   toPersistenceSqlError,
@@ -110,6 +111,9 @@ export function evidenceRevisionSql(
     }
   )`;
 }
+/** One row per server run, in start order; its sequence is the log's head when that run began. */
+const EVENT_LOG_RUN_PREFIX = "event-log-run:";
+const RETAINED_EVENT_LOG_RUNS = 1_000;
 
 export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Event
   ? Event extends ApplicationProjectEvent
@@ -226,6 +230,10 @@ export class OrchestrationEventStore extends Context.Service<
       threadId?: ThreadId,
     ) => Effect.Effect<number, OrchestrationEventStoreError>;
 
+    readonly latestEvidenceSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+    readonly invalidateRetainedSteps: (
+      threadId: string,
+    ) => Effect.Effect<void, OrchestrationEventStoreError>;
     readonly latestApplicationSequence: Effect.Effect<number, OrchestrationEventStoreError>;
     readonly awaitApplicationChange: (
       afterSequence: number,
@@ -266,6 +274,18 @@ export class OrchestrationEventStore extends Context.Service<
       }>,
       OrchestrationEventStoreError
     >;
+
+    /** Names this server run's part of the log; clients keep it with the cursors they are sent. */
+    readonly eventLogId: string;
+
+    /**
+     * False when this log does not hold what the cursor's reader saw: the database was restored from
+     * a backup taken before it. A cursor without an id, from an older client, is trusted.
+     */
+    readonly holdsCursor: (cursor: {
+      readonly sequence: number;
+      readonly eventLogId: string | undefined;
+    }) => boolean;
 
     /** Unknown event types fail unless skipUnknownEventTypes logs and drops them; only client replay may opt in. */
     readonly readApplicationEvents: (input: {
@@ -600,6 +620,35 @@ const makeEventStore = Effect.gen(function* () {
   const threadWaiters: ProjectChangeWaiters = new Map();
   const executionWaiters: ProjectChangeWaiters = new Map();
   const shellChanges = makeShellChangeLog();
+  // Recorded before this run appends: a cursor from the previous run is good up to here, and one
+  // from a run this database never recorded belongs to a history a restore dropped.
+  const runs = yield* Effect.gen(function* () {
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_metadata (
+        projection_name, schema_version, last_sequence, updated_at
+      )
+      SELECT ${EVENT_LOG_RUN_PREFIX} || lower(hex(randomblob(8))), 1,
+        COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0),
+        ${DateTime.formatIso(yield* DateTime.now)}
+    `;
+    return yield* sql<{ readonly id: string; readonly startedAfter: number }>`
+      SELECT substr(projection_name, ${EVENT_LOG_RUN_PREFIX.length + 1}) AS id,
+        last_sequence AS "startedAfter"
+      FROM orchestration_v2_projection_metadata
+      WHERE projection_name LIKE ${`${EVENT_LOG_RUN_PREFIX}%`}
+      ORDER BY rowid
+    `;
+  }).pipe(sql.withTransaction, Effect.orDie);
+  const eventLogId = runs.at(-1)!.id;
+  const runEnds = new Map(
+    runs.map((run, index) => [run.id, runs[index + 1]?.startedAfter ?? Infinity] as const),
+  );
+  if (runs.length > RETAINED_EVENT_LOG_RUNS) {
+    yield* sql`
+      DELETE FROM orchestration_v2_projection_metadata
+      WHERE projection_name = ${EVENT_LOG_RUN_PREFIX + runs[0]!.id}
+    `.pipe(Effect.orDie);
+  }
   const promptHints = new Map<string, number>();
   const hasPromptReference = sql`orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'`;
@@ -947,7 +996,9 @@ const makeEventStore = Effect.gen(function* () {
     ).pipe(
       // Query the next page on the reader while this one decodes.
       Stream.bufferArray({ capacity: 1 }),
-      input?.skipUnknownEventTypes === true ? Stream.filterEffect(keepKnownEventTypeRow) : identity,
+      input?.skipUnknownEventTypes === true
+        ? Stream.filterEffect(keepKnownEventTypeRow)
+        : Function.identity,
       Stream.mapEffect((row) =>
         rowToV2StoredEvent(row).pipe(
           Effect.mapError(
@@ -1045,6 +1096,19 @@ const makeEventStore = Effect.gen(function* () {
       toPersistenceSqlError("OrchestrationEventStore.latestApplicationSequence:query"),
     ),
   );
+
+  // Retention reserves a sequence without emitting an application event. Evidence cursors
+  // must see that gap even if no one ever writes to this thread again.
+  const latestEvidenceSequence = Effect.gen(function* () {
+    const head = yield* latestApplicationSequence;
+    const [changes] = yield* sql<{ sequence: number | null }>`
+      SELECT MAX(sequence) AS sequence FROM orchestration_v2_execution_evidence_changes
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.latestEvidenceSequence")),
+    );
+    return Math.max(head, changes?.sequence ?? 0);
+  });
 
   const prunedThroughSequence = sql<{ readonly last_sequence: number }>`
     SELECT last_sequence FROM orchestration_v2_projection_metadata
@@ -1310,7 +1374,7 @@ const makeEventStore = Effect.gen(function* () {
         afterSequence < execution.coveredAfter)
     )
       return "stale";
-    const watermark = Math.max(prunedThrough, yield* latestApplicationSequence);
+    const watermark = Math.max(prunedThrough, yield* latestEvidenceSequence);
     if (afterSequence > watermark) return "ahead";
     if (afterSequence < prunedThrough) return "changed";
     if (afterSequence < watermark) {
@@ -1395,6 +1459,30 @@ const makeEventStore = Effect.gen(function* () {
       }
     });
 
+  // Called inside the retention write transaction. Reserve a gap in the AUTOINCREMENT
+  // stream so neither a caught-up cursor nor the next real event can reuse this revision.
+  const invalidateRetainedSteps = Effect.fn("OrchestrationEventStore.invalidateRetainedSteps")(
+    function* (threadId: string) {
+      const [row] = yield* sql<{ seq: number }>`
+        UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'orchestration_events' RETURNING seq
+      `;
+      if (!row)
+        return yield* Effect.die("Missing orchestration event sequence for retained thread");
+      const [owner] = yield* sql<{ project_id: ProjectId }>`
+        SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence, metadata_sequence)
+        VALUES (${threadId}, ${row.seq}, ${row.seq})
+        ON CONFLICT(thread_id) DO UPDATE SET sequence = excluded.sequence,
+          metadata_sequence = excluded.metadata_sequence
+      `;
+      yield* bumpDomainCoreRevision(sql, threadId);
+      if (owner) yield* sql.afterCommit(publishPrune(row.seq, owner.project_id));
+    },
+    Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.invalidateRetainedSteps")),
+  );
+
   const readScopeChanges: OrchestrationEventStore["Service"]["readScopeChanges"] = Effect.fn(
     "OrchestrationEventStore.readScopeChanges",
   )((input) =>
@@ -1454,7 +1542,9 @@ const makeEventStore = Effect.gen(function* () {
     ).pipe(
       // Query the next page on the reader while this one decodes.
       Stream.bufferArray({ capacity: 1 }),
-      input.skipUnknownEventTypes === true ? Stream.filterEffect(keepKnownEventTypeRow) : identity,
+      input.skipUnknownEventTypes === true
+        ? Stream.filterEffect(keepKnownEventTypeRow)
+        : Function.identity,
       Stream.mapEffect((row) =>
         rowToApplicationStoredEvent(row).pipe(
           Effect.mapError(
@@ -1515,6 +1605,8 @@ const makeEventStore = Effect.gen(function* () {
     getAgentReplayStats,
     getReplayStats,
     latestAgentSequence,
+    latestEvidenceSequence,
+    invalidateRetainedSteps,
     latestApplicationSequence,
     awaitApplicationChange,
     awaitProjectChange,
@@ -1524,6 +1616,9 @@ const makeEventStore = Effect.gen(function* () {
     linkedPullRequestRevision,
     readProjectChanges,
     readScopeChanges,
+    eventLogId,
+    holdsCursor: (cursor) =>
+      cursor.eventLogId === undefined || cursor.sequence <= (runEnds.get(cursor.eventLogId) ?? -1),
     readApplicationEvents: catchUpApplicationEvents,
     shellChangesAfter: (afterSequence) =>
       Effect.sync(() => shellChanges.changesAfter(afterSequence)),

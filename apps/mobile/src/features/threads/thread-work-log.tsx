@@ -11,7 +11,11 @@ import {
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
-import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
+import {
+  CommandOutputNotice,
+  ThreadCommandOutput,
+  useCommandOutputStreaming,
+} from "./thread-command-output";
 import {
   getQuestionAnswerHistory,
   userInputRequestQuestions,
@@ -58,7 +62,7 @@ import {
   type ToolActivityIcon,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -816,6 +820,10 @@ function ThreadWorkGroupList(props: {
         dataKey={props.groupId}
         keyExtractor={workLogRowKey}
         estimatedItemSize={props.rowSizing.estimatedRowHeight + WORK_ROW_GAP}
+        estimatedListSize={{ height, width: 0 }}
+        showImmediately={
+          initialScrollIndex === undefined && props.rowSizing.fixedRowHeight !== undefined
+        }
         getFixedItemSize={getFixedItemSize}
         initialScrollIndex={initialScrollIndex}
         recycleItems={false}
@@ -1352,7 +1360,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     <Animated.View
       layout={WORK_LOG_LAYOUT_TRANSITION}
       className="overflow-hidden"
-      {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
+      {...(!row.groupedToolDetail && isFreshRow(row.createdAt)
+        ? { entering: FadeIn.duration(200) }
+        : {})}
     >
       <WorkLogPressable
         trailing={
@@ -1706,6 +1716,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : null}
             {streamsOutput ? null : exitLine}
           </ScrollView>
+          {!streamsOutput &&
+          shownItem.type === "command_execution" &&
+          shownItem.savedOutputPath !== undefined ? (
+            <CommandOutputNotice path={shownItem.savedOutputPath} />
+          ) : null}
           {streamsOutput ? (
             <>
               <ThreadCommandOutput

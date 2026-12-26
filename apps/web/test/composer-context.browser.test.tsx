@@ -29,7 +29,7 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import type { TiptapEditorHTMLElement } from "@tiptap/react";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 import "~/index.css";

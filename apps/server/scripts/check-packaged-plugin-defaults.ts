@@ -23,11 +23,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { MinimumLogLevel } from "effect/References";
+import * as References from "effect/References";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { threadContextRelease } from "../../../examples/plugin-thread-context/src/release.ts";
 import { stageFixtureDistribution } from "../../../examples/provider-fixture/scripts/artifacts.ts";
@@ -201,7 +202,7 @@ const checkHost = Effect.fn("checkPackagedPluginHost")(function* (
     Layer.provideMerge(Layer.succeed(ServerConfig.ServerConfig, config)),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    Layer.provide(Layer.succeed(MinimumLogLevel, "Warn")),
+    Layer.provide(Layer.succeed(References.MinimumLogLevel, "Warn")),
   );
   const expected = [
     {

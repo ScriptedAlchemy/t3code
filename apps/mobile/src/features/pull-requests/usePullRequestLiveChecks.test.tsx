@@ -1,7 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { PullRequestChecks, PullRequestDetail } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, rs } from "@rstest/core";

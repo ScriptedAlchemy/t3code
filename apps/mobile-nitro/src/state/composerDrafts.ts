@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/thread-policy-approval";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
+  ForwardCompatibleArray,
   type ComposerContextRecord,
   EnvironmentId,
   ModelSelection,
@@ -16,10 +17,16 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  mergeSavedDraftAttachments,
+  readSavedDrafts,
+  UnreadableSavedDraft,
+} from "@t3tools/client-runtime/state/saved-drafts";
+import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
@@ -79,21 +86,29 @@ export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean 
   return draft === undefined || draft.text.trim() === "";
 }
 
-const DraftsDocument = Schema.Struct({
-  version: Schema.Literal(1),
-  drafts: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      text: Schema.String,
-      context: Schema.optional(OrchestrationMessageContext),
-      restoredMessages: Schema.optional(Schema.Array(RestoredHeldMessage)),
-      newChat: Schema.optionalKey(NewChat),
-      newChatPicks: Schema.optionalKey(NewChatPicks),
-    }),
-  ),
+const SavedDraft = Schema.Struct({
+  text: Schema.String,
+  context: Schema.optional(OrchestrationMessageContext),
+  restoredMessages: Schema.optional(Schema.Array(RestoredHeldMessage)),
+  newChat: Schema.optionalKey(NewChat),
+  newChatPicks: Schema.optionalKey(NewChatPicks),
 });
-const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(DraftsDocument));
-const encodeDocument = Schema.encodeUnknownSync(Schema.fromJsonString(DraftsDocument));
+const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      drafts: Schema.Record(Schema.String, draft),
+      unreadableDrafts: Schema.optionalKey(Schema.Array(UnreadableSavedDraft)),
+    }),
+  );
+const decodeDocument = Schema.decodeUnknownOption(draftsDocument(Schema.Unknown));
+const decodeDraft = Schema.decodeUnknownOption(SavedDraft);
+const encodeDocument = Schema.encodeUnknownSync(draftsDocument(SavedDraft));
+const decodeUnreadableFiles = Schema.decodeUnknownOption(
+  Schema.Struct({
+    newChatPicks: Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
+  }),
+);
 
 const state = Atom.make<{
   readonly drafts: Readonly<Record<string, ComposerDraft>>;
@@ -110,9 +125,23 @@ const unsentMessages = new Set<{
   readonly records: ReadonlyArray<ComposerContextRecord>;
 }>();
 
+// Drafts no composer can show. They are written back as they were read.
+let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
+
+function mergeNewChatPicks(
+  existing: ComposerDraft["newChatPicks"],
+  recovered: ComposerDraft["newChatPicks"],
+): ComposerDraft["newChatPicks"] {
+  if (!existing || !recovered) return existing ?? recovered;
+  return {
+    ...recovered,
+    ...existing,
+    attachments: mergeSavedDraftAttachments(existing.attachments, recovered.attachments),
+  };
+}
 
 function load() {
   loading ??= t3Platform()
@@ -122,13 +151,22 @@ function load() {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
-        for (const [key, draft] of Object.entries(document.value.drafts)) {
+        const read = readSavedDrafts(document.value, decodeDraft);
+        unreadableDrafts = read.unreadableDrafts;
+        for (const [key, draft] of read.drafts) {
+          const records = draft.context?.records ?? [];
+          const existing = saved[key];
+          const newChat = existing?.newChat ?? draft.newChat;
+          const restoredMessages = [
+            ...(existing?.restoredMessages ?? []),
+            ...(draft.restoredMessages ?? []),
+          ];
+          const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
-            text: draft.text,
-            records: draft.context?.records ?? [],
-            ...(draft.restoredMessages && { restoredMessages: draft.restoredMessages }),
-            ...(draft.newChat ? { newChat: draft.newChat, newChatFromCache: true } : {}),
-            ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+            ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
+            ...(newChat ? { newChat, newChatFromCache: true } : {}),
+            ...(newChatPicks ? { newChatPicks } : {}),
+            ...(restoredMessages.length ? { restoredMessages } : {}),
           };
         }
       }
@@ -195,7 +233,14 @@ function save() {
               ],
         ),
       );
-      return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
+      return t3Platform().writeCacheFile(
+        DRAFTS_FILE,
+        encodeDocument({
+          version: 1,
+          drafts,
+          ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+        }),
+      );
     })
     // A failed write leaves the draft in memory; the next edit writes again.
     .catch(() => undefined);
@@ -338,6 +383,12 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
     if (draft.newChatPicks) discardAttachmentFiles(draft.newChatPicks.attachments);
     delete drafts[key];
   }
+  unreadableDrafts = unreadableDrafts.filter(({ key, draft }) => {
+    if (!key.startsWith(`${environmentId}:`)) return true;
+    const files = decodeUnreadableFiles(draft);
+    if (Option.isSome(files)) discardAttachmentFiles(files.value.newChatPicks.attachments);
+    return false;
+  });
   appAtomRegistry.set(state, { ...current, drafts });
   scheduleSave();
 });

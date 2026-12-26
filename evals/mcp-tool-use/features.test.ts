@@ -3,7 +3,7 @@ import { assert, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { tlaRelease } from "../../apps/server/testkit/FeatureTools.ts";
 import {

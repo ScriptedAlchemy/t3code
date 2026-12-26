@@ -3,7 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 
 import type { PendingOrchestrationEffectV2 } from "../orchestration-v2/EffectOutbox.ts";
@@ -74,7 +74,7 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
     /** Rows whose owner cannot be read. They stay, and the log says so. */
     readonly unreadable?: Statement.Fragment;
     /** Runs in the transaction that deletes these rows. */
-    readonly beforeDelete?: (rows: Statement.Fragment) => Effect.Effect<unknown, SqlError>;
+    readonly beforeDelete?: (rows: Statement.Fragment) => Effect.Effect<unknown, SqlError.SqlError>;
   }> = [
     { name: "plugin_project_records", owner: ofProject },
     { name: "plugin_project_commits", owner: ofProject },

@@ -200,6 +200,9 @@ import m199 from "./Migrations/199_RunProviderInstanceIndex.ts";
 import m200 from "./Migrations/200_WorkflowStepThreadIndexes.ts";
 import m201 from "./Migrations/201_ProviderAutoUpdateReleases.ts";
 import m202 from "./Migrations/202_ScheduledTaskCreatedFrom.ts";
+import m203 from "./Migrations/203_ContextHandoffWindowIndex.ts";
+import m204 from "./Migrations/204_ScopedMessageSearchThreadTriggers.ts";
+import m205 from "./Migrations/205_RefreshEscapeSearchText.ts";
 import f134 from "./FederationMigrations/134_FeaturePluginState.ts";
 import f135 from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import f136 from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
@@ -429,6 +432,9 @@ export const core = new Map([
   [200, m200],
   [201, m201],
   [202, m202],
+  [203, m203],
+  [204, m204],
+  [205, m205],
 ]);
 
 export const federation = new Map([

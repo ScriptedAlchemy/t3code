@@ -1,9 +1,4 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderInstanceId,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -120,7 +115,6 @@ describe("settings scope navigation", () => {
       const mac = EnvironmentId.make("mac");
       const serverConfig = {
         environment: { capabilities: {} },
-        settings: { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled: true },
       };
       const machines = [
         {
@@ -131,7 +125,7 @@ describe("settings scope navigation", () => {
         },
         { environmentId: mac, label: "Mac", connection: { phase: "connected" }, serverConfig },
       ] as const;
-      const tools = getToolsSettingsEnvironments(machines, new Set([offline, mac]), []);
+      const tools = getToolsSettingsEnvironments(machines, new Set([offline, mac]));
       for (const [search, primary] of [
         [{ machine: offline }, mac],
         [{}, offline],

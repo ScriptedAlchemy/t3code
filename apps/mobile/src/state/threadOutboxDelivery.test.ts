@@ -7,7 +7,7 @@ import {
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { editPendingThreadMessage } from "./edit-pending-thread-message";
 import { beginQueuedRunEdit, queuedEditDraftKey } from "./queued-run-edit";
 import {

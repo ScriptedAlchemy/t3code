@@ -18,7 +18,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as AgentRequest from "../persistence/AgentRequest.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
-import { threadNotFound } from "./threadAccess.ts";
+import { targetRequired, threadNotFound } from "./threadAccess.ts";
 
 export class ThreadMetadataMcpService extends Context.Service<
   ThreadMetadataMcpService,
@@ -128,10 +128,7 @@ const make = Effect.gen(function* () {
 
     const threadId = input.threadId ?? scope.thread?.threadId;
     if (threadId === undefined) {
-      return yield* failure(
-        "target_required",
-        "Pass threadId: this MCP client is not running inside a T3 thread.",
-      );
+      return yield* targetRequired(scope, "threadId");
     }
     const shell = yield* threadManagement
       .getThreadShell(threadId)

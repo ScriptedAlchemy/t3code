@@ -65,6 +65,24 @@ const decodeRetryHint = Schema.decodeUnknownOption(
     }),
   ),
 );
+const decodeEventValue = Schema.decodeUnknownResult(OpenCodeEvent);
+const decodeCompactionFrame = Schema.decodeUnknownResult(
+  Schema.fromJsonString(
+    Schema.StructWithRest(
+      Schema.Struct({
+        type: Schema.Literals(["session.compaction.started", "session.compaction.ended"]),
+        data: Schema.Record(Schema.String, Schema.Unknown),
+      }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+/** Live compactions lack `recent` for the reason `fillCompactionRecents` gives. */
+const decodeCompactionEvent = (text: string) =>
+  Result.flatMap(decodeCompactionFrame(text), (frame) =>
+    decodeEventValue({ ...frame, data: { recent: "", ...frame.data } }),
+  );
 const decodeEnvelope = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -120,7 +138,9 @@ const readEvents = HttpClient.HttpClient.pipe(
       Stream.decodeText,
       Stream.pipeThroughChannel(Sse.decode()),
       Stream.filterMapEffect((frame) => {
-        const decoded = decodeEvent(frame.data);
+        const decoded = Result.orElse(decodeEvent(frame.data), () =>
+          decodeCompactionEvent(frame.data),
+        );
         if (Result.isFailure(decoded)) return undecodable(frame.data);
         const event = decoded.success;
         const hint =

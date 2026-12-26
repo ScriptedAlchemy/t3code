@@ -3,7 +3,7 @@ import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-m
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { buildEnrichedModelReferences } from "../lib/enrichedLinkPresentation";
 import type { SelectableMarkdownModel } from "../native/SelectableMarkdownText.types";

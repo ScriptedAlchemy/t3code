@@ -3,9 +3,11 @@ import type { ProviderInstallationError } from "@t3tools/plugin-api/installation
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import { identity } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
-import { Argument, Command, Flag } from "effect/cli";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as CliError from "effect/cli/CliError";
 
 import {
@@ -59,7 +61,7 @@ const run = Effect.fn("plugins.run")(function* (
   const result = yield* withCatalog(configuredBaseDir, ({ exclusive }) =>
     Effect.flatMap(ProviderPluginInstaller.ProviderPluginInstaller, use).pipe(
       Effect.provideService(ProviderAccountMode, allowAccounts ? "allow" : "refuse"),
-      access === "change" ? exclusive : identity,
+      access === "change" ? exclusive : Function.identity,
     ),
   );
   yield* Console.log(formatStatus(result));
@@ -190,7 +192,7 @@ const runFeature = Effect.fn("plugins.feature.run")(function* <R>(
 ) {
   const result = yield* withCatalog(configuredBaseDir, ({ exclusive }) =>
     Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
-      access === "change" ? exclusive : identity,
+      access === "change" ? exclusive : Function.identity,
     ),
   );
   yield* Console.log(typeof result === "string" ? result : formatFeatureStatus(result));

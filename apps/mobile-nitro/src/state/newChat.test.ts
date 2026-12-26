@@ -1,6 +1,6 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, rs } from "@rstest/core";
 
 const { enqueueNewChat, restoreDraftAttachments } = rs.hoisted(() => ({

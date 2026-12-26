@@ -35,7 +35,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as TestClock from "effect/testing/TestClock";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";

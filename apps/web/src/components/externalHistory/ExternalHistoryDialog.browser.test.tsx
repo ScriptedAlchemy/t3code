@@ -9,7 +9,9 @@ import {
   type ExternalHistoryResponse,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 import { render } from "../../../test/render";

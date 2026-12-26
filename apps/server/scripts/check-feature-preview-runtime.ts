@@ -32,8 +32,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Command from "effect/cli/Command";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as McpSchema from "effect/ai/McpSchema";
 // oxlint-disable-next-line t3code/no-raw-mcp-registration -- The proof only calls tools registered by McpHttpServer.
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpServer from "effect/ai/McpServer";
 import * as Context from "effect/Context";
 import * as SqlClient from "effect/sql/SqlClient";
 import { acquirePreviewArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
@@ -49,7 +50,7 @@ import {
   peekabooPoint,
   peekabooWindow,
 } from "../../../examples/plugin-thread-context/src/peekabooWindow.ts";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";

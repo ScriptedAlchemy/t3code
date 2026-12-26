@@ -28,7 +28,7 @@ import type { BrowserUiPluginSelection } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { setLocale } from "gt-react";
 import { use } from "react";
 import { expect, it, rs } from "@rstest/core";

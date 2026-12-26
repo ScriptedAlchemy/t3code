@@ -6,7 +6,7 @@ import {
   type ServerConfig,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -85,6 +85,7 @@ rs.mock("../threads/thread-settings-options", () => ({
 rs.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 rs.mock("../../components/ui/AppText", () => ({ AppText: Children }));
 rs.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+rs.mock("../../components/ui/Notice", () => ({ Notice: () => null }));
 rs.mock("../../components/ui/Button", () => ({
   Button: ({
     label,

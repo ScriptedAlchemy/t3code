@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import type { RegisteredContextCodec } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { BookOpenIcon, SearchIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";

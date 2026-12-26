@@ -17,7 +17,7 @@ import {
   type BrowserContributionScope,
 } from "@t3tools/plugin-api/ui";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useLocale } from "gt-react";
 import {
   useEffect,

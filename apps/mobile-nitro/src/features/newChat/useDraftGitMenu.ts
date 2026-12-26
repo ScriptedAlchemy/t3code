@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { compactBranchLabel } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -7,7 +8,8 @@ import {
   vcsActionLabelText,
 } from "@t3tools/client-runtime/state/vcs";
 import { AuthSourceControlWriteScope, type VcsStatusResult } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -21,11 +23,7 @@ import { vcsActionManager, vcsEnvironment } from "../../state/vcs.ts";
 import type { HeaderMenu } from "../../ui/NavigationBar.tsx";
 import { alert, hideToast, showToast } from "../../ui/uikit.ts";
 import { openExistingPullRequest } from "../thread/git/threadGit.ts";
-import {
-  compactBranchLabel,
-  compactStatus,
-  quickActionIcon,
-} from "../thread/git/useThreadGitMenu.ts";
+import { compactStatus, quickActionIcon } from "../thread/git/useThreadGitMenu.ts";
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 

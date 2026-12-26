@@ -15,7 +15,7 @@ import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { createHostFeatureClient } from "~/federation/featureClient";

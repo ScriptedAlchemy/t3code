@@ -42,7 +42,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";

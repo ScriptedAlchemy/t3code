@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { fetchSessionState } from "./auth";
 import * as PrimaryEnvironmentHttpClient from "./httpClient";

@@ -14,7 +14,8 @@ import {
   type PluginPreviewImageStatus,
 } from "../preview/pluginPreviewImage.ts";
 import type { DeviceHubAccess } from "../device/hubAccess.ts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,

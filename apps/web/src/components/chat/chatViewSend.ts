@@ -15,7 +15,7 @@ import {
   heldMessageMissingFromDraft,
   type RestorableHeldMessage,
 } from "@t3tools/client-runtime/thread-policy-approval";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
   isAtomCommandOutcomeUnknown,

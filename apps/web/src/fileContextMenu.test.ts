@@ -31,6 +31,7 @@ rs.mock("./state/session", () => ({
   ...actual1Session,
   useEnvironmentScope: () => true,
 }));
+rs.mock("./components/files/useFileCopy", () => ({ useFileCopy: () => null }));
 rs.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
 rs.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));
 rs.mock("./remoteOpen", () => ({

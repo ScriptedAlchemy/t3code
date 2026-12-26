@@ -10,7 +10,7 @@ import {
   ThreadPolicySelection,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import type { ParseOptions } from "effect/SchemaAST";
+import type * as SchemaAST from "effect/SchemaAST";
 import * as SchemaParser from "effect/SchemaParser";
 
 import { ProviderPluginRelease } from "./release.ts";
@@ -303,7 +303,7 @@ export function toFeatureUiRelease(release: InstalledFeatureRelease): BrowserUiP
 
 export function decodeFeaturePluginSelection(
   input: unknown,
-  options?: ParseOptions,
+  options?: SchemaAST.ParseOptions,
 ): FeaturePluginSelection {
   const selection = decodeSelection(input, options);
   validateSelectedFeatures(selection);

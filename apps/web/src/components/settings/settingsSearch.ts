@@ -2,11 +2,8 @@ import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  ExecutionEnvironmentCapabilities,
-  ServerSettings,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ExecutionEnvironmentCapabilities } from "@t3tools/contracts";
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   sourceControlClients,
@@ -17,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
+import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import { PEEKABOO_PLUGIN_ID } from "./pluginCatalog.logic";
@@ -84,6 +82,7 @@ export interface SettingsSearchItem {
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
+  readonly deleteOldToolCallsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly pluginsOnly?: boolean;
@@ -103,6 +102,7 @@ export interface SettingsSearchAvailability {
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
+  readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -729,28 +729,20 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "mcp-gateway-beta",
-    title: msg("MCP gateway"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
-  },
-  {
-    id: "simlock-hosts",
-    title: msg("Simlock device hosts (alpha)"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [
-      msg("beta alpha simlock callstack simulator emulator ios android pool lease gateway"),
-    ],
-  },
-  {
     id: "worktree-fast-checkout",
     title: msg("Fast worktree checkout"),
     to: "/settings/labs",
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+  },
+  {
+    id: "delete-old-tool-calls",
+    title: msg("Delete old tool calls"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    deleteOldToolCallsOnly: true,
+    searchTerms: [msg("beta database size disk storage cleanup retention tool output reasoning")],
   },
   {
     id: "voice-transcription-destination",
@@ -976,6 +968,7 @@ const SETTINGS_SEARCH_ITEMS = [
       msg(
         "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
       ),
+      ...languageSearchTerms(SUPPORTED_LOCALES),
     ],
   },
   {
@@ -1075,6 +1068,12 @@ const SETTINGS_SEARCH_ITEMS = [
         "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
       ),
     ],
+  },
+  {
+    id: "file-link-open-target",
+    title: msg("Open file links in"),
+    to: "/settings/chat",
+    searchTerms: [msg("click file path chip preview dialog popup modal right panel side panel")],
   },
   {
     id: "provider-update-checks",
@@ -2016,37 +2015,20 @@ interface ToolsEnvironment {
     readonly environment: {
       readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "peekabooAccess">;
     };
-    readonly settings: ServerSettings;
   } | null;
 }
 
 export function getToolsSettingsEnvironments(
   environments: readonly ToolsEnvironment[],
   writable: ReadonlySet<EnvironmentId>,
-  failures: readonly { readonly environmentId: EnvironmentId }[],
 ) {
   const peekaboo: EnvironmentId[] = [];
   const mcp: EnvironmentId[] = [];
   for (const { environmentId, connection, serverConfig } of environments) {
     if (connection.phase !== "connected" || !serverConfig) continue;
-    const {
-      environment: { capabilities },
-      settings,
-    } = serverConfig;
-    if (writable.has(environmentId) && capabilities.peekabooAccess) peekaboo.push(environmentId);
-    // A removed agent server still needs a way back in.
-    if (
-      settings.mcpGatewayEnabled ||
-      settings.disabledAgentMcpServers.length > 0 ||
-      Object.keys(settings.mcpServers).length > 0 ||
-      settings.codexMcpToolApprovals.length > 0 ||
-      Object.values(settings.projectSettingsOverrides).some(({ mcpServers }) =>
-        Object.values(mcpServers ?? {}).some(({ transport }) => transport !== undefined),
-      ) ||
-      failures.some((entry) => entry.environmentId === environmentId)
-    ) {
-      mcp.push(environmentId);
-    }
+    if (writable.has(environmentId) && serverConfig.environment.capabilities.peekabooAccess)
+      peekaboo.push(environmentId);
+    mcp.push(environmentId);
   }
   return new Map([
     ["peekaboo-access", peekaboo],
@@ -2142,6 +2124,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
+      (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.pluginsOnly || availability.hasPlugins === true) &&

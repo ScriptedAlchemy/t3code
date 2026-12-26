@@ -4,7 +4,7 @@ import {
 } from "@t3tools/plugin-api/browser-selection";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 const decode = Schema.decodeUnknownSync(BrowserFeatureSelection);
 

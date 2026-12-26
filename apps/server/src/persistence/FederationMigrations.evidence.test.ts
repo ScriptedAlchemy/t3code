@@ -205,6 +205,8 @@ const revisions = Effect.gen(function* () {
   });
 });
 
+/** The event store records its run as it starts, so it needs a database with its tables. */
+const withoutStore = (filename: string) => Effect.provide(NodeSqliteClient.layer({ filename }));
 const withClient = (filename: string) =>
   Effect.provide(
     OrchestrationEventStore.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename }))),
@@ -245,7 +247,7 @@ it.effect(
           federationManifest.filter(([id]) => id >= 150).map(([id]) => id),
         );
         return seeded;
-      }).pipe(withClient(primary));
+      }).pipe(withoutStore(primary));
 
       const migrated = yield* Effect.all({ rows: snapshot, revisions }).pipe(withClient(primary));
       const change = (threadId: ThreadId, sequence: number, metadata: number | null) => ({

@@ -1,4 +1,5 @@
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@rstest/core";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 

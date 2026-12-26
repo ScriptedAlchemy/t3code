@@ -13,7 +13,9 @@ import type { NativePageController } from "@t3tools/plugin-api/native";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createNativeServerReadSession } from "./serverReadSession";
 

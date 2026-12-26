@@ -34,6 +34,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
+import * as ServerConfig from "../config.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { awaitProviderTurn, awaitRunStatus } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
@@ -756,7 +757,6 @@ it.live.each([
           const inherited = yield* service.prepareProviderHandoff({
             ...common,
             threadId: forkId,
-            sourceThreadId: receiver,
             strategy: "full_thread_summary",
             items,
           });
@@ -795,6 +795,10 @@ it.live.each([
             ContextHandoffService.layer.pipe(
               Layer.provide(IdAllocator.layer),
               Layer.provide(SecureRandom.layerWebCrypto),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3-unattended-crash-" }),
+              ),
+              Layer.provide(NodeServices.layer),
             ),
           ),
         ),

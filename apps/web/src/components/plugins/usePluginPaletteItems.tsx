@@ -17,7 +17,8 @@ import type {
   RegisteredSettingsPage,
 } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { PlugIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { shallow } from "zustand/shallow";

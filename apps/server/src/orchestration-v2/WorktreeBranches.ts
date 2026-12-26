@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -29,7 +29,7 @@ export type WorktreeCheckout =
   /** Records differ, and a write was attempted or deferred. The caller's thread data is stale. */
   | { readonly _tag: "Rebinding"; readonly branch: string };
 
-type WorktreeBranchError = GitCommandError | PlatformError;
+type WorktreeBranchError = GitCommandError | PlatformError.PlatformError;
 
 export class WorktreeBranches extends Context.Service<
   WorktreeBranches,

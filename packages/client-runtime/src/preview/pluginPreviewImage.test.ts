@@ -4,7 +4,9 @@ import {
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
   ThreadId,
 } from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createPluginPreviewViewerAtoms } from "../state/pluginPreviews.ts";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createPluginPreviewImageClient } from "./pluginPreviewImage.ts";

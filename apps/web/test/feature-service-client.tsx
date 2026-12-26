@@ -3,7 +3,7 @@ import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime
 import { EnvironmentId } from "@t3tools/contracts";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { connectionAtomRuntime } from "../src/connection/runtime";
 import { HostFeatureClientProvider } from "../src/federation/featureClient";

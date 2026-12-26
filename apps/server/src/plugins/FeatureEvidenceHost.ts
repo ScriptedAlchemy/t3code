@@ -45,7 +45,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -369,6 +369,10 @@ const make = Effect.gen(function* () {
       ? sql`evidence_owner_thread_id = ${threadId}`
       : sql`thread_id = ${threadId}`;
 
+  // Activity moves only the column, so a thread's stored JSON can hold an older time.
+  const evidencePayload = (kind: FeatureEvidenceKind) =>
+    kind === "thread" ? sql`json_set(payload_json, '$.updatedAt', updated_at)` : sql`payload_json`;
+
   const readEvidenceRecords = Effect.fn("FeatureEvidenceHost.readEvidenceRecords")(function* (
     input: EvidenceSelection,
   ) {
@@ -382,7 +386,7 @@ const make = Effect.gen(function* () {
     const hasRecordRevision =
       input.turnItemFilter !== undefined && input.turnItemFilter !== "compactions";
     return yield* sql<FeatureEvidencePage["items"][number]>`
-        SELECT ${sql(table.id)} AS id, ${table.run ? sql`run_id` : sql`NULL`} AS "runId", length(payload_json) AS characters
+        SELECT ${sql(table.id)} AS id, ${table.run ? sql`run_id` : sql`NULL`} AS "runId", length(${evidencePayload(input.kind)}) AS characters
           ${hasRecordRevision ? sql`, evidence_revision AS "recordRevision"` : sql``}
           ${input.turnItemFilter === "compactions" ? sql`, status AS "turnItemStatus", updated_at AS "turnItemUpdatedAt"` : sql``}
         FROM ${sql(table.table)} ${index}
@@ -412,9 +416,9 @@ const make = Effect.gen(function* () {
         readCharacters: number;
       }
     >`
-        SELECT substr(payload_json, ${input.offset + 1}, ${input.limit}) AS json,
-          length(payload_json) AS characters,
-          length(substr(payload_json, ${input.offset + 1}, ${input.limit})) AS "readCharacters"
+        SELECT substr(${evidencePayload(input.kind)}, ${input.offset + 1}, ${input.limit}) AS json,
+          length(${evidencePayload(input.kind)}) AS characters,
+          length(substr(${evidencePayload(input.kind)}, ${input.offset + 1}, ${input.limit})) AS "readCharacters"
           ${input.includeRecordRevision ? sql`, evidence_revision AS "recordRevision"` : sql``}
         FROM ${sql(table.table)}
         WHERE ${evidenceOwner(input.kind, input.threadId)} AND ${sql(table.id)} = ${input.id}
@@ -443,7 +447,7 @@ const make = Effect.gen(function* () {
         WITH requested AS MATERIALIZED (
           SELECT key AS position, value AS id FROM json_each(${ids})
         ), sized AS MATERIALIZED (
-          SELECT requested.position, requested.id, length(payload_json) AS characters
+          SELECT requested.position, requested.id, length(${evidencePayload(input.kind)}) AS characters
           FROM requested CROSS JOIN ${sql(table.table)} AS record
             ON record.${sql(table.id)} = requested.id
           WHERE ${evidenceOwner(input.kind, input.threadId)}
@@ -455,7 +459,7 @@ const make = Effect.gen(function* () {
         )
         SELECT filled.id, filled.characters,
           CASE WHEN filled.characters <= ${maximum} AND filled.total <= ${maximum}
-            THEN record.payload_json END AS json
+            THEN ${evidencePayload(input.kind)} END AS json
           ${input.includeRecordRevision ? sql`, record.evidence_revision AS "recordRevision"` : sql``}
         FROM filled CROSS JOIN ${sql(table.table)} AS record
           ON record.${sql(table.id)} = filled.id
@@ -578,7 +582,7 @@ const make = Effect.gen(function* () {
         ...scope,
         ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
       });
-      const watermark = Math.max(pruned, yield* events.latestApplicationSequence);
+      const watermark = Math.max(pruned, yield* events.latestEvidenceSequence);
       const snapshot = {
         scope,
         prunedThrough: pruned,
@@ -1203,7 +1207,7 @@ const make = Effect.gen(function* () {
                 const pruned = yield* events.prunedThroughSequence;
                 const coveredAfter =
                   version === "2" ? yield* events.executionEvidenceCoveredAfter : 0;
-                const watermark = Math.max(pruned, yield* events.latestApplicationSequence);
+                const watermark = Math.max(pruned, yield* events.latestEvidenceSequence);
                 const through = cursor?.throughSequence ?? watermark;
                 if (through > watermark || (cursor !== undefined && cursor.afterSequence > through))
                   return yield* new FeatureEvidenceError({ reason: "invalid-input" });

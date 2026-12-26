@@ -1,9 +1,4 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@rstest/core";
 import { mSource, type Msg } from "gt-react";
 
@@ -13,8 +8,8 @@ import {
   getToolsSettingsEnvironments,
   isSettingsSearchScopeAvailable,
   searchSettings,
-  settingsNavGroups,
   SETTINGS_NAV_LABELS,
+  settingsNavGroups,
   SETTINGS_SECTION_LABELS,
   type SettingsSearchItem,
 } from "./settingsSearch";
@@ -92,17 +87,10 @@ describe("searchSettings", () => {
   it("makes only the Tools sections this connection can use discoverable", () => {
     const mac = EnvironmentId.make("mac");
     const other = EnvironmentId.make("other");
-    const host = (
-      environmentId: EnvironmentId,
-      peekabooAccess: boolean,
-      mcpGatewayEnabled = false,
-    ) => ({
+    const host = (environmentId: EnvironmentId, peekabooAccess: boolean) => ({
       environmentId,
       connection: { phase: "connected" as const },
-      serverConfig: {
-        environment: { capabilities: { peekabooAccess } },
-        settings: { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled },
-      },
+      serverConfig: { environment: { capabilities: { peekabooAccess } } },
     });
     const sections = (tools: ReturnType<typeof getToolsSettingsEnvironments>) => {
       const items = filterAvailableSettingsSearchItems({
@@ -128,90 +116,18 @@ describe("searchSettings", () => {
       return ids.sort();
     };
     const writable = new Set([mac]);
-    const withPeekaboo = host(mac, true);
-    const forMac = (environment: ReturnType<typeof host>) =>
-      sections(getToolsSettingsEnvironments([environment], writable, []));
-    // Peekaboo's access is on its plugin's page, so it alone does not bring Tools back.
-    expect(forMac(withPeekaboo)).toEqual([]);
-    expect(forMac(host(mac, false, true))).toEqual(["mcp-servers"]);
-    const plain = host(mac, false);
-    expect(forMac(plain)).toEqual([]);
-    expect(
-      forMac({
-        ...plain,
-        serverConfig: {
-          ...plain.serverConfig,
-          settings: { ...plain.serverConfig.settings, disabledAgentMcpServers: ["agent"] },
-        },
-      }),
-    ).toEqual(["mcp-servers"]);
-    const projectId = ProjectId.make("project");
-    const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
-    const projectServer = {
-      ...plain,
-      serverConfig: {
-        ...plain.serverConfig,
-        settings: {
-          ...plain.serverConfig.settings,
-          projectSettingsOverrides: {
-            [projectId]: { mcpServers: { tracker: { enabled: false, transport } } },
-          },
-        },
-      },
-    };
-    expect(forMac(projectServer)).toEqual(["mcp-servers"]);
-    expect(
-      forMac({
-        ...plain,
-        serverConfig: {
-          ...plain.serverConfig,
-          settings: {
-            ...plain.serverConfig.settings,
-            projectSettingsOverrides: {
-              [projectId]: { mcpServers: { inherited: { enabled: false } } },
-            },
-          },
-        },
-      }),
-    ).toEqual([]);
-    const approvals = {
-      ...withPeekaboo,
-      serverConfig: {
-        ...withPeekaboo.serverConfig,
-        settings: {
-          ...withPeekaboo.serverConfig.settings,
-          codexMcpToolApprovals: [
-            {
-              projectId,
-              instanceId: ProviderInstanceId.make("codex"),
-              server: "t3-code" as const,
-              tool: "read",
-            },
-          ],
-        },
-      },
-    };
-    expect(sections(getToolsSettingsEnvironments([approvals], new Set(), []))).toEqual([
+    expect(sections(getToolsSettingsEnvironments([host(mac, false)], writable))).toEqual([
       "mcp-servers",
     ]);
-    expect(
-      getToolsSettingsEnvironments([withPeekaboo], new Set(), []).get("peekaboo-access"),
-    ).toEqual([]);
-    expect(
-      sections(
-        getToolsSettingsEnvironments(
-          [{ ...approvals, connection: { phase: "offline" } }],
-          writable,
-          [],
-        ),
-      ),
-    ).toEqual([]);
-    const mixed = getToolsSettingsEnvironments([host(other, true), host(mac, true)], writable, [
-      { environmentId: other },
-    ]);
-    expect(sections(mixed)).toEqual(["mcp-servers"]);
+    // Servers stay listed where this session can only read them; Peekaboo's access does not.
+    const readOnly = getToolsSettingsEnvironments([host(mac, true)], new Set());
+    expect(readOnly.get("mcp-servers")).toEqual([mac]);
+    expect(readOnly.get("peekaboo-access")).toEqual([]);
+    const offline = { ...host(mac, true), connection: { phase: "offline" as const } };
+    expect(sections(getToolsSettingsEnvironments([offline], writable))).toEqual([]);
+    const mixed = getToolsSettingsEnvironments([host(other, true), host(mac, true)], writable);
     expect(mixed.get("peekaboo-access")).toEqual([mac]);
-    expect(mixed.get("mcp-servers")).toEqual([other]);
+    expect(mixed.get("mcp-servers")).toEqual([other, mac]);
   });
 
   it("finds settings by the section heading they sit under", () => {

@@ -1,6 +1,6 @@
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, rs } from "@rstest/core";
 
 import { fakeTimers, render } from "../../../test/render";

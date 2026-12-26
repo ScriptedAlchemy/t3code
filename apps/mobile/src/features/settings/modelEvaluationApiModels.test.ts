@@ -7,7 +7,8 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, rs } from "@rstest/core";
 
 type Request = { environmentId: EnvironmentId; input: ListTextGeneratorModelsInput };
