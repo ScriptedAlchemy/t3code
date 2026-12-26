@@ -1,3 +1,8 @@
+import {
+  initializeProviderClients,
+  providerClients,
+} from "@t3tools/client-runtime/provider-clients";
+import * as Schema from "effect/Schema";
 import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -33,33 +38,6 @@ const preparedAgent = rs.hoisted((): AcpRegistrySearchAgent => ({
   distribution: "binary",
   integrity: "sha256",
 }));
-
-// The Add dialog captures its options at import time, as it does after plugin bootstrap.
-rs.mock(import("./providerDriverMeta"), () => {
-  const actual = rs.requireActual<typeof import("./providerDriverMeta")>("./providerDriverMeta");
-  const { ProviderDriverKind } = rs.requireActual<
-    typeof import("@t3tools/contracts/providerInstance")
-  >("@t3tools/contracts/providerInstance");
-  const { makeProviderClientRegistry } = rs.requireActual<
-    typeof import("@t3tools/provider-core/client")
-  >("@t3tools/provider-core/client");
-  const Schema = rs.requireActual<typeof import("effect/Schema")>("effect/Schema");
-  return {
-    ...actual,
-    providerClients: makeProviderClientRegistry([
-      ...actual.providerClients.definitions,
-      {
-        driverKind: ProviderDriverKind.make("federationFixture"),
-        label: "Federation fixture",
-        settingsSchema: Schema.Struct({
-          endpoint: Schema.String.pipe(Schema.annotateKey({ title: "Endpoint" })),
-        }),
-        hasDefaultInstance: false,
-        featured: false,
-      },
-    ]),
-  };
-});
 
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
   ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
@@ -196,22 +174,36 @@ function setup() {
 describe("AddProviderInstanceDialog environment routing", () => {
   it("creates an unknown provider using the settings in its contributed form", async () => {
     setup();
+    const original = providerClients.definitions;
+    const plugins = getProviderPluginClients();
+    using _restore = { [Symbol.dispose]: () => initializeProviderClients(original, plugins) };
+    initializeProviderClients([
+      ...original,
+      {
+        driverKind: ProviderDriverKind.make("federationFixture"),
+        label: "Federation fixture",
+        settingsSchema: Schema.Struct({
+          endpoint: Schema.String.pipe(Schema.annotateKey({ title: "Endpoint" })),
+        }),
+        hasDefaultInstance: false,
+        featured: false,
+      },
+    ]);
     await using _screen = await render(dialog());
-    await click("Show more");
     const option = page.getByRole("radio", { name: "Federation fixture", exact: true });
     await expect.element(option).toBeVisible();
     await asLocator(option).click();
     await click("Next");
-    await click("Next");
+    await click("Advanced");
     const endpoint = page.getByRole("textbox", { name: "Endpoint", exact: true });
     await expect.element(endpoint).toBeVisible();
     await asLocator(endpoint).click();
     await asLocator(endpoint).fill("fixture://account");
     await page.keyboard.tab();
     await expect.element(endpoint).toHaveValue("fixture://account");
-    const submit = page.getByRole("button", { name: "Add instance", exact: true });
+    const submit = page.getByRole("button", { name: "Add provider", exact: true });
     await expect.element(submit).toBeEnabled();
-    await click("Add instance");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         operation: "create",
@@ -237,13 +229,11 @@ describe("AddProviderInstanceDialog environment routing", () => {
     ]);
     try {
       await using _screen = await render(dialog());
-      await expect
-        .element(page.getByRole("radio", { name: "Grok Build", exact: true }))
-        .not.toBeAttached();
-      await expect.element(page.getByRole("radio", { name: "Codex", exact: true })).toBeVisible();
-      await click("Configure manually");
+      await expect.element(page.getByRole("radio", { name: /^Grok Build/ })).not.toBeAttached();
+      await expect.element(page.getByRole("radio", { name: /^Codex/ })).toBeVisible();
+      await choose("Codex");
       await click("Next");
-      await click("Add instance");
+      await click("Add provider");
       expect(settingsHooks.mutate).toHaveBeenCalledWith(
         expect.objectContaining({
           operation: "create",

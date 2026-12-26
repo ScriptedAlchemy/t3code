@@ -8,7 +8,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   acpManualProblems,
   defaultNewProviderName,
-  NEW_PROVIDER_DEFINITIONS,
+  newProviderDefinitions,
   newProviderInstance,
   newProviderInstanceId,
   newProviderInstanceIdProblem,
@@ -71,11 +71,6 @@ import { SettingsRow } from "./settingsLayout";
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const ACP_DEFINITION = providerClients.get(ACP_DRIVER_KIND)!;
-const PROVIDER_OPTIONS = [
-  ...NEW_PROVIDER_DEFINITIONS.filter((option) => option.featured !== false),
-  ...NEW_PROVIDER_DEFINITIONS.filter((option) => option.featured === false),
-];
-
 /** The agent form's fields that must be filled in, apart from the ones that go under Advanced. */
 const pickAcpFields = (...keys: ReadonlyArray<string>) => ({
   driverKind: ACP_DRIVER_KIND,
@@ -311,7 +306,9 @@ export function AddProviderInstanceDialog({
   const isDriverOffered = (kind: ProviderDriverKind) =>
     isManagedDriverAllowed(managedPolicy, kind) &&
     providerPluginUnavailableReason(kind, serverConfig?.providerPlugins) === undefined;
-  const options = PROVIDER_OPTIONS.filter((option) => isDriverOffered(option.driverKind));
+  const options = [...newProviderDefinitions(true), ...newProviderDefinitions(false)].filter(
+    (option) => isDriverOffered(option.driverKind),
+  );
   const agentsAllowed = isDriverOffered(ACP_DRIVER_KIND);
   const addedDrivers = new Set<string>(
     deriveProviderInstanceRows(settings, serverProviders).map((row) => row.driver),

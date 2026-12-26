@@ -311,15 +311,10 @@ describe("EnvironmentProviderSettings routing", () => {
         await expect
           .element(page.getByRole("switch", { name: "Enable Grok Build work" }))
           .toBeDisabled();
-        await expect.element(page.getByText(/Its configuration is preserved/)).toBeVisible();
-        const status = page.getByRole("heading", { name: "Status", exact: true });
-        await expect.element(status).toBeVisible();
-        const statusRow = page.elementLocator(
-          within(document.body).getByRole("heading", { name: accessibleName("Status", true) })
-            .parentElement!,
-        );
-        await expect.element(statusRow.getByText("Unavailable", { exact: true })).toBeVisible();
-        await expect.element(statusRow.getByText(reason, { exact: false })).toBeVisible();
+        await expect.element(page.getByText(/Its settings are kept/)).toBeVisible();
+        const alerts = page.getByRole("alert");
+        await expect.element(alerts.getByText("Unavailable", { exact: true })).toBeVisible();
+        await expect.element(alerts.getByText(reason, { exact: false })).toBeVisible();
         await expect.element(page.getByRole("textbox", { name: "Binary path" })).not.toBeAttached();
       } finally {
         initializeProviderPluginClients(original);
@@ -719,7 +714,7 @@ describe("provider preparation opt-in", () => {
     await expect
       .element(screen.getByRole("button", { name: "Add custom model" }))
       .not.toBeAttached();
-    await expect.element(screen.getByRole("button", { name: "Disable all" })).toBeEnabled();
+    await expect.element(screen.getByRole("button", { name: "Hide all" })).toBeEnabled();
     await screen
       .getByRole("switch", { name: "Show Vendor/Model in the model picker", exact: true })
       .click();

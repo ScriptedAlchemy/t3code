@@ -234,6 +234,7 @@ export function nextProviderEnvironmentWithFieldValue(
   environment: Environment | undefined,
   field: Pick<ProviderSignInKey, "name">,
   value: string,
+  sensitive = true,
 ): Environment {
   const trimmed = value.trim();
   const next: ProviderInstanceEnvironmentVariable[] = [];
@@ -249,7 +250,7 @@ export function nextProviderEnvironmentWithFieldValue(
       next.push({
         name: variable.name,
         value: trimmed,
-        sensitive: true,
+        sensitive,
       });
     }
   }
@@ -258,7 +259,7 @@ export function nextProviderEnvironmentWithFieldValue(
     next.push({
       name: field.name,
       value: trimmed,
-      sensitive: true,
+      sensitive,
     });
   }
 

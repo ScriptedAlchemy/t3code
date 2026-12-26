@@ -99,8 +99,13 @@ const CHATGPT_OPTION: NewProviderOption = {
 };
 
 /** The providers Add provider offers by name; ACP Registry agents are found by searching. */
-export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
-  providerClients.definitions.filter(({ driverKind }) => driverKind !== ACP_REGISTRY_DRIVER);
+export const newProviderDefinitions = (
+  featured: boolean,
+): ReadonlyArray<ProviderClientDefinition> =>
+  providerClients.definitions.filter(
+    (definition) =>
+      definition.driverKind !== ACP_REGISTRY_DRIVER && (definition.featured !== false) === featured,
+  );
 
 const ACP_AGENT_KEY = "acp";
 const ACP_MANUAL_KEY = "acp-manual";
@@ -267,7 +272,7 @@ export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironm
       ({ config }) => config !== null && newProviderDenial(config.managedPolicy, option) === null,
     );
   const options = (featured: boolean) =>
-    NEW_PROVIDER_DEFINITIONS.filter((definition) => (definition.featured !== false) === featured)
+    newProviderDefinitions(featured)
       .flatMap(({ driverKind, label, badgeLabel }): NewProviderOption[] => [
         { key: driverKind, driverKind, label, ...(badgeLabel === undefined ? {} : { badgeLabel }) },
         ...(driverKind === CODEX_DRIVER ? [CHATGPT_OPTION] : []),

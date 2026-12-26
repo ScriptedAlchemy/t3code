@@ -56,6 +56,12 @@ export async function initializeInstalledProviderClients(
   });
 }
 
+function providerFieldNames(client: ProviderClientDefinition) {
+  const names = client.environmentFields?.map(({ name }) => name) ?? [];
+  if (client.signInKey) names.push(client.signInKey.name);
+  return names;
+}
+
 function preparationOptions(release: BrowserProviderRelease, plugin: ClientProviderPlugin) {
   const options = new Map<ProviderDriverKind, ProviderPreparationOption>();
   const declarations = (release.preparations ?? []).filter((item) => item.optIn);
@@ -112,7 +118,7 @@ async function loadProviderClients(
         !isProviderClientDefinition(client) ||
         client.label.trim() === "" ||
         client.preparations !== undefined ||
-        client.environmentFields?.some(({ name }) => isProviderPreparationVariable(name))
+        providerFieldNames(client).some(isProviderPreparationVariable)
       ) {
         throw new Error(`Plugin '${release.pluginId}' exported an invalid provider client.`);
       }
@@ -166,7 +172,7 @@ async function initializeSelection(selection: BrowserProviderSelection, loadRemo
   const fields = new Map(
     clients.map(({ client }) => [
       client.driverKind,
-      new Set(client.environmentFields?.map(({ name }) => name.toUpperCase())),
+      new Set(providerFieldNames(client).map((name) => name.toUpperCase())),
     ]),
   );
   const preparations = new Map<ProviderDriverKind, ProviderPreparationOption[]>();

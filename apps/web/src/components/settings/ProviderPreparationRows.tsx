@@ -206,7 +206,14 @@ export function ProviderPreparationRows({
           secretSources={secretSources}
           environmentId={environmentId}
           onCommit={(value) =>
-            updateField(nextProviderEnvironmentWithFieldValue(instance.environment, field, value))
+            updateField(
+              nextProviderEnvironmentWithFieldValue(
+                instance.environment,
+                field,
+                value,
+                field.sensitive,
+              ),
+            )
           }
           onSecretChange={(secret) =>
             updateField(nextProviderEnvironmentWithFieldSecret(instance.environment, field, secret))
