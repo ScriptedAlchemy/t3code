@@ -1,4 +1,4 @@
-import { ThreadId, type ProjectId } from "@t3tools/contracts";
+import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FeatureProjectWorkerError,
   FeatureProjectWorktreeQuery,

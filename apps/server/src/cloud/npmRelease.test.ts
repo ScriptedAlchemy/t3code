@@ -1,5 +1,5 @@
 import { expect, it } from "effect-rstest";
-import { ServerNpmReleaseError } from "@t3tools/contracts";
+import { ServerNpmReleaseError } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

@@ -1,4 +1,4 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, it } from "effect-rstest";
 
 import * as Story from "../testkit/story/Story.ts";

@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderSettingsSchema } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 

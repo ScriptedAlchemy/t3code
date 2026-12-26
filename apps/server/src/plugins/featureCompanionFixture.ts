@@ -1,4 +1,4 @@
-import { canonicalizeJson } from "@t3tools/contracts";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
 import {
   FEATURE_PLUGIN_API_VERSION,

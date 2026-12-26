@@ -1,4 +1,4 @@
-import type { ThreadPolicySelection } from "@t3tools/contracts";
+import type { ThreadPolicySelection } from "@t3tools/contracts/threadPolicy";
 
 export const controlsIdentity = {
   pluginId: "t3/thread-policy-controls",

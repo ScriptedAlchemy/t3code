@@ -1,13 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
-import {
-  EnvironmentAuthorizationError,
-  EnvironmentId,
-  ProjectCodeQuery,
-  type PullRequestRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ProjectCodeQuery } from "@t3tools/contracts/projectCode";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { FeatureClientProvider, useFeatureClient } from "@t3tools/plugin-api/feature-client";
 import type {
   PullRequestCodePathOptions,

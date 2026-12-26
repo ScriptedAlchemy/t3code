@@ -1,19 +1,18 @@
 import { describe, expect, it } from "effect-rstest";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
-  AuthOrchestrationOperateScope,
   BUILTIN_CHAT_POLICY_BINDING,
-  CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ThreadId,
   ThreadPolicyOperationError,
   ThreadPolicyRefusal,
-  type ServerConfig,
   type ThreadPolicyReadInput,
   type ThreadPolicyRebindRequest,
   type ThreadPolicyRebindResult,
   type ThreadPolicyRecoveryResult,
   type ThreadPolicyState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type { FeatureThreadPolicyRebindRequest } from "@t3tools/plugin-api/feature-client";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

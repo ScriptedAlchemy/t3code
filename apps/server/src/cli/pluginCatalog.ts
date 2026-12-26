@@ -1,4 +1,7 @@
-import type { PluginCatalog as Catalog, PluginRegistryPreview } from "@t3tools/contracts";
+import type {
+  PluginCatalog as Catalog,
+  PluginRegistryPreview,
+} from "@t3tools/contracts/pluginCatalog";
 import type { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";

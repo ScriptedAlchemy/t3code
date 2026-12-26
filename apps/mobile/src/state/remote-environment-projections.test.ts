@@ -3,8 +3,8 @@ import type {
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import type { ServerConfig } from "@t3tools/contracts";
-import { EnvironmentId } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "effect-rstest";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";

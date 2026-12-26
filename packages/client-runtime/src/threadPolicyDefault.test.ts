@@ -1,4 +1,4 @@
-import type { ThreadPolicySelection } from "@t3tools/contracts";
+import type { ThreadPolicySelection } from "@t3tools/contracts/threadPolicy";
 import { describe, expect, it } from "@rstest/core";
 
 import { threadPolicyDefaultChoice, threadPolicyDefaultRows } from "./threadPolicyDefault.ts";

@@ -2,11 +2,11 @@ import "~/index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  IssueTrackerKind,
-  type ThreadPullRequestLink,
-  type ThreadPullRequestSnapshot,
-} from "@t3tools/contracts";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
+} from "@t3tools/contracts/threadPullRequest";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";

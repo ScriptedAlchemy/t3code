@@ -1,12 +1,14 @@
 import {
   type BlindModelEvaluationPacket,
-  isOrchestrationV2WorkActive,
   ModelEvaluationVerdict,
   type ModelEvaluationRunOutcome,
+} from "@t3tools/contracts/modelEvaluation";
+import {
+  isOrchestrationV2WorkActive,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

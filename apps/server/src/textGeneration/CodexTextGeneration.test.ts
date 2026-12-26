@@ -12,12 +12,10 @@ import * as Scope from "effect/Scope";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "@rstest/core";
 
-import {
-  CodexSettings,
-  ProviderInstanceId,
-  TextGenerationError,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import { CodexSettings } from "@t3tools/contracts/settings";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";

@@ -1,11 +1,9 @@
+import { ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2AppThreadJson,
-  ThreadId,
   type OrchestrationV2StoredEvent,
-  type PluginOperationScope,
-  type PluginReadScope,
-  type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { PluginOperationScope, PluginReadScope } from "@t3tools/contracts/plugins";
 import {
   FeatureContextDeliveryObservation,
   FeatureContextDeliveryQuery,

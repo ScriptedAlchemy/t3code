@@ -1,4 +1,4 @@
-import { SecretProviderKind } from "@t3tools/contracts";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import type { SecretProviderPluginRelease } from "@t3tools/plugin-api/secret-provider-release";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 

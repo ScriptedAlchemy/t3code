@@ -6,23 +6,21 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CommandId,
   ContextHandoffId,
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ContextHandoff,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ContextHandoff } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { notes, policy, setSource } from "@t3tools/plugin-thread-context/context-sources";

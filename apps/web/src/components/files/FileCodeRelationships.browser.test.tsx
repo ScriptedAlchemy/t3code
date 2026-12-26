@@ -1,15 +1,13 @@
 import "../../index.css";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type ProjectFileHistoryResult,
-  type ProjectCodeCoverage,
-  type ProjectCodeQueryInput,
-  type ProjectCodeQueryResult,
-  type ProjectCodeSymbol,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectFileHistoryResult,
+  ProjectCodeCoverage,
+  ProjectCodeQueryInput,
+  ProjectCodeQueryResult,
+  ProjectCodeSymbol,
+} from "@t3tools/contracts/projectCode";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

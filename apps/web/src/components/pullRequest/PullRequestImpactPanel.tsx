@@ -1,13 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  type EnvironmentId,
-  type ProjectCodeEdge,
-  type ProjectCodeQueryResult,
-  type PullRequestDetailView,
-  type PullRequestRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCodeEdge, ProjectCodeQueryResult } from "@t3tools/contracts/projectCode";
+import type { PullRequestDetailView, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import { msg, T, useMessages } from "gt-react";

@@ -7,14 +7,15 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2Command,
-  type OrchestrationV2Run,
   type RunId,
-  type ThreadPolicyWorkTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadPolicyWorkTarget } from "@t3tools/contracts/threadPolicy";
 import type {
   FeatureDomainImplementation,
   FeatureDomainPlan,

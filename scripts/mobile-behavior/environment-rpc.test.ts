@@ -1,4 +1,4 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

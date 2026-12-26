@@ -1,4 +1,4 @@
-import type { MessageId } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 
 /** Only an explicit absence can distinguish a reusable empty fork from a missing or used one. */
 export type SideMessageReceipt = boolean | null | "missing" | "used";

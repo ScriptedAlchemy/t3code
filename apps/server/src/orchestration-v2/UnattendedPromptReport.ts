@@ -1,4 +1,4 @@
-import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { reportLabel } from "@t3tools/provider-core/server/notification";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Effect from "effect/Effect";

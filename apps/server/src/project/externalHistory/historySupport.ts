@@ -1,5 +1,5 @@
-import { ClaudeSettings } from "@t3tools/contracts";
-import type { ExternalHistoryError } from "@t3tools/contracts";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
+import type { ExternalHistoryError } from "@t3tools/contracts/externalHistory";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";

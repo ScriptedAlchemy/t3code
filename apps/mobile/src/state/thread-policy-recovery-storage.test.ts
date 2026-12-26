@@ -1,11 +1,6 @@
 import { expect, it } from "effect-rstest";
-import {
-  CommandId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  BUILTIN_CHAT_POLICY_BINDING,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BUILTIN_CHAT_POLICY_BINDING } from "@t3tools/contracts/threadPolicy";
 import * as Effect from "effect/Effect";
 
 import { makeMobileThreadPolicyRecoveryStore } from "./thread-policy-recovery-storage";

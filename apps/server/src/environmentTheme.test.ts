@@ -1,6 +1,7 @@
 import * as Deferred from "effect/Deferred";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { EnvironmentThemeFile, ServerSettingsError } from "@t3tools/contracts";
+import { EnvironmentThemeFile } from "@t3tools/contracts/server";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";

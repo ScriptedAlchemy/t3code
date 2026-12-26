@@ -1,14 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "effect-rstest";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  EnvironmentId,
-  EventId,
-  ProjectId,
-  ThreadId,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

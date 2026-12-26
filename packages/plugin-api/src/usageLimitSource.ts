@@ -4,7 +4,7 @@ import type {
   ServerProviderUsageWindow,
   UsageLimitSourceAccount,
   UsageLimitSourceError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import type * as Digest from "effect/crypto/Digest";
 import type * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";

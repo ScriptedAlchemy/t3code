@@ -1,5 +1,5 @@
 import { describe, expect, it } from "effect-rstest";
-import type { ApplicationStoredEvent } from "@t3tools/contracts";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";

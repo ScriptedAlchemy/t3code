@@ -5,22 +5,23 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   OrchestrationV2ExecutionNodeJson,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RuntimeRequestJson,
   OrchestrationV2SubagentJson,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   FeatureEvidence,
   FeatureEvidenceKind,

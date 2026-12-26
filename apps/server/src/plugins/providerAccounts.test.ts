@@ -6,7 +6,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfigMap,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 import { readProviderInstallation, readProviderPin } from "@t3tools/plugin-api/installation";
 import { heldProviderPlugins, readAllowedSources } from "@t3tools/plugin-api/provider-sources";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";

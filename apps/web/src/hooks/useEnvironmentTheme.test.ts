@@ -1,4 +1,4 @@
-import type { EnvironmentTheme } from "@t3tools/contracts";
+import type { EnvironmentTheme } from "@t3tools/contracts/server";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 const publishedThemes = rs.hoisted(() => ({

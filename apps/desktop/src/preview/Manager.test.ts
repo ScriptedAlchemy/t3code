@@ -8,7 +8,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { unavailableBrowserOriginPolicy } from "@t3tools/plugin-api/browser-host-policy";
 import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import { compileBrowserOriginPolicy } from "@t3tools/plugin-api/ui-release";

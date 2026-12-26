@@ -18,17 +18,13 @@ import * as Atom from "effect/reactivity/Atom";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells, threadFamilies } from "~/state/threads";
-import type {
-  ContextMenuItem,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewSessionSnapshot,
-  ProjectId,
-  PullRequestState,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {

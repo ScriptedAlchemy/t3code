@@ -44,9 +44,9 @@ import type {
   PullRequestUpdateMethod,
   PullRequestViewerPermissions,
   PullRequestVisibility,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { SourceControlProviderKind as SourceControlProviderKindSchema } from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { SourceControlProviderKind as SourceControlProviderKindSchema } from "@t3tools/contracts/sourceControl";
 import { SourceControlPauseReason } from "./SourceControlRateLimit.ts";
 
 export class PullRequestProviderError extends Schema.TaggedError<PullRequestProviderError>()(

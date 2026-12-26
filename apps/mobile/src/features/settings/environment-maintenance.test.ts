@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { canMaintainEnvironment, findEnvironmentUpdate } from "./environment-maintenance";

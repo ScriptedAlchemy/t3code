@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
   ThreadPolicyApprovalRecoveryResult,
   ThreadPolicyApprovalRespondRequest,
   ThreadPolicyApprovalRespondResult,
   ThreadPolicyOperationError,
   ThreadPolicyScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type { FeatureThreadPolicyResult } from "@t3tools/plugin-api/feature-client";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

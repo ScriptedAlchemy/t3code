@@ -1,7 +1,8 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
-import { BUILTIN_CHAT_POLICY_BINDING, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { BUILTIN_CHAT_POLICY_BINDING } from "@t3tools/contracts/threadPolicy";
 import {
   orderSidebarCollection,
   selectSidebarCollection,

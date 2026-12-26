@@ -1,4 +1,4 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it, rs } from "@rstest/core";
 
 const server = rs.hoisted(() => ({
@@ -61,7 +61,7 @@ import {
 } from "./useDefaultTheme";
 import { getThemeSnapshot, refreshTheme } from "./useTheme";
 import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
+import * as t3toolsContracts from "@t3tools/contracts/settings" with { rstest: "importActual" };
 
 const BASE = {
   environmentId: "env-1",

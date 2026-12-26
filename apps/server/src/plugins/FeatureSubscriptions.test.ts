@@ -1,10 +1,6 @@
 import { describe, expect, it } from "effect-rstest";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type PluginSubscriptionInput,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PluginSubscriptionInput } from "@t3tools/contracts/plugins";
 import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

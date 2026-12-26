@@ -1,18 +1,17 @@
 import { assert, describe, it } from "effect-rstest";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
-  type OrchestrationProjectShell,
-  type OrchestrationV2ThreadShell,
   type PullRequestCheck,
   type PullRequestCheckFailure,
   type PullRequestChecks,
   PullRequestOperationError,
   type PullRequestRef,
   type PullRequestSummary,
-  ProjectId,
-  SourceControlProviderKind,
-  ThreadId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Effect from "effect/Effect";

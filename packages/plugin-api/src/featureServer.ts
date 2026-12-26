@@ -1,9 +1,9 @@
+import type { PluginPreviewError } from "@t3tools/contracts/pluginPreview";
 import {
   FeatureOperationDeclaration,
   type PluginOperationJson,
-  type PluginPreviewError,
   type PluginOperationScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

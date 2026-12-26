@@ -1,4 +1,4 @@
-import type { PluginContextSource } from "@t3tools/contracts";
+import type { PluginContextSource } from "@t3tools/contracts/composerContext";
 import * as Schema from "effect/Schema";
 import type { FeatureScope } from "./featureClient.ts";
 import type { PluginSearchQuery } from "./ui.ts";

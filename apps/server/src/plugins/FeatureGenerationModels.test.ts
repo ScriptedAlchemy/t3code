@@ -1,5 +1,6 @@
 import { describe, expect, it } from "effect-rstest";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,16 +1,13 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { NodeId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  NodeId,
   ORCHESTRATION_V2_WS_METHODS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  WS_METHODS,
   type OrchestrationV2Subagent,
-  type ProjectReadFileInput,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectReadFileInput } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {

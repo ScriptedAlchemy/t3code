@@ -1,15 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "effect-rstest";
-import {
-  EnvironmentId,
-  EventId,
-  IssueTrackerKind,
-  ProjectId,
-  SourceControlProviderKind,
-  ThreadId,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";

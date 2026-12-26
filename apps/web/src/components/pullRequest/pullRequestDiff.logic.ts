@@ -1,5 +1,5 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { PullRequestDiffSide } from "@t3tools/contracts";
+import type { PullRequestDiffSide } from "@t3tools/contracts/pullRequest";
 
 export function fileChangedRanges(file: FileDiffMetadata) {
   const ranges: Array<{ side: PullRequestDiffSide; startLine: number; endLine: number }> = [];

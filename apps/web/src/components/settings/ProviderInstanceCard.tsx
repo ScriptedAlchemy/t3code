@@ -3,7 +3,7 @@ import {
   PROVIDER_PREPARATION_ENV,
   readProviderPreparationSelection,
   withProviderPreparationSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER,
@@ -59,20 +59,18 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
+import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderDriverKind,
-  resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
-  type AcpRegistryUrlAuthAction,
-  type EnvironmentId,
-  type ProjectId,
   type ProviderDriverKind,
-  type SecretReference,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 
 import {
   type CustomModelDefinition,

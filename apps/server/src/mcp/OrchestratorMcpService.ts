@@ -15,15 +15,19 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   CommandId,
-  ProviderDriverKind,
   type RunId,
+  MessageId,
+  NodeId,
+  TurnItemId,
+  type ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { BrowserCredentialBinding } from "@t3tools/contracts/browserCredential";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   sideChatContextThreadId,
   idleCompactionOf,
-  MessageId,
-  type ModelSelection,
-  NodeId,
-  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
-  TurnItemId,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
   type OrchestrationV2SecretRequestEnd,
@@ -32,6 +36,13 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
+  liveQuestionRequestIds,
+  type OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
@@ -56,7 +67,6 @@ import {
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpUpdateScheduledTaskInput,
   type OrchestratorMcpListScheduledTasksInput,
-  type ProjectId,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadForceStopInput,
   type OrchestratorMcpThreadInterruptInput,
@@ -72,32 +82,30 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
+  orchestratorMcpThreadMovedTo,
+  orchestratorMcpThreadReadOnly,
+} from "@t3tools/contracts/orchestratorMcp";
+import { pluginModelRoleId } from "@t3tools/contracts/plugins";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
   type ProviderInteractionMode,
-  type ProviderOptionDescriptor,
-  type BrowserCredentialBinding,
-  type ProviderOptionSelection,
-  pluginModelRoleId,
-  type PluginModelRoleSeat,
   ProviderRequestKind,
   type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import {
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
   scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
-  type ServerProvider,
-  type ServerProviderModel,
+} from "@t3tools/contracts/scheduledTask";
+import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import {
+  type PluginModelRoleSeat,
   type ServerSettings as ServerSettingsValue,
   type ServerSettingsPatch,
-  ThreadId,
-  isOrchestrationV2WorkActive,
-  latestProviderTurnForAttempt,
-  orchestratorMcpThreadMovedTo,
-  orchestratorMcpThreadReadOnly,
   resolveProjectProviderInstanceEnabled,
-  liveQuestionRequestIds,
-  SECRET_REQUEST_UNSAVED_NOTE,
-  type OrchestrationV2StoredEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as AgentRequest from "../persistence/AgentRequest.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { stableStringify } from "@t3tools/shared/relaySigning";

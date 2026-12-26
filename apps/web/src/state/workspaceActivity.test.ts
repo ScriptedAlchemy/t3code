@@ -1,7 +1,13 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { PluginActivityLabels } from "@t3tools/client-runtime/state/plugin-activity";
-import { EnvironmentId, NodeId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  NodeId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ActivityScope, ActivitySnapshot } from "@t3tools/plugin-api/ui";
 import * as DateTime from "effect/DateTime";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";

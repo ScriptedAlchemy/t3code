@@ -1,8 +1,10 @@
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import {
-  EnvironmentAuthorizationError,
-  ORCHESTRATION_V2_WS_METHODS,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PLUGIN_OPERATION_MAX_DEADLINE_MS,
+} from "@t3tools/contracts/plugins";
+import {
   ThreadPolicyOperationError,
   ThreadPolicyReadInput,
   ThreadPolicyRebindRequest,
@@ -11,7 +13,7 @@ import {
   ThreadPolicyScope,
   ThreadPolicySelection,
   ThreadPolicyState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type {
   FeatureScope,
   FeatureThreadPolicyRebindRequest,

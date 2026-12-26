@@ -1,4 +1,5 @@
-import { ThreadId, type DeviceServiceState } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
 import { describe, expect, it } from "@rstest/core";
 import { selectedThreadDevicePreview, threadDevicePreviews } from "./threadDevicePreviews.ts";
 

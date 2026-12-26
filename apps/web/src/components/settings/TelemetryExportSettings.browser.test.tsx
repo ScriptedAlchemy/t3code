@@ -1,5 +1,6 @@
 import { render } from "../../../test/render";
-import { DEFAULT_SERVER_SETTINGS, type ServerObservability } from "@t3tools/contracts";
+import type { ServerObservability } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { setLocale } from "gt-react";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";

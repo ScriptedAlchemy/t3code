@@ -3,10 +3,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/contracts/agentTools";
 import {
   EnvironmentId,
   MessageId,
-  type ModelSelection,
+  ProjectId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderCapabilities,
@@ -14,18 +20,14 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2TurnItem,
-  type Project,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-  ServerSettingsError,
-  type ThreadToolOverrides,
-  type McpServerProjectOverrides,
   missingWorkspaceMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ServerSettingsError,
   type ServerSettings as ServerSettingsType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

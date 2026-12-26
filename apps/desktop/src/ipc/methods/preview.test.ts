@@ -2,8 +2,8 @@ import { it as effectIt } from "effect-rstest";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-  PreviewCaptureFailure,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { PreviewCaptureFailure } from "@t3tools/contracts/previewCapture";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";

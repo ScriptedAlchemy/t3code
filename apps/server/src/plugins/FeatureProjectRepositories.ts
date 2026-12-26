@@ -1,11 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Repository keys must use the same deterministic SHA-256 as previous bindings.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type PluginOperationScope,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
+import { PROJECT_TRACKED_FOLDERS_MAX } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";

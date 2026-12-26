@@ -1,11 +1,10 @@
+import type { EnvironmentId, SecretRef } from "@t3tools/contracts/baseSchemas";
 import {
   BrowserCredentialBinding,
   BrowserCredentialError,
   type BrowserCredentialPrepareInput,
   type BrowserCredentialReceipt,
-  type EnvironmentId,
-  type SecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserCredential";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

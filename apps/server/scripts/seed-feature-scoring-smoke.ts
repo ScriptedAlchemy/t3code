@@ -14,8 +14,8 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { scoringIdentity, scoringRelease } from "@t3tools/plugin-thread-context/scoring-metadata";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";

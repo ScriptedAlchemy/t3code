@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@rstest/core";
 import { newGroupFor } from "./threadGroups.ts";
 

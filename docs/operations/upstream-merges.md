@@ -54,5 +54,7 @@ A file without conflicts can still be wrong. Look at these every time:
 - A stored value upstream stops writing because its own code never changes it. The fifth step's handoff events leave out the summary text, but the fork adds plugin receipts to it, so the text is left out only when it is unchanged.
 - A stored value upstream moves to another place. In the sixth step a thread's `updatedAt` stopped being written to its payload and lives only in the column. The fork's raw readers, such as plugin evidence, then see an old date unless they overlay the column.
 - A service that starts writing when it is built. The sixth step's event store records its run at startup, so a fork test or command that builds it before the migrations run now fails.
+- A package root upstream removes. The seventh step dropped the `@t3tools/contracts` barrel, but hosts share it with released plugins under that name, so it stays for the share tables and lint bans it elsewhere. Plugin builds map contract subpaths to that share (`contractsSharing.ts`); without the mapping each plugin bundles its own schemas.
+- An import path upstream picks for a declaration the fork moved. When a later merge or sync brings in root imports or a wrong subpath, run `node scripts/migrate-contracts-imports.ts <files>`, then format and type check.
 
 To find such losses, list the lines the fork added since the merge base that are in neither the base nor the merged file. Explain each one, in clean and conflicted files alike.

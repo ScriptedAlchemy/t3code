@@ -1,4 +1,4 @@
-import { ProjectSettingsOverrides } from "@t3tools/contracts";
+import { ProjectSettingsOverrides } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";

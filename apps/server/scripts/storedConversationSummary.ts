@@ -9,8 +9,8 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  ModelSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 const KnowledgeDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 /** Stored memory facts cite messages in the same form. */

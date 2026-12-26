@@ -1,17 +1,14 @@
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   pluginModelRoleId,
-  type ModelSelection,
   type PluginModelRole,
   type PluginModelRoleDefault,
-  type PluginModelRoleSeat,
-  type ProviderInstanceId,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
   type ServerFeaturePlugin,
-  type ServerProvider,
-  type ServerProviderModel,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import type { PluginModelRoleSeat, ServerSettings } from "@t3tools/contracts/settings";
 import { copySorted } from "./Array.ts";
 import { getProviderOptionCurrentValue } from "./model.ts";
 import {

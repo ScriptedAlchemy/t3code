@@ -1,6 +1,6 @@
 import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
-import { LanDiscoveryProof, lanDiscoveryProofMessage } from "@t3tools/contracts";
+import { LanDiscoveryProof, lanDiscoveryProofMessage } from "@t3tools/contracts/lanDiscovery";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";

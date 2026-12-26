@@ -1,11 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  TurnItemId,
-  WS_METHODS,
   type OrchestrationV2GetTurnItemInput,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   WorkspacePanelSurface,

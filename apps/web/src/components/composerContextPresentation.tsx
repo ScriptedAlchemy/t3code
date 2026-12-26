@@ -1,5 +1,5 @@
 import { PluginContextChip } from "./PluginContextChip";
-import type { PluginContextRecord } from "@t3tools/contracts";
+import type { PluginContextRecord } from "@t3tools/contracts/composerContext";
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
@@ -9,14 +9,14 @@ import {
   resolveReviewCommentSectionTitle,
 } from "@t3tools/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
-  ChatAttachment,
   ComposerContextId,
   EnvironmentContextRecord,
-  EnvironmentId,
-  PreviewAnnotationPayload,
   ThreadContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { videoMimeType } from "@t3tools/shared/video";

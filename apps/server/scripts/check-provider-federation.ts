@@ -5,6 +5,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+// oxlint-disable-next-line eslint/no-restricted-imports -- The pilot workflow also runs this file in an older checkout, which has only the root export.
 import {
   ProviderDriverKind,
   ProviderInstanceId,

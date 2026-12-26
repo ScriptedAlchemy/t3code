@@ -1,21 +1,25 @@
-import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import {
-  BUILTIN_CHAT_POLICY_BINDING,
   CheckpointRef,
   CommandId,
   EnvironmentId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderTurnId,
   RunAttemptId,
   TurnItemId,
   RuntimeRequestId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
   threadPolicySummaryOf,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as DateTime from "effect/DateTime";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
@@ -31,7 +35,7 @@ import {
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "@rstest/core";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,

@@ -1,12 +1,14 @@
 import type {
+  DesktopPackagedPluginDefaults,
+  FeatureInstallPointer,
+  ProviderInstallPointer,
+} from "@t3tools/contracts/desktopBootstrap";
+import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
-  DesktopPackagedPluginDefaults,
-  FeatureInstallPointer,
-  ProviderInstallPointer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import {
   readProviderPin,
   readFeaturePin,

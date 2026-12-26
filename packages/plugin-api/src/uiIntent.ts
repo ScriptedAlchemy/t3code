@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 
 import type { ComposerIntent, ComposerValidationResult } from "./ui.ts";
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@rstest/core";
 
-import type { ThreadPullRequestKey, ThreadPullRequestLink } from "@t3tools/contracts";
+import type {
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
 
 import {
   composerPullRequestsFromLinks,

@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { UiViewSurface, type UiViewData, type UiViewName } from "@t3tools/plugin-api/ui";
 import type { ReactNode } from "react";
 

@@ -4,7 +4,7 @@ import type {
   FeatureContextInvocation,
   FeatureContextRequest,
 } from "@t3tools/plugin-api/feature-context";
-import type { PluginOperationScope } from "@t3tools/contracts";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import type {
   FeatureEvidence,
   FeatureEvidenceDeclaration,

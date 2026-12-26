@@ -17,7 +17,7 @@ import {
   PullRequestFeedbackReport,
   PullRequestRateLimited,
   PullRequestStatusReport,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequestMcp";
 
 import {
   answerToolCall,

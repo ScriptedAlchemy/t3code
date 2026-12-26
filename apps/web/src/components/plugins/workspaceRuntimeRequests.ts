@@ -2,14 +2,10 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ServerConfig,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
   ActivityScope,

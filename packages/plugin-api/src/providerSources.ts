@@ -1,9 +1,7 @@
-import {
-  canonicalizeJson,
-  type ProviderInstallPointer,
-  PluginKind,
-  readProviderPreparationSelection,
-} from "@t3tools/contracts";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
+import type { ProviderInstallPointer } from "@t3tools/contracts/desktopBootstrap";
+import { PluginKind } from "@t3tools/contracts/pluginCatalog";
+import { readProviderPreparationSelection } from "@t3tools/contracts/providerInstance";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

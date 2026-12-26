@@ -1,4 +1,5 @@
-import { ComposerContextId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { NativePluginScope } from "@t3tools/plugin-api/native-release";
 import * as Schema from "effect/Schema";
 

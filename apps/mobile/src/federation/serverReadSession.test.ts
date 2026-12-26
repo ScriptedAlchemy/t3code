@@ -1,5 +1,7 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { EnvironmentId, type ServerConfig, type ServerFeaturePlugin } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";

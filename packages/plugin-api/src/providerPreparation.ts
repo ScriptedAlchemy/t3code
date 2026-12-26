@@ -1,10 +1,10 @@
+import { PluginSettingsFields } from "@t3tools/contracts/pluginCatalog";
 import {
   ProviderDriverKind,
-  PluginSettingsFields,
   ProviderInstanceEnvironmentVariableName,
   type ProviderInstanceId,
-  type ProviderPreparationPresets,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ProviderPreparationPresets } from "@t3tools/contracts/server";
 import type * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";

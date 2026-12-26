@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { expect, it } from "@rstest/core";
 import { page } from "@rstest/browser";
 

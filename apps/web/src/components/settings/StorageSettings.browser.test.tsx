@@ -1,6 +1,6 @@
 import { act, render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
-import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts/settings";
 import { type ReactNode } from "react";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";

@@ -1,6 +1,6 @@
 import { resolveFeatureOperation } from "@t3tools/client-runtime/rpc/feature-operations";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { FeatureOperation, FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type { FeatureReadScope, FeatureResult } from "@t3tools/plugin-api/feature-client";
 import type { NativePageController } from "@t3tools/plugin-api/native";

@@ -7,7 +7,8 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { makeUnconfirmedSideChatForks } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import { type ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as SecureStore from "expo-secure-store";
 import { useMessages, msg, useGT } from "gt-react-native";
 

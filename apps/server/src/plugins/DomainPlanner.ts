@@ -1,14 +1,14 @@
+import { CommandId, EventId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2AppThread,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  EventId,
   PluginOperationJson,
   type PluginOperationScope,
   type PluginProjectScope,
   type PluginReadScope,
-  TurnItemId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import {
   FeatureDomainPlan,
   FeatureDomainSnapshot,

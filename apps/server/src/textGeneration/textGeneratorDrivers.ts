@@ -1,8 +1,5 @@
-import {
-  TextGenerationFailureKind,
-  type TextGeneratorKind,
-  type TextGeneratorModel,
-} from "@t3tools/contracts";
+import { TextGenerationFailureKind } from "@t3tools/contracts/git";
+import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts/settings";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

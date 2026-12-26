@@ -1,14 +1,9 @@
 import { page } from "@rstest/browser";
 import "../index.css";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type OrchestrationV2SearchThreadInput,
-  type ProjectCodeQueryResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectCodeQueryResult } from "@t3tools/contracts/projectCode";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useRouterState } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";

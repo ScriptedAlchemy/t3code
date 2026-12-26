@@ -9,10 +9,10 @@ import {
   ProjectId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2RuntimeRequest,
-  type ScopedThreadRef,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

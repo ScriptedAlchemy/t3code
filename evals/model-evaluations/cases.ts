@@ -1,4 +1,4 @@
-import type { BlindModelEvaluationPacket } from "@t3tools/contracts";
+import type { BlindModelEvaluationPacket } from "@t3tools/contracts/modelEvaluation";
 
 export interface ModelEvaluationCase {
   readonly id: string;

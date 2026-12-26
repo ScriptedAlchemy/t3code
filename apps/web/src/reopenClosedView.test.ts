@@ -1,8 +1,6 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  type PreviewSessionSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

@@ -1,4 +1,5 @@
 import { assert, describe, it } from "effect-rstest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   type PullRequestActivity,
   type PullRequestCheck,
@@ -6,9 +7,8 @@ import {
   PullRequestOperationError,
   type PullRequestSummary,
   PullRequestUnavailableError,
-  ProjectId,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import {

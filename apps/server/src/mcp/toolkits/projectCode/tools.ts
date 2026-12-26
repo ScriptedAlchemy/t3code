@@ -1,11 +1,13 @@
 import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
+import {
   ProjectCodeQueryInput,
   ProjectCodeQueryResult,
   ProjectFileHistoryInput,
   ProjectFileHistoryResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/projectCode";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as Schema from "effect/Schema";

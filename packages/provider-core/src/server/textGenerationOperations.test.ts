@@ -1,5 +1,6 @@
 import { describe, expect, it } from "effect-rstest";
-import { ModelEvaluationVerdict, ProviderInstanceId } from "@t3tools/contracts";
+import { ModelEvaluationVerdict } from "@t3tools/contracts/modelEvaluation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import { decodeJsonReply, fromRunner, type Operation } from "./textGenerationOperations.ts";

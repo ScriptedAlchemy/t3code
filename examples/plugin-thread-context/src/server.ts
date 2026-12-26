@@ -1,4 +1,5 @@
-import { OrchestrationV2ConversationMessageJson, type ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ConversationMessageJson } from "@t3tools/contracts/orchestrationV2";
 import {
   type FeatureEvidenceRecord,
   FeatureProjectEvidence,

@@ -1,4 +1,5 @@
-import { SecretProviderKind, SecretProviderPresentation } from "@t3tools/contracts";
+import { SecretProviderPresentation } from "@t3tools/contracts/secretProvider";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import { BUILT_IN_PROVIDER_PLUGIN_ID, ProviderPluginRelease } from "./release.ts";

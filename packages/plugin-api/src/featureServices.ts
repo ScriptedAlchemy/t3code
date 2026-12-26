@@ -1,10 +1,10 @@
+import type { ThreadIssueKey } from "@t3tools/contracts/issue";
 import {
-  type SourceControlFailureReason,
-  type ThreadIssueKey,
   type PluginOperationJson,
   PluginOperationDeclaration,
   type PluginOperationScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import type { SourceControlFailureReason } from "@t3tools/contracts/sourceControl";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

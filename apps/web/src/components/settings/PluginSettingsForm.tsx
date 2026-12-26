@@ -1,15 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  isSecretReference,
   MAX_PLUGIN_SETTINGS_TEXT_LENGTH,
-  type EnvironmentId,
   type PluginSettings,
   type PluginSettingsChangeResult,
   type PluginSettingsField,
   type PluginSettingsInputValue,
   type PluginSettingsScalarField,
   type PluginSettingsValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginCatalog";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useId, useState } from "react";

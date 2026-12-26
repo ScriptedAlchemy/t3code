@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The session signature uses Node's HMAC implementation.
 import * as NodeCrypto from "node:crypto";
-import { lanDiscoveryProofMessage } from "@t3tools/contracts";
+import { lanDiscoveryProofMessage } from "@t3tools/contracts/lanDiscovery";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

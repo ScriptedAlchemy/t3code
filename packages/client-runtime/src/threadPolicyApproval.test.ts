@@ -1,5 +1,6 @@
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { ChatAttachmentId, ComposerContextId } from "@t3tools/contracts";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { describe, expect, it } from "@rstest/core";
 
 import {

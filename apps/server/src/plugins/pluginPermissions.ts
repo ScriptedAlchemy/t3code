@@ -1,4 +1,4 @@
-import type { ServerSettingsError } from "@t3tools/contracts";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

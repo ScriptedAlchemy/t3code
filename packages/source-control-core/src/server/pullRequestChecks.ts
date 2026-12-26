@@ -4,7 +4,7 @@ import type {
   PullRequestCheckFailure,
   PullRequestCheckStatus,
   PullRequestChecksState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 

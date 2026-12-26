@@ -1,4 +1,4 @@
-import type { ExternalHistoryError } from "@t3tools/contracts";
+import type { ExternalHistoryError } from "@t3tools/contracts/externalHistory";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as FileSystem from "effect/FileSystem";

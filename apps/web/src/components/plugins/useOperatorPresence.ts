@@ -1,4 +1,5 @@
-import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { use, useLayoutEffect, useState, useSyncExternalStore } from "react";
 
 import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";

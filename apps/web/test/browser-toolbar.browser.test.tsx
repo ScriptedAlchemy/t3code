@@ -1,5 +1,6 @@
 import { createPreviewStreamClient } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { browserHostOriginPolicy } from "@t3tools/plugin-api/browser-host-policy";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";

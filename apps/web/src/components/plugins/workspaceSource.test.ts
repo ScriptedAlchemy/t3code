@@ -1,14 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type ProjectReadFileInput,
-  type PullRequestRevisionFileInput,
-  type ProjectReadFileResult,
-  type ScopedThreadRef,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectReadFileInput, ProjectReadFileResult } from "@t3tools/contracts/project";
+import type { PullRequestRevisionFileInput } from "@t3tools/contracts/pullRequest";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { WorkspaceSourceLocation } from "@t3tools/plugin-api/ui";
 import { sha256 as hash } from "@noble/hashes/sha2.js";

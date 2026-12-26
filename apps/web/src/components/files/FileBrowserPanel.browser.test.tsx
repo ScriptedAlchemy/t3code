@@ -1,5 +1,6 @@
 import { asLocator, typeKeys } from "../../../test/browserActions";
-import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 

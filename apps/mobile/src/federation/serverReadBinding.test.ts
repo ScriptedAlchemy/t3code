@@ -2,14 +2,10 @@ import { expect, it } from "effect-rstest";
 import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
-import {
-  AuthOrchestrationReadScope,
-  EnvironmentId,
-  PluginOperationInput,
-  WS_METHODS,
-  type AuthEnvironmentScope,
-  type ServerFeaturePlugin,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PluginOperationInput, type ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { defineFeatureOperation, type FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

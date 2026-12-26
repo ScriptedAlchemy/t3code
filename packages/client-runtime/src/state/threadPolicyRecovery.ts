@@ -1,14 +1,12 @@
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
-  CommandId,
   ThreadPolicyOperationError,
   type ThreadPolicySelection,
-  type EnvironmentId,
-  type ThreadId,
   ThreadPolicyRebindRequest,
   type ThreadPolicyRebindResult,
   type ThreadPolicyRecoveryResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

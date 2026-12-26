@@ -5,7 +5,9 @@ import {
   heldApprovalMessageDisplay,
   threadPolicyApprovalDisplay,
 } from "@t3tools/client-runtime/thread-policy-approval";
-import { CommandId, type ScopedThreadRef, type ThreadPolicyApproval } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPolicyApproval } from "@t3tools/contracts/threadPolicy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";

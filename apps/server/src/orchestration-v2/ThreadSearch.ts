@@ -8,23 +8,29 @@ import { graphemeBounds } from "@t3tools/shared/graphemes";
 import {
   IsoDateTime,
   MessageId,
-  ThreadSearchCursor,
-  OrchestrationThreadSearchSource,
-  OrchestrationV2AppThreadJson,
-  OrchestrationV2ThreadOpens,
-  OrchestrationV2MessageProvenance,
-  ThreadLinkedPullRequest,
-  ThreadIssueLink,
-  ThreadPullRequestLink,
-  type OrchestrationSearchThreadsInput,
-  type OrchestrationSearchThreadsResult,
-  type OrchestrationV2SearchThreadsInput,
-  type OrchestrationV2SearchThreadsResult,
-  type OrchestrationV2ThreadShellSnapshot,
   ProjectId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ThreadIssueLink } from "@t3tools/contracts/issue";
+import { OrchestrationV2MessageProvenance } from "@t3tools/contracts/messageProvenance";
+import {
+  OrchestrationV2AppThreadJson,
+  OrchestrationV2ThreadOpens,
+  type OrchestrationV2SearchThreadsInput,
+  type OrchestrationV2SearchThreadsResult,
+  type OrchestrationV2ThreadShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
+import {
+  ThreadSearchCursor,
+  OrchestrationThreadSearchSource,
+  type OrchestrationSearchThreadsInput,
+  type OrchestrationSearchThreadsResult,
+} from "@t3tools/contracts/threadSearch";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";

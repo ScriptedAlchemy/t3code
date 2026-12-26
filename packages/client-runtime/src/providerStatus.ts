@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { isProviderCheckPending } from "./state/providerInstanceDisplay.ts";

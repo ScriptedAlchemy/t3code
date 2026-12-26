@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
 import {
   buildSidebarThreadMenuItems,

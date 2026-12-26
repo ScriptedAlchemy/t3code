@@ -1,9 +1,5 @@
-import {
-  EnvironmentId,
-  isRuntimeModeAbove,
-  type MessageId,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { EnvironmentId, type MessageId } from "@t3tools/contracts/baseSchemas";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Arr from "effect/Array";
 import * as Hash from "effect/Hash";
 import { create } from "zustand";

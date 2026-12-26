@@ -1,6 +1,7 @@
 import "~/index.css";
 
-import { EnvironmentId, type PluginSettings } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PluginSettings } from "@t3tools/contracts/pluginCatalog";
 import { useState } from "react";
 import { expect, it } from "@rstest/core";
 import { page } from "@rstest/browser";

@@ -3,8 +3,8 @@ import {
   type ExternalHistoryRequest,
   type ExternalHistoryResponse,
   type ExternalHistorySource,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalHistory";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type {
   ProviderNativeHistory,
   ProviderNativeHistoryError,

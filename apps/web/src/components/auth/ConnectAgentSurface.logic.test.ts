@@ -1,5 +1,6 @@
 import { expect, it } from "@rstest/core";
-import { AuthMcpClientAccess, RuntimeMode } from "@t3tools/contracts";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import {
   agentRedirectUrl,

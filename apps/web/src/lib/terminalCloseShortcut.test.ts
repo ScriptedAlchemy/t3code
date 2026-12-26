@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 import {
   preventRepeatedTerminalCloseShortcut,

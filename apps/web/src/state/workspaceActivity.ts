@@ -3,7 +3,7 @@ import {
   derivePluginActivity,
   type PluginActivityLabels,
 } from "@t3tools/client-runtime/state/plugin-activity";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ActivityEntry, ActivityScope, ActivitySnapshot } from "@t3tools/plugin-api/ui";
 import * as Atom from "effect/reactivity/Atom";
 

@@ -1,5 +1,6 @@
 import { act, render, type Screen } from "../../test/render";
-import { EnvironmentId, type ProjectScript } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import { StrictMode } from "react";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";

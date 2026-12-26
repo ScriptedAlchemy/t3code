@@ -8,7 +8,7 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell } from "~/state/entities";
-import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
+import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts/composerContext";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -36,13 +36,12 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextId,
   KnownComposerContextRecord,
-  MessageId,
   PluginContextPrepared,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
 import { TerminalContextInlineChip } from "./TerminalContextInlineChip";

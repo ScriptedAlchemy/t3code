@@ -11,8 +11,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   readProviderPreparationSelection,
   withProviderPreparationSelection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { View } from "react-native";
 
 import { ControlPill } from "../../components/ui/ControlPill";

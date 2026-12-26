@@ -1,10 +1,10 @@
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type ProviderConsumeResetCreditInput,
-  type ProviderConsumeResetCreditOutcome,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderConsumeResetCreditInput,
+  ProviderConsumeResetCreditOutcome,
+} from "@t3tools/contracts/providerUsageLimits";
 import type { ResetCreditChoice } from "@t3tools/shared/usageLimits";
 import { msg, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";

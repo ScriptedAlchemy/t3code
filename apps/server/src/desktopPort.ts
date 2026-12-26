@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Shares one Node HTTP server between two listeners.
 import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
-import { SERVER_EXIT_CODE_PORT_IN_USE } from "@t3tools/contracts";
+import { SERVER_EXIT_CODE_PORT_IN_USE } from "@t3tools/contracts/desktopBootstrap";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";

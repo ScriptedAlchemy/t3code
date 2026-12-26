@@ -1,6 +1,12 @@
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
+import { PluginPreviewError } from "@t3tools/contracts/pluginPreview";
+import {
   FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
@@ -12,18 +18,14 @@ import {
   PluginOperationJson,
   PluginSubscriptionError,
   PluginSubscriptionInput,
-  PluginPreviewError,
-  type AuthEnvironmentScope,
   type PluginSubscriptionDeclaration,
   type PluginSubscriptionFrame,
   type PluginOperationResult,
   type PluginOperationScope,
   type PluginProjectScope,
   type ServerFeaturePlugin,
-  type ProjectId,
-  type ThreadKindIdentity,
-  canonicalizeJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import type { ThreadKindIdentity } from "@t3tools/contracts/threadPolicy";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {

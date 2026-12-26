@@ -1,4 +1,4 @@
-import type { PluginRegistryPreview } from "@t3tools/contracts";
+import type { PluginRegistryPreview } from "@t3tools/contracts/pluginCatalog";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useId, useState } from "react";

@@ -4,8 +4,8 @@ import {
   ThreadId,
   type EnvironmentId,
   type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PluginPageProps, WorkspaceActionResult } from "@t3tools/plugin-api/ui";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import * as Schema from "effect/Schema";

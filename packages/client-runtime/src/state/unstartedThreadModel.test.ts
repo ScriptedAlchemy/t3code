@@ -1,9 +1,9 @@
 import {
   ProviderDriverKind,
   ProviderInstanceId,
-  type ServerProvider,
   withProviderPreparationSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { resolveUnstartedThreadModelSelection } from "./unstartedThreadModel.ts";

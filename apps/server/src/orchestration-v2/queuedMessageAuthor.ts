@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2Command,
   OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 type QueuedEdit = Extract<OrchestrationV2Command, { readonly type: "queued-run.edit" }>;
 

@@ -3,13 +3,9 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
-import {
-  BrowserCredentialError,
-  EnvironmentId,
-  ProviderInstanceId,
-  SecretRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, SecretRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BrowserCredentialError } from "@t3tools/contracts/browserCredential";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

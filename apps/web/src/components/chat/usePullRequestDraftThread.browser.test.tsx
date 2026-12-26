@@ -1,7 +1,8 @@
 import { expect, it, rs } from "@rstest/core";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { deriveLogicalProjectKeyFromSettings } from "@t3tools/client-runtime/state/project-grouping";
-import { EnvironmentId, PluginContextRecord, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PluginContextRecord } from "@t3tools/contracts/composerContext";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { act, render } from "../../../test/render";

@@ -1,11 +1,8 @@
-import {
-  SecretProviderId,
-  SecretProviderKind,
-  SecretRequestError,
-  ThreadId,
-  TurnItemId,
-  type SecretProviderDescriptor,
-} from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderDescriptor } from "@t3tools/contracts/secretProvider";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "@rstest/core";
 
 import {

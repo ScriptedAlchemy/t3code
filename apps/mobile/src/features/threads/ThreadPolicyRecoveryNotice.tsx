@@ -4,14 +4,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isBuiltinChatPolicy,
   threadPolicyOf,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
   type ThreadPolicySummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, useMessages } from "gt-react-native";

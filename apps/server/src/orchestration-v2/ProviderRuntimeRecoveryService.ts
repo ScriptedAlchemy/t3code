@@ -2,19 +2,21 @@ import { UNCONFIRMED_DELIVERY_TITLES } from "@t3tools/shared/orchestrationV2Time
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  isProviderNativeSubagentThread,
-  type OrchestrationV2DomainEvent,
+  ThreadId,
   type ProviderThreadId,
-  type OrchestrationV2Run,
   type RunAttemptId,
   type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isProviderNativeSubagentThread,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
-  type ServerSettings as ServerSettingsValue,
-  isOrchestrationV2WorkActive,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

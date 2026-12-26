@@ -8,11 +8,10 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
-  SourceControlProviderKind,
   ThreadId,
-  type PluginOperationScope,
-  type PluginOperationJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { PluginOperationScope, PluginOperationJson } from "@t3tools/contracts/plugins";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   FeatureContextInvocation,
   type FeatureContextDeclaration,

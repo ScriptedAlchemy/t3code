@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 const readPreparedConnection = rs.fn();

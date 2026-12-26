@@ -1,4 +1,4 @@
-import { LocalProviderInstallPointer } from "@t3tools/contracts";
+import { LocalProviderInstallPointer } from "@t3tools/contracts/desktopBootstrap";
 import * as Schema from "effect/Schema";
 
 import { parseJson } from "./artifactInstallation.ts";

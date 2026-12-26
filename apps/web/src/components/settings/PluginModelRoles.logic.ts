@@ -1,12 +1,8 @@
-import type {
-  ModelSelection,
-  PluginModelRole,
-  PluginModelRoleSeat,
-  ProviderOptionDescriptor,
-  ServerConfig,
-  ServerFeaturePlugin,
-  ServerSettings,
-} from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PluginModelRole, ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { PluginModelRoleSeat, ServerSettings } from "@t3tools/contracts/settings";
 import {
   effortOption,
   type ModelRoleEffort,

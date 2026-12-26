@@ -5,15 +5,17 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
   EnvironmentId,
   EventId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2AppThread,
-  type PluginCommandInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type { PluginCommandInput } from "@t3tools/contracts/plugins";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   implementFeatureProjectCommand,
   implementValidatedFeatureDomainCommand,

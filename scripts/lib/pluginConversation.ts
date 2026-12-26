@@ -2,17 +2,19 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeSqlite from "node:sqlite";
 
 import {
-  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
-  WS_METHODS,
   type MessageId,
-  type OrchestrationV2ThreadProjection,
   type ProjectId,
-  type ProviderInstanceId,
   type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { BUILTIN_CHAT_POLICY_BINDING } from "@t3tools/contracts/threadPolicy";
 import {
   conversationFollowUp,
   conversationPrompts,

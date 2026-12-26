@@ -1,10 +1,10 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ServerProvider,
   withProviderPreparationSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "@rstest/core";
 import { createModelSelection } from "@t3tools/shared/model";

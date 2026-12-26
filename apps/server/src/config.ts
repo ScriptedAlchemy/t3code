@@ -11,9 +11,9 @@ import * as Schema from "effect/Schema";
 import type {
   DesktopPackagedPluginDefaults,
   FeatureInstallPointer,
-  OtlpEndpointSource,
   ProviderInstallPointer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
+import type { OtlpEndpointSource } from "@t3tools/contracts/server";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 import {

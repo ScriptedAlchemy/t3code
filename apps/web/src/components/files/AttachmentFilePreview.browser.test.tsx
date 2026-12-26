@@ -1,7 +1,7 @@
 import { commands } from "@rstest/browser";
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 import { isMacPlatform } from "~/lib/utils";

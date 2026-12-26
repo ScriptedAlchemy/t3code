@@ -1,15 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadShell,
-  type TextGenerationError,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TextGenerationError } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureProviderSelection } from "@t3tools/plugin-api/feature-generation";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";

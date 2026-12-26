@@ -2,12 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  isBuiltinChatPolicy,
-  threadPolicyOf,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isBuiltinChatPolicy, threadPolicyOf } from "@t3tools/contracts/threadPolicy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";

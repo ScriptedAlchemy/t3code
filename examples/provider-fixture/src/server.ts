@@ -1,4 +1,6 @@
-import { IsoDateTime, TextGenerationError, type ServerProvider } from "@t3tools/contracts";
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerProviderPlugin } from "@t3tools/plugin-api/server";
 import {
   ProviderAdapterCapabilitiesError,

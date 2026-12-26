@@ -2,24 +2,28 @@ import { assert, describe, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  type Project,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
   type ThreadPolicyApproval,
   threadPolicySummaryOf,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

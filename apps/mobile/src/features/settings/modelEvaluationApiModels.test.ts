@@ -1,10 +1,10 @@
 import { it } from "effect-rstest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  type ListTextGeneratorModelsInput,
-  type ListTextGeneratorModelsResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ListTextGeneratorModelsInput,
+  ListTextGeneratorModelsResult,
+} from "@t3tools/contracts/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";

@@ -1,4 +1,7 @@
-import { BUILTIN_CHAT_POLICY_BINDING, type ThreadPolicyState } from "@t3tools/contracts";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  type ThreadPolicyState,
+} from "@t3tools/contracts/threadPolicy";
 import {
   useFeatureClient,
   type FeatureScope,

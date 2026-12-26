@@ -1,10 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { CommandId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
-  CommandId,
-  EnvironmentId,
-  WS_METHODS,
-  ORCHESTRATION_V2_WS_METHODS,
   ThreadPolicyOperationError,
   ThreadPolicyRefusal,
   type ThreadPolicyBinding,
@@ -13,7 +12,7 @@ import {
   type ThreadPolicyRebindResult,
   type ThreadPolicyRecoveryResult,
   type ThreadPolicyState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   threadPolicyControlsRelease,

@@ -1,4 +1,4 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { FeatureProjectWorktreeQuery } from "@t3tools/plugin-api/feature-project-workers";
 import { assert, it } from "effect-rstest";
 import * as Effect from "effect/Effect";

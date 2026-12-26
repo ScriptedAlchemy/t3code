@@ -1,18 +1,20 @@
-import {
-  type PullRequestActivity,
-  type PullRequestCheck,
-  type PullRequestCheckRequired,
-  type PullRequestChecks,
-  type PullRequestChecksStatus,
-  type PullRequestFailureReport,
-  type PullRequestFeedbackReport,
-  type PullRequestOperationError,
-  type PullRequestRateLimited,
-  type PullRequestResolvedVia,
-  type PullRequestStatusEntry,
-  type PullRequestSummary,
-  type PullRequestUnavailableError,
-} from "@t3tools/contracts";
+import type {
+  PullRequestActivity,
+  PullRequestCheck,
+  PullRequestChecks,
+  PullRequestOperationError,
+  PullRequestSummary,
+  PullRequestUnavailableError,
+} from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestCheckRequired,
+  PullRequestChecksStatus,
+  PullRequestFailureReport,
+  PullRequestFeedbackReport,
+  PullRequestRateLimited,
+  PullRequestResolvedVia,
+  PullRequestStatusEntry,
+} from "@t3tools/contracts/pullRequestMcp";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { isFailedCheck } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as DateTime from "effect/DateTime";

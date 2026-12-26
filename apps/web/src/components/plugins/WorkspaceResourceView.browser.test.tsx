@@ -1,4 +1,4 @@
-import { PreviewTabId, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import { PreviewTabId, type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import type { WorkspaceObservation, WorkspaceResource } from "@t3tools/plugin-api/ui";
 import { StrictMode } from "react";
 import { expect, it, rs } from "@rstest/core";

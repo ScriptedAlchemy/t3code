@@ -1,10 +1,10 @@
 import { num } from "gt-i18n";
-import {
-  type ExternalHistoryMatch,
-  type ExternalHistorySource,
-  type ExternalHistoryRequest,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type {
+  ExternalHistoryMatch,
+  ExternalHistorySource,
+  ExternalHistoryRequest,
+} from "@t3tools/contracts/externalHistory";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

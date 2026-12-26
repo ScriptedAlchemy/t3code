@@ -99,7 +99,7 @@ rs.mock("../../components/ui/NativePresentation", () => ({
 }));
 rs.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 rs.mock("../../state/assets", () => ({ useImageAssetUrlState: rs.fn() }));
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { parse, type JsxAST, type XmlAST } from "react-native-svg";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";

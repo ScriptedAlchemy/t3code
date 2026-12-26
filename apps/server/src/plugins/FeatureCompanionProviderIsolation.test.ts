@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
-import { ProviderDriverKind, type ProviderInstallPointer } from "@t3tools/contracts";
+import type { ProviderInstallPointer } from "@t3tools/contracts/desktopBootstrap";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
 import {
   WEB_INSTALLED_PREFIX,

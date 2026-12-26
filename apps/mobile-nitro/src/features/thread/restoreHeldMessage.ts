@@ -2,7 +2,8 @@ import {
   heldMessageMissingFromDraft,
   type RestorableHeldMessage,
 } from "@t3tools/client-runtime/thread-policy-approval";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ScopedThreadRef } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";

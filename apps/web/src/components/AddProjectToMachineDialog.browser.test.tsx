@@ -1,10 +1,7 @@
 import { page } from "@rstest/browser";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  type ProjectCloneSnapshot,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createModelSelection } from "@t3tools/shared/model";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, rs } from "@rstest/core";

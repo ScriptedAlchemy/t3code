@@ -4,18 +4,22 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   ProviderSessionId,
   RuntimeRequestId,
   TurnItemId,
-  WS_METHODS,
-  type AuthEnvironmentScope,
-  type OrchestrationV2RuntimeRequest,
-  type ProjectReadFileInput,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectReadFileInput } from "@t3tools/contracts/project";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import {

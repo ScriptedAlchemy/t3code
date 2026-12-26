@@ -5,18 +5,19 @@ import {
   AuthNativeInputScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
-  EnvironmentId,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import {
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
+  type PluginPreviewObservation,
+} from "@t3tools/contracts/pluginPreview";
+import {
   PluginOperationJson,
   PluginOperationError,
   PluginCommandError,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2AppThread,
-  type PluginPreviewObservation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
   FeaturePreviews as PublicFeaturePreviews,

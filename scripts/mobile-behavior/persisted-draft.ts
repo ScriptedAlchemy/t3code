@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Observes the native draft file's atomic rename.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";

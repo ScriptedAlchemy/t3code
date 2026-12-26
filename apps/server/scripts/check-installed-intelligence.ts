@@ -9,18 +9,21 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
+import {
   AuthSessionId,
   CommandId,
   EnvironmentId,
   EventId,
-  type PluginCatalog as PluginCatalogResult,
-  type PluginIntelligenceCapability,
-  ProjectCodeQueryResult,
   ProjectId,
   ThreadId,
-  WS_METHODS,
-  WsProjectCodeRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  PluginCatalog as PluginCatalogResult,
+  PluginIntelligenceCapability,
+} from "@t3tools/contracts/pluginCatalog";
+import { ProjectCodeQueryResult } from "@t3tools/contracts/projectCode";
+import { WS_METHODS, WsProjectCodeRpcGroup } from "@t3tools/contracts/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";

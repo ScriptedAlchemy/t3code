@@ -1,9 +1,9 @@
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
   PLUGIN_PREVIEW_MEDIA_PATH,
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
   PluginPreviewSessionInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

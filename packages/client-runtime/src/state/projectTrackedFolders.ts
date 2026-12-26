@@ -1,8 +1,5 @@
-import {
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type ProjectTrackedFolder,
-  type WorkspaceScannedFolder,
-} from "@t3tools/contracts";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { WorkspaceScannedFolder } from "@t3tools/contracts/workspaceFolders";
 import { msg } from "gt-i18n";
 
 /** Why plugins cannot read one of a project's folders, and how to repair it. */

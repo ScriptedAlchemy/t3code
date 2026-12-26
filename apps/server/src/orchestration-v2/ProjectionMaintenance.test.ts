@@ -8,20 +8,21 @@ import {
   MessageId,
   NodeId,
   PlanId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2HistoricalMessage,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ContextHandoff,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2HistoricalMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   renderHistory,
   selectHistory,

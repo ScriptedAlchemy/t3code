@@ -2,20 +2,24 @@ import {
   ApplicationEventMetadata,
   ApplicationProjectEvent,
   type ApplicationStoredEvent,
+} from "@t3tools/contracts/applicationEvent";
+import {
   CommandId,
   EventId,
   IsoDateTime,
-  isKnownOrchestrationV2EventType,
   NonNegativeInt,
-  OrchestrationV2DomainEventJson,
-  OrchestrationV2StoredEvent,
   ProjectId,
-  StoredProjectIcon,
   type RunId,
   ThreadId,
   TrimmedString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isKnownOrchestrationV2EventType,
+  OrchestrationV2DomainEventJson,
+  OrchestrationV2StoredEvent,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { StoredProjectIcon } from "@t3tools/contracts/project";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";

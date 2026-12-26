@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 
 import { searchProviderSkills } from "./providerSkillSearch";
 

@@ -6,8 +6,8 @@ import {
   isProviderPreparationVariable,
   PROVIDER_PREPARATION_ENV,
   type ProviderDriverKind,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import {
   decodeBrowserProviderSelection,
   type BrowserProviderSelection,

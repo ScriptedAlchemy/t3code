@@ -10,15 +10,14 @@ import type {
   ProviderWorkspaceSnapshot,
 } from "@t3tools/provider-core/server/driver";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
-import { isProviderPreparationVariable } from "@t3tools/contracts";
+import { isProviderPreparationVariable } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   ProviderDriverKind,
   ProviderInstanceConfig,
   ProviderInstanceId,
-  ServerProvider,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import * as HostProcess from "@t3tools/shared/HostProcess";

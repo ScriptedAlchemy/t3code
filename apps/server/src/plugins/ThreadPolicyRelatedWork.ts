@@ -1,12 +1,12 @@
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   ThreadPolicyRefusal,
   threadPolicyOf,
-  type OrchestrationV2AppThread,
-  type RunId,
   type ThreadPolicyActiveExecution,
   type ThreadPolicyBinding,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import {
   FEATURE_THREAD_RELATED_EXECUTION_LIMIT,
   FEATURE_THREAD_RELATED_WORK_LIMIT,

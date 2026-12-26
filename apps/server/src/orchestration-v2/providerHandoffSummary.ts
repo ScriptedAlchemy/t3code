@@ -1,4 +1,4 @@
-import type { OrchestrationV2ContextHandoff } from "@t3tools/contracts";
+import type { OrchestrationV2ContextHandoff } from "@t3tools/contracts/orchestrationV2";
 import { renderHistory } from "@t3tools/provider-core/server/handoffBudget";
 
 export function compactProviderHandoffSummary(

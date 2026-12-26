@@ -1,30 +1,33 @@
 import { describe, expect, it } from "@rstest/core";
 import {
-  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
   EnvironmentId,
-  threadPolicySummaryOf,
-  type ThreadPullRequestLink,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2Run,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
   EventId,
   MessageId,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   NodeId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2Run,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  threadPolicySummaryOf,
+} from "@t3tools/contracts/threadPolicy";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 
 import { mergeOlderHistoryIntoProjection, oldestHistorySeam } from "./threadHistoryMerge.ts";

@@ -1,10 +1,6 @@
-import {
-  IsoDateTime,
-  ProjectId,
-  ThreadId,
-  ThreadPolicyRefusal,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ThreadPolicyRefusal } from "@t3tools/contracts/threadPolicy";
 import type {
   FeatureDomainImplementation,
   FeatureDomainPlan,

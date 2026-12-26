@@ -1,4 +1,4 @@
-import type { PluginCatalogEntry, PluginKind } from "@t3tools/contracts";
+import type { PluginCatalogEntry, PluginKind } from "@t3tools/contracts/pluginCatalog";
 import { T, useGT, Var } from "gt-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 

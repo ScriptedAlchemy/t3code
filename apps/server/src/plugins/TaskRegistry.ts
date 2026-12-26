@@ -2,7 +2,7 @@ import {
   FeatureTaskDeclaration,
   type FeatureTaskHandler,
 } from "@t3tools/plugin-api/feature-domain";
-import type { PluginOperationScope } from "@t3tools/contracts";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import type { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import type { FeatureServices } from "@t3tools/plugin-api/feature-services";
 import * as Context from "effect/Context";

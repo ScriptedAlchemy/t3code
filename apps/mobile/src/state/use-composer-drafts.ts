@@ -12,30 +12,38 @@ import {
   CommandId as CommandIdSchema,
   EnvironmentId as EnvironmentIdSchema,
   MessageId as MessageIdSchema,
-  ModelSelection as ModelSelectionSchema,
-  ComposerContextId,
-  ComposerContextRecord,
-  COMPOSER_CONTEXT_MAX_RECORDS,
   ForwardCompatibleArray,
   ForwardCompatibleOptional,
-  OrchestrationMessageContext,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProjectId as ProjectIdSchema,
-  ProviderInteractionMode as ProviderInteractionModeSchema,
-  ProviderOptionSelection as ProviderOptionSelectionSchema,
-  RuntimeMode as RuntimeModeSchema,
-  isRuntimeModeAbove,
   ThreadId as ThreadIdSchema,
   type EnvironmentId,
   type MessageId,
-  type ModelSelection,
   type ProjectId,
-  type ProviderInteractionMode,
-  type ProviderOptionSelection,
-  type RuntimeMode,
-  type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import {
+  ComposerContextId,
+  ComposerContextRecord,
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  ProviderOptionSelection as ProviderOptionSelectionSchema,
+  type ProviderOptionSelection,
+} from "@t3tools/contracts/model";
+import {
+  ModelSelection as ModelSelectionSchema,
+  type ModelSelection,
+} from "@t3tools/contracts/modelSelection";
+import {
+  ProviderInteractionMode as ProviderInteractionModeSchema,
+  RuntimeMode as RuntimeModeSchema,
+  isRuntimeModeAbove,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import * as Effect from "effect/Effect";
 import { parseSideChatCommand, splitSideQuestion } from "@t3tools/shared/composerTrigger";
 import * as Schema from "effect/Schema";

@@ -1,13 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isLikelyTestPath } from "@t3tools/shared/testPaths";
-import {
-  type EnvironmentId,
-  type ProjectCodeCoverage,
-  type ProjectCodeQueryResult,
-  type ProjectCodeSymbol,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectCodeCoverage,
+  ProjectCodeQueryResult,
+  ProjectCodeSymbol,
+} from "@t3tools/contracts/projectCode";
 import { useState } from "react";
 import { msg, T, useMessages } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";

@@ -1,12 +1,10 @@
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   type AuthEnvironmentScope,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "effect-rstest";
 import * as DateTime from "effect/DateTime";
 

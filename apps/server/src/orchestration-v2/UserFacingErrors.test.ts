@@ -1,10 +1,7 @@
 import { assert, describe, it } from "effect-rstest";
-import {
-  CommandId,
-  OrchestrationV2DispatchCommandError,
-  ThreadId,
-  ThreadPolicyRefusal,
-} from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
+import { ThreadPolicyRefusal } from "@t3tools/contracts/threadPolicy";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 

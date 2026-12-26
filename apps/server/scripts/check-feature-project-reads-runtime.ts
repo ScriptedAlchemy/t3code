@@ -5,14 +5,9 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  EnvironmentId,
-  EventId,
-  ProjectId,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import {

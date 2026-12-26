@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderPreparationPresets,
-  UsageProviderKind,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderPreparationPresets, type ServerProviderPlugin } from "@t3tools/contracts/server";
+import { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   decodeProviderPluginSelection,
   planProviderOwnership,

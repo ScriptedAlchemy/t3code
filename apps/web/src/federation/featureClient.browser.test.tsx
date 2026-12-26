@@ -1,8 +1,5 @@
-import {
-  WS_METHODS,
-  type PluginOperationInput,
-  type PluginOperationResult,
-} from "@t3tools/contracts";
+import type { PluginOperationInput, PluginOperationResult } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import {

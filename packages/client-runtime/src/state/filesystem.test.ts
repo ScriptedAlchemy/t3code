@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 
 import {
   createBrowseNavigationCoordinator,

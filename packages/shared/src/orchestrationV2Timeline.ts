@@ -6,7 +6,7 @@ import type {
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 // Persisted titles also identify delivery warnings from older servers in the timeline.
 export const UNCONFIRMED_DELIVERY_TITLES = {

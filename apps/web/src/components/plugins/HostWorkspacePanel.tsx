@@ -11,14 +11,16 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
-  ChatAttachmentId,
+} from "@t3tools/contracts/auth";
+import {
   RuntimeRequestId,
   ThreadId,
   type EnvironmentId,
   type ProjectId,
-  type ScopedThreadRef,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   createActivityController,
   WorkspacePanelSurface,

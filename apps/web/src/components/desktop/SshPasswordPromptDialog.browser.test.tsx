@@ -1,4 +1,4 @@
-import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts";
+import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts/ipc";
 import { expect, it } from "@rstest/core";
 import { page } from "@rstest/browser";
 

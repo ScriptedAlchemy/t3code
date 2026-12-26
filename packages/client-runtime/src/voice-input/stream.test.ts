@@ -1,6 +1,6 @@
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import { expect, it, rs } from "@rstest/core";
-import { type SpeechStreamEvent } from "@t3tools/contracts";
+import type { SpeechStreamEvent } from "@t3tools/contracts/speech";
 import { openSpeechStream } from "./stream.ts";
 
 class TestSocket extends EventTarget {

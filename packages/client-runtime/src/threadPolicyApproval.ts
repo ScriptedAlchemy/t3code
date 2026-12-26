@@ -1,4 +1,5 @@
-import type { ThreadPolicyApproval, ThreadPolicyApprovalMessage } from "@t3tools/contracts";
+import type { ThreadPolicyApprovalMessage } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPolicyApproval } from "@t3tools/contracts/threadPolicy";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,

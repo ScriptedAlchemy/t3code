@@ -1,14 +1,12 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, rs } from "@rstest/core";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type ProjectCodeQueryInput,
-  type ProjectCodeQueryResult,
-  type ProjectCodeSymbol,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectCodeQueryInput,
+  ProjectCodeQueryResult,
+  ProjectCodeSymbol,
+} from "@t3tools/contracts/projectCode";
 
 const state = rs.hoisted(() => ({
   queries: [] as ProjectCodeQueryInput[],

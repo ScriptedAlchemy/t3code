@@ -1,5 +1,7 @@
 import type { AgentOptions, RunResult, SDKMessage } from "@cursor/sdk";
-import { ProviderInstanceId, TextGenerationError, type TurnTokenUsage } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { CursorSettings } from "../settings.ts";
 import { describe, expect, it } from "effect-rstest";

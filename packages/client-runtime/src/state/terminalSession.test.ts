@@ -1,12 +1,11 @@
 import { describe, expect, it } from "@rstest/core";
 
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   retainTerminalSnapshotHistory,
   terminalSequenceStateAfter,
   TerminalSessionSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 
 import {
   applyTerminalAttachStreamEvent,

@@ -7,14 +7,16 @@ import {
   NodeApiVersion,
   verifyCompanionArtifact,
 } from "@t3tools/plugin-api/feature-installation";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import {
   FeatureInstallPointer,
-  type PluginChangeInput,
-  type FeatureCompanionManagementInput,
-  type FeatureCompanionManagementResult,
-  canonicalizeJson,
   type LocalFeatureInstallPointer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
+import type { PluginChangeInput } from "@t3tools/contracts/pluginCatalog";
+import type {
+  FeatureCompanionManagementInput,
+  FeatureCompanionManagementResult,
+} from "@t3tools/contracts/server";
 import {
   ProviderInstallationError,
   MAX_METADATA_BYTES,

@@ -1,7 +1,8 @@
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useRef } from "react";
 import { msg, useMessages } from "gt-react";

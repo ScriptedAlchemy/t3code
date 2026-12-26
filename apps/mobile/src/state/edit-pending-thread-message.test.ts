@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = rs.hoisted(() => ({

@@ -1,15 +1,13 @@
+import { CommandId, NonNegativeInt, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
-  CommandId,
-  NonNegativeInt,
   ThreadPolicyApproval,
   ThreadPolicyBinding,
   ThreadPolicyApprovalListInput,
   ThreadPolicyApprovalRespondRequest,
   ThreadPolicyApprovalRespondResult,
   ThreadPolicyScope,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

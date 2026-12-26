@@ -6,19 +6,17 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
   AuthSessionId,
-  McpServerName,
   ProjectId,
-  ProviderInstanceId,
-  SecretProviderId,
   SecretRef,
   ThreadId,
   TurnItemId,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
 import type {
   SecretProviderPluginRelease,
   SecretProviderPluginSelection,

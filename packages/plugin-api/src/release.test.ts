@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@rstest/core";
 

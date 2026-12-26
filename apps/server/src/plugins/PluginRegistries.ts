@@ -1,4 +1,4 @@
-import { type PluginRegistryPreview, type PluginRegistryStatus } from "@t3tools/contracts";
+import type { PluginRegistryPreview, PluginRegistryStatus } from "@t3tools/contracts/pluginCatalog";
 import {
   FEATURE_COMPANION_MANIFEST,
   isCompanionArchive,

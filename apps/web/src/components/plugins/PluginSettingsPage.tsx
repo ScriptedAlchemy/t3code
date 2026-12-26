@@ -1,11 +1,9 @@
 import { Navigate, useLocation, useRouter } from "@tanstack/react-router";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   requiredScopesForServerSettingsPatch,
-  type EnvironmentId,
   type ExtensionSettingValue,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { PluginHostProvider, type PluginPageSettings } from "@t3tools/plugin-api/ui";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";

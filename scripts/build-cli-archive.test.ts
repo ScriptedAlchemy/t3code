@@ -3,7 +3,7 @@ import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
-import { canonicalizeJson } from "@t3tools/contracts";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import {
   FEATURE_COMPANION_MANIFEST,
   readPinnedCompanionVariant,

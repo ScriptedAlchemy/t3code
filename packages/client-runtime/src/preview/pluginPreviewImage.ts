@@ -4,7 +4,7 @@ import {
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
   PluginPreviewObservation,
   type PluginPreviewSessionInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
 import * as Schema from "effect/Schema";
 import { withDeviceHubQuery, type DeviceHubAccess } from "../device/hubAccess.ts";
 

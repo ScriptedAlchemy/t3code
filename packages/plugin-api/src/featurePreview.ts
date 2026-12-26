@@ -1,13 +1,13 @@
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import {
-  IsoDateTime,
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
   PluginPreviewDeclaration,
   PluginPreviewError,
   PluginPreviewHandle,
   PluginPreviewObservation,
   PluginPreviewTarget,
-  type PluginOperationScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

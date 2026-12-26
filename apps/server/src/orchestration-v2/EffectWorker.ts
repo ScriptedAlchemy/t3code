@@ -1,6 +1,7 @@
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
-import { CommandId, ThreadPolicyRefusal, type RunId } from "@t3tools/contracts";
+import { CommandId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { ThreadPolicyRefusal } from "@t3tools/contracts/threadPolicy";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

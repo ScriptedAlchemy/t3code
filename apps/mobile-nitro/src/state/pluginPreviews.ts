@@ -6,12 +6,11 @@ import {
   createPluginPreviewViewerAtoms,
   createThreadPluginPreviewSessionsAtom,
 } from "@t3tools/client-runtime/state/pluginPreviews";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PLUGIN_PREVIEW_MEDIA_PATH,
-  type EnvironmentId,
   type PluginPreviewSessionInput,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";

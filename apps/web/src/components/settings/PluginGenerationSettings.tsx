@@ -7,12 +7,12 @@ import {
   uniformPluginGeneration,
   usesPluginGeneration,
 } from "@t3tools/client-runtime/pluginGeneration";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_PLUGIN_DAILY_CALL_LIMIT,
   MAX_PLUGIN_DAILY_CALL_LIMIT,
   resolvePluginGeneration,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 

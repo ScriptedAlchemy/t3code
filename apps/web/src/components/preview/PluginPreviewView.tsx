@@ -1,10 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  AuthPreviewOperateScope,
-  type PluginPreviewHandle,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PluginPreviewHandle } from "@t3tools/contracts/pluginPreview";
 import { useState } from "react";
 import { T, useGT } from "gt-react";
 import { useEnvironmentSettings } from "../../hooks/useSettings";

@@ -2,14 +2,16 @@ import type {
   PluginCommandError,
   PluginOperationError,
   PluginSubscriptionError,
-  ProjectCodeSymbol,
+} from "@t3tools/contracts/plugins";
+import type { ProjectCodeSymbol } from "@t3tools/contracts/projectCode";
+import type {
   ThreadPolicyOperationError,
   ThreadPolicyRebindResult,
   ThreadPolicyRecoveryResult,
   ThreadPolicyRefusal,
   ThreadPolicySelection,
   ThreadPolicyState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import { createContext, createElement, useContext, type ReactNode } from "react";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";

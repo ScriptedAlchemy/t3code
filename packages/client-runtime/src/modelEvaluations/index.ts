@@ -1,11 +1,11 @@
-import {
-  WS_METHODS,
-  type ModelEvaluationGuidance,
-  type ModelSelection,
-  type ServerProvider,
-  type ModelEvaluationListInput,
-  type ModelEvaluationClearInput,
-} from "@t3tools/contracts";
+import type {
+  ModelEvaluationGuidance,
+  ModelEvaluationListInput,
+  ModelEvaluationClearInput,
+} from "@t3tools/contracts/modelEvaluation";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";

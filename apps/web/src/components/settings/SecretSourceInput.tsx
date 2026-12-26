@@ -1,9 +1,6 @@
-import {
-  SecretReference,
-  type EnvironmentId,
-  type SecretProviderId,
-  type SecretProviderKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { SecretProviderKind } from "@t3tools/contracts/settings";
 import {
   configuredSecretSources,
   secretProviderReferenceIsValid,

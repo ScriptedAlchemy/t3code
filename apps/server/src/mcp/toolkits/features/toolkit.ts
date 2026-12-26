@@ -3,20 +3,20 @@ import {
   AuthNativeInputScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  CommandId,
-  type EnvironmentId,
+} from "@t3tools/contracts/auth";
+import { CommandId, type EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
+import { PluginPreviewClickInput, PluginPreviewError } from "@t3tools/contracts/pluginPreview";
+import {
   PluginCommandError,
   PluginCommandInput,
   PluginCommandResult,
   PluginOperationError,
   PluginOperationResult,
-  PluginPreviewClickInput,
-  PluginPreviewError,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

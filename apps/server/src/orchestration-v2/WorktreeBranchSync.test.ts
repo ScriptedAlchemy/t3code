@@ -1,12 +1,10 @@
 import { assert, it } from "effect-rstest";
-import {
-  ProjectId,
-  RunId,
-  ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

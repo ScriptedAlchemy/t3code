@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerFeaturePlugin } from "@t3tools/plugin-api/feature-server";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
 import type { PlannedFeatureService } from "@t3tools/plugin-api/feature-dependency-plan";

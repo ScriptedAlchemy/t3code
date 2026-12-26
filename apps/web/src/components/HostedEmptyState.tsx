@@ -1,5 +1,5 @@
 import { useAuth } from "@clerk/react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 import { Link } from "@tanstack/react-router";
 import { T } from "gt-react";

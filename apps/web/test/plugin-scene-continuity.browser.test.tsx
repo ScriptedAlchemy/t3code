@@ -3,12 +3,12 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
-  ORCHESTRATION_V2_WS_METHODS,
-  ProjectId,
-  WS_METHODS,
   type AuthEnvironmentScope,
-  type PluginOperationInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import type { PluginOperationInput } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";

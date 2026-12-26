@@ -1,11 +1,11 @@
+import type { PluginGenerationUsage } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   resolvePluginGeneration,
-  WS_METHODS,
-  type PluginGenerationUsage,
-  type ServerConfig,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";

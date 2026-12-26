@@ -2,21 +2,24 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RuntimeRequestId,
-  WS_METHODS,
-  type AuthEnvironmentScope,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
-  type PluginOperationInput,
-  type ProjectReadFileInput,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { PluginOperationInput } from "@t3tools/contracts/plugins";
+import type { ProjectReadFileInput } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";

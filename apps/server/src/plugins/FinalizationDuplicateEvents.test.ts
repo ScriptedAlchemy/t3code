@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
-import { CheckpointId } from "@t3tools/contracts";
+import { CheckpointId } from "@t3tools/contracts/baseSchemas";
 import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
 import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";

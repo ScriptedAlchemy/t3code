@@ -1,18 +1,17 @@
-import {
-  type OrchestrationProjectShell,
-  type OrchestrationV2ThreadShell,
-  type PullRequestFailureReport,
-  type PullRequestFeedbackReport,
-  type PullRequestRateLimited,
-  type PullRequestReadTarget,
-  type PullRequestReadUnavailable,
-  type PullRequestRef,
-  type PullRequestResolvedVia,
-  type PullRequestStatusEntry,
-  type PullRequestStatusReport,
-  PullRequestUnavailableError,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { type PullRequestRef, PullRequestUnavailableError } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestFailureReport,
+  PullRequestFeedbackReport,
+  PullRequestRateLimited,
+  PullRequestReadTarget,
+  PullRequestReadUnavailable,
+  PullRequestResolvedVia,
+  PullRequestStatusEntry,
+  PullRequestStatusReport,
+} from "@t3tools/contracts/pullRequestMcp";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

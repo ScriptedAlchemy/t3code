@@ -1,16 +1,16 @@
+import { IsoDateTime, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2LinkedSender } from "@t3tools/contracts/messageProvenance";
 import {
-  IsoDateTime,
   OrchestrationV2ConversationMessage,
-  OrchestrationV2LinkedSender,
   OrchestrationV2TurnItemStatus,
-  PluginOperationScope,
+} from "@t3tools/contracts/orchestrationV2";
+import { PluginOperationScope } from "@t3tools/contracts/plugins";
+import {
   PullRequestActivity,
   PullRequestChecks,
   PullRequestDetail,
-  RunId,
-  ThreadId,
-  ThreadPullRequestKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

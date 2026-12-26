@@ -1,4 +1,4 @@
-import { ExternalHistoryError } from "@t3tools/contracts";
+import { ExternalHistoryError } from "@t3tools/contracts/externalHistory";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

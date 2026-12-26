@@ -1,14 +1,16 @@
+import { PluginPreviewDeclaration } from "@t3tools/contracts/pluginPreview";
 import {
   FeatureOperationDeclaration,
   PluginModelRole,
   PluginSkillPack,
   PluginOperationDeclaration,
-  PluginPreviewDeclaration,
   PluginSubscriptionDeclaration,
+} from "@t3tools/contracts/plugins";
+import {
   BUILTIN_CHAT_POLICY_BINDING,
   ThreadKindDeclaration,
   ThreadPolicySelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import * as SchemaParser from "effect/SchemaParser";

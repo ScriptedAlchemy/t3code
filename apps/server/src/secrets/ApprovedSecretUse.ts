@@ -1,19 +1,16 @@
+import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { ProjectId, SecretRef, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserCredentialReceipt } from "@t3tools/contracts/browserCredential";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { SecretRequestError, SecretDestination } from "@t3tools/contracts/secretRequest";
 import {
-  AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
   resolveProjectProviderInstanceEnabled,
-  SecretRequestError,
-  type BrowserCredentialReceipt,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2StoredEvent,
-  type ProjectId,
-  SecretDestination,
-  type SecretReference,
-  type SecretRef,
   type ServerSettings,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import type { SecretProviderDriverServices } from "@t3tools/secret-provider-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

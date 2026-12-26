@@ -1,5 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
-import { type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { clearBrowserProfileData } from "./IntegrationsSettings";
 

@@ -1,4 +1,5 @@
-import { EnvironmentId, type DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
 import { expect } from "effect-rstest";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

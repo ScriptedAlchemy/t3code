@@ -7,7 +7,7 @@ import {
   AuthRelayWriteScope,
   AuthStandardClientScopes,
   connectDeviceVerificationCode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
 import { expect, it } from "effect-rstest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

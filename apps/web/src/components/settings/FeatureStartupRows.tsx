@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, PluginCatalog, ServerFeaturePlugin } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PluginCatalog } from "@t3tools/contracts/pluginCatalog";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";

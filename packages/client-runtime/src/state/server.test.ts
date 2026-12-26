@@ -1,16 +1,10 @@
-import {
-  EnvironmentId,
-  AuthProvidersManageScope,
-  ProviderDriverKind,
-  WS_METHODS,
-  type ProviderInstallState,
-  type ProviderSetupInput,
-  ProviderInstanceId,
-  UsageDay,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-  type UsageSummary,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState, ProviderSetupInput } from "@t3tools/contracts/providerSetup";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";

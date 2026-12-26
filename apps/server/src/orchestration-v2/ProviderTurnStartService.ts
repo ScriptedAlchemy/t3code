@@ -1,7 +1,10 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- incremental digest over ordered recovery inputs.
 import * as NodeCrypto from "node:crypto";
 import * as PstackPack from "../pstack/PstackPack.ts";
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import {
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
@@ -10,16 +13,27 @@ import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { isBuiltinChatPolicy, sameThreadPolicy, threadPolicyOf } from "@t3tools/contracts";
+import {
+  isBuiltinChatPolicy,
+  sameThreadPolicy,
+  threadPolicyOf,
+} from "@t3tools/contracts/threadPolicy";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import {
   CommandId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  findProviderHandoffAtRewindBoundary,
-  latestProviderTurnForAttempt,
   type CheckpointId,
   type MessageId,
+  type ProviderTurnId,
+  RunId,
+  RunAttemptId,
+  NodeId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import {
+  findProviderHandoffAtRewindBoundary,
+  latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextRestart,
@@ -31,16 +45,11 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  type ProviderTurnId,
   idleCompactionOf,
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
-  RunId,
-  RunAttemptId,
-  NodeId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

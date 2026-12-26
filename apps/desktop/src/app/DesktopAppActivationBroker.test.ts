@@ -1,4 +1,5 @@
-import { ProjectId, ThreadId, type DesktopAppActivationRequest } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopAppActivationRequest } from "@t3tools/contracts/desktopAppActivation";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";

@@ -1,8 +1,5 @@
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as CodeIntelligence from "../../../project/knowledge/CodeIntelligence.ts";
 import {

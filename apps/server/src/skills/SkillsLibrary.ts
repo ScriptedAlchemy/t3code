@@ -1,11 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no lstat or realpath.
 import * as NodeFSP from "node:fs/promises";
-import {
-  CodexSettings,
-  ProviderDriverKind,
-  SkillsLibraryError,
-  type SkillsLibraryStatus,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { SkillsLibraryError, type SkillsLibraryStatus } from "@t3tools/contracts/server";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import {
   discardPath,
   materializeHomeOverlay,

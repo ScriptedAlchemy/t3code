@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ProviderPreparationPresets } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderPreparationPresets } from "@t3tools/contracts/server";
 import type * as Schema from "effect/Schema";
 
 export type ProviderSettingsSchema = {

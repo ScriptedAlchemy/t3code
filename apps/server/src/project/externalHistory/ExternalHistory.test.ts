@@ -1,15 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
+import { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ExternalHistorySettings } from "@t3tools/contracts/externalHistory";
 import {
-  DEFAULT_SERVER_SETTINGS,
   withProviderPreparationSelection,
   ProviderDriverKind,
   ProviderInstanceId,
-  ProviderThreadId,
-  ThreadId,
-  type ExternalHistorySettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import {
   ProviderNativeHistoryError,

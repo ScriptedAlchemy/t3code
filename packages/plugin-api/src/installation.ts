@@ -1,13 +1,13 @@
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import {
-  canonicalizeJson,
   type DesktopPackagedPluginDefaults,
   FeatureInstallPointer,
   LocalFeatureInstallPointer,
   LocalProviderInstallPointer,
   ProviderInstallPointer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -1,13 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useRouter } from "@tanstack/react-router";
-import {
-  AuthFilesystemReadScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-  AuthOrchestrationReadScope,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import type { PluginSearchResult } from "@t3tools/plugin-api/ui";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";

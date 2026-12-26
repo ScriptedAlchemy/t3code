@@ -1,16 +1,14 @@
 import { describe, expect, it } from "effect-rstest";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   PluginSubscriptionError,
-  ProjectId,
-  ThreadId,
-  WS_METHODS,
   type PluginSubscriptionFrame,
   type PluginSubscriptionInput,
-  type ServerConfig,
   type ServerFeaturePlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   defineFeatureSubscription,
   type FeatureSubscriptionUpdate,

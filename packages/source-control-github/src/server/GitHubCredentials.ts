@@ -20,11 +20,11 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import { routineSpan } from "@t3tools/shared/routineSpan";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   requireSettingsSecretLiteral,
-  type ServerSettings,
   type SettingsSecretUnresolvedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";

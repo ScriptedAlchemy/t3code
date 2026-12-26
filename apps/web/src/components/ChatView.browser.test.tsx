@@ -6,29 +6,30 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
-  DESKTOP_RELAUNCH_EVENT,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2GetThreadProjectionError,
-  OrchestrationV2ThreadLaunchError,
   PlanId,
-  ProviderDriverKind,
   ProviderThreadId,
-  ProviderInstanceId,
-  type OrchestrationV2ProviderThread,
   RunId,
   ThreadId,
   TurnItemId,
-  WS_METHODS,
-  type ModelSelection,
+} from "@t3tools/contracts/baseSchemas";
+import { DESKTOP_RELAUNCH_EVENT } from "@t3tools/contracts/desktopBootstrap";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2ThreadLaunchError,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
-  type RuntimeMode,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { makeUnconfirmedSideChatForks } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";

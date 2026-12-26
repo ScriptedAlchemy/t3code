@@ -329,7 +329,7 @@ Object.assign(globalThis, {
     },
     state: () => JSON.stringify(snapshot()),
     /** The app's connection phase for an environment; null until a mounted screen reads it. */
-    connectionPhase(environmentId: import("@t3tools/contracts").EnvironmentId) {
+    connectionPhase(environmentId: import("@t3tools/contracts/baseSchemas").EnvironmentId) {
       const { environmentConnectionAtom } =
         require("@t3tools/client-runtime/state/runtime") as typeof import("@t3tools/client-runtime/state/runtime");
       const { connectionAtomRuntime } =

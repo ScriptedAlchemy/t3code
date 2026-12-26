@@ -1,32 +1,39 @@
 import {
   AuthProvidersManageScope,
-  DEFAULT_SERVER_SETTINGS,
-  defaultInstanceIdForDriver,
-  disallowedProviderMessage,
-  type EnvironmentId,
+  sessionGrantsScope,
+  type SessionGrantInput,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
   isManagedDriverAllowed,
   isManagedSettingPath,
-  isProviderPreparationVariable,
-  isProviderTextGenerationCapable,
   type ManagedPolicySummary,
-  type ProjectId,
-  type ProjectSettingsOverrides,
+} from "@t3tools/contracts/managedPolicy";
+import {
+  defaultInstanceIdForDriver,
+  isProviderPreparationVariable,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
-  ProviderInstanceId,
   type ProviderInstanceMutation,
   readProviderPreparationSelection,
+} from "@t3tools/contracts/providerInstance";
+import {
+  isProviderTextGenerationCapable,
+  type ServerConfig,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  disallowedProviderMessage,
   requiredScopesForServerSettingsPatch,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
-  sessionGrantsScope,
-  type ServerConfig,
-  type ServerProvider,
+  type ProjectSettingsOverrides,
   type ServerSettings,
   type ServerSettingsPatch,
-  type SessionGrantInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { mSource, msg, type M } from "gt-i18n";
 
 import {

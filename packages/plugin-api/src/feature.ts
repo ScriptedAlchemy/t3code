@@ -1,4 +1,4 @@
-import type { FeatureOperationDeclaration } from "@t3tools/contracts";
+import type { FeatureOperationDeclaration } from "@t3tools/contracts/plugins";
 import type * as Schema from "effect/Schema";
 
 export type FeatureOperationScope = FeatureOperationDeclaration["scope"];

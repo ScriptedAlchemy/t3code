@@ -1,11 +1,8 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { expect, it } from "effect-rstest";
-import {
-  EventId,
-  PluginOperationJson,
-  ThreadId,
-  type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
   decodeFeaturePluginSelection,

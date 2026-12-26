@@ -1,4 +1,4 @@
-import type { ThreadPolicyRefusal } from "@t3tools/contracts";
+import type { ThreadPolicyRefusal } from "@t3tools/contracts/threadPolicy";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

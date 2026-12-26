@@ -1,4 +1,5 @@
-import { DESKTOP_RELAUNCH_EVENT, ScopedThreadRef } from "@t3tools/contracts";
+import { DESKTOP_RELAUNCH_EVENT } from "@t3tools/contracts/desktopBootstrap";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

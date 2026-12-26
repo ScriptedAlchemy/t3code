@@ -1,11 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
-import {
-  EnvironmentId,
-  PLUGIN_SUBSCRIPTION_MAX_EVENTS,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PLUGIN_SUBSCRIPTION_MAX_EVENTS } from "@t3tools/contracts/plugins";
 import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";

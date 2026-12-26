@@ -50,6 +50,8 @@
         "macos-after-pack.ts",
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
+        // Run by hand when a merge brings in root contracts imports.
+        "migrate-contracts-imports.ts",
         "mobile-native-client.ts",
         "check-native-federation-device.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.

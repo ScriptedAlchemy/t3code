@@ -1,4 +1,4 @@
-import { PluginOperationJson } from "@t3tools/contracts";
+import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FeatureResourceDeclaration,

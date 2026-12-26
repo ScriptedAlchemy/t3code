@@ -3,7 +3,7 @@ import {
   PullRequestFailuresInput,
   PullRequestReadInput,
   PullRequestStatusInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequestMcp";
 import type { ForgeCommandTarget } from "@t3tools/source-control-core/shared/definition";
 import * as Schema from "effect/Schema";
 

@@ -1,11 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type PluginContextRecord,
-  type PluginOperationScope,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { PluginContextRecord } from "@t3tools/contracts/composerContext";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import type { RegisteredContextCodec } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

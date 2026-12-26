@@ -9,10 +9,12 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type PluginOperationScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import type { FeatureContextRequest } from "@t3tools/plugin-api/feature-context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

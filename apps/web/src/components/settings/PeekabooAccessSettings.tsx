@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthNativeInputScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthNativeInputScope,
   PeekabooAccessError,
-  type EnvironmentId,
   type PeekabooAccessInput,
   type PeekabooAccessStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peekabooAccess";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";

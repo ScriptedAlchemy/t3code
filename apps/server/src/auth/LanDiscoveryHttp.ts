@@ -1,4 +1,4 @@
-import { LanDiscoveryChallenge } from "@t3tools/contracts";
+import { LanDiscoveryChallenge } from "@t3tools/contracts/lanDiscovery";
 import * as Schema from "effect/Schema";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as ByteSize from "effect/ByteSize";

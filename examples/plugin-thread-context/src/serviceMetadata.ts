@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import {

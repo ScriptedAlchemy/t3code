@@ -1,5 +1,6 @@
 import { createRef, useImperativeHandle } from "react";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import { act } from "react";
 import { createRoot } from "react-dom/client";

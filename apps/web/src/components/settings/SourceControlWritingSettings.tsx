@@ -1,12 +1,11 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isProviderTextGenerationCapable,
   isProviderCheckoutInvestigationCapable,
-  type ProviderInstanceId,
-  type ServerSettings,
-  type SourceControlWritingStyleMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import type { ServerSettings, SourceControlWritingStyleMode } from "@t3tools/contracts/settings";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import {

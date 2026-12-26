@@ -1,8 +1,8 @@
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import {
-  type ComposerContextRecord,
   type OrchestrationV2ConversationMessage,
   parseGoalCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import {
   collectComposerContextReferences,

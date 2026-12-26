@@ -1,4 +1,5 @@
-import type { EnvironmentId, ServerConfig, SettingsRejectedIssue } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig, SettingsRejectedIssue } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, mSource, msg } from "gt-i18n";

@@ -3,15 +3,10 @@ import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Use native realpath and bigint directory identities for Git checkout evidence.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "@effect/platform-node/NodePath";
-import {
-  EnvironmentId,
-  OrchestrationV2ConversationMessageJson,
-  PluginOperationScope,
-  ProjectId,
-  RunId,
-  ThreadId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ConversationMessageJson } from "@t3tools/contracts/orchestrationV2";
+import { PluginOperationScope } from "@t3tools/contracts/plugins";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   FEATURE_EVIDENCE_RECORDS_MAX_CHARACTERS,
   FeatureCheckoutIdentity,

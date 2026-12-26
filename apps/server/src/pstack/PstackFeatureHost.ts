@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectId, ServerFeaturePlugin } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,15 +1,14 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { TextGenerationError } from "@t3tools/contracts/git";
 import type {
-  BranchNamingOptions,
   BlindModelEvaluationPacket,
-  ChatAttachment,
-  ModelSelection,
   ModelEvaluationVerdict,
-  ProjectId,
-  ServerProviderAuth,
-  PullRequestReviewGuide,
-  TextGenerationError,
-  TextGenerationOperation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/modelEvaluation";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { ServerProviderAuth, TextGenerationOperation } from "@t3tools/contracts/server";
+import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";

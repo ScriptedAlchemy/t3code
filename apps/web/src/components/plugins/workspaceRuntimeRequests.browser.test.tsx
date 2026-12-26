@@ -1,11 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  NodeId,
-  RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2RuntimeRequest,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
 import type { WorkspaceActionResult } from "@t3tools/plugin-api/ui";
 import * as DateTime from "effect/DateTime";
 import { useState } from "react";

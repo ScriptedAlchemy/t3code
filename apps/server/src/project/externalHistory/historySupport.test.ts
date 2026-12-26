@@ -1,5 +1,5 @@
 import { expect, it } from "@rstest/core";
-import { ExternalHistoryError } from "@t3tools/contracts";
+import { ExternalHistoryError } from "@t3tools/contracts/externalHistory";
 import * as Effect from "effect/Effect";
 import { BUILT_IN_DRIVERS } from "../../provider/builtInDrivers.ts";
 import { makeHistorySupport } from "./historySupport.ts";

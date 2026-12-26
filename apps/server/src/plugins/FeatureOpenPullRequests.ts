@@ -1,4 +1,4 @@
-import type { PullRequestListEntry } from "@t3tools/contracts";
+import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import {
   type FeatureOpenPullRequest,
   type FeatureOpenPullRequests,

@@ -1,4 +1,4 @@
-import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { describe, expect, it } from "@rstest/core";
 
 import { settleAuthorizationPage, settleProviderInstall } from "./CodexSetupSection.logic";

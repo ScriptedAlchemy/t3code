@@ -1,13 +1,8 @@
 import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "effect-rstest";
-import {
-  EnvironmentId,
-  EventId,
-  ProjectId,
-  ThreadId,
-  type ProjectTrackedFolder,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FeatureProjectWorker,

@@ -1,9 +1,7 @@
-import type {
-  EnvironmentId,
-  SecretProviderConfig,
-  SecretProviderDescriptor,
-  SecretProviderId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderDescriptor } from "@t3tools/contracts/secretProvider";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { SecretProviderConfig } from "@t3tools/contracts/settings";
 import { secretProviderText } from "@t3tools/client-runtime/secret-request";
 import * as Result from "effect/Result";
 import { useRef, useState } from "react";

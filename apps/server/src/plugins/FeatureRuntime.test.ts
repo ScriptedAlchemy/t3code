@@ -1,21 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "effect-rstest";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  BUILTIN_CHAT_POLICY_BINDING,
-  EnvironmentId,
   PLUGIN_OPERATION_MAX_BYTES,
   ServerFeaturePlugin,
-  ProjectId,
-  EventId,
-  ThreadId,
-  WS_METHODS,
-  WsRpcGroup,
   type PluginOperationInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import { BUILTIN_CHAT_POLICY_BINDING } from "@t3tools/contracts/threadPolicy";
 import { defineFeatureOperation, type FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FEATURE_PLUGIN_API_VERSION,

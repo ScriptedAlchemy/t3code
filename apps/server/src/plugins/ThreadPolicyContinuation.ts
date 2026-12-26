@@ -1,13 +1,12 @@
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  type ThreadId,
   ThreadKindIdentity,
   ThreadPolicyBinding,
   ThreadPolicyRefusal,
   threadPolicyOf,
   sameThreadPolicy,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import { FeatureDomainIdentifier } from "@t3tools/plugin-api/feature-domain";
 import {
   FeatureThreadContinuationReadyDecision,

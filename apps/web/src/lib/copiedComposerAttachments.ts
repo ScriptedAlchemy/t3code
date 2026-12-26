@@ -1,10 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
-  type ComposerContextClipboardFragment,
   type ComposerContextRecord,
-  type EnvironmentId,
   type PluginContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { randomUUID } from "./utils";
 

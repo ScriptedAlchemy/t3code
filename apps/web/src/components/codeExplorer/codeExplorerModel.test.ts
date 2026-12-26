@@ -2,7 +2,7 @@ import type {
   ProjectCodeEdge,
   ProjectCodeQueryResult,
   ProjectCodeSymbol,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/projectCode";
 import { describe, expect, it } from "@rstest/core";
 
 import { NODE_CAP, buildExplorerModel, layoutExplorer } from "./codeExplorerModel";

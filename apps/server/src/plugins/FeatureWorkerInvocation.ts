@@ -2,7 +2,7 @@ import type {
   PluginOperationError,
   PluginOperationJson,
   PluginOperationScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import { FeatureProjectWorkerError } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {

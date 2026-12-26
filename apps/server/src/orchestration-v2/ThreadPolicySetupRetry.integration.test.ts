@@ -1,5 +1,6 @@
 import { assert, it } from "effect-rstest";
-import { CommandId, type OrchestrationV2Command } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import {

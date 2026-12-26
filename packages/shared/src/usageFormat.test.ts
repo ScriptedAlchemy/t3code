@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-date -- A fixed instant keeps calendar-window assertions deterministic.
 import { describe, expect, it, rs } from "@rstest/core";
-import type { UsageSource } from "@t3tools/contracts";
+import type { UsageSource } from "@t3tools/contracts/usage";
 
 import {
   formatRelativeHourShort,

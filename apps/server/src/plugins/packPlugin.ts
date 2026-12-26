@@ -1,4 +1,4 @@
-import { canonicalizeJson } from "@t3tools/contracts";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import {
   FEATURE_COMPANION_MANIFEST,
   decodeCompanionManifest,

@@ -1,8 +1,6 @@
-import {
-  type PluginModelRoleSeat,
-  type ServerFeaturePlugin,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { PluginModelRoleSeat } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import {
   MODEL_ROLE_EFFORTS,

@@ -1,4 +1,4 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import type { CodexComputerUseAvailability } from "./CodexComputerUse.ts";
 import * as Schema from "effect/Schema";

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
 
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
 

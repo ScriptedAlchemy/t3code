@@ -1,10 +1,7 @@
 import { secretProviderText } from "@t3tools/client-runtime/secret-request";
-import {
-  SecretProviderId,
-  SecretProviderLabel,
-  type SecretProviderConfig,
-  type SecretProviderDescriptor,
-} from "@t3tools/contracts";
+import type { SecretProviderDescriptor } from "@t3tools/contracts/secretProvider";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretProviderLabel, type SecretProviderConfig } from "@t3tools/contracts/settings";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";

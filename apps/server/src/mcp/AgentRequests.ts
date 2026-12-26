@@ -1,10 +1,10 @@
 import * as Digest from "effect/crypto/Digest";
+import { NodeId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpThreadInterruptResult,
-  NodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Context from "effect/Context";

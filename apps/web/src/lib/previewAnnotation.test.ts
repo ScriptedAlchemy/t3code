@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPayload } from "@t3tools/contracts";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { capturePreviewAnnotationScreenshot } from "./previewAnnotation";

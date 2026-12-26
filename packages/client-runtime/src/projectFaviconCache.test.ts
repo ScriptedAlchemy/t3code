@@ -1,5 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
   createProjectFaviconCache,

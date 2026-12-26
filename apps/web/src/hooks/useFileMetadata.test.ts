@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, rs } from "@rstest/core";
 
 rs.mock(import("../state/session"), () => ({ useEnvironmentScope: () => true }));

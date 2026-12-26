@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, rs } from "@rstest/core";
 
 const persisted = rs.hoisted(() => ({ title: "" }));

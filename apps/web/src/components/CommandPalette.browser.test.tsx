@@ -1,5 +1,5 @@
 import { asLocator, pressKeys } from "../../test/browserActions";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 
@@ -35,8 +35,9 @@ rs.mock("../state/server", () => {
   const { compileResolvedKeybindingsConfig } = rs.requireActual<
     typeof import("@t3tools/shared/keybindings")
   >("@t3tools/shared/keybindings");
-  const { THREAD_JUMP_KEYBINDING_COMMANDS } =
-    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
+  const { THREAD_JUMP_KEYBINDING_COMMANDS } = rs.requireActual<
+    typeof import("@t3tools/contracts/keybindings")
+  >("@t3tools/contracts/keybindings");
   // The default jump bindings are desktop-only; these hold in the browser too.
   const jumpBindings = compileResolvedKeybindingsConfig(
     THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({

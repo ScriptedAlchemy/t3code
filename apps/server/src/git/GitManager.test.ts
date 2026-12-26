@@ -1,9 +1,9 @@
-import {
-  type PullRequestActionInput,
-  type PullRequestDetail,
-  type PullRequestSummary,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import type {
+  PullRequestActionInput,
+  PullRequestDetail,
+  PullRequestSummary,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -30,28 +30,26 @@ import * as Clock from "effect/Clock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { expect } from "@rstest/core";
 import type {
-  ChangeRequest,
   GitActionProgressEvent,
   GitPreparePullRequestThreadInput,
-  ModelSelection,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ChangeRequest } from "@t3tools/contracts/sourceControl";
 
 import {
-  DEFAULT_SERVER_SETTINGS,
   EventId,
-  GitCommandError,
   MessageId,
-  PullRequestOperationError,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  SourceControlProviderError as SourceControlProviderFailure,
-  TextGenerationError,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError, TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PullRequestOperationError } from "@t3tools/contracts/pullRequest";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderError as SourceControlProviderFailure } from "@t3tools/contracts/sourceControl";
 import * as DateTime from "effect/DateTime";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {

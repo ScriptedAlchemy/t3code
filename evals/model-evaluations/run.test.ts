@@ -1,4 +1,4 @@
-import type { ModelEvaluationVerdict } from "@t3tools/contracts";
+import type { ModelEvaluationVerdict } from "@t3tools/contracts/modelEvaluation";
 import { describe, expect, it } from "@rstest/core";
 import { modelEvaluationCases } from "./cases.ts";
 import { gradeModelEvaluation } from "./grade.ts";

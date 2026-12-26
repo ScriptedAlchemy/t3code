@@ -1,4 +1,4 @@
-import type { PickedElementPayload } from "@t3tools/contracts";
+import type { PickedElementPayload } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "@rstest/core";
 
 import { normalizeElementContextSelection } from "./elementContext";

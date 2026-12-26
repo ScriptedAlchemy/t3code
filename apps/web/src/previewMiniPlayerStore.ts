@@ -1,7 +1,9 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { DevicePlatform, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
-import type { PluginPreviewHandle } from "@t3tools/contracts";
+import type { PluginPreviewHandle } from "@t3tools/contracts/pluginPreview";
 
 export interface PreviewMiniPlayerPosition {
   readonly x: number;

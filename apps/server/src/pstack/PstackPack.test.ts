@@ -12,7 +12,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as PstackPack from "./PstackPack.ts";
 import { PSTACK_LAYOUT_VERSION } from "./providerContract.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { claudeProvider, makeFixture } from "./PstackPack.testkit.ts";
 
 it.layer(NodeServices.layer)("PstackPack", (it) => {

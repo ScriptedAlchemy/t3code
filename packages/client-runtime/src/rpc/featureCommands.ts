@@ -1,14 +1,14 @@
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import {
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PLUGIN_OPERATION_MAX_DEADLINE_MS,
-  EnvironmentAuthorizationError,
   PluginCommandError,
   PluginCommandInput,
   type PluginCommandResult,
   PluginOperationJson,
-  WS_METHODS,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type {
   FeatureAvailability,

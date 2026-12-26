@@ -1,5 +1,5 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { PluginContextRecord } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PluginContextRecord } from "@t3tools/contracts/composerContext";
 import * as Schema from "effect/Schema";
 
 import { type DraftId, useComposerDraftStore } from "../src/composerDraftStore";

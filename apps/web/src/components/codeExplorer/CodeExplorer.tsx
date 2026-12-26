@@ -1,15 +1,13 @@
 import { part, plural } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProjectCodeCoverage,
   ProjectCodeEdge,
   ProjectCodeQuery,
   ProjectCodeQueryResult,
   ProjectCodeSymbol,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/projectCode";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { msg, T, useMessages } from "gt-react";

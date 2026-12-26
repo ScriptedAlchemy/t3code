@@ -1,11 +1,7 @@
 import { useAtomSet } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  ProjectCodeSymbol,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectCodeSymbol } from "@t3tools/contracts/projectCode";
 import * as Atom from "effect/reactivity/Atom";
 
 export interface CodeExplorerRequest {

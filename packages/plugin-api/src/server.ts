@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 
 import type { ProviderPluginIdentity } from "./release.ts";

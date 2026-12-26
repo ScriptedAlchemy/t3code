@@ -7,8 +7,8 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-  type PluginOperationScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import type { FeatureContextRequest } from "@t3tools/plugin-api/feature-context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

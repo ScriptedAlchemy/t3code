@@ -1,15 +1,13 @@
 import "../../index.css";
 import { RegistryContext } from "@effect/atom-react";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type ProjectCodeQueryInput,
-  type ProjectCodeQueryResult,
-  type ProjectCodeSymbol,
-  type PullRequestDetailView,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectCodeQueryInput,
+  ProjectCodeQueryResult,
+  ProjectCodeSymbol,
+} from "@t3tools/contracts/projectCode";
+import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

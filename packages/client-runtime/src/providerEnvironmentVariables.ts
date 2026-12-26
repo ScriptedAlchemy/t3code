@@ -1,9 +1,9 @@
 import {
   isProviderPreparationVariable,
-  isSecretReference,
   type ProviderInstanceEnvironmentVariable,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import type { ProviderEnvironmentField } from "@t3tools/provider-core/client";
 import { mSource, msg, type M } from "gt-i18n";
 

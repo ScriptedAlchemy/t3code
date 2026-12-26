@@ -3,7 +3,7 @@ import * as React from "react";
 import { Platform } from "react-native";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, rs } from "@rstest/core";
 
 const harness = rs.hoisted(() => ({

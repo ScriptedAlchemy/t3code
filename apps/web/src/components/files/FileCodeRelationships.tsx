@@ -2,15 +2,13 @@ import { part, plural } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { isLikelyTestPath } from "@t3tools/shared/testPaths";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type EnvironmentId,
-  type ProjectCodeEdge,
-  type ProjectCodeQueryResult,
-  type ProjectCodeSymbol,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  ProjectCodeEdge,
+  ProjectCodeQueryResult,
+  ProjectCodeSymbol,
+} from "@t3tools/contracts/projectCode";
 import { useNavigate } from "@tanstack/react-router";
 import { NetworkIcon } from "lucide-react";
 import { useState } from "react";

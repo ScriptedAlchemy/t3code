@@ -1,12 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "effect-rstest";
-import {
-  BrowserCredentialError,
-  EnvironmentId,
-  ProviderInstanceId,
-  SecretRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, SecretRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BrowserCredentialError } from "@t3tools/contracts/browserCredential";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

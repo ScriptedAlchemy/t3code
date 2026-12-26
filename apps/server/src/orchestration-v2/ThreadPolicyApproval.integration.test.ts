@@ -1,22 +1,22 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, rs } from "effect-rstest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  ChatAttachmentId,
   CommandId,
   ContextTransferId,
   EventId,
   MessageId,
   ProjectId,
   ThreadId,
-  ThreadPolicyOperationError,
-  type ChatAttachment,
-  type OrchestrationV2DomainEvent,
   type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import {
+  ThreadPolicyOperationError,
   type ThreadPolicyApproval,
   type ThreadPolicyApprovalRespondRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

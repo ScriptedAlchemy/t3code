@@ -5,7 +5,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { BlindModelEvaluationPacket, ClaudeSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { BlindModelEvaluationPacket } from "@t3tools/contracts/modelEvaluation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import {
   buildModelEvaluationPrompt,
   MODEL_EVALUATION_RUBRIC_VERSION,

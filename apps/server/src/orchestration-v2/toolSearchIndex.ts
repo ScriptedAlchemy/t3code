@@ -1,4 +1,7 @@
-import { OrchestrationV2TurnItem, OrchestrationV2TurnItemJson } from "@t3tools/contracts";
+import {
+  OrchestrationV2TurnItem,
+  OrchestrationV2TurnItemJson,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   summaryToolText,
   summaryToolTypes,

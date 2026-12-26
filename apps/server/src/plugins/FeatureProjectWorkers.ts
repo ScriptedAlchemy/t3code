@@ -1,4 +1,5 @@
-import { ProjectId, type PluginOperationJson } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PluginOperationJson } from "@t3tools/contracts/plugins";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import { FeatureEvidenceError, FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {

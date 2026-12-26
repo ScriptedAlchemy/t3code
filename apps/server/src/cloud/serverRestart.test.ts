@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   SERVER_EXIT_CODE_RESTART_REQUESTED,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
 import { assert, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

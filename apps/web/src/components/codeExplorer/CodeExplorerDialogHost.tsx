@@ -1,5 +1,5 @@
 import { useAtom } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { lazy, Suspense, useEffect } from "react";
 import { T } from "gt-react";
 

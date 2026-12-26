@@ -10,7 +10,7 @@ import {
   type ComposerModelChoice,
   type ComposerSnapshot,
 } from "@t3tools/plugin-api/ui";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { useUiComposition, useUiCompositionValue } from "../../federation/uiComposition";

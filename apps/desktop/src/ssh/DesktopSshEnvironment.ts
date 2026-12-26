@@ -1,9 +1,9 @@
 import type {
   DesktopDiscoveredSshHost,
   DesktopSshEnvironmentBootstrap,
-  DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 import * as NetService from "@t3tools/shared/Net";
 import * as SshAuth from "@t3tools/ssh/auth";

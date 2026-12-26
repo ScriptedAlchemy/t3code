@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
-import type { PluginModelRole, ServerProvider } from "@t3tools/contracts";
+import type { PluginModelRole } from "@t3tools/contracts/plugins";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { pickModelRoleSeat, resolveModelRoles, type ModelRoleEnvironment } from "./modelRoles.ts";
 
 const effort = (...ids: string[]) => ({

@@ -1,4 +1,4 @@
-import { LocalProviderInstallPointer } from "@t3tools/contracts";
+import { LocalProviderInstallPointer } from "@t3tools/contracts/desktopBootstrap";
 import type { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";

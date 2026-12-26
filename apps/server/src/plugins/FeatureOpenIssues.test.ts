@@ -1,11 +1,11 @@
 import { describe, expect, it } from "effect-rstest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerKind,
   IssueUnavailableError,
-  ProjectId,
   type IssueListEntry,
   type IssueListResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ServerProviderPlugin } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@rstest/core";
 
 import {

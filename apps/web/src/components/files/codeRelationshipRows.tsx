@@ -1,4 +1,4 @@
-import type { ProjectCodeCoverage, ProjectCodeEdge } from "@t3tools/contracts";
+import type { ProjectCodeCoverage, ProjectCodeEdge } from "@t3tools/contracts/projectCode";
 import { msg, T, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 

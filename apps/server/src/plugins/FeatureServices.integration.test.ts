@@ -1,15 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "effect-rstest";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
-  AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
   EventId,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts/plugins";
 import {
   defineFeatureDomainCommand,
   defineFeatureTask,

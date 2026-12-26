@@ -1,20 +1,16 @@
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PluginPreviewHandle, PluginPreviewObservation } from "@t3tools/contracts/pluginPreview";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  CommandId,
   PluginCommandError,
   PluginCommandInput,
   PluginOperationError,
   PluginOperationInput,
   PluginOperationJson,
-  PluginPreviewHandle,
-  PluginPreviewObservation,
-  type EnvironmentId,
   type PluginCommandResult,
   type PluginOperationResult,
   type PluginOperationScope,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import type { FeaturePluginIdentity, FeatureOperation } from "@t3tools/plugin-api/feature";
 import type {
   FeaturePluginRelease,

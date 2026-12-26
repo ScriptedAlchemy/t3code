@@ -1,4 +1,5 @@
-import type { OrchestrationProjectShell, PullRequestReadTarget } from "@t3tools/contracts";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { PullRequestReadTarget } from "@t3tools/contracts/pullRequestMcp";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

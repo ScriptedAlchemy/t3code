@@ -1,12 +1,12 @@
 import { part, plural } from "gt-i18n";
-import {
-  WS_METHODS,
-  type ProjectCodeError,
-  type ProjectCodeIndexInfo,
-  type ProjectCodePluginFailure,
-  type ProjectCodeQueryInput,
-  type ProjectFileHistoryInput,
-} from "@t3tools/contracts";
+import type {
+  ProjectCodeError,
+  ProjectCodeIndexInfo,
+  ProjectCodePluginFailure,
+  ProjectCodeQueryInput,
+  ProjectFileHistoryInput,
+} from "@t3tools/contracts/projectCode";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";

@@ -1,18 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, rs } from "effect-rstest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  CommandId,
-  EventId,
-  MessageId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadProjection,
-  type ThreadPolicyApproval,
-  type ThreadPolicyApprovalRespondRequest,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, EventId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ThreadPolicyApproval,
+  ThreadPolicyApprovalRespondRequest,
+} from "@t3tools/contracts/threadPolicy";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadContinuationDecision } from "@t3tools/plugin-api/feature-thread-policy";
 import * as DateTime from "effect/DateTime";

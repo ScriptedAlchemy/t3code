@@ -2,15 +2,14 @@ import {
   AuthEnvironmentScope,
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
-  type EnvironmentId,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   fitsPluginOperation,
   PLUGIN_OPERATION_MAX_BYTES,
   type PluginOperationError,
-  ProjectCodePluginFailure,
-  type ProjectCodeQuery,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { ProjectCodePluginFailure, type ProjectCodeQuery } from "@t3tools/contracts/projectCode";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

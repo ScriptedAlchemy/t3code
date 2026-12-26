@@ -3,7 +3,7 @@ import {
   providerClients,
 } from "@t3tools/client-runtime/provider-clients";
 import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as Schema from "effect/Schema";
 import { expect, it } from "@rstest/core";

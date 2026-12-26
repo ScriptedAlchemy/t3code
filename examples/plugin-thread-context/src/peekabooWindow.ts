@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
-import { PLUGIN_PREVIEW_MAX_FRAME_BYTES } from "@t3tools/contracts";
+import { PLUGIN_PREVIEW_MAX_FRAME_BYTES } from "@t3tools/contracts/pluginPreview";
 import { runOwnedCommand } from "@t3tools/plugin-api/owned-command";
 import * as Schema from "effect/Schema";
 

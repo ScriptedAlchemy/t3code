@@ -1,4 +1,4 @@
-import type { PluginOperationScope } from "@t3tools/contracts";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import {
   FeatureContextReadError,
   type FeatureContextInvocation,

@@ -4,7 +4,7 @@ import {
   providerClients,
 } from "@t3tools/client-runtime/provider-clients";
 import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { cursorClient } from "@t3tools/provider-cursor/client";
 import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
 import * as Schema from "effect/Schema";

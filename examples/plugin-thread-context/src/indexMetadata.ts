@@ -1,4 +1,4 @@
-import type { PluginSubscriptionDeclaration } from "@t3tools/contracts";
+import type { PluginSubscriptionDeclaration } from "@t3tools/contracts/plugins";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
   defineFeatureCommand,

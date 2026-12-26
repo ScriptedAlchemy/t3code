@@ -1,4 +1,4 @@
-import type { IssueDetail, IssueState } from "@t3tools/contracts";
+import type { IssueDetail, IssueState } from "@t3tools/contracts/issue";
 import { describe, expect, it } from "@rstest/core";
 
 import { issueWriteAccess } from "./issuePresentation.ts";

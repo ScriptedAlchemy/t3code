@@ -11,14 +11,13 @@ import {
   externalHistorySourceStatusLabel,
 } from "@t3tools/client-runtime/externalHistory";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  EnvironmentId,
-  type ExternalHistoryMatch,
-  type ExternalHistoryRequest,
-  type ExternalHistorySettings,
-  type ExternalHistorySource,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ExternalHistoryMatch,
+  ExternalHistoryRequest,
+  ExternalHistorySettings,
+  ExternalHistorySource,
+} from "@t3tools/contracts/externalHistory";
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { Platform, ScrollView, View } from "react-native";
 

@@ -1,4 +1,4 @@
-import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts";
+import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts/preview";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import {

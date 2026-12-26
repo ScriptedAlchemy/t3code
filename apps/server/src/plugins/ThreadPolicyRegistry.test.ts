@@ -1,12 +1,10 @@
 import { assert, describe, it } from "effect-rstest";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
   type ThreadPolicyBinding,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type {
   FeaturePluginRelease,
   FeaturePluginSelection,

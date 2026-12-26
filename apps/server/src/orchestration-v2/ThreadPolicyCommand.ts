@@ -1,4 +1,5 @@
-import { ThreadPolicyRebindRequest, type OrchestrationV2ServerCommand } from "@t3tools/contracts";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import { ThreadPolicyRebindRequest } from "@t3tools/contracts/threadPolicy";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 

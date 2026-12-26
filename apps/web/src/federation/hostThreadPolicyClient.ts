@@ -5,7 +5,7 @@ import {
   type ThreadPolicyRebindResult,
   type ThreadPolicyRecoveryResult,
   type ThreadPolicyState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type {
   FeatureScope,
   FeatureThreadPolicyClient,

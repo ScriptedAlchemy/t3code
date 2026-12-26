@@ -1,4 +1,4 @@
-import type { ProjectIconOverride } from "@t3tools/contracts";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
 import { describe, expect, it } from "@rstest/core";
 
 import { resolveProjectChipIcon } from "./projectIcon";

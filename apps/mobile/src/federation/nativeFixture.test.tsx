@@ -1,7 +1,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { FeatureReadScope } from "@t3tools/plugin-api/feature-client";
 import { NativePageHost } from "@t3tools/plugin-api/native";
 import { createNativePluginRegistry } from "@t3tools/plugin-api/native-registry";
