@@ -136,6 +136,20 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   },
 ];
 
+// Defaults that earlier builds saved for commands since removed. They stay in the file but bind
+// nothing, and do not count as invalid: an invalid entry stops the startup default sync.
+const REMOVED_DEFAULT_COMMANDS: ReadonlySet<unknown> = new Set([
+  "chat.newSameGitState",
+  "composer.toggleRichText",
+  "projectMemory.open",
+]);
+
+/** A raw config entry, with the rule it decodes to when this build can use it. */
+interface ConfigEntry {
+  readonly value: unknown;
+  readonly rule: KeybindingRule | null;
+}
+
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
   const parsed = parseKeybindingShortcut(rule.key);
   if (!parsed) return null;
@@ -319,7 +333,7 @@ const make = Effect.gen(function* () {
   // Entries this build cannot decode, such as a typo or a command from a newer
   // build, are written back unchanged so editing another shortcut keeps them.
   const loadWritableCustomKeybindingsConfig = Effect.fn(function* (): Effect.fn.Return<
-    ReadonlyArray<{ readonly value: unknown; readonly rule: KeybindingRule | null }>,
+    ReadonlyArray<ConfigEntry>,
     KeybindingsConfigError
   > {
     if (!(yield* readConfigExists)) {
@@ -354,7 +368,7 @@ const make = Effect.gen(function* () {
     {
       readonly keybindings: readonly KeybindingRule[];
       readonly issues: readonly KeybindingsConfigIssue[];
-      readonly entries: ReadonlyArray<unknown>;
+      readonly entries: ReadonlyArray<ConfigEntry>;
     },
     KeybindingsConfigError
   > {
@@ -375,7 +389,12 @@ const make = Effect.gen(function* () {
 
     const keybindings: KeybindingRule[] = [];
     const issues: KeybindingsConfigIssue[] = [];
+    const entries: ConfigEntry[] = [];
     for (const [index, entry] of decodedEntries.value.entries()) {
+      if (Predicate.hasProperty(entry, "command") && REMOVED_DEFAULT_COMMANDS.has(entry.command)) {
+        entries.push({ value: entry, rule: null });
+        continue;
+      }
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {
         const detail = Cause.pretty(decodedRule.cause);
@@ -402,9 +421,10 @@ const make = Effect.gen(function* () {
         continue;
       }
       keybindings.push(decodedRule.value);
+      entries.push({ value: entry, rule: decodedRule.value });
     }
 
-    return { keybindings, issues, entries: decodedEntries.value };
+    return { keybindings, issues, entries };
   });
 
   const appliedMigrationsPath = path.join(
@@ -590,7 +610,7 @@ const make = Effect.gen(function* () {
       }
 
       // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
-      const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
+      const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - runtimeConfig.entries.length);
       const defaultsToAppend = missingDefaults.slice(0, availableSlots);
       const skippedDefaults = missingDefaults.slice(availableSlots);
       if (skippedDefaults.length > 0) {
@@ -604,11 +624,12 @@ const make = Effect.gen(function* () {
         const appendedReplacements = pendingLateDefaults.filter(
           (late) => late.replaceAlongsideWith && defaultsToAppend.includes(late.rule),
         );
-        // With no issues every entry decoded, so the written-back raw entries line up by index.
-        const updatedConfig = customConfig.map(
-          (entry, index) =>
-            appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
-              ?.replaceAlongsideWith ?? runtimeConfig.entries[index],
+        const updatedConfig = runtimeConfig.entries.map(
+          ({ value, rule }) =>
+            (rule &&
+              appendedReplacements.find((late) => isSameKeybindingRule(rule, late.alongside))
+                ?.replaceAlongsideWith) ??
+            value,
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }
