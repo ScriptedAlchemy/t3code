@@ -4,6 +4,7 @@ import {
   type OrchestrationV2StoredEvent,
   type PluginOperationScope,
   type PluginReadScope,
+  type RunId,
 } from "@t3tools/contracts";
 import {
   FeatureContextDeliveryObservation,
@@ -87,8 +88,8 @@ interface ContextEvidenceSourceRevision {
   readonly revision: string;
   /** Another thread of the project. It stays a valid source while archived. */
   readonly projectThread?: true;
-  /** Read for a handoff, whose own record on the thread is not a change to the source. */
-  readonly forHandoff?: true;
+  /** Read for a handoff that starts this run. The host's own start records are not a change. */
+  readonly startsRunId?: RunId;
 }
 export type ContextSourceRevision =
   | ContextDomainSourceRevision
@@ -963,7 +964,12 @@ export const layer = Layer.effect(
                   sql,
                   source.scope,
                   kind,
-                  "forHandoff" in source ? evidenceRevisionSequence(source.revision) : undefined,
+                  "startsRunId" in source && source.startsRunId !== undefined
+                    ? {
+                        runId: source.startsRunId,
+                        after: evidenceRevisionSequence(source.revision),
+                      }
+                    : undefined,
                 )} AS revision
                   ${kind === "linked-pr" ? sql`, project.workspace_root, thread.payload_json` : sql``}
                 FROM projection_projects AS project

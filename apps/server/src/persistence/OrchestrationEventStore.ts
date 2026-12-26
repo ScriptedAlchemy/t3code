@@ -11,6 +11,7 @@ import {
   OrchestrationV2StoredEvent,
   ProjectId,
   StoredProjectIcon,
+  type RunId,
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
@@ -54,12 +55,22 @@ export function evidenceRevision(sequence: number, kind: "thread" | "execution" 
 export const evidenceRevisionSequence = (revision: string) =>
   Number(revision.slice(revision.lastIndexOf(":") + 1));
 
+/** Session, handoff and lifecycle records. None carries conversation text or another run's state. */
+const isRunStartRecord = (sql: SqlClient.SqlClient, runId: RunId) => sql`(
+  event_type IN ('context-handoff.updated', 'context-transfer.updated', 'provider-thread.updated',
+    'provider-session.attached', 'provider-session.updated', 'provider-session.detached')
+  OR (event_type = 'run.updated' AND json_extract(payload_json, '$.id') = ${runId})
+  OR (event_type IN ('run-attempt.updated', 'node.updated')
+    AND json_extract(payload_json, '$.runId') = ${runId})
+  OR (event_type = 'turn-item.updated' AND json_extract(payload_json, '$.type') = 'handoff'
+    AND json_extract(payload_json, '$.runId') = ${runId}))`;
+
 export function evidenceRevisionSql(
   sql: SqlClient.SqlClient,
   scope: { readonly projectId: ProjectId; readonly threadId: ThreadId },
   kind: "thread" | "execution" | "linked-pr",
-  /** Skips the handoff records the host itself wrote on the thread after this sequence. */
-  handoffsAfter?: number,
+  /** Skips the records the host itself writes on the thread, after this sequence, to start this run. */
+  runStart?: { readonly runId: RunId; readonly after: number },
 ) {
   const threadSequence =
     kind === "linked-pr"
@@ -69,7 +80,11 @@ export function evidenceRevisionSql(
             'thread.pull-request-link-updated', 'thread.pull-request-synced')`
       : sql`SELECT MAX(sequence) FROM orchestration_events
         WHERE aggregate_kind = 'thread' AND application_event_version = 2 AND stream_id = ${scope.threadId}
-          ${handoffsAfter === undefined ? sql`` : sql`AND (sequence <= ${handoffsAfter} OR event_type <> 'context-handoff.updated')`}`;
+          ${
+            runStart === undefined
+              ? sql``
+              : sql`AND (sequence <= ${runStart.after} OR NOT ${isRunStartRecord(sql, runStart.runId)})`
+          }`;
   return sql`MAX(
     COALESCE((SELECT MAX(sequence) FROM orchestration_events
       WHERE aggregate_kind = 'project' AND stream_id = ${scope.projectId}), 0),

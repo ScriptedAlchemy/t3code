@@ -115,6 +115,8 @@ export class ContextCoordinator extends Context.Service<
       readonly itemIds: ReadonlySet<string>;
       /** Plugins whose sources already changed during this turn. Reported missing, not asked. */
       readonly stalePluginIds: ReadonlySet<string>;
+      /** Asks only these plugins. Every declaring plugin when omitted. */
+      readonly pluginIds?: ReadonlySet<string>;
     }) => Effect.Effect<ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary>>;
     readonly hasContributors: (phase: FeatureContextRequest["phase"]) => Effect.Effect<boolean>;
     /** Fails `already-delivered` or `uncertain` when this exact turn message already left the host. */
@@ -979,7 +981,7 @@ export const layer = Layer.effect(
         return yield* new ContextPreparationError({ reason: "invalid-source", pluginId });
       const sources = [...state.reads.values()].map((source) =>
         "evidenceVersion" in source && !source.projectThread
-          ? { ...source, forHandoff: true as const }
+          ? { ...source, startsRunId: request.runId }
           : source,
       );
       const isCurrent = deliveries.checkSources(sources).pipe(
@@ -1010,17 +1012,19 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => false),
       ),
       summarizeHandoff: Effect.fn("ContextCoordinator.summarizeHandoff")((input) =>
-        Effect.forEach(summarizers(), (entry) =>
-          summarizeWith(entry, input).pipe(
-            Effect.catchCause((cause) => {
-              const { pluginId } = entry;
-              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
-              return Effect.logWarning("Handing off without a plugin's summary", {
-                pluginId,
-                reason: error?.reason ?? "internal",
-              }).pipe(Effect.as([{ pluginId, unavailable: true as const }]));
-            }),
-          ),
+        Effect.forEach(
+          summarizers().filter(({ pluginId }) => input.pluginIds?.has(pluginId) ?? true),
+          (entry) =>
+            summarizeWith(entry, input).pipe(
+              Effect.catchCause((cause) => {
+                const { pluginId } = entry;
+                const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+                return Effect.logWarning("Handing off without a plugin's summary", {
+                  pluginId,
+                  reason: error?.reason ?? "internal",
+                }).pipe(Effect.as([{ pluginId, unavailable: true as const }]));
+              }),
+            ),
         ).pipe(Effect.map((offers) => offers.flat())),
       ),
       hasSessionTransitions: ready.pipe(
