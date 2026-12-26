@@ -4033,10 +4033,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const previousOwner = sql`SELECT evidence_owner_thread_id AS thread_id
                 FROM orchestration_v2_projection_provider_threads
                 WHERE provider_thread_id = ${event.payload.id}`;
+              const owners = sql`${previousOwner} UNION SELECT ${evidenceOwner}`;
               writes.push(
+                // The event log covers a thread's own updates. Marking them here would make a
+                // restart invalidate the summary it was approved with.
                 invalidateEvidence(
                   event,
-                  sql`${previousOwner} UNION SELECT ${evidenceOwner}`,
+                  sql`SELECT thread_id FROM (${owners})
+                    WHERE EXISTS (SELECT 1 FROM (${owners}) WHERE thread_id <> ${event.threadId})`,
                   "execution",
                 ),
                 ...clearProviderSelection(
