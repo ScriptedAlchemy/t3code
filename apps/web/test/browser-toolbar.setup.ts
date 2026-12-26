@@ -1,6 +1,6 @@
 import { beforeEach, rs } from "@rstest/core";
 
-const nativePreview = {
+export const nativePreview = {
   navigate: rs.fn(async (_tabId: string, _url: string) => {}),
   refresh: rs.fn(async (_tabId: string) => {}),
   recording: {},

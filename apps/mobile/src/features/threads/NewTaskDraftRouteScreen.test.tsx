@@ -86,6 +86,9 @@ rs.mock("../../state/entities", () => ({ useProjects: () => useSnapshot().projec
 rs.mock("../../state/workspace", () => ({
   useWorkspaceState: () => ({ state: useSnapshot().catalog }),
 }));
+rs.mock("./use-environment-projects-loading", () => ({
+  useEnvironmentProjectsLoading: () => false,
+}));
 rs.mock("../../state/vcs", () => ({ vcsEnvironment: { readRefs: {}, switchRef: {} } }));
 rs.mock("@react-navigation/native", () => ({
   CommonActions: { goBack: () => ({ type: "GO_BACK" }) },

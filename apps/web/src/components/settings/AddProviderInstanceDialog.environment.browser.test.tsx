@@ -1,3 +1,8 @@
+import {
+  initializeProviderClients,
+  providerClients,
+} from "@t3tools/client-runtime/provider-clients";
+import * as Schema from "effect/Schema";
 import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -33,33 +38,6 @@ const preparedAgent = rs.hoisted((): AcpRegistrySearchAgent => ({
   distribution: "binary",
   integrity: "sha256",
 }));
-
-// The Add dialog captures its options at import time, as it does after plugin bootstrap.
-rs.mock(import("./providerDriverMeta"), () => {
-  const actual = rs.requireActual<typeof import("./providerDriverMeta")>("./providerDriverMeta");
-  const { ProviderDriverKind } = rs.requireActual<
-    typeof import("@t3tools/contracts/providerInstance")
-  >("@t3tools/contracts/providerInstance");
-  const { makeProviderClientRegistry } = rs.requireActual<
-    typeof import("@t3tools/provider-core/client")
-  >("@t3tools/provider-core/client");
-  const Schema = rs.requireActual<typeof import("effect/Schema")>("effect/Schema");
-  return {
-    ...actual,
-    providerClients: makeProviderClientRegistry([
-      ...actual.providerClients.definitions,
-      {
-        driverKind: ProviderDriverKind.make("federationFixture"),
-        label: "Federation fixture",
-        settingsSchema: Schema.Struct({
-          endpoint: Schema.String.pipe(Schema.annotateKey({ title: "Endpoint" })),
-        }),
-        hasDefaultInstance: false,
-        featured: false,
-      },
-    ]),
-  };
-});
 
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
   ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
@@ -139,7 +117,7 @@ import {
   stackedThreadToast as actualStackedThreadToast,
 } from "../ui/toast" with { rstest: "importActual" };
 
-import { asLocator } from "../../../test/browserActions";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const remoteEnvironmentId = EnvironmentId.make("remote-device");
 
@@ -176,6 +154,12 @@ async function type(selector: string, value: string) {
   await asLocator(input(selector)).fill(value);
   await act(async () => input(selector).blur());
 }
+const choose = (provider: string) =>
+  act(async () =>
+    [...document.querySelectorAll<HTMLElement>('[role="radio"]')]
+      .find((tile) => tile.textContent?.startsWith(provider))!
+      .click(),
+  );
 const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
 
 function setup() {
@@ -190,22 +174,36 @@ function setup() {
 describe("AddProviderInstanceDialog environment routing", () => {
   it("creates an unknown provider using the settings in its contributed form", async () => {
     setup();
+    const original = providerClients.definitions;
+    const plugins = getProviderPluginClients();
+    using _restore = { [Symbol.dispose]: () => initializeProviderClients(original, plugins) };
+    initializeProviderClients([
+      ...original,
+      {
+        driverKind: ProviderDriverKind.make("federationFixture"),
+        label: "Federation fixture",
+        settingsSchema: Schema.Struct({
+          endpoint: Schema.String.pipe(Schema.annotateKey({ title: "Endpoint" })),
+        }),
+        hasDefaultInstance: false,
+        featured: false,
+      },
+    ]);
     await using _screen = await render(dialog());
-    await click("Show more");
     const option = page.getByRole("radio", { name: "Federation fixture", exact: true });
     await expect.element(option).toBeVisible();
     await asLocator(option).click();
     await click("Next");
-    await click("Next");
+    await click("Advanced");
     const endpoint = page.getByRole("textbox", { name: "Endpoint", exact: true });
     await expect.element(endpoint).toBeVisible();
     await asLocator(endpoint).click();
     await asLocator(endpoint).fill("fixture://account");
     await page.keyboard.tab();
     await expect.element(endpoint).toHaveValue("fixture://account");
-    const submit = page.getByRole("button", { name: "Add instance", exact: true });
+    const submit = page.getByRole("button", { name: "Add provider", exact: true });
     await expect.element(submit).toBeEnabled();
-    await click("Add instance");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         operation: "create",
@@ -231,13 +229,11 @@ describe("AddProviderInstanceDialog environment routing", () => {
     ]);
     try {
       await using _screen = await render(dialog());
-      await expect
-        .element(page.getByRole("radio", { name: "Grok Build", exact: true }))
-        .not.toBeAttached();
-      await expect.element(page.getByRole("radio", { name: "Codex", exact: true })).toBeVisible();
-      await click("Configure manually");
+      await expect.element(page.getByRole("radio", { name: /^Grok Build/ })).not.toBeAttached();
+      await expect.element(page.getByRole("radio", { name: /^Codex/ })).toBeVisible();
+      await choose("Codex");
       await click("Next");
-      await click("Add instance");
+      await click("Add provider");
       expect(settingsHooks.mutate).toHaveBeenCalledWith(
         expect.objectContaining({
           operation: "create",
@@ -255,19 +251,58 @@ describe("AddProviderInstanceDialog environment routing", () => {
       providerInstances: { codex_2: { driver: "codex", enabled: false } },
     });
     await using _screen = await render(dialog());
-    await click("Configure manually");
+    await choose("Codex");
     await click("Next");
-    await click("Add instance");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "codex_3",
       instance: {
         driver: "codex",
         enabled: true,
-        displayName: "Codex",
+        displayName: "Codex 3",
         config: { setupMode: "existing" },
       },
     });
+  });
+
+  // regression: #2813 the wizard advanced past an invalid instance id
+  it("opens Advanced on an invalid ID, then keeps a failed save open with its reason", async () => {
+    setup();
+    settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
+    await using _screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Advanced");
+    await type("#add-provider-instance-id", "1 bad id");
+    await click("Advanced");
+    await click("Add provider");
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+    expect(button("Advanced").getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(input("#add-provider-instance-id"));
+
+    await type("#add-provider-instance-id", "claude_work");
+    await asLocator(input("#add-provider-claudeAgent-binaryPath")).fill("/opt/claude");
+    await pressKeys("{Enter}");
+    await rs.waitFor(() =>
+      expect(document.body.textContent).toContain("The settings update failed."),
+    );
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "claude_work",
+      instance: {
+        driver: "claudeAgent",
+        enabled: true,
+        displayName: "Claude 2",
+        config: { binaryPath: "/opt/claude" },
+      },
+    });
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+    expect(actions.toast).not.toHaveBeenCalled();
+
+    await click("Back");
+    await click("Next");
+    expect(input("#add-provider-instance-id").value).toBe("claude_work");
   });
 
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
@@ -275,11 +310,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use Kilo Code");
 
-    expect(document.body.textContent).toContain("v4.2.0 · binary");
-    await click("Continue to sign-in");
+    expect(document.body.textContent).toContain("Version 4.2.0");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "acpRegistry_kilo_code",
@@ -307,18 +341,19 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use local command");
-    await click("Next");
-    expect(document.body.textContent).toContain("Executable is required.");
+    await type("#add-provider-label", "Deepseek Harness");
+    await click("Add provider");
+    expect(document.body.textContent).toContain("Enter the command that starts the agent.");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
 
-    await type("#add-provider-acpRegistry-manual-commandPath", "dsh");
+    await type("#add-provider-command-commandPath", "dsh");
     const commandArgs = ["--profile", "acp", " literal $(value) ; ", ""];
     for (const [index, argument] of commandArgs.entries()) {
       await click("Add argument");
       if (argument) await type(`input[aria-label="Argument ${index + 1}"]`, argument);
     }
+    await click("Advanced");
     await click("Add variable");
     await type('input[aria-label="Environment variable name 1"]', "DSH_PROFILE");
     await act(async () =>
@@ -329,9 +364,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         .click(),
     );
     await type('input[aria-label="Environment variable value 1"]', "work");
-    await click("Next");
-    await type("#add-provider-label", "Deepseek Harness");
-    await click("Add instance");
+    await click("Add provider");
 
     expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
@@ -348,6 +381,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
       },
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+    expect(actions.toast).toHaveBeenCalledWith({
+      type: "success",
+      title: "Deepseek Harness added",
+    });
     expect(signInStep()).toBeNull();
   });
 });

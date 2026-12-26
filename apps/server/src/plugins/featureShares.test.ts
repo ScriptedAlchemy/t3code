@@ -1,4 +1,11 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the package manifest and loads its modules as a producer build does.
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
+
 import { createInstance } from "@module-federation/runtime";
+import * as WrappedContracts from "@t3tools/contracts/wrapped";
+import { shareContractSubpaths } from "@t3tools/plugin-api/contracts-sharing";
 import * as FeatureDomain from "@t3tools/plugin-api/feature-domain";
 import * as FeatureFinalization from "@t3tools/plugin-api/feature-finalization";
 import * as FeatureGeneration from "@t3tools/plugin-api/feature-generation";
@@ -16,6 +23,48 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@rstest/core";
 
 import { featureNodeShares } from "./featureShares.ts";
+
+const CONTRACTS = "@t3tools/contracts";
+const require = NodeModule.createRequire(import.meta.url);
+
+describe("contracts federation", () => {
+  const root = require.resolve(CONTRACTS);
+  const manifest = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(NodePath.dirname(root), "../package.json"), "utf8"),
+  ) as { readonly exports: Readonly<Record<string, string>> };
+  // The relay's contracts were never part of the host share.
+  const subpaths = Object.keys(manifest.exports)
+    .filter((key) => key !== "." && key !== "./relay")
+    .map((key) => `${CONTRACTS}/${key.slice(2)}`);
+
+  it("points every public contracts subpath of a producer at the host's share", () => {
+    const shares = shareContractSubpaths(
+      makeFeatureProducerShares([CONTRACTS], EffectModules, require.resolve),
+      require.resolve,
+    );
+    const contractsDir = NodePath.dirname(root);
+    const mapped = Object.keys(shares).filter(
+      (key) => key.startsWith(CONTRACTS) || key.startsWith(contractsDir),
+    );
+    const expected = [CONTRACTS, ...subpaths].flatMap((key) => [key, require.resolve(key)]);
+    expect(mapped.toSorted()).toEqual(expected.toSorted());
+    for (const key of expected) expect(shares[key]).toBe(shares[CONTRACTS]);
+  });
+
+  it("serves the same exports from the host's share as from each subpath", () => {
+    const shared: Record<string, unknown> = require(root);
+    for (const subpath of subpaths) {
+      for (const [name, value] of Object.entries(require(subpath))) {
+        expect(shared[name], `${subpath} exports ${name}`).toBe(value);
+      }
+    }
+    expect(featureNodeShares[CONTRACTS]?.lib()).toMatchObject({ ...WrappedContracts });
+    expect(featureNodeShares[CONTRACTS]?.lib()).toHaveProperty(
+      "WrappedReadError",
+      WrappedContracts.WrappedReadError,
+    );
+  });
+});
 
 describe("feature Effect federation", () => {
   it("matches the package and its subpaths with one version and no eager remote fallback", () => {

@@ -6,7 +6,7 @@ By default, a coding agent handles these tasks by starting a session per request
 
 ## Add a text generator
 
-Open **Settings → Providers → Text generators → Add generator** (stored per environment; API keys support [Secrets](./secrets.md)):
+Open **Settings → Providers → Text generators → Add generator** (**Add text generator** on mobile; stored per environment; API keys support [Secrets](./secrets.md)):
 
 - **OpenAI** or **Anthropic**: Enter an API key.
 - **OpenRouter**: Enter an OpenRouter API key to use any model it serves.
@@ -14,7 +14,7 @@ Open **Settings → Providers → Text generators → Add generator** (stored pe
 
 **Instructions for plugins** (optional) are sent only to plugins that ask to use them with this generator. Other text tasks never see them.
 
-Click **Test** beside a model picker to verify the key works, or **Show models** to refresh the catalog. Disabling or removing a generator falls back to the environment's default text generation model.
+Click **Test** beside a model picker to verify the key works, or **Show models** to refresh the catalog. On mobile, **Test** and **Models** are on the generator's own page; pull the list down to refresh it. Disabling or removing a generator falls back to the environment's default text generation model.
 
 ## Plugin model calls
 

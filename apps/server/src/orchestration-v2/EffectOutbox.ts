@@ -195,6 +195,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     subagent: Schema.optional(Schema.Struct({ id: NodeId, nativeTaskId: Schema.String })),
+    keepDelegatedTasks: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt-exact"),
@@ -221,6 +222,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
         Schema.Struct({
           type: Schema.Literal("replace"),
           replacementProviderSessionId: ProviderSessionId,
+          handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
         }),
         Schema.Struct({ type: Schema.Literal("detach") }),
       ]),
@@ -370,6 +372,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-session.apply-model-selection": "control",
   "provider-session.apply-thread-title": "control",
   "delegated-tasks.stop": "control",
+  "provider-thread.rollback": "control",
   "provider-turn.start": "turns",
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
@@ -382,7 +385,6 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "model-evaluation.generate": "maintenance",
   "plugin.task": "housekeeping",
   "checkpoint.capture": "housekeeping",
-  "provider-thread.rollback": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",
   "terminal.cleanup": "housekeeping",
   "preview.cleanup": "housekeeping",
@@ -499,6 +501,9 @@ export interface EffectOutboxV2Shape {
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly hasPendingRestartContinuation: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
   /** With a message id, only the steers that deliver that message. */
@@ -767,6 +772,30 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         discard: true,
       }).pipe(Effect.uninterruptible);
     };
+    interface SettledRow {
+      readonly effect_id: string;
+      readonly effect_type: string;
+      readonly thread_id: string;
+    }
+    // Settling an effect can free capacity in its lane and unblock its thread's later effects,
+    // nothing else. An idle lane that wakes scans the whole backlog to find that out.
+    const wakeAfterSettling = (settled: SettledRow) =>
+      sql<{ readonly effect_type: string }>`
+        SELECT DISTINCT effect_type FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${settled.thread_id} AND status = 'pending'
+      `.pipe(
+        Effect.map((pending) => [
+          ...new Set(
+            [settled, ...pending].map(({ effect_type }): EffectLane =>
+              Object.hasOwn(EFFECT_LANE_BY_TYPE, effect_type)
+                ? EFFECT_LANE_BY_TYPE[effect_type as OrchestrationEffectRequestV2["type"]]
+                : "housekeeping",
+            ),
+          ),
+        ]),
+        Effect.orElseSucceed(() => EFFECT_LANES),
+        Effect.flatMap((lanes) => notifyAvailable(lanes)),
+      );
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
@@ -1007,6 +1036,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             }),
             { concurrency: 1, discard: true },
           );
+          // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.
+          yield* Effect.forEach(
+            effects.filter((effect) => effect.request.type === "thread-content.purge"),
+            (purge) => sql`
+              UPDATE orchestration_v2_effect_outbox
+              SET deleted_thread_cleanup = 1
+              WHERE thread_id = ${purge.threadId}
+                AND status IN ('pending', 'running')
+                AND effect_type IN (
+                  'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
+                  'attachment.cleanup', 'thread-content.purge'
+                )
+            `,
+            { concurrency: 1, discard: true },
+          );
           if (superseded.length > 0)
             yield* sql.afterCommit(
               service
@@ -1049,6 +1093,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.mapError(
               (cause) =>
                 new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      hasPendingRestartContinuation: Effect.fn("EffectOutbox.hasPendingRestartContinuation")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "has-pending-restart-continuation", cause }),
             ),
           ),
       ),
@@ -1386,19 +1450,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 candidate.created_at ASC, candidate.effect_id ASC
               LIMIT 1
           `;
-          const demoteDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
-          const deletedThreadCleanup = sql`
-            candidate.effect_type IN (
-              'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
-              'attachment.cleanup', 'thread-content.purge'
-            )
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_effect_outbox AS purge
-              WHERE purge.thread_id = candidate.thread_id
-                AND purge.status IN ('pending', 'running')
-                AND purge.effect_type = 'thread-content.purge'
-            )
-          `;
+          const canClaimDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
           const claimStatement = sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
@@ -1408,24 +1460,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = ${workerId},
               updated_at = ${nowIso},
               last_error = NULL
-            -- Only look past the first eligible job when this lane can contain deletion cleanup.
-            -- Sorting by this priority would scan the entire backlog on every claim.
-            WHERE effect_id = (
-              ${
-                demoteDeletedThreadCleanup
-                  ? sql`
-                      SELECT COALESCE((
-                        SELECT candidate.effect_id ${eligible}
-                          AND oldest.cleanup AND NOT (${deletedThreadCleanup})
-                        ${first}
-                      ), oldest.effect_id)
-                      FROM (
-                        SELECT candidate.effect_id, (${deletedThreadCleanup}) AS cleanup
-                        ${eligible} ${first}
-                      ) AS oldest
-                    `
-                  : sql`SELECT candidate.effect_id ${eligible} ${first}`
-              }
+            -- Other threads' work goes ahead of deletion cleanup. Two indexed lookups, because
+            -- sorting by that priority would scan the entire backlog on every claim.
+            WHERE effect_id = COALESCE(
+              (SELECT candidate.effect_id ${eligible} AND candidate.deleted_thread_cleanup = 0 ${first}),
+              ${canClaimDeletedThreadCleanup ? sql`(SELECT candidate.effect_id ${eligible} ${first})` : sql`NULL`}
             )
             RETURNING *
           `;
@@ -1605,7 +1644,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* (fence) {
           const { effectId } = fence;
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<SettledRow>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'succeeded',
@@ -1614,14 +1653,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               updated_at = ${now},
               last_error = NULL
             WHERE ${runningClaim(fence)}
-            RETURNING effect_id
+            RETURNING effect_id, effect_type, thread_id
           `;
-          if (rows.length === 1) {
+          const settled = rows[0];
+          if (settled !== undefined) {
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
-            yield* notifyAvailable();
+            yield* wakeAfterSettling(settled);
           }
-          return rows.length === 1;
+          return settled !== undefined;
         },
         (effect, { effectId }) =>
           effect.pipe(
@@ -1666,7 +1706,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* (fence) {
           const { effectId, error } = fence;
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<SettledRow>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'failed',
@@ -1675,14 +1715,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               updated_at = ${now},
               last_error = ${error}
             WHERE ${runningClaim(fence)}
-            RETURNING effect_id
+            RETURNING effect_id, effect_type, thread_id
           `;
-          if (rows.length === 1) {
+          const settled = rows[0];
+          if (settled !== undefined) {
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
-            yield* notifyAvailable();
+            yield* wakeAfterSettling(settled);
           }
-          return rows.length === 1;
+          return settled !== undefined;
         },
         (effect, { effectId }) =>
           effect.pipe(

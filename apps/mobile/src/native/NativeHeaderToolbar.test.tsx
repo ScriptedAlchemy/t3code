@@ -19,7 +19,7 @@ const harness = rs.hoisted(() => ({
 // Native headers retain the actions materialized when navigation applies options. Like React
 // Navigation, the header renders again only when the options are no longer shallowly equal.
 rs.mock("@react-navigation/native", () => {
-  // vi.mock factories run before the file's imports.
+  // rs.mock factories run before the file's imports.
   const { createContext, use } = actualReact;
   const navigation = {
     setOptions(options: HeaderOptions) {

@@ -198,5 +198,10 @@
   "4188ef53a7b02ef1": "Bilder",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
-  "9836bb67559ddebc": "Öppna nedladdningssidan"
+  "9836bb67559ddebc": "Öppna nedladdningssidan",
+  "7ac6c5e098aabe51": "Tidsgränsen för wslpath överskreds i väntan på svar från WSL.",
+  "98f22d2462790e6b": "Stänga av den lokala miljön?",
+  "d477df43f982cd14": "Bakgrundstjänsten körs redan, så T3 Code kan inte starta sin egen server. Tjänsten fortsätter köras och du kan ansluta till den under Inställningar → Miljöer.",
+  "ef38662af2745542": "Stäng av och öppna",
+  "e7526290d42a763c": ["Öppna ", ["appName"]]
 }

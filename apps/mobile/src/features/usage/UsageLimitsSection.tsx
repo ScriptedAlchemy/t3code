@@ -251,7 +251,7 @@ export function ResetCredits(props: {
   readonly dense?: boolean;
 }) {
   const { environmentId, input, credits, now, dense = false } = props;
-  const { canManageProviders, busy, status, confirm } = useResetCredit(environmentId, input);
+  const { canManageProviders, busyKey, status, confirm } = useResetCredit(environmentId, input);
   const gt = useGT();
   const m = useMessages();
   if (dense && credits.availableCount === 0 && status === null) return null;
@@ -264,8 +264,8 @@ export function ResetCredits(props: {
           {choice.availableCount > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ disabled: busy || !canManageProviders }}
-              disabled={busy || !canManageProviders}
+              accessibilityState={{ disabled: busyKey !== null || !canManageProviders }}
+              disabled={busyKey !== null || !canManageProviders}
               onPress={() => confirm(choice)}
               className={
                 dense
@@ -280,7 +280,9 @@ export function ResetCredits(props: {
                     : "text-sm font-t3-medium text-foreground"
                 }
               >
-                {busy ? gt({ context: "reset credit is being used" })`Using…` : choice.actionLabel}
+                {busyKey === choice.key
+                  ? gt({ context: "reset credit is being used" })`Using…`
+                  : choice.actionLabel}
               </Text>
             </Pressable>
           ) : null}

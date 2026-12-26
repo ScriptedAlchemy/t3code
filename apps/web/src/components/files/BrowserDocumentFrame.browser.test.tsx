@@ -1,6 +1,7 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
@@ -39,6 +40,7 @@ rs.mock(import("~/state/server"), () => {
     typeof import("@t3tools/shared/keybindings")
   >("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+shift+u", command: "chat.citeSelection" },
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
     { key: "mod+f", command: "chat.find", when: "!previewFocus" },
@@ -53,6 +55,79 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
+  it("offers the same selection toolbar for preview text as for replies", async () => {
+    const html = injectHtmlRenderBootstrap(
+      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
+    );
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = rs.fn(() => true);
+    const onAskInSideChat = rs.fn(() => true);
+    await using screen = await render(
+      <div data-testid="scrollport" style={{ height: 300, overflowY: "auto" }}>
+        <div className="relative" style={{ height: 1500 }}>
+          <HtmlRenderDocument
+            src={src}
+            title="Chart"
+            className="block size-full"
+            onCite={onCite}
+            onAskInSideChat={onAskInSideChat}
+          />
+        </div>
+      </div>,
+    );
+    const revenue = page.frameLocator('iframe[title="Chart"]').getByText("Revenue");
+    await revenue.dblclick();
+    const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    const menu = screen.getByRole("toolbar", { name: "Selection actions" });
+    const visible = within(document.body);
+    expect(
+      visible.getByRole("toolbar", { name: "Selection actions" }).getBoundingClientRect().bottom,
+    ).toBeLessThanOrEqual(visible.getByTestId("scrollport").getBoundingClientRect().bottom);
+    await menu.getByRole("button", { name: "Ask in side chat" }).click();
+    expect(onAskInSideChat).toHaveBeenCalledWith("Revenue");
+    expect(onCite).not.toHaveBeenCalled();
+    await expect.element(menu).not.toBeAttached();
+    await revenue.click();
+    await revenue.dblclick();
+    await expect.element(cite).toBeVisible();
+    await pressKeys("{Tab}");
+    await expect.element(cite).toBeFocused();
+    await pressKeys("{Enter}");
+    expect(onCite).toHaveBeenCalledWith("Revenue");
+    await expect.element(cite).not.toBeAttached();
+
+    await revenue.dblclick();
+    await expect.element(cite).toBeVisible();
+    const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
+    await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toBeFocused();
+    await pressKeys("{Enter}");
+    await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    expect(onCite).toHaveBeenCalledTimes(1);
+
+    await revenue.click();
+    await revenue.dblclick();
+    await expect.element(cite).toBeVisible();
+    await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toBeFocused();
+    await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    await rs.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
+    await expect.element(cite).not.toBeAttached();
+
+    await revenue.dblclick();
+    await expect.element(cite).toBeVisible();
+    await pressKeys("{Control>}{Shift>}{u>}");
+    await expect.element(menu).toBeFocused();
+    await pressKeys("{/Shift}{/Control}");
+    expect(onCite).toHaveBeenCalledTimes(2);
+    await pressKeys("{/u}");
+    await rs.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
+  });
+
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
     const reported = rs.fn();
     const listener = new AbortController();

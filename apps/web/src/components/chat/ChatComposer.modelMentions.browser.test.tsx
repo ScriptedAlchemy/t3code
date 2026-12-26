@@ -1,3 +1,4 @@
+import type { ComposerTrigger } from "../../composer-logic";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
@@ -66,7 +67,8 @@ rs.mock("./useProviderWorkspaceSnapshotRefresh", () => ({
   useProviderWorkspaceSnapshotRefresh: () => ({ refresh: () => {}, scanning: false }),
 }));
 rs.mock("./useComposerMenuItems", () => ({
-  useComposerMenuItems: () => ({
+  useComposerMenuItems: ({ composerTrigger }: { composerTrigger: ComposerTrigger | null }) => ({
+    settledTrigger: composerTrigger,
     items: [
       {
         id: "model:codex:gpt-5.4",
@@ -204,6 +206,8 @@ function setup() {
     onCompactContext: noop,
     onSend: noop,
     onSteerNextQueuedMessage: () => false,
+    onPromptEdit: () => {},
+    threadOwesWork: () => false,
     onResume: noop,
     onInterrupt: noop,
     onImplementPlanInNewThread: noop,

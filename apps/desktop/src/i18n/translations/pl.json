@@ -198,5 +198,10 @@
   "4188ef53a7b02ef1": "Obrazy",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
-  "9836bb67559ddebc": "Otwórz stronę pobierania"
+  "9836bb67559ddebc": "Otwórz stronę pobierania",
+  "7ac6c5e098aabe51": "Upłynął limit czasu oczekiwania programu wslpath na odpowiedź WSL.",
+  "98f22d2462790e6b": "Wyłączyć środowisko lokalne?",
+  "d477df43f982cd14": "Usługa w tle już działa, więc T3 Code nie może uruchomić własnego serwera. Usługa będzie nadal działać i możesz się z nią połączyć w sekcji Ustawienia → Środowiska.",
+  "ef38662af2745542": "Wyłącz i otwórz",
+  "e7526290d42a763c": ["Otwórz ", ["appName"]]
 }

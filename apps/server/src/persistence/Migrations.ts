@@ -233,6 +233,11 @@ const migrationEntries = [
   [203, "ContextHandoffWindowIndex", migrationProgram("core", 203)],
   [204, "ScopedMessageSearchThreadTriggers", migrationProgram("core", 204)],
   [205, "RefreshEscapeSearchText", migrationProgram("core", 205)],
+  [206, "WorkflowStepMessage", migrationProgram("core", 206)],
+  [207, "DeletedThreadCleanupClaims", migrationProgram("core", 207)],
+  [208, "LatestAuthoredMessageIndex", migrationProgram("core", 208)],
+  [209, "FewerEventIndexWrites", migrationProgram("core", 209)],
+  [210, "ResumingMessageIndex", migrationProgram("core", 210)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -240,11 +245,11 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 78, 79, 80, 82, 98, 99, 102, 103, 105, 109, 111, 112, 122, 153, 156, 158, 163,
-  173, 177, 185, 187, 189, 192, 205,
+  173, 177, 185, 187, 189, 192, 205, 208, 209, 210,
 ]);
 
 // The item and event scans that a sequential read ahead of SQLite speeds up.
-const PREFETCHED_MIGRATION_IDS: ReadonlySet<number> = new Set([163, 173, 177]);
+const PREFETCHED_MIGRATION_IDS: ReadonlySet<number> = new Set([163, 173, 177, 209]);
 
 // The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
 // a large database. Under one, a remote update refuses a large database with it pending. Move this
@@ -427,6 +432,11 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   203,
   204,
   205,
+  206,
+  207,
+  208,
+  209,
+  210,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(

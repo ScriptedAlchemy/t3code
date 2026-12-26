@@ -967,7 +967,15 @@ ${scoringSeed.resultText}
         await page.screenshot({ path: NodePath.join(artifactsDir, "provider-plugins.png") });
         await settings.getByRole("button", { name: "Providers", exact: true }).click();
       }
-      await settings.getByRole("button", { name: `Select ${accountName}`, exact: true }).click();
+      await settings
+        .getByRole("navigation", { name: "Providers", exact: true })
+        .getByRole("button", { name: accountName })
+        .click();
+      const enableAccount = settings.getByRole("switch", {
+        name: `Enable ${accountName}`,
+        exact: true,
+      });
+      await enableAccount.waitFor({ state: "visible" });
       const fieldNames = checksFixture ? ["Endpoint", "Model", "Account note"] : [];
       if (expectedAvailable) {
         const expectedValues = checksFixture
@@ -988,12 +996,7 @@ ${scoringSeed.resultText}
         for (const name of fieldNames) {
           NodeAssert.equal(await settings.getByRole("textbox", { name, exact: true }).count(), 0);
         }
-        NodeAssert.equal(
-          await settings
-            .getByRole("switch", { name: `Enable ${accountName}`, exact: true })
-            .isEnabled(),
-          false,
-        );
+        NodeAssert.equal(await enableAccount.isEnabled(), false);
       }
       const savedSettings = JSON.parse(
         NodeFS.readFileSync(NodePath.join(t3Home, "userdata/settings.json"), "utf8"),
@@ -1010,20 +1013,17 @@ ${scoringSeed.resultText}
       await settings.getByRole("button", { name: "Add provider", exact: true }).first().click();
       const dialog = page.getByRole("dialog", { name: "Add provider", exact: true });
       await dialog.waitFor({ state: "visible" });
-      const option = dialog.getByRole("radio", { name: providerLabel, exact: true });
-      const showMore = dialog.getByRole("button", { name: "Show more", exact: true });
-      if (!(await option.isVisible()) && (await showMore.isVisible())) await showMore.click();
+      const option = dialog.getByRole("radio").filter({
+        has: page.getByText(providerLabel, { exact: true }),
+      });
       if (expectedAvailable) {
         await option.click();
         await dialog.getByRole("button", { name: "Next", exact: true }).click();
-        await dialog.getByRole("button", { name: "Next", exact: true }).click();
-        await (
-          checksFixture
-            ? dialog.getByRole("textbox", { name: fieldNames[0]!, exact: true })
-            : dialog.getByText(
-                "This driver has no required configuration. You can add the instance now.",
-              )
-        ).waitFor({ state: "visible" });
+        if (checksFixture) {
+          await dialog.getByRole("button", { name: "Advanced", exact: true }).click();
+          await dialog.getByRole("textbox", { name: fieldNames[0]!, exact: true }).waitFor();
+        }
+        await dialog.getByRole("button", { name: "Add provider", exact: true }).waitFor();
         await page.screenshot({ path: NodePath.join(artifactsDir, `${evidenceName}-add.png`) });
       } else {
         NodeAssert.equal(
@@ -1219,7 +1219,6 @@ ${scoringSeed.resultText}
   } catch (error) {
     console.error("Could not read the server's compile cache before quitting.", error);
   }
-  await browser?.close().catch(() => {});
   let quitMs: number | null = null;
   if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
@@ -1253,6 +1252,8 @@ ${scoringSeed.resultText}
       console.error("Could not measure the server's compile cache at quit.", error);
     }
   }
+  // Closing while the app still runs can wait 30s for a reply that never comes.
+  await browser?.close().catch(() => {});
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();

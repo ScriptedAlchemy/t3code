@@ -13,7 +13,7 @@ import type * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import { rs } from "@rstest/core";
 
-// electron-updater requires Electron natively, outside vi.mock's reach, and builds its
+// electron-updater requires Electron natively, outside rs.mock's reach, and builds its
 // autoUpdater singleton as soon as it is imported.
 const nativeUpdater = rs.hoisted(() => {
   const NodeModule = process.getBuiltinModule("node:module");

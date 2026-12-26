@@ -1,13 +1,19 @@
+import { within } from "@testing-library/dom";
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
+import { getMessages } from "gt-react";
+import type { CSSProperties } from "react";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { Sidebar, SidebarProvider } from "../ui/sidebar";
+import { SidebarChromeFooter } from "./SidebarChrome";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
-import { asLocator } from "../../../test/browserActions";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const mocks = rs.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -38,6 +44,11 @@ rs.mock("../../env", () => ({
   get isElectron() {
     return mocks.isElectron;
   },
+}));
+rs.mock("../../state/environments", () => ({
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
+  usePullRequestsSupported: () => true,
+  useIssuesSupported: () => true,
 }));
 rs.mock("./useUpdateEverything", () => {
   const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
@@ -155,5 +166,79 @@ describe("SidebarUpdatePill update everything", () => {
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("SidebarUpdatePill install", () => {
+  it("moves the release notes into the install dialog when a screen reader opens it", async () => {
+    using _bridge = stubGlobal("desktopBridge", { getLocalEnvironmentBootstraps: () => [] });
+    setup({
+      ...nightlyUpdate([
+        { version: "0.0.50-nightly.2", items: ["Faster sidebar scrolling."], totalItems: 1 },
+      ]),
+      status: "downloaded",
+      downloadedVersion: "0.0.50-nightly.2",
+    });
+    await using screen = await render(
+      <>
+        <SidebarUpdatePill />
+        <ConfirmDialogHost />
+      </>,
+    );
+    // Already loaded in the running app, where the dialog takes focus right after the press.
+    await getMessages();
+    await pressKeys("{Tab}");
+    await expect.element(page.getByText("Faster sidebar scrolling.")).toBeVisible();
+
+    // Screen readers turn Enter into a whole pointer press. Base UI ignores focus moves until its
+    // 0 ms pointerdown timer fires, and in the app the dialog takes focus before that.
+    const setTimeout = window.setTimeout;
+    using _timers = rs
+      .spyOn(window, "setTimeout")
+      .mockImplementation(((run: () => void, ms?: number) =>
+        setTimeout(run, ms || 250)) as typeof window.setTimeout);
+    const button = within(screen.container).getByRole("button", {
+      name: /restart and install/,
+    });
+    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
+    button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }));
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+
+    await expect.element(page.getByRole("button", { name: "Confirm" })).toBeFocused();
+    const notes = () => within(document.body).queryAllByText("Faster sidebar scrolling.");
+    await expect
+      .element(
+        page
+          .getByRole("region", { name: "Update release notes" })
+          .getByText("Faster sidebar scrolling."),
+      )
+      .toBeVisible();
+    expect(notes()).toHaveLength(1);
+  });
+});
+
+describe("SidebarChromeFooter at the narrowest sidebar", () => {
+  it.each([
+    ["one update button", "up-to-date", 6],
+    ["the manual update notice and Update everything", "manual", 7],
+  ] as const)("keeps every button inside with %s", async (_, status, count) => {
+    await page.viewport(1280, 800);
+    setup({ ...nightlyUpdate([]), status }, { hasUpdates: true });
+    await using screen = await render(
+      <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
+        <Sidebar>
+          <SidebarChromeFooter isElectron />
+        </Sidebar>
+      </SidebarProvider>,
+    );
+    const last = screen.getByRole("button", { name: "Update everything" });
+    await expect.element(last).toBeVisible();
+    const lastButton = within(screen.container).getByRole("button", { name: "Update everything" });
+    const footer = lastButton.closest('[data-sidebar="footer"]')!;
+    expect(footer.querySelectorAll("button")).toHaveLength(count);
+    expect(lastButton.getBoundingClientRect().right).toBeLessThanOrEqual(
+      footer.getBoundingClientRect().right,
+    );
   });
 });

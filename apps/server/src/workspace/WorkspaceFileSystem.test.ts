@@ -534,7 +534,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     it.effect.each([
       { name: "a NUL byte", bytes: [0x61, 0, 0x62] },
       { name: "invalid UTF-8", bytes: [0x63, 0x61, 0x66, 0xe9] },
-    ])("rejects files with $name without leaking their contents", ({ bytes }) =>
+    ])("rejects files with $name as text and copies them as base64", ({ bytes }) =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fileSystem = yield* FileSystem.FileSystem;
@@ -556,6 +556,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         });
         expect("cause" in error).toBe(false);
         expect("contents" in error).toBe(false);
+
+        const { contents } = yield* workspaceFileSystem.readFile({
+          cwd,
+          relativePath: "asset.bin",
+          encoding: "base64",
+        });
+        yield* writeTextFile(cwd, "copy.bin", "\uFEFFold");
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "copy.bin",
+          contents,
+          encoding: "base64",
+        });
+        const copy = yield* fileSystem.readFile(path.join(cwd, "copy.bin"));
+        expect(Array.from(copy)).toEqual(bytes);
       }),
     );
   });
@@ -706,6 +721,49 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const deleted = yield* Effect.flip(save("three\n", ""));
         expect(deleted._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.exists(file)).toBe(false);
+      }),
+    );
+
+    it.effect("keeps the old text when a save fails partway, and lets the next save through", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const before = "// old line\n".repeat(250);
+        const after = "// new line\n".repeat(550);
+        const file = path.join(cwd, "a.ts");
+        // Unlike readFileString, this keeps the BOM.
+        const readText = Effect.map(fileSystem.readFile(file), (bytes) =>
+          Buffer.from(bytes).toString("utf8"),
+        );
+        const { writeFile } = yield* Effect.promise(() =>
+          rs.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        using writes = rs.spyOn(NodeFSP, "writeFile");
+
+        // An autosave names the text it replaces; "Save" over a changed file names none.
+        for (const ifRevisions of [[fileContentRevision(before)], undefined]) {
+          yield* writeTextFile(cwd, "a.ts", `\uFEFF${before}`);
+          const save = workspaceFileSystem.writeFile({
+            cwd,
+            relativePath: "a.ts",
+            contents: after,
+            ...(ifRevisions && { ifRevisions }),
+          });
+          // A process-wide file size limit can kill the worker with SIGXFSZ before recovery.
+          writes.mockImplementationOnce(async (target, contents, options) => {
+            if (typeof contents !== "string") throw new Error("Expected a text save");
+            await writeFile(target, contents.slice(0, 4096), options);
+            throw Object.assign(new Error("File too large"), { code: "EFBIG" });
+          });
+          const failed = yield* Effect.flip(save);
+          expect(failed).toMatchObject({ operation: "write-file", cause: { code: "EFBIG" } });
+          expect.soft(yield* readText).toBe(`\uFEFF${before}`);
+
+          expect.soft(Exit.isSuccess(yield* Effect.exit(save))).toBe(true);
+          expect.soft(yield* readText).toBe(`\uFEFF${after}`);
+        }
       }),
     );
 

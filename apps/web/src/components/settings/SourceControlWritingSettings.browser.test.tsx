@@ -33,6 +33,15 @@ function environment() {
     : null;
 }
 
+function providersByEnvironment() {
+  return new Map([
+    [EnvironmentId.make("writing-settings"), state.providers],
+    ...(state.otherProviders === null
+      ? []
+      : [[EnvironmentId.make("other-writing-settings"), state.otherProviders] as const]),
+  ]);
+}
+
 function environments() {
   const selected = environment();
   if (!selected) return [];
@@ -83,13 +92,8 @@ rs.mock(import("./SettingsScopeContext"), () => ({
 }));
 rs.mock(import("../../state/environments"), () => ({
   ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
-  useEnvironmentProvidersIgnoringCheckedAt: () =>
-    new Map([
-      [EnvironmentId.make("writing-settings"), state.providers],
-      ...(state.otherProviders === null
-        ? []
-        : [[EnvironmentId.make("other-writing-settings"), state.otherProviders] as const]),
-    ]),
+  readEnvironmentProviders: (id) => providersByEnvironment().get(id),
+  useEnvironmentProvidersIgnoringCheckedAt: providersByEnvironment,
   useEnvironments: (() => ({ environments: environments() })) as never,
 }));
 rs.mock(import("./settingsLayout"), () => ({

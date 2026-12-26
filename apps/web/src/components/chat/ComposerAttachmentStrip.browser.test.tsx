@@ -1,12 +1,14 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@rstest/core";
+import { commands } from "@rstest/browser";
+import { within } from "@testing-library/dom";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import type { ComposerFileAttachment } from "../../composerDraftStore";
+import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { DraftId } from "../../composerDraftStore";
-import { ComposerAttachmentFileList } from "./ComposerAttachmentStrip";
+import { ComposerAttachmentFileList, ComposerAttachmentMediaRow } from "./ComposerAttachmentStrip";
 
 it("lays a right-to-left attached file name out right to left", async () => {
   const name = "تقرير المبيعات للربع الأول من السنة المالية الحالية.pdf";
@@ -33,4 +35,59 @@ it("lays a right-to-left attached file name out right to left", async () => {
     />,
   );
   await expect.element(screen.getByText(name, { exact: true })).toHaveAttribute("dir", "rtl");
+});
+
+it("opens a picture tapped in the middle on touch screens instead of removing it", async () => {
+  await using _touch = {
+    [Symbol.asyncDispose]: async () => {
+      await commands.sendCdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    },
+  };
+  await commands.sendCdp("Emulation.setTouchEmulationEnabled", {
+    enabled: true,
+    maxTouchPoints: 1,
+  });
+  const image: ComposerImageAttachment = {
+    type: "image",
+    id: "image-1",
+    name: "picture.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+    previewUrl: "data:image/png;base64,AAAA",
+    file: new File(["image"], "picture.png", { type: "image/png" }),
+  };
+  await using screen = await render(
+    <ComposerAttachmentMediaRow
+      images={[image]}
+      expandedImages={[image]}
+      preparingImages={[]}
+      videos={[]}
+      pendingSnapShotAnimations={[]}
+      pendingSnapShotIds={[]}
+      uncommittedSnapShotIds={[]}
+      nonPersistedImageIds={[]}
+      snapShotAnimations={false}
+      supportsAttachmentUploads={false}
+      maxFileAttachmentBytes={null}
+      environmentId={EnvironmentId.make("environment")}
+      attachmentDraftTarget={DraftId.make("draft")}
+      canOperateThread
+      onCopySnapshot={async () => {}}
+      onSaveImageEdit={async () => null}
+      onExpandImage={() => {}}
+      onFileOpen={() => {}}
+      onRemoveImage={() => {}}
+      onRemoveFile={() => {}}
+    />,
+  );
+  const preview = within(screen.container).getByRole("button", { name: "Preview picture.png" });
+  const remove = within(screen.container).getByRole("button", { name: "Remove picture.png" });
+  const buttonAtCenterOf = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    return document
+      .elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      ?.closest("button");
+  };
+  expect(buttonAtCenterOf(preview)).toBe(preview);
+  expect(buttonAtCenterOf(remove)).toBe(remove);
 });

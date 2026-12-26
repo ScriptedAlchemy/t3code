@@ -26,6 +26,8 @@ export function useOpenRelatedThread(input: {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly panelRef?: ScopedThreadRef | null;
   readonly parentThreadId?: ThreadId | null;
+  /** Whether this thread's work came from that one, over a link that never promised one back. */
+  readonly cameFrom?: (environmentId: EnvironmentId, threadId: ThreadId) => boolean;
 }) {
   const { environmentId, routeThreadKey, currentRouteThreadKeyRef, panelRef, parentThreadId } =
     input;
@@ -52,7 +54,10 @@ export function useOpenRelatedThread(input: {
     if (intent === undefined) {
       const open = await readLinkedThreadOpen(environmentId, targetEnvironmentId);
       if (superseded()) return;
-      if (open === "linked") {
+      if (
+        open === "linked" ||
+        (open === "unavailable" && input.cameFrom?.(targetEnvironmentId, threadId) !== true)
+      ) {
         void navigate({
           to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
           params: linkedThreadRouteParams({ viaEnvironmentId: environmentId, ...threadRef }),

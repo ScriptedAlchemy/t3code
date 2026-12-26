@@ -40,6 +40,7 @@
     "effect-rstest": "catalog:",
     "esbuild": "0.28.2",
     "jszip": "3.10.1",
+    "tailwindcss": "^4.0.0",
     "tla": "0.0.22",
     "typescript-legacy": "npm:typescript@~6.0.3",
     "vite-plus": "catalog:"

@@ -36,7 +36,7 @@ import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
-import { asLocator, pressKeys, accessibleName } from "../../../test/browserActions";
+import { accessibleName, asLocator, pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -230,6 +230,16 @@ function PanelProbe(props: ProbeProps) {
       })}
     >
       <button type="button">Elsewhere</button>
+      <input
+        aria-label="Answer"
+        value={state.activePendingProgress?.customAnswer ?? ""}
+        onChange={(event) =>
+          state.onChangeActivePendingUserInputCustomAnswer(
+            `question-${state.activePendingQuestionIndex}`,
+            event.target.value,
+          )
+        }
+      />
       <ComposerPendingUserInputPanel
         pendingUserInputs={state.pendingUserInputs}
         cwd={undefined}
@@ -310,6 +320,25 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
   await act(() => rs.advanceTimersByTime(200));
   await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
   await expect.element(elsewhere).toBeFocused();
+});
+
+it("stays on the question when an own answer is typed right after picking an option", async () => {
+  await using screen = await render(
+    <PanelProbe
+      environmentId={EnvironmentId.make("typed-after-pick-environment")}
+      projection={questionProjection(threadRef.threadId)}
+    />,
+  );
+  using _timers = fakeTimers();
+  within(screen.container)
+    .getByRole("button", { name: /Incremental/ })
+    .focus();
+  await pressKeys("{Enter}");
+  within(screen.container).getByRole("textbox", { name: "Answer" }).focus();
+  await pressKeys("s");
+  await act(() => rs.advanceTimersByTime(200));
+  await expect.element(screen.getByText("Choose for question 1")).toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: "Answer" })).toHaveValue("s");
 });
 
 it("isolates drafts by environment, thread and request and discards only resolved requests", async () => {

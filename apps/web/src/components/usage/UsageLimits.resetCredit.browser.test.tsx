@@ -62,7 +62,7 @@ it.each(["success", "failure", "rejection"] as const)(
     expect(mocks.consume).toHaveBeenCalledTimes(1);
     expect(mocks.consume).toHaveBeenCalledWith({ environmentId, input });
     expect(await attempts[1]).toBeUndefined();
-    expect(fixture.value.busy).toBe(true);
+    expect(fixture.value.busyKey).not.toBeNull();
 
     const message =
       outcome === "success"
@@ -77,7 +77,7 @@ it.each(["success", "failure", "rejection"] as const)(
       } else pending.resolve(success);
       expect(await attempts[0]).toEqual({ reset: outcome === "success", message });
     });
-    expect(fixture.value.busy).toBe(false);
+    expect(fixture.value.busyKey).toBeNull();
     expect(fixture.value.status).toBe(message);
 
     mocks.canManage.mockReturnValue(false);
@@ -93,6 +93,6 @@ it.each(["success", "failure", "rejection"] as const)(
       });
     });
     expect(mocks.consume).toHaveBeenCalledTimes(2);
-    expect(fixture.value.busy).toBe(false);
+    expect(fixture.value.busyKey).toBeNull();
   },
 );

@@ -390,7 +390,7 @@ it.effect("evidence revision and project-change lookups seek through the 148 and
         SELECT MAX(sequence) FROM orchestration_events
         WHERE aggregate_kind = 'project' AND stream_id = ?`;
     const projectPlan = yield* explain(projectStream, ["project-1"]);
-    assert.match(projectPlan, /USING COVERING INDEX idx_orch_events_stream_sequence/);
+    assert.match(projectPlan, /SEARCH orchestration_events USING COVERING INDEX/);
     assert.notMatch(projectPlan, /SCAN orchestration_events\b/);
 
     // evidenceRevisionSql: execution branch, copied with every COALESCE branch

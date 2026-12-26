@@ -5,6 +5,8 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts/server";
 
+import { selectableProviderOptionChoices } from "./model.ts";
+
 export function isCapabilityModelVisible(
   model: Pick<ServerProviderModel, "slug" | "isCustom">,
   preferences: { readonly hiddenModels: ReadonlyArray<string> } | undefined,
@@ -67,7 +69,9 @@ export function invalidOptionSelections(
       descriptor.type === "select" &&
       !descriptor.options.some((choice) => choice.id === selection.value)
     ) {
-      const choices = descriptor.options.map((choice) => choice.id).join(", ");
+      const choices = selectableProviderOptionChoices(descriptor)
+        .map((choice) => choice.id)
+        .join(", ");
       problems.push(`Option ${selection.id} must be one of: ${choices}.`);
     }
   }

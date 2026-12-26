@@ -16,6 +16,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { StoreUpdateToast } from "../app-store/StoreUpdateToast";
 import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import { SettingsFilePill, useSettingsFileNotice } from "./SettingsFilePill";
@@ -27,7 +28,7 @@ import {
 
 /**
  * The bottom notice slot: an undo while one is offered, otherwise a rejected settings file, then
- * the machine load pill.
+ * the machine load pill, then a store update.
  * `onClearanceChange` reports how far above the bottom a list must end to stay clear of the
  * pill. The brief undo notice keeps what was reserved, so the list does not jump around it.
  */
@@ -170,6 +171,7 @@ export function ThreadUndoNotice(props: {
           <HostPressurePill
             onOpenThread={props.onOpenThread}
             onCollapsedHeightChange={reportPillHeight}
+            fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
           />
         )
       ) : (

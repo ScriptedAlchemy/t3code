@@ -76,6 +76,7 @@ export function makeHistorySupport(stores: {
     },
     antigravity: unsupported("Antigravity"),
     cursor: unsupported("Grok Build"),
+    githubCopilot: unsupported("GitHub Copilot"),
     kiro: unsupported("Kiro"),
     muse: unsupported("Muse"),
     fx: unsupported("FX"),

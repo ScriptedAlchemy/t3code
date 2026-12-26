@@ -4744,18 +4744,20 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       assert.equal(replayed.run.id, accepted.run.id);
       assert.equal(replayed.run.status, "completed");
 
-      const fresh = yield* threadManagement
-        .sendToThread({
-          ...input,
-          commandId: CommandId.make("fresh-steer"),
-          messageId: MessageId.make("message:fresh-steer"),
-        })
-        .pipe(Effect.flip);
-      assert.equal(fresh._tag, "ThreadManagementNoSteerableRunError");
+      const fresh = yield* threadManagement.sendToThread({
+        ...input,
+        commandId: CommandId.make("fresh-steer"),
+        messageId: MessageId.make("message:fresh-steer"),
+      });
+      assert.equal(fresh.delivery, "started");
+      assert.notEqual(fresh.run.id, active.runId);
       yield* worker.drain();
       assert.lengthOf(steered, 1);
       assertAttributedMessage(steered[0], "agent (mcp;", input.text);
-      assert.lengthOf(started, 1);
+      assert.deepEqual(
+        started.map((turn) => turn.runId),
+        [active.runId, fresh.run.id],
+      );
     }).pipe(
       Effect.provide(
         ThreadManagementService.layer.pipe(

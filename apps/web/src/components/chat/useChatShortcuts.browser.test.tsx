@@ -24,7 +24,7 @@ import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
-import { pressKeys, asLocator } from "../../../test/browserActions";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const shortcutContext = {
@@ -644,6 +644,30 @@ it("runs a custom Cmd+E binding in the composer when Find is closed", async () =
   await screen.getByLabel("Composer").click();
   await pressKeys("{Meta>}e{/Meta}");
   expect(finds).toEqual(["main"]);
+});
+
+it("runs a custom Cmd+E binding while conversation text is selected", async () => {
+  using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const scriptsRan: string[] = [];
+  const scriptKeybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+e", command: "script.dev.run" },
+  ]);
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} scriptKeybindings={scriptKeybindings} scriptsRan={scriptsRan} />
+      <div data-thread-find-key="env-1:thread-1">
+        <p>clamp</p>
+      </div>
+    </>,
+    options,
+  );
+  await pressKeys("{Meta>}e{/Meta}");
+  expect(scriptsRan).toEqual(["script.dev.run"]);
+
+  await asLocator(screen.getByText("clamp")).dblclick();
+  expect(document.getSelection()?.toString()).toBe("clamp");
+  await pressKeys("{Meta>}e{/Meta}");
+  expect(scriptsRan).toEqual(["script.dev.run", "script.dev.run"]);
 });
 
 it("steps an open find before the branch picker even after focus leaves the input", async () => {

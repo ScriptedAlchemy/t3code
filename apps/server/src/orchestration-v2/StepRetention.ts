@@ -50,10 +50,17 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
     WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
       AND target.deleted_at IS NULL
     UNION
-    SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+    SELECT CASE WHEN json_valid(fork.payload_json)
+      THEN CASE WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+        THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
+      -- A damaged fork row no longer names its source, but the transfer that made the fork does.
+      ELSE (
+        SELECT transfer.source_thread_id
+        FROM orchestration_v2_projection_context_transfers AS transfer
+        WHERE transfer.type = 'fork' AND transfer.target_thread_id = fork.thread_id
+      ) END
     FROM shown
     JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-    WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
   )`;
 
 /**
@@ -68,10 +75,17 @@ export const makeStepRetention = (
   // Both rules check this again in their write, since a pass runs for hours beside new forks.
   const protectedThread = sql`(
     -- Restoring files checks a side chat's steps to learn whether it touched them.
-    json_extract(thread.payload_json, '$.lineage.sideChat') IS 1
+    -- A damaged row may be a side chat.
+    CASE WHEN json_valid(thread.payload_json)
+      THEN json_extract(thread.payload_json, '$.lineage.sideChat') IS 1 ELSE 1 END
     OR thread.thread_id IN (
       WITH RECURSIVE ${shownThreads(sql)}
       SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_context_transfers AS transfer
+      WHERE transfer.source_thread_id = thread.thread_id AND transfer.type = 'merge_back'
+        AND NOT json_valid(transfer.payload_json)
     )
     -- The next prompt sends an unsent handoff, which names tool calls the agent can look up here.
     -- A merge-back names those of its source. A finished turn ends the wait, sent or not, unless
@@ -85,30 +99,38 @@ export const makeStepRetention = (
       WHERE (
           (handoff.thread_id = thread.thread_id AND handoff.strategy <> 'fork_delta_summary')
           OR handoff.context_handoff_id IN (
-            SELECT json_extract(transfer.payload_json, '$.resolution.contextHandoffId')
+            SELECT CASE WHEN json_valid(transfer.payload_json)
+              THEN json_extract(transfer.payload_json, '$.resolution.contextHandoffId') END
             FROM orchestration_v2_projection_context_transfers AS transfer
             WHERE transfer.source_thread_id = thread.thread_id AND transfer.type = 'merge_back'
           )
         )
         AND handoff.status = 'ready'
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runs AS finished
-          WHERE finished.thread_id = target.thread_id AND finished.ordinal >= target.ordinal
-            AND finished.status = 'completed'
-            AND NOT EXISTS (
-              -- Match isSlashCommandMessage. Only a slash in the first word denotes a path.
-              SELECT 1 FROM (
-                SELECT substr(trim(json_extract(prompt.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}), 2) AS tail
-                FROM orchestration_v2_projection_messages AS prompt
-                WHERE prompt.message_id = json_extract(finished.payload_json, '$.userMessageId')
-                  AND ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
-              )
-              WHERE tail GLOB ${`[^${JAVASCRIPT_TRIM_WHITESPACE}/]*`}
-                AND (instr(tail, '/') = 0 OR substr(tail, 1, instr(tail, '/')) GLOB ${`*[${JAVASCRIPT_TRIM_WHITESPACE}]*`})
-            )
-        )
-        AND json_type(handoff.payload_json, '$.history') = 'object'
-        AND COALESCE(json_extract(handoff.payload_json, '$.delivery.status'), 'pending') = 'pending'
+        AND CASE WHEN json_valid(handoff.payload_json) THEN
+          json_type(handoff.payload_json, '$.history') = 'object'
+          AND COALESCE(json_extract(handoff.payload_json, '$.delivery.status'), 'pending') = 'pending'
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS finished
+            WHERE finished.thread_id = target.thread_id AND finished.ordinal >= target.ordinal
+              AND finished.status = 'completed'
+              AND CASE WHEN json_valid(finished.payload_json) THEN NOT EXISTS (
+                -- Match isSlashCommandMessage. Only a slash in the first word denotes a path.
+                SELECT 1 FROM (
+                  SELECT CASE
+                    WHEN NOT json_valid(prompt.payload_json) THEN NULL
+                    WHEN ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
+                      THEN substr(trim(json_extract(prompt.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}), 2)
+                    ELSE '' END AS tail
+                  FROM orchestration_v2_projection_messages AS prompt
+                  WHERE prompt.message_id = json_extract(finished.payload_json, '$.userMessageId')
+                )
+                WHERE tail IS NULL OR (
+                  tail GLOB ${`[^${JAVASCRIPT_TRIM_WHITESPACE}/]*`}
+                  AND (instr(tail, '/') = 0 OR substr(tail, 1, instr(tail, '/')) GLOB ${`*[${JAVASCRIPT_TRIM_WHITESPACE}]*`})
+                )
+              ) END
+          )
+        ELSE 1 END
     )
   )`;
   // A provider's own subagent works in turns without a run.
@@ -130,7 +152,9 @@ export const makeStepRetention = (
   const unread = sql`status IN ('completed', 'interrupted', 'cancelled')
     AND inline_work_output = 0
     AND NOT (type = 'dynamic_tool'
-      AND COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop')`;
+      AND CASE WHEN json_valid(payload_json)
+        THEN COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop'
+        ELSE 1 END)`;
 
   const deleteIdleSteps = Effect.fnUntraced(function* (
     now: DateTime.Utc,
@@ -148,11 +172,18 @@ export const makeStepRetention = (
         SELECT thread.rowid AS row_id, thread.thread_id, thread.updated_at,
           thread.deleted_at IS NULL
             AND thread.updated_at <= CASE
-              WHEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                OR json_type(thread.payload_json, '$.delegatedFrom') = 'object'
+              WHEN CASE WHEN json_valid(thread.payload_json)
+                THEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                  OR json_type(thread.payload_json, '$.delegatedFrom') = 'object' END
               THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
             END
-            AND NOT ${protectedThread} AND NOT ${working} AS idle
+            AND NOT ${protectedThread} AND NOT ${working}
+            -- Most idle threads were emptied by an earlier pass; do not open a write for them.
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items
+                INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+              WHERE thread_id = thread.thread_id AND type IN ${stepTypes} AND ${unread}
+            ) AS idle
         FROM orchestration_v2_projection_threads AS thread
         WHERE thread.rowid > ${cursor}
         ORDER BY thread.rowid LIMIT ${THREAD_PAGE_SIZE}

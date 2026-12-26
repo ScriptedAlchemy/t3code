@@ -44,6 +44,16 @@ export const isProviderClientDefinition = Schema.is(
     hasDefaultInstance: Schema.optional(Schema.Boolean),
     featured: Schema.optional(Schema.Boolean),
     badgeLabel: Schema.optional(Schema.String),
+    signInKey: Schema.optional(
+      Schema.Struct({
+        name: Schema.NonEmptyString,
+        label: Schema.String,
+        description: Schema.optional(Schema.String),
+        placeholder: Schema.String,
+        action: Schema.String,
+        choice: Schema.String,
+      }),
+    ),
     environmentFields: Schema.optional(
       Schema.Array(
         Schema.Struct({

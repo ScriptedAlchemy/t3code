@@ -247,7 +247,7 @@ export const layer = Layer.effect(
             m(msg("WSL backend is still unavailable")),
             `${reason}\n\n${m(msg("T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts."))}`,
           );
-          yield* appSettings.applyWslWindowsFallbackInMemory;
+          yield* appSettings.useWindowsForLaunch;
           return true;
         }
 
@@ -259,7 +259,7 @@ export const layer = Layer.effect(
           `${reason}\n\n${m(msg("Falling back to the Windows backend so T3 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed."))}`,
         );
         // Clear wslOnly too so enabling WSL cannot restore a failed mode.
-        // Keep the in-memory fallback if persistence fails.
+        // If this write fails, include the permanent fallback in the next settings save.
         yield* appSettings.applyWslWindowsFallback.pipe(
           Effect.catch((error) =>
             logBackendPoolWarning(
@@ -325,10 +325,20 @@ export const layer = Layer.effect(
       const session = Option.isSome(owner) ? yield* logInToHomeOwner(owner.value) : Option.none();
       if (yield* Ref.get(quitting)) return false;
       if (Option.isNone(session)) {
-        yield* electronDialog.showErrorBox(
-          m(msg("This T3 home is unavailable")),
-          DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
-        );
+        if (Option.isSome(owner) && owner.value.serviceManaged) {
+          const { response } = yield* electronDialog.showMessageBox(
+            DesktopHomeOwner.serviceOwnedHomePrompt(),
+          );
+          if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
+            yield* appSettings.setLocalEnvironmentEnabled(false);
+            return false;
+          }
+        } else {
+          yield* electronDialog.showErrorBox(
+            m(msg("This T3 home is unavailable")),
+            DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
+          );
+        }
         yield* electronApp.quit;
         return false;
       }
@@ -426,7 +436,19 @@ export const layer = Layer.effect(
         if (run.runningDistro === undefined) {
           reloadMainOnReady = true;
           // The backend's lock is held here, and quitting needs it before the owner is ready.
-          return connectToHomeOwner.pipe(Effect.forkIn(layerScope), Effect.asVoid);
+          return connectToHomeOwner.pipe(
+            Effect.andThen(appSettings.get),
+            // The window already waits for a backend that will not come, so start over without one.
+            Effect.flatMap((settings) =>
+              settings.localEnvironmentEnabled
+                ? Effect.void
+                : lifecycle
+                    .relaunch("local environment turned off")
+                    .pipe(Effect.provideContext(lifecycleContext)),
+            ),
+            Effect.forkIn(layerScope),
+            Effect.asVoid,
+          );
         }
         return electronDialog
           .showErrorBox(

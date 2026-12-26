@@ -41,6 +41,7 @@ rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
 rs.mock(import("~/state/session"), () => ({
   ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: () => true,
+  readPreparedConnection: () => ({ httpBaseUrl: "http://environment.test" }) as never,
   useEnvironmentScope: () => true,
 }));
 rs.mock(import("~/state/filesystem"), () => ({
@@ -98,10 +99,10 @@ rs.mock(import("~/state/assets"), () => {
   const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const Effect = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
   // Like the real query family, a minted URL stays cached until the atom is refreshed.
-  const createUrl = Atom.family((_key: string) =>
+  const createUrl = Atom.family((path: string) =>
     Atom.make(
       Effect.sync(() => ({
-        relativeUrl: `/api/assets/mint-${++state.browserAssetMints}/page.html`,
+        relativeUrl: `/api/assets/mint-${++state.browserAssetMints}/${path}`,
         expiresAt: Number.MAX_SAFE_INTEGER,
       })),
     ).pipe(Atom.keepAlive),
@@ -143,8 +144,20 @@ rs.mock(import("./OfficeFilePreview"), () => ({
 }));
 rs.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 rs.mock(import("./FileBrowserPanel"), () => ({
-  default: ({ onRefreshSelectedFile }: { onRefreshSelectedFile?: () => void }) => (
+  default: ({
+    onRefreshSelectedFile,
+    onSelectedFilesChange,
+  }: {
+    onRefreshSelectedFile?: () => void;
+    onSelectedFilesChange?: (paths: readonly string[]) => void;
+  }) => (
     <div role="tree">
+      <button
+        type="button"
+        onClick={() => onSelectedFilesChange?.(["a.txt", "docs/b.txt", "c.txt"])}
+      >
+        Select three files
+      </button>
       {onRefreshSelectedFile ? (
         <button type="button" onClick={onRefreshSelectedFile}>
           Refresh workspace files
@@ -616,6 +629,44 @@ describe("source file scroll", () => {
     await screen.rerender(sourceFile("a.ts", 2000));
 
     await rs.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
+  });
+
+  it("returns a file opened from a line link to where it was scrolled after the panel remounts", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = Array.from({ length: 2000 }, (_, i) => `const line${i} = ${i};`).join("\n");
+    const linkedFile = () => {
+      state.file = {
+        relativePath: "linked.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+          {filePreview("linked.ts", null, { line: 200, requestId: 1 })}
+        </div>
+      );
+    };
+    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+
+    await using screen = await render(linkedFile());
+    await rs.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(1000));
+    // A wheel event is how the user takes the scroll position over from the reveal.
+    scroller()!.dispatchEvent(new WheelEvent("wheel"));
+    scroller()!.scrollTop = 9000;
+    await rs.waitFor(() => expect(scroller()?.scrollTop).toBe(9000));
+
+    await screen.rerender(<div />);
+    await rs.waitFor(() => expect(scroller()).toBeNull());
+    await screen.rerender(linkedFile());
+
+    await rs.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
+    expect(scroller()?.scrollTop).toBe(9000);
   });
 
   it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
@@ -1481,26 +1532,30 @@ describe("source file highlight quoting", () => {
     );
   });
 
-  it.each(["before the file view opens", "after it opened on cached contents"])(
-    "keeps the code a comment quotes when the file changed %s",
-    async (when) => {
-      using _settings = setup();
-      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
-      const thread = { environmentId, threadId: ThreadId.make(`stale-comment ${when}`) };
-      const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
-      const show = (contents: string) => {
-        state.file = {
-          relativePath: "src/stale.ts",
-          contents,
-          byteLength: contents.length,
-          truncated: false,
-        };
-        return (
-          <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
-            {filePreview("src/stale.ts", null, null, thread)}
-          </div>
-        );
+  it.each([
+    "before the file view opens",
+    "after it opened on cached contents",
+    "after the comment was submitted in this view",
+  ])("keeps the code a comment quotes when the file changed %s", async (when) => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make(`stale-comment ${when}`) };
+    const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    const show = (contents: string) => {
+      state.file = {
+        relativePath: "src/stale.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
       };
+      return (
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview("src/stale.ts", null, null, thread)}
+        </div>
+      );
+    };
+    const submittedHere = when === "after the comment was submitted in this view";
+    if (!submittedHere) {
       useComposerDraftStore.getState().addReviewComment(
         thread,
         buildFileReviewComment({
@@ -1512,36 +1567,68 @@ describe("source file highlight quoting", () => {
           contents: original,
         }),
       );
-      const changed = `// new a\n// new b\n${original}`;
-      const openedOnCache = when.startsWith("after");
+    }
+    const changed = `// new a\n// new b\n${original}`;
+    let quoted = "const two = 2;";
+    const openedOnOriginal = when.startsWith("after");
 
-      await using screen = await render(show(openedOnCache ? original : changed));
-      const annotation = () => screen.container.querySelector("[data-diff-comment-annotation]");
-      if (openedOnCache) {
-        await rs.waitFor(() => expect(annotation()?.textContent).toContain("Rename this"));
-        await screen.rerender(show(changed));
-      }
+    await using screen = await render(show(openedOnOriginal ? original : changed));
+    const annotation = () => screen.container.querySelector("[data-diff-comment-annotation]");
+    const reviewComment = () =>
+      useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments[0];
+    const typeOnLine = async (line: number, key: string, loaded: string) => {
       const editor = await rs.waitFor(() => {
         const content = screen.container
           .querySelector("diffs-container")
           ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
-        expect(content?.textContent).toContain("// new b");
+        expect(content?.textContent).toContain(loaded);
         return content!;
       });
-      await asLocator(editor.querySelector<HTMLElement>('[data-line="1"]')!).click();
+      await asLocator(editor.querySelector<HTMLElement>(`[data-line="${line}"]`)!).click();
       await rs.waitFor(() => {
         expect(editor.matches(":focus")).toBe(true);
         expect((editor.getRootNode() as ShadowRoot).querySelector("[data-caret]")).not.toBeNull();
       });
-      await pressKeys("x");
-      await rs.waitFor(() => expect(state.optimistic?.contents).toContain("x"));
+      await pressKeys(key);
+      await rs.waitFor(() => expect(state.optimistic?.contents).toContain(key));
+    };
+    if (submittedHere) {
+      const lineTwo = await rs.waitFor(() => {
+        const cell = screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
+        expect(cell).toBeTruthy();
+        return cell!;
+      });
+      await asLocator(lineTwo).click();
+      await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Rename this");
+      await screen.getByRole("button", { name: "Comment", exact: true }).click();
 
-      expect(annotation()).toBeNull();
-      expect(
-        useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments[0],
-      ).toMatchObject({ startIndex: 1, diff: "const two = 2;" });
-    },
-  );
+      // The composer is empty from sending until the send fails; the file changes meanwhile.
+      const sent = await rs.waitFor(() => {
+        expect(reviewComment()).toBeDefined();
+        return reviewComment()!;
+      });
+      useComposerDraftStore.getState().removeReviewComment(thread, sent.id);
+      await screen.rerender(show(original.replace("one", "uno")));
+      await typeOnLine(2, "Q", "uno");
+      useComposerDraftStore.getState().addReviewComment(thread, sent);
+      await typeOnLine(3, "Z", "uno");
+      quoted = state.optimistic!.contents.split("\n")[1]!;
+      expect(quoted).toContain("Q");
+      expect(reviewComment()?.diff).toBe(quoted);
+      state.optimistic = null;
+    }
+    if (openedOnOriginal) {
+      await rs.waitFor(() => expect(annotation()?.textContent).toContain("Rename this"));
+      await screen.rerender(show(changed));
+    }
+    await typeOnLine(1, "x", "// new b");
+
+    expect(reviewComment()?.diff).toBe(quoted);
+    expect(reviewComment()?.startIndex).toBe(1);
+    expect(annotation()).toBeNull();
+  });
 
   it("dismisses the floating toolbar on Escape and when the file reloads from disk", async () => {
     await using _focus = await keepSelectionWindowFocused();
@@ -1607,4 +1694,32 @@ describe("source file highlight quoting", () => {
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
   });
+});
+
+it("saves every file selected in the explorer and carries on past one that fails", async () => {
+  using _settings = setup();
+  localStorage.setItem("t3code.fileExplorerOpen", "true");
+  state.file = { relativePath: "a.txt", contents: "a\n", byteLength: 2, truncated: false };
+  await using screen = await render(filePreview("a.txt", null, null));
+  const realFetch = globalThis.fetch;
+  using _fetch = rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (!url.startsWith("http://environment.test/api/assets/")) return realFetch(input, init);
+    return url.endsWith("/a.txt") ? new Response(null, { status: 404 }) : new Response("x");
+  });
+  const saved: string[] = [];
+  using _click = rs.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved.push(this.download);
+  });
+
+  await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+  await asLocator(screen.getByRole("button", { name: "Select three files" })).click();
+  const save = screen.getByRole("button", { name: "Save 3 files" });
+  await asLocator(save).dblclick();
+  await rs.waitFor(() => expect(saved).toContain("c.txt"));
+  await expect.element(save).not.toHaveAttribute("aria-disabled");
+  // The second click lands while the first batch is still saving.
+  expect(saved).toEqual(["b.txt", "c.txt"]);
 });

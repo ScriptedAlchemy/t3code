@@ -18,6 +18,7 @@ import {
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
+import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
@@ -138,7 +139,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       setPrompt,
     } = useComposerDraftStore.getState();
     const holdsMessage = (draftId: DraftId) =>
-      draftHoldsMessage(useComposerDraftStore.getState(), draftId);
+      draftHoldsMessage(useComposerDraftStore.getState(), draftId) ||
+      countPreparingComposerImages(draftId) > 0;
     // A draft that cannot move to this project is left as it is, and a new draft opens.
     const canReuse = (draftId: DraftId) =>
       !holdsMessage(draftId) &&

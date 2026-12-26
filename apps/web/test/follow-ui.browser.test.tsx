@@ -819,11 +819,13 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   await expect.element(resource.getByText("after recorded edit", { exact: false })).toBeVisible();
   expect(readDetail).toHaveBeenCalledWith(
     expect.objectContaining({ threadId: owner.id, itemId: change.id }),
+    ENVIRONMENT_ID,
   );
   await follow.getByRole("button", { name: "Run verification", exact: true }).click();
   await expect.element(resource.getByText("verification output", { exact: true })).toBeVisible();
   expect(readDetail).toHaveBeenCalledWith(
     expect.objectContaining({ threadId: owner.id, itemId: command.id }),
+    ENVIRONMENT_ID,
   );
 
   await screen.getByRole("button", { name: "Close Follow", exact: true }).click();

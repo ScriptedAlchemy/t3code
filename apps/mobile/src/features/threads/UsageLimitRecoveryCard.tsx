@@ -258,15 +258,15 @@ function ResetUsageAction(props: {
   readonly instanceId: ProviderInstanceId;
 }) {
   const gt = useGT();
-  const { canManageProviders, busy, status, confirm } = useResetCredit(props.environmentId, {
+  const { canManageProviders, busyKey, status, confirm } = useResetCredit(props.environmentId, {
     instanceId: props.instanceId,
   });
   return (
     <>
       <RecoveryAction
-        label={busy ? gt`Resetting…` : gt`Reset usage`}
-        disabled={busy || !canManageProviders}
-        onPress={confirm}
+        label={busyKey !== null ? gt`Resetting…` : gt`Reset usage`}
+        disabled={busyKey !== null || !canManageProviders}
+        onPress={() => confirm()}
       />
       {status ? <Text className="basis-full text-sm text-foreground">{status}</Text> : null}
     </>

@@ -1233,7 +1233,7 @@ function makeLocalCommandHarness(input: {
     ),
   );
   const nativeStart = rs.fn<ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"]>(
-    () => Effect.void,
+    (turn) => turn.onPromptOffer ?? Effect.void,
   );
   const fallbackEnsureThread = rs.fn(() => Effect.succeed(providerThread));
   const providerSession = {
@@ -1446,8 +1446,21 @@ function makeLocalCommandHarness(input: {
   const createWorktree = rs.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
-  const getThreadRecords = rs.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
-    Effect.succeed(id === parentThreadId ? parentRecords : projection),
+  const getThreadRecords = rs.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>(
+    (id, _fields, filter) =>
+      Effect.succeed(
+        id !== parentThreadId
+          ? projection
+          : filter?.forkSource === undefined
+            ? parentRecords
+            : // The store reads a fork's source without its rolled-back turns.
+              {
+                ...parentRecords,
+                providerTurns: parentRecords.providerTurns.filter(
+                  (turn) => turn.runAttemptId !== parentTurns[1]!.attempt.id,
+                ),
+              },
+      ),
   );
   const prepareProviderHandoff = rs.fn<
     ContextHandoffService.ContextHandoffServiceV2["Service"]["prepareProviderHandoff"]
@@ -4574,6 +4587,15 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
                     _tag: "NotFound",
                     module: "FileSystem",
                     method: "readFileString",
+                    pathOrDescriptor: target,
+                  }),
+                ),
+              readLink: (target: string) =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readLink",
                     pathOrDescriptor: target,
                   }),
                 ),
