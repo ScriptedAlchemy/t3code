@@ -1871,7 +1871,11 @@ it("a /side message the server ran for another window is not sent as a new one",
   const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
   await rs.waitFor(() => expect(sent()).toHaveLength(1));
   expect(sent()).toMatchObject([
-    { commandId: beside.delivery.commandId, messageId: beside.delivery.messageId },
+    {
+      threadId: beside.delivery.threadId,
+      commandId: beside.delivery.commandId,
+      messageId: beside.delivery.messageId,
+    },
   ]);
   const handled = new Error("Command was already handled for another thread.");
   handled.name = "OrchestratorCommandIdConflictError";
@@ -1880,12 +1884,8 @@ it("a /side message the server ran for another window is not sent as a new one",
   await rs.waitFor(() => expect(sendInFlight.current).toBe(false));
   expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
   expect(selectSavedSends(beside.threadRef)(useComposerDraftStore.getState())).toEqual([]);
-  // The side chat made for the repeat stays empty.
-  await rs.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: "thread.delete", onlyIfUnused: true }),
-    ),
-  );
+  // The recovered side chat may still belong to the other window.
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
 });
 
 const sentMessages = () =>

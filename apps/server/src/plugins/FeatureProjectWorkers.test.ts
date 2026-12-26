@@ -766,7 +766,8 @@ it.live.each([
       yield* repository(other);
       yield* git(other, "worktree", "add", "-b", "topic", worktreePath);
     } else {
-      worktreePath = path.join(root, "nested");
+      // Keep this checkout out of project discovery so only its ownership changes after binding.
+      worktreePath = path.join(root, ".worktrees", "nested");
       const stores = path.join(other, "stores");
       yield* fs.makeDirectory(stores, { recursive: true });
       yield* git(

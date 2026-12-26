@@ -54,13 +54,13 @@ Install dependencies from the repository root, then run relay-focused checks fro
 ```sh
 vp install
 cd infra/relay
-vp exec rs test run -c ../../rstack.config.ts
+pnpm exec rs test run -c ../../rstack.config.ts
 ```
 
 To run a smaller test set while iterating:
 
 ```sh
-vp exec rs test run -c ../../rstack.config.ts stories/AuthAndLinking.story.ts
+pnpm exec rs test run -c ../../rstack.config.ts stories/AuthAndLinking.story.ts
 ```
 
 Story suites (`stories/*.story.ts`) boot the real relay runtime (`src/runtime.ts`) via

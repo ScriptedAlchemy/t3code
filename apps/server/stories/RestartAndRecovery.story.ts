@@ -417,6 +417,9 @@ describe("Regressions: Restart Continuation", () => {
       }),
       loads,
       Story.succeed(Provider.ensureThread),
+      Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*Continue where you left off/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "cancelled", "completed"]),
     );
   });
 
