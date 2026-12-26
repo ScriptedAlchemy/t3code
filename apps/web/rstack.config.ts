@@ -7,16 +7,12 @@ import { sharedTest, TEST_EXCLUDE } from "../../rstack.shared.ts";
 import { pluginQueryImports } from "./rsbuild/assets.ts";
 import { publicEnvDefine } from "./rsbuild/publicEnv.ts";
 import { browserProject } from "./rstack.browser.ts";
-// Vite's `?raw` and `?inline` work on any file; Rsbuild's cover only its known asset types.
+// Vite's `?inline` works on any file; Rsbuild's covers only its known asset types.
 function pluginViteQueryImports(): RsbuildPlugin {
   return {
     name: "t3code:test-vite-query-imports",
     setup(api) {
       api.modifyBundlerChain((chain) => {
-        chain.module
-          .rule("test-raw")
-          .resourceQuery(/[?&]raw(?:&|=|$)/)
-          .type("asset/source");
         chain.module
           .rule("test-inline")
           .exclude.add(/\.wasm$/)
