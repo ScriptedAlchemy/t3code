@@ -514,9 +514,11 @@ export const layer: Layer.Layer<
           target: rollbackTarget,
           providerThreadTurns,
         });
-        // Forks copy the selected prefix, including any history still owed to
-        // its slash command. A non-truncating reset starts empty.
         const sourceId = rollbackProviderThread.nativeThreadRef?.nativeId;
+        // An empty session at the baseline has none of the old session's delivered handoffs.
+        const startsEmpty =
+          rollbackTarget.type === "thread_start" &&
+          snapshot.providerThread.nativeThreadRef?.nativeId !== sourceId;
         const origin =
           sourceId === providerThread.nativeThreadRef?.nativeId
             ? (providerThread.nativeHistory?.origin ?? sourceId)
@@ -528,6 +530,7 @@ export const layer: Layer.Layer<
           createdAt: providerThread.createdAt,
           nativeHistory:
             session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
+            !startsEmpty &&
             origin != null
               ? { origin }
               : null,

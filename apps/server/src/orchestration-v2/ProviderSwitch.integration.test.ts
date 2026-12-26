@@ -4026,26 +4026,18 @@ describe("orchestration v2 provider switching", () => {
             if (keptCheckpoint === undefined) {
               return yield* Effect.die("Expected a checkpoint after the first turn.");
             }
+            const rollbackId = CommandId.make(`${name}:rollback`);
             yield* orchestrator.dispatch({
               type: "checkpoint.rollback",
-              commandId: CommandId.make(`${name}:rollback`),
+              commandId: rollbackId,
               threadId,
               scopeId: keptCheckpoint.scopeId,
               checkpointId: keptCheckpoint.id,
               restoreFiles: false,
             });
-            yield* orchestrator.streamStoredEvents.pipe(
-              Stream.filter(
-                ({ event }) =>
-                  (event.type === "run.updated" &&
-                    event.payload.ordinal === first + 1 &&
-                    event.payload.status === "rolled_back") ||
-                  (event.type === "thread.metadata-updated" &&
-                    event.payload.rollbackFailure != null),
-              ),
-              Stream.runHead,
-            );
-            yield* worker.drain();
+            const outbox = yield* EffectOutbox.EffectOutboxV2;
+            const effects = yield* outbox.listByCommandId(rollbackId);
+            yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id));
             assert.deepEqual(
               (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
               scenario.history === "forked_to_baseline"
