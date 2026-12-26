@@ -319,7 +319,7 @@ For the actual browser artifact checks, install Chromium once and run the explic
 ```sh
 node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 cd apps/web
-vp exec rs test run -c test/federation.rstack.config.ts
+pnpm exec rs test run -c test/federation.rstack.config.ts
 ```
 
 Ordinary web tests do not require a federation build. The explicit configuration checks both real producers after staging their artifacts.
@@ -400,7 +400,7 @@ After staging, run the browser check separately from ordinary tests.
 
 ```sh
 cd apps/web
-vp exec rs test run -c test/composer-ui.rstack.config.ts
+pnpm exec rs test run -c test/composer-ui.rstack.config.ts
 ```
 
 The Chromium check uses the real browser loader and verifies that a corrected draft dispatches once. The packaged Linux job adds `--composer-plugins` to its available Grok launch to check the independent JavaScript and CSS requests, desktop script policy, keyboard and button validation, and draft and attachment retention after a view fails.
@@ -705,8 +705,8 @@ vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tool
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-federation.ts
 cd apps/web
-vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-ui.browser.test.tsx
-vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-layout.browser.test.tsx
+pnpm exec rs test run -c test/feature-ui.rstack.config.ts test/feature-ui.browser.test.tsx
+pnpm exec rs test run -c test/feature-ui.rstack.config.ts test/feature-layout.browser.test.tsx
 ```
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
@@ -818,8 +818,8 @@ The format 29 controls fixture calls `useFeatureClient().threadPolicy` from the 
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:thread-policy-web
 node scripts/stage-feature-federation.ts --thread-policy
-(cd apps/web && vp exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1 test/feature-thread-policy.browser.test.tsx)
-(cd apps/server && vp exec rs test run --pool.maxWorkers=1 src/orchestration-v2/ThreadPolicyCommand.test.ts)
+(cd apps/web && pnpm exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1 test/feature-thread-policy.browser.test.tsx)
+(cd apps/server && pnpm exec rs test run --pool.maxWorkers=1 src/orchestration-v2/ThreadPolicyCommand.test.ts)
 ```
 
 The browser test selects the emitted toolbar only for its own AppRoot and supplies controlled RPC replies. **Read policy** needs `orchestration:read`. Changing the selection or checking its receipt needs `orchestration:operate`. After a lost reply, **Check receipt** looks up the original request, even after navigating away and back. A missing receipt leaves the change unconfirmed. Only **Retry change** resends that same request. The server test checks rollback and exact replay in a temporary SQLite database after a later change, event compaction, and reopening without the policy plugin.
@@ -835,7 +835,7 @@ vp run --concurrency-limit 1 --filter @t3tools/plugin-thread-context build:feder
 node scripts/stage-feature-federation.ts
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-transaction-runtime.ts
-(cd apps/web && vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-transaction.browser.test.tsx)
+(cd apps/web && pnpm exec rs test run -c test/feature-ui.rstack.config.ts test/feature-transaction.browser.test.tsx)
 ```
 
 The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. A sibling thread then reads the project record that the first task saved. The check also calls the example's `remember` command tool over MCP, covering read-only access, stale revisions and replay after reopening. The browser test loads the emitted default and compact composer controls. It checks that Attach still works with a focused draft and an image, then simulates a lost reply, denied access and a command conflict before a successful retry.
@@ -873,7 +873,7 @@ vp run --filter @t3tools/plugin-thread-context build:federation
 vp run --filter @t3tools/plugin-thread-context build:index
 node apps/server/scripts/check-feature-index-runtime.ts
 node scripts/stage-feature-federation.ts --index
-(cd apps/web && vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-index.browser.test.tsx)
+(cd apps/web && pnpm exec rs test run -c test/feature-ui.rstack.config.ts test/feature-index.browser.test.tsx)
 ```
 
 The build prints a SHA-256 pin for `examples/plugin-thread-context/dist/index-companion`. Use the [companion installer](#install-a-paired-release) with `plugins feature enable <directory> --manifest-sha256 <pin>` in a disposable home. Restart the host and select **Index fixture** in a thread. The example counts seven symbols in three fixed snippets. It never scans the project. Disable it with `plugins feature disable t3/index-progress` and restart.
@@ -899,7 +899,7 @@ vp run --filter @t3tools/plugin-thread-context build:federation
 node scripts/stage-feature-federation.ts
 node apps/server/scripts/check-feature-scoring-runtime.ts
 cd apps/web
-vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-scoring.browser.test.tsx
+pnpm exec rs test run -c test/feature-ui.rstack.config.ts test/feature-scoring.browser.test.tsx
 ```
 
 ### Feature state and recovery
@@ -934,7 +934,7 @@ Build the [browser toolbar fixture](../../examples/plugin-browser-action) and ru
 ```sh
 vp run --filter @t3tools/plugin-browser-action build:federation
 cd apps/web
-vp exec rs test run -c test/browser-toolbar.rstack.config.ts
+pnpm exec rs test run -c test/browser-toolbar.rstack.config.ts
 ```
 
 The test host serves the emitted manifest and chunks from the fixture's `dist/federation/web` and mounts **Open test page** and **Reload test page** in the preview toolbar. The test replaces the browser transports and withdraws the fixture before the test ends.
