@@ -4,6 +4,8 @@ import {
   decodeScanCache,
   makeScanCacheWriter,
   scanCacheBase,
+  ownRecords,
+  shareClaudeRecords,
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
@@ -100,6 +102,48 @@ describe("scan cache round trip", () => {
     expect(base.changes(overlaid)!.order).toBeUndefined();
     expect(base.restoreOrder(overlaid, { paths, order: [[3, 2]] })).toBeUndefined();
     expect(base.restoreOrder(overlaid, { paths, order: "damaged" })).toBeUndefined();
+  });
+
+  it("shares only identical Claude usage and rejects a fork whose source is missing", () => {
+    const pool = new Map<string, UsageRecord>();
+    const original = [record(), record({ dedupeKey: "second" }), record({ dedupeKey: "third" })];
+    const fork = original.map((r, i) => ({
+      ...r,
+      sessionId: "fork",
+      timestampMs: r.timestampMs + (i === 2 ? 1 : 0),
+    }));
+    const files = cacheWith([
+      ["/a", 100, original],
+      ["/b", 200, fork],
+    ]);
+    for (const [path, file] of files)
+      files.set(path, { ...file, ...shareClaudeRecords(file.records, [], pool) });
+    const encoded = parse(makeScanCacheWriter()(files, {}));
+    expect(encoded.files["/b"].r).toHaveLength(2);
+    const reloaded = new Map<string, UsageRecord>();
+    const restored = decodeScanCache(encoded, TEST_FORMAT_MAP, reloaded);
+    const copy = restored.get("/b")!;
+    expect(ownRecords(copy)).toEqual(fork);
+    expect(copy.records[0]).toBe(restored.get("/a")!.records[0]);
+    // A standalone changes file writes the fork inline, then rejoins the base on load.
+    const changes = parse(makeScanCacheWriter()(new Map([["/b", copy]]), {}));
+    const updated = decodeScanCache(changes, TEST_FORMAT_MAP, reloaded).get("/b")!;
+    expect(ownRecords(updated)).toEqual(fork);
+    expect(updated.records[0]).toBe(restored.get("/a")!.records[0]);
+    delete encoded.files["/a"];
+    expect(decodeScanCache(encoded, TEST_FORMAT_MAP).has("/b")).toBe(false);
+  });
+
+  it("preserves mixed sessions when an earlier fork shares their first request", () => {
+    const first = record();
+    const mixed = [first, record({ dedupeKey: "second", sessionId: "session-b" })];
+    const files = cacheWith([
+      ["/fork", 200, [first]],
+      ["/original", 100, mixed],
+    ]);
+    files.set("/fork", { ...files.get("/fork")!, sessionId: "fork" });
+    const restored = decodeScanCache(parse(makeScanCacheWriter()(files, {})), TEST_FORMAT_MAP);
+    expect(ownRecords(restored.get("/original")!)).toEqual(mixed);
   });
 
   it("restores cached history unchanged except for synthetic rows", () => {
@@ -403,9 +447,9 @@ describe("scan cache round trip", () => {
   });
 
   it("keeps usage whose parser state the host cannot read, and never resumes from it", () => {
-    const entry = cacheWith([["/gone.jsonl", 100, [record({ reportedCostUsd: 1.5 })]]]).get(
-      "/gone.jsonl",
-    )!;
+    const entry = cacheWith([
+      ["/gone.jsonl", 100, [record({ reportedCostUsd: 1.5, dedupeKey: null })]],
+    ]).get("/gone.jsonl")!;
     const foreign = position({ state: { v2: true } });
     const cache: ScanCache = new Map([
       ["/host.jsonl", entry],
@@ -434,7 +478,7 @@ describe("scan cache round trip", () => {
     const write = makeScanCacheWriter();
     const cache = cacheWith([
       ["/a.jsonl", 100, [record()]],
-      ["/b.jsonl", 200, [record({ sessionId: "session-b" })]],
+      ["/b.jsonl", 200, [record({ sessionId: "session-b", dedupeKey: "msg_2:" })]],
     ]);
     cache.set("/b.jsonl", { ...cache.get("/b.jsonl")!, malformedRecords: [1, 2] });
     const sources = { "claude\u0000/projects": { dir: "/projects", volumeId: "1:2" } };

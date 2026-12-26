@@ -403,6 +403,7 @@ function makeTestAdapter(input: {
                   cause:
                     input.refusalCause ?? new ClaudeBackgroundWorkBlocksQueryReplacementError(),
                 });
+              yield* turnInput.onPromptOffer ?? Effect.void;
               yield* Effect.yieldNow;
               yield* Ref.update(input.capturedTurns, (turns) => [
                 ...turns,
@@ -2769,6 +2770,7 @@ describe("orchestration v2 provider switching", () => {
           Effect.provide(
             ProviderRuntimeRecoveryService.layer.pipe(
               Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(SqlitePersistence.layerMemory),
               Layer.provide(SecureRandom.layerWebCrypto),
               Layer.provideMerge(
                 ProviderReplayHarness.layerWithRegistry(
@@ -3042,6 +3044,7 @@ describe("orchestration v2 provider switching", () => {
           Effect.provide(
             ProviderRuntimeRecoveryService.layer.pipe(
               Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(SqlitePersistence.layerMemory),
               Layer.provide(SecureRandom.layerWebCrypto),
               Layer.provideMerge(
                 ProviderReplayHarness.layerWithRegistry(
@@ -7702,6 +7705,7 @@ describe("orchestration v2 provider switching", () => {
           Effect.provide(
             ProviderRuntimeRecoveryService.layer.pipe(
               Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(SqlitePersistence.layerMemory),
               Layer.provide(SecureRandom.layerWebCrypto),
               Layer.provideMerge(
                 ProviderReplayHarness.layerWithRegistry(
@@ -9044,6 +9048,7 @@ describe("orchestration v2 context restart", () => {
             Effect.provide(
               ProviderRuntimeRecoveryService.layer.pipe(
                 Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+                Layer.provide(layerDatabase),
                 Layer.provide(SecureRandom.layerWebCrypto),
                 Layer.provideMerge(
                   ProviderReplayHarness.layerWithRegistry(

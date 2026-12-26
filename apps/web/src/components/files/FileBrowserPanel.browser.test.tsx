@@ -4,6 +4,8 @@ import type { ProjectEntry } from "@t3tools/contracts/project";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 
+import { ComposerHandleContext } from "~/composerHandleContext";
+import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { isMacPlatform } from "~/lib/utils";
 import { render } from "../../../test/render";
@@ -135,29 +137,50 @@ describe("FileBrowserPanel", () => {
     await rs.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
   });
 
-  it("opens a file under a folder literally named ~ as a workspace-relative path", async () => {
+  it("opens and mentions a file under a folder literally named ~ as a workspace-relative path", async () => {
     using _listing = withDirectoryListing([
       { path: "~", kind: "directory" },
       { path: "~/notes.txt", kind: "file" },
     ]);
+    using _choice = chooseContextMenuItem("add-to-chat");
     const onOpenFile = rs.fn();
+    const insertTextAtEnd = rs.fn<ChatComposerHandle["insertTextAtEnd"]>(() => true);
     await using _screen = await render(
-      <FileBrowserPanel
-        environmentId={EnvironmentId.make("env-files-tilde")}
-        cwd="/repo-tilde"
-        projectName="repo"
-        selectedPath={null}
-        selectedPathRevealId={0}
-        onOpenFile={onOpenFile}
-        workspaceMutationId={null}
-      />,
+      <ComposerHandleContext.Provider
+        value={{
+          current: { insertTextAtEnd } as Partial<ChatComposerHandle> as ChatComposerHandle,
+        }}
+      >
+        <FileBrowserPanel
+          environmentId={EnvironmentId.make("env-files-tilde")}
+          cwd="/repo-tilde"
+          projectName="repo"
+          selectedPath={null}
+          selectedPathRevealId={0}
+          onOpenFile={onOpenFile}
+          workspaceMutationId={null}
+        />
+      </ComposerHandleContext.Provider>,
     );
     const search = page.getByRole("searchbox", { name: "Search repo files" });
     await search.fill("notes");
     await rs.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
-    findTreeRow("~/notes.txt")!.click();
-
+    const row = findTreeRow("~/notes.txt")!;
+    row.click();
     await rs.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"));
+
+    openContextMenu(row);
+    await rs.waitFor(() =>
+      expect(insertTextAtEnd).toHaveBeenCalledWith("[notes.txt](./~/notes.txt) ", {
+        ensureLeadingBoundary: true,
+      }),
+    );
+
+    const dataTransfer = new DataTransfer();
+    row.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
+    );
+    expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[notes.txt](./~/notes.txt)");
   });
 
   it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {
@@ -219,13 +242,13 @@ describe("FileBrowserPanel", () => {
     await rs.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
     openContextMenu(findTreeRow("~/notes.txt")!);
     await rs.waitFor(() =>
-      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "./~/notes.txt"),
+      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", ["./~/notes.txt"]),
     );
 
     await asLocator(search).fill("README");
     await rs.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     openContextMenu(findTreeRow("README.md")!);
-    await rs.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
+    await rs.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", ["README.md"]));
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {
@@ -285,5 +308,56 @@ describe("FileBrowserPanel", () => {
     await rs.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
+  });
+
+  it("reports and downloads all selected files while skipping directories", async () => {
+    using _listing = withDirectoryListing([
+      { path: "src", kind: "directory" },
+      { path: "a.txt", kind: "file" },
+      { path: "b.txt", kind: "file" },
+      { path: "c.txt", kind: "file" },
+    ]);
+    using _choice = chooseContextMenuItem("download");
+    downloadFile.mockClear();
+    const onSelectedFilesChange = rs.fn();
+    await using screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-multi")}
+        cwd="/repo-multi"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        onSelectedFilesChange={onSelectedFilesChange}
+        workspaceMutationId={null}
+      />,
+    );
+    await rs.waitFor(() => expect(findTreeRow("c.txt")).not.toBeNull());
+    const isMac = isMacPlatform(navigator.platform);
+    const mod = isMac ? { metaKey: true } : { ctrlKey: true };
+    const rowA = findTreeRow("a.txt")!;
+    const rowB = findTreeRow("b.txt")!;
+    const rowC = findTreeRow("c.txt")!;
+    const rowSrc = findTreeRow("src/")!;
+
+    rowA.click();
+    rowB.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, ...mod }));
+    rowSrc.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, ...mod }));
+    await rs.waitFor(() =>
+      expect(onSelectedFilesChange).toHaveBeenLastCalledWith(["a.txt", "b.txt"]),
+    );
+
+    openContextMenu(rowA);
+    await rs.waitFor(() =>
+      expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["a.txt", "b.txt"]),
+    );
+
+    // Right-clicking an unselected row downloads only that row.
+    downloadFile.mockClear();
+    openContextMenu(rowC);
+    await rs.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["c.txt"]));
+
+    await screen.unmount();
+    expect(onSelectedFilesChange).toHaveBeenLastCalledWith([]);
   });
 });

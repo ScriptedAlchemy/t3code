@@ -1219,7 +1219,6 @@ ${scoringSeed.resultText}
   } catch (error) {
     console.error("Could not read the server's compile cache before quitting.", error);
   }
-  await browser?.close().catch(() => {});
   let quitMs: number | null = null;
   if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
@@ -1253,6 +1252,8 @@ ${scoringSeed.resultText}
       console.error("Could not measure the server's compile cache at quit.", error);
     }
   }
+  // Closing while the app still runs can wait 30s for a reply that never comes.
+  await browser?.close().catch(() => {});
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();

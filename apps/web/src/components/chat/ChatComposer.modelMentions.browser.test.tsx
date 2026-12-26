@@ -204,6 +204,8 @@ function setup() {
     onCompactContext: noop,
     onSend: noop,
     onSteerNextQueuedMessage: () => false,
+    onPromptEdit: () => {},
+    threadOwesWork: () => false,
     onResume: noop,
     onInterrupt: noop,
     onImplementPlanInNewThread: noop,

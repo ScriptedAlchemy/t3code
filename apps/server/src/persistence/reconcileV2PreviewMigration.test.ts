@@ -134,6 +134,11 @@ const upstreamHistory = [
     "ContextHandoffWindowIndex",
     "ScopedMessageSearchThreadTriggers",
     "RefreshEscapeSearchText",
+    "WorkflowStepMessage",
+    "DeletedThreadCleanupClaims",
+    "LatestAuthoredMessageIndex",
+    "FewerEventIndexWrites",
+    "ResumingMessageIndex",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -486,6 +491,11 @@ describe("V2 preview upgrade", () => {
         [203, "ContextHandoffWindowIndex"],
         [204, "ScopedMessageSearchThreadTriggers"],
         [205, "RefreshEscapeSearchText"],
+        [206, "WorkflowStepMessage"],
+        [207, "DeletedThreadCleanupClaims"],
+        [208, "LatestAuthoredMessageIndex"],
+        [209, "FewerEventIndexWrites"],
+        [210, "ResumingMessageIndex"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -498,7 +508,8 @@ describe("V2 preview upgrade", () => {
         const sql = yield* SqlClient.SqlClient;
         for (const through of [
           102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
-          161, 162, 163, 165, 168, 169, 170, 173, 174, 175, 176, 177, 178, 179, 180, 181,
+          161, 162, 163, 165, 168, 169, 170, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183,
+          184, 185, 186,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -557,12 +568,16 @@ describe("V2 preview upgrade", () => {
     { source: "upstream", through: 178 },
     { source: "upstream", through: 179 },
     { source: "upstream", through: 181 },
+    { source: "upstream", through: 183 },
+    { source: "upstream", through: 186 },
     { source: "fork", through: 173 },
     { source: "fork", through: 184 },
     { source: "fork", through: 186 },
     { source: "fork", through: 193 },
     { source: "fork", through: 197 },
     { source: "fork", through: 202 },
+    { source: "fork", through: 205 },
+    { source: "fork", through: 207 },
   ] as const)(
     "gives a $source database at $through the schema of a new one and keeps its rows on reopen",
     ({ source, through }) =>
@@ -634,7 +649,7 @@ describe("V2 preview upgrade", () => {
         );
         // Upstream's 181, 205 here, rereads the messages stored before it ran.
         assert.deepStrictEqual(upgraded.escaped, [
-          { search_text: source === "upstream" && through >= 181 ? null : "keep snake_case" },
+          { search_text: through >= (source === "fork" ? 205 : 181) ? null : "keep snake_case" },
         ]);
         const appliedAt = new Map(upgraded.history.map((row) => [row.name, row.created_at]));
         for (const { name, created_at } of receipts) {
@@ -647,11 +662,11 @@ describe("V2 preview upgrade", () => {
   );
 
   it("refuses an upstream database newer than the last reconciled migration", () => {
-    const next = [...upstreamHistory, { id: 182, name: "NotReconciledYet" }];
+    const next = [...upstreamHistory, { id: 187, name: "NotReconciledYet" }];
     assert.isDefined(checkMigrationHistory(next).reason);
   });
 
-  it.effect.each([121, 128, 143, 159, 173, 184, 186, 193, 197, 202])(
+  it.effect.each([121, 128, 143, 159, 173, 184, 186, 193, 197, 202, 205])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {

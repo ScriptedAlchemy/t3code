@@ -20,9 +20,12 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Base64 from "effect/encoding/Base64";
 import * as GraphQL from "effect/graphql/GraphQL";
 import * as GraphQLClient from "effect/graphql/GraphQLClient";
 import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
@@ -84,7 +87,9 @@ import {
   type PullRequestActionStateLegacy,
   PullRequestCore,
   type PullRequestCoreLegacy,
+  PullRequestCheckContexts,
   PullRequestCoreEnterprise,
+  PullRequestOverview,
   PullRequestReadsGraphQLGroup,
   type PullRequestMergeRules,
   type RepositoryMergeMethods,
@@ -100,6 +105,8 @@ import {
   pullRequestChecksFromContexts,
   decodeWorkflowRunsJson,
   decodeUnfinishedWorkflowRunsJson,
+  toHeadWorkflowRuns,
+  toJobsAwaitingReview,
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
@@ -156,6 +163,8 @@ import {
   type GitHubPullRequestStack,
   type GitHubReviewThreadComments,
   type GitHubWorkflowRunApproval,
+  type GitHubUnfinishedWorkflowRun,
+  type UnfinishedWorkflowRunRead,
   type GitHubReviewThreadEntry,
   type GitHubReviewThreadPage,
   type GitHubViewerAccess,
@@ -436,6 +445,14 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
     (graphQlError) => isMissingPullRef(graphQlError) || isRefusedRequestedReviewer(graphQlError),
   );
 
+// Check suites need access to checks, which a pull request with only commit statuses does not.
+const isRefusedCheckSuites = ({ path, type }: GraphQLClientError.GraphQLError) =>
+  type === "FORBIDDEN" &&
+  path?.[0] === "repository" &&
+  path[1] === "pullRequest" &&
+  path[2] === "commits" &&
+  path[6] === "checkSuites";
+
 const isRefusedCheckContexts = <E>(
   error: E,
 ): error is E &
@@ -446,31 +463,42 @@ const isRefusedCheckContexts = <E>(
   error.reason.errors.some(isRefusedCheckContext) &&
   error.reason.errors.every(
     (entry) =>
-      isRefusedCheckContext(entry) || isRefusedRequestedReviewer(entry) || isMissingPullRef(entry),
+      isRefusedCheckContext(entry) ||
+      isRefusedCheckSuites(entry) ||
+      isRefusedRequestedReviewer(entry) ||
+      isMissingPullRef(entry),
   );
 
-const isMissingPullRefOnly = <E>(
-  error: E,
-): error is E &
-  GraphQLClientError.GraphQLClientError & { readonly reason: GraphQLClientError.ResponseError } =>
-  isGraphQlClientError(error) &&
-  error.reason._tag === "ResponseError" &&
-  error.reason.status === 200 &&
-  error.reason.errors.every(isMissingPullRef);
+/** Keeps the rest of an answer in which every error is one `tolerated` accepts. */
+const tolerating =
+  (tolerated: (error: GraphQLClientError.GraphQLError) => boolean) =>
+  <A, R2>(decode: (data: unknown) => Effect.Effect<A, Schema.SchemaError, R2>) =>
+  <E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.catchIf(
+        (
+          error,
+        ): error is E &
+          GraphQLClientError.GraphQLClientError & {
+            readonly reason: GraphQLClientError.ResponseError;
+          } =>
+          isGraphQlClientError(error) &&
+          error.reason._tag === "ResponseError" &&
+          error.reason.status === 200 &&
+          error.reason.errors.every(tolerated),
+        (error) => decode(error.reason.data).pipe(Effect.mapError(() => error)),
+      ),
+    );
 
 /**
  * GitHub can lack `refs/pull/<number>/head` for a pull request it otherwise answers, and then
  * fails only the comparison against it. The rest of that answer stands, its comparison unknown.
  */
-const toleratingMissingPullRef =
-  <A, R2>(decode: (data: unknown) => Effect.Effect<A, Schema.SchemaError, R2>) =>
-  <E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.catchIf(isMissingPullRefOnly, (error) =>
-        decode(error.reason.data).pipe(Effect.mapError(() => error)),
-      ),
-    );
+const toleratingMissingPullRef = tolerating(isMissingPullRef);
+const toleratingRefusedCheckSuites = tolerating(isRefusedCheckSuites);
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
+const decodePullRequestOverview = Schema.decodeUnknownEffect(PullRequestOverview.result);
+const decodePullRequestCheckContexts = Schema.decodeUnknownEffect(PullRequestCheckContexts.result);
 const decodePullRequestCoreEnterprise = Schema.decodeUnknownEffect(
   PullRequestCoreEnterprise.result,
 );
@@ -543,6 +571,8 @@ const FILES_VIEWED_MAX_PAGES = 5;
 const FILES_VIEWED_PER_REQUEST = 100;
 
 const NODE_ID_CACHE_CAPACITY = 128;
+const SEARCH_SEEN_ROWS_TO_ABSORB = 10;
+const SEARCH_SLICE_ROWS = 25;
 
 const REVIEW_THREAD_PAGES = 10;
 // GitHub prices nested comment and reaction connections from the requested page size.
@@ -657,6 +687,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      /** Whether search covers the repository, asked only when search finds nothing in it. */
+      readonly searchCovers?: Effect.Effect<boolean, GitHubPullRequestApiError> | undefined;
     }) => Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestApiError>;
 
     readonly searchPullRequests: (input: {
@@ -670,6 +702,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderAcrossListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      /** Rows without mergeability, labels and review requests, which GitHub is slow to answer. */
+      readonly brief?: boolean | undefined;
     }) => Effect.Effect<GitHubPullRequestSearchBatch, GitHubPullRequestApiError>;
 
     /** The next `searchPullRequests` asks for everything, also of rows that did not move. */
@@ -708,6 +742,7 @@ export class GitHubPullRequestApi extends Context.Service<
     readonly getCheckFailure: Effect.Success<typeof makeGitHubCheckFailureReader>;
     readonly revalidateChecks: Effect.Success<typeof makeChecksRevalidator>;
 
+    /** Null when the credential may not read every check; the detail read knows what to show then. */
     readonly getPullRequestChecks: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -723,7 +758,8 @@ export class GitHubPullRequestApi extends Context.Service<
         | "headBranch"
         | "headRepositoryOwner"
         | "isCrossRepository"
-      >,
+        | "workflowRuns"
+      > | null,
       GitHubPullRequestApiError
     >;
 
@@ -755,13 +791,14 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly isCrossRepository: boolean;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
 
-    /** The head's workflow runs that have not finished, the latest 100. */
+    /** The head's workflow runs that have not finished: `runs` when already read, or the latest 100. */
     readonly listUnfinishedWorkflowRuns: (input: {
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
       readonly headSha: string;
-    }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
+      readonly runs?: ReadonlyArray<UnfinishedWorkflowRunRead> | undefined;
+    }) => Effect.Effect<ReadonlyArray<GitHubUnfinishedWorkflowRun>, GitHubPullRequestApiError>;
 
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
@@ -878,6 +915,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly allowReserve?: boolean | undefined;
+      /** Fails as `GitHubSubjectScopeError` when this thread is on another pull request. */
+      readonly threadId?: string | undefined;
     }) => Effect.Effect<GitHubViewerAccess, GitHubPullRequestApiError>;
 
     readonly listReviewerCandidates: (input: {
@@ -999,6 +1038,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly threadId: string;
+      /** `getViewerAccess` has already matched the thread to this pull request. */
+      readonly threadVerified?: boolean | undefined;
       readonly body: string;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
@@ -1008,6 +1049,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly threadId: string;
+      /** `getViewerAccess` has already matched the thread to this pull request. */
+      readonly threadVerified?: boolean | undefined;
       readonly resolved: boolean;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
@@ -1630,17 +1673,20 @@ export const make = Effect.gen(function* () {
     readonly host: string;
     readonly number: number;
     readonly threadId: string;
+    readonly threadVerified?: boolean | undefined;
     readonly operation: string;
   }) =>
-    subjectBelongsToPullRequest({ ...input, subjectId: input.threadId }).pipe(
-      Effect.flatMap((belongs) =>
-        belongs
-          ? Effect.void
-          : Effect.fail(
-              new GitHubSubjectScopeError({ cwd: input.cwd, operation: input.operation }),
-            ),
-      ),
-    );
+    input.threadVerified === true
+      ? Effect.void
+      : subjectBelongsToPullRequest({ ...input, subjectId: input.threadId }).pipe(
+          Effect.flatMap((belongs) =>
+            belongs
+              ? Effect.void
+              : Effect.fail(
+                  new GitHubSubjectScopeError({ cwd: input.cwd, operation: input.operation }),
+                ),
+          ),
+        );
 
   const decodeWith = <A>(
     cwd: string,
@@ -2067,7 +2113,7 @@ export const make = Effect.gen(function* () {
       };
       const result = yield* legacy
         ? client.PullRequestCheckContextsLegacy(variables)
-        : client.PullRequestCheckContexts(variables);
+        : client.PullRequestCheckContexts({ ...variables, workflowRuns: false });
       const next = toPullRequestCheckContextsPage(result);
       if (
         next === null ||
@@ -2093,44 +2139,6 @@ export const make = Effect.gen(function* () {
         }),
       contexts,
       truncated: first.nextCursor === null || after !== null,
-    };
-  });
-
-  const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
-    "GitHubPullRequestApi.getPullRequestChecks",
-  )(function* (input) {
-    const { owner, name } = parseRepositorySelector(input.repository);
-    const allowReserve = yield* SourceControlRateLimit.Interactive;
-    const target = { ...input, operation: "getPullRequestChecks", allowReserve };
-    const legacy = yield* isLegacy(input.host);
-    const variables = { owner, name, number: input.number };
-    const read = legacy
-      ? client
-          .PullRequestCheckContextsLegacy(variables)
-          .pipe(graphql(target), Effect.map(toPullRequestCheckContextsPage))
-      : client
-          .PullRequestCheckContexts({ ...variables, required: isCloud(input.host) })
-          .pipe(graphql(target), Effect.map(toPullRequestCheckContextsPage));
-    const first = yield* read.pipe(Effect.flatMap(found(target)));
-    const all =
-      first.nextCursor === null
-        ? { ...first, truncated: false }
-        : yield* readAllCheckContexts(input, legacy, first, target.operation).pipe(graphql(target));
-    if (all.truncated) {
-      return yield* readError(
-        input.cwd,
-        "getPullRequestChecks",
-        new Error("Pull request checks were truncated."),
-      );
-    }
-    return {
-      state: all.state,
-      headSha: all.headSha,
-      headBranch: all.headBranch,
-      headRepositoryOwner: all.headRepositoryOwner,
-      isCrossRepository: all.isCrossRepository,
-      checks: pullRequestChecksFromContexts(all.contexts).checks,
-      ...(all.checksRevisions === undefined ? {} : { checksRevisions: all.checksRevisions }),
     };
   });
 
@@ -2205,7 +2213,9 @@ export const make = Effect.gen(function* () {
 
   const readPullRequestMergeCapabilities = (
     target: Parameters<typeof readBranchMergeCapabilities>[0],
-    repository: RepositoryMergeMethods,
+    repository: RepositoryMergeMethods & {
+      readonly defaultBranchRef?: (MergeRuleRef & { readonly name: string }) | null;
+    },
     pr: {
       readonly baseRefName: string;
       readonly baseRef: MergeRuleRef | null;
@@ -2213,10 +2223,16 @@ export const make = Effect.gen(function* () {
     },
   ) => {
     const branch = pr.stack?.baseRefName ?? pr.baseRefName;
+    const ref =
+      branch === pr.baseRefName
+        ? pr.baseRef
+        : repository.defaultBranchRef?.name === branch
+          ? repository.defaultBranchRef
+          : undefined;
     return readBranchMergeCapabilities(
       target,
       branch,
-      branch === pr.baseRefName ? { repository, ref: pr.baseRef } : undefined,
+      ref === undefined ? undefined : { repository, ref },
     );
   };
 
@@ -2231,6 +2247,70 @@ export const make = Effect.gen(function* () {
     capacity: 512,
     timeToLive: "10 minutes",
     lookup: (_key: string) => Effect.void,
+  });
+
+  const readHeadChecks = (subject: {
+    readonly owner: string;
+    readonly name: string;
+    readonly number: number;
+  }) =>
+    client
+      .PullRequestCheckContexts({ ...subject, required: true, after: null, workflowRuns: true })
+      .pipe(toleratingRefusedCheckSuites(decodePullRequestCheckContexts));
+
+  const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
+    "GitHubPullRequestApi.getPullRequestChecks",
+  )(function* (input) {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const allowReserve = yield* SourceControlRateLimit.Interactive;
+    const target = { ...input, operation: "getPullRequestChecks", allowReserve };
+    const legacy = yield* isLegacy(input.host);
+    const variables = { owner, name, number: input.number };
+    const read = Effect.gen(function* () {
+      if (input.host.toLowerCase() === "github.com") {
+        const result = yield* readHeadChecks(variables);
+        return {
+          page: toPullRequestCheckContextsPage(result),
+          workflowRuns: toHeadWorkflowRuns(result),
+        };
+      }
+      const result = yield* legacy
+        ? client.PullRequestCheckContextsLegacy(variables)
+        : client.PullRequestCheckContexts({
+            ...variables,
+            required: isCloud(input.host),
+            workflowRuns: false,
+          });
+      return { page: toPullRequestCheckContextsPage(result), workflowRuns: undefined };
+    });
+    if (yield* Cache.has(refusedChecks, yield* refusalKey(input))) return null;
+    const answer = yield* read.pipe(
+      Effect.catchIf(isRefusedCheckContexts, () => Effect.succeed(null)),
+      graphql(target),
+    );
+    if (answer === null) return null;
+    const first = yield* found(target)(answer.page);
+    const all =
+      first.nextCursor === null
+        ? { ...first, truncated: false }
+        : yield* readAllCheckContexts(input, legacy, first, target.operation).pipe(graphql(target));
+    if (all.truncated) {
+      return yield* readError(
+        input.cwd,
+        "getPullRequestChecks",
+        new Error("Pull request checks were truncated."),
+      );
+    }
+    return {
+      state: all.state,
+      headSha: all.headSha,
+      headBranch: all.headBranch,
+      headRepositoryOwner: all.headRepositoryOwner,
+      isCrossRepository: all.isCrossRepository,
+      checks: pullRequestChecksFromContexts(all.contexts).checks,
+      workflowRuns: answer.workflowRuns,
+      ...(all.checksRevisions === undefined ? {} : { checksRevisions: all.checksRevisions }),
+    };
   });
 
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = Effect.fn(
@@ -2267,14 +2347,54 @@ export const make = Effect.gen(function* () {
             .PullRequestCoreEnterprise(variables)
             .pipe(toleratingMissingPullRef(decodePullRequestCoreEnterprise));
     });
+    // The same answer from three documents read side by side. Null when they saw different heads.
+    const readCoreParts = Effect.fn("GitHubPullRequestApi.readCoreParts")(function* () {
+      const subject = { owner, name, number: input.number };
+      const [overview, mergeState, checks] = yield* Effect.all(
+        [
+          readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
+            client
+              .PullRequestOverview({
+                ...subject,
+                headRef: `refs/pull/${input.number}/head`,
+                requestedReviewers,
+                mergeQueue: true,
+              })
+              .pipe(toleratingMissingPullRef(decodePullRequestOverview)),
+          ),
+          client.PullRequestMergeState(subject),
+          readHeadChecks(subject),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const pr = overview.repository?.pullRequest;
+      const state = mergeState.repository?.pullRequest;
+      const head = checks.repository?.pullRequest;
+      if (overview.repository == null || pr == null || state == null || head == null) return null;
+      if (state.headRefOid !== pr.headRefOid || head.headRefOid !== pr.headRefOid) return null;
+      // Checks are pinned to the base they were read against, so both must have seen the same one.
+      if (head.baseRefOid !== pr.baseRefOid) return null;
+      const result: PullRequestCore.Result = {
+        repository: {
+          ...overview.repository,
+          pullRequest: { ...pr, ...state, commits: head.commits },
+        },
+      };
+      return { result, workflowRuns: toHeadWorkflowRuns(checks) };
+    });
     const read = Effect.fn("GitHubPullRequestApi.readCoreWithChecks")(function* (
       detailedChecks: boolean,
     ) {
+      const parts = githubDotCom && detailedChecks ? yield* readCoreParts() : null;
       const result: PullRequestCore.Result | PullRequestCoreLegacy.Result =
-        yield* readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
+        parts?.result ??
+        (yield* readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
           readCore(detailedChecks, requestedReviewers),
-        );
-      let core = yield* found(target)(toPullRequestCore(result));
+        ));
+      let core = {
+        ...(yield* found(target)(toPullRequestCore(result))),
+        workflowRuns: parts?.workflowRuns,
+      };
       if (core.checksTruncated) {
         const all = yield* readAllCheckContexts(
           input,
@@ -2495,6 +2615,54 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const searchWithStacks = (list: {
+    readonly q: string;
+    readonly first: number;
+    readonly after: string | null;
+    readonly brief: boolean;
+  }) =>
+    client
+      .PullRequestSearchWithStacks({ ...list, stats: false })
+      .pipe(Effect.map(({ search }) => search));
+
+  /**
+   * The first rows of a search, read side by side: GitHub takes as long as it has rows to resolve.
+   * Its search cursors are row offsets, which it does not promise, so each slice also reads the
+   * next one's first row. Null when those differ or GitHub refuses a cursor.
+   */
+  const searchInSlices = Effect.fnUntraced(
+    function* ({ q, first }: { readonly q: string; readonly first: number }) {
+      const slices = yield* Effect.forEach(
+        Arr.range(0, Math.ceil(first / SEARCH_SLICE_ROWS) - 1),
+        (index) => {
+          const start = index * SEARCH_SLICE_ROWS;
+          return searchWithStacks({
+            q,
+            first: Math.min(SEARCH_SLICE_ROWS + 1, first - start),
+            after: start === 0 ? null : Base64.encode(`cursor:${start}`),
+            brief: true,
+          });
+        },
+        { concurrency: "unbounded" },
+      );
+      const joined = slices.every(
+        ({ nodes }, index) =>
+          index === slices.length - 1 ||
+          Equal.equals(nodes?.[SEARCH_SLICE_ROWS], slices[index + 1]?.nodes?.[0]),
+      );
+      const last = slices.findLast(({ nodes }) => nodes?.length) ?? slices[0];
+      if (!joined || last === undefined) return null;
+      return {
+        pageInfo: last.pageInfo,
+        nodes: slices.flatMap(({ nodes }) => nodes?.slice(0, SEARCH_SLICE_ROWS) ?? []),
+      };
+    },
+    Effect.catchIf(
+      (error) => isGraphQlClientError(error) && error.reason._tag === "ResponseError",
+      () => Effect.succeed(null),
+    ),
+  );
+
   /** Preserve policy errors; map not-found per lookup and other failures to read errors. */
   const batchedRead = <A, E, R>(
     input: { readonly cwd: string; readonly host: string; readonly operation: string },
@@ -2679,6 +2847,7 @@ export const make = Effect.gen(function* () {
                   first: pageRows(rows),
                   after,
                   stats: true,
+                  brief: false,
                 }).pipe(Effect.map((result) => toPage(toPullRequestRows(result.search, legacy))))
               : (legacy ? client.PullRequestListLegacy : client.PullRequestList)({
                   owner,
@@ -2687,6 +2856,7 @@ export const make = Effect.gen(function* () {
                   first: pageRows(after === null ? Math.min(rows, requestedRows) : rows),
                   after,
                   stats: true,
+                  brief: false,
                 }).pipe(
                   Effect.map((result) =>
                     toPage(toPullRequestRows(result.repository?.pullRequests, legacy)),
@@ -2716,7 +2886,12 @@ export const make = Effect.gen(function* () {
       const listed = read(true).pipe(
         Effect.matchEffect({
           onSuccess: (batch) =>
-            batch.items.length > 0 || !listingServes ? Effect.succeed(batch) : read(false),
+            batch.items.length > 0 || !listingServes
+              ? Effect.succeed(batch)
+              : (input.searchCovers ?? Effect.succeed(false)).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.flatMap((covered) => (covered ? Effect.succeed(batch) : read(false))),
+                ),
           onFailure: (error) =>
             listingServes && isGitHubServerError(error) ? read(false) : Effect.fail(error),
         }),
@@ -2794,24 +2969,33 @@ export const make = Effect.gen(function* () {
       );
       const stacks = input.host.toLowerCase() === "github.com";
       const legacy = yield* isLegacy(input.host);
+      const brief = input.brief === true;
       let endedShort = false;
+      const wanted = Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS) + seenAt.size;
       const {
         items: rawItems,
         rawCount,
         truncated,
       } = yield* collect(
-        Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS) + seenAt.size,
+        // A full page says whether more follow. A second request for the few rows that delivered
+        // ones displaced takes about a second, so the batch comes back that much short instead.
+        seenAt.size <= SEARCH_SEEN_ROWS_TO_ABSORB
+          ? Math.min(wanted, PULL_REQUEST_SEARCH_MAX_ROWS)
+          : wanted,
         (after, rows) => {
           const list = { q: query, first: pageRows(rows), after };
-          const whole = (
-            stacks
-              ? client.PullRequestSearchWithStacks({ ...list, stats: false })
-              : (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
-                  ...list,
-                  stats: false,
-                })
-          ).pipe(Effect.map(({ search }) => search));
-          return (stacks ? lists.search(list, whole) : whole).pipe(
+          const whole = stacks
+            ? searchWithStacks({ ...list, brief })
+            : (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
+                ...list,
+                stats: false,
+                brief,
+              }).pipe(Effect.map(({ search }) => search));
+          const inSlices =
+            stacks && brief && after === null && list.first > 2 * SEARCH_SLICE_ROWS
+              ? searchInSlices(list).pipe(Effect.filterOrElse(Predicate.isNotNull, () => whole))
+              : whole;
+          return (stacks && !brief ? lists.search(list, whole) : inSlices).pipe(
             graphql({ ...input, operation: "searchPullRequests" }),
             Effect.map((search) => {
               const page = toPullRequestRows(search, legacy);
@@ -2907,16 +3091,43 @@ export const make = Effect.gen(function* () {
     ),
     listWorkflowRunsRequiringApproval,
     listUnfinishedWorkflowRuns: Effect.fn("GitHubPullRequestApi.listUnfinishedWorkflowRuns")(
-      function (input) {
+      function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
-        // Read with every pull request detail, so revalidate it.
-        return revalidatedRestRead({
-          cwd: input.cwd,
-          host: input.host,
-          operation: "listUnfinishedWorkflowRuns",
-          path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
-          decode: decodeUnfinishedWorkflowRunsJson,
-        });
+        const operation = "listUnfinishedWorkflowRuns";
+        // Hosts whose checks do not bring the runs ask with every detail, so revalidate.
+        const runs =
+          input.runs ??
+          (yield* revalidatedRestRead({
+            cwd: input.cwd,
+            host: input.host,
+            operation,
+            path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
+            decode: decodeUnfinishedWorkflowRunsJson,
+          }));
+        const ids = runs.flatMap((run) => run.waitingNodeId ?? []);
+        if (ids.length === 0) return runs;
+        const heldJobs = isCloud(input.host)
+          ? yield* client.WaitingWorkflowRuns({ ids }).pipe(
+              graphql({ ...input, operation }),
+              Effect.map(toJobsAwaitingReview),
+              Effect.catchIf(
+                (error) =>
+                  error._tag !== "GitHubApiRateLimitError" &&
+                  error._tag !== "SourceControlRateLimitPausedError",
+                () => Effect.undefined,
+              ),
+            )
+          : undefined;
+        // Name the held jobs as the check rollup does, so a hold reads the same from either.
+        return runs.flatMap(
+          ({ waitingNodeId, ...run }): ReadonlyArray<GitHubUnfinishedWorkflowRun> =>
+            heldJobs?.get(waitingNodeId ?? "")?.map((job) => ({
+              ...run,
+              name: job.name,
+              url: job.detailsUrl ?? run.url,
+              status: "action-required",
+            })) ?? [run],
+        );
       },
     ),
 
@@ -3388,14 +3599,22 @@ export const make = Effect.gen(function* () {
 
     getViewerAccess: Effect.fn("GitHubPullRequestApi.getViewerAccess")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
-      const operation = "getViewerAccess";
-      return client
-        .ViewerPermissions({ owner, name, number: input.number })
-        .pipe(
-          graphql({ ...input, operation }),
-          Effect.map(toViewerPermissions),
-          Effect.flatMap(found({ ...input, operation })),
-        );
+      const target = { ...input, operation: "getViewerAccess" };
+      const variables = { owner, name, number: input.number };
+      const access =
+        input.threadId === undefined
+          ? client
+              .ViewerPermissions(variables)
+              .pipe(graphql(target), Effect.map(toViewerPermissions))
+          : client.SubjectPermissions({ ...variables, subjectId: input.threadId }).pipe(
+              graphql(target),
+              Effect.filterOrFail(
+                isSubjectOfPullRequest,
+                () => new GitHubSubjectScopeError(target),
+              ),
+              Effect.map(toViewerPermissions),
+            );
+      return access.pipe(Effect.flatMap(found(target)));
     }),
 
     listReviewerCandidates: Effect.fn("GitHubPullRequestApi.listReviewerCandidates")(

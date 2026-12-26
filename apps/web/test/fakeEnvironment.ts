@@ -638,7 +638,8 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     }),
   );
 
-const handlers: Record<string, (input: never) => unknown> = {
+type RpcHandler = (input: never, environmentId: EnvironmentId) => unknown;
+const handlers: Record<string, RpcHandler> = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -688,17 +689,19 @@ const handlers: Record<string, (input: never) => unknown> = {
       pendingDispatches.push({ command, reply });
       return Deferred.await(reply);
     }),
-  [WS_METHODS.subscribeTerminalMetadata]: () =>
+  [WS_METHODS.subscribeTerminalMetadata]: (_input, environmentId) =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {
+      if (environmentId !== ENVIRONMENT_ID) return () => {};
       terminalMetadataSubscriber = queue;
       return () => {
         if (terminalMetadataSubscriber === queue) terminalMetadataSubscriber = null;
       };
     }),
-  [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
+  [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (_input, environmentId) =>
     subscribe<OrchestrationV2ShellStreamItem>(
       [shellSnapshot(), { kind: "synchronized" }],
       (queue) => {
+        if (environmentId !== ENVIRONMENT_ID) return () => {};
         shellSubscriber = queue;
         return () => {
           if (shellSubscriber === queue) shellSubscriber = null;
@@ -744,17 +747,17 @@ const handlers: Record<string, (input: never) => unknown> = {
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
-const client = new Proxy(handlers, {
-  get: (target, method: string) =>
-    target[method] ??
-    (() => {
+const clientOf = (environmentId: EnvironmentId) =>
+  new Proxy(handlers, {
+    get: (target, method: string) => (input: never) => {
+      const handler = target[method];
+      if (handler) return handler(input, environmentId);
       const rpc = WsRpcGroup.requests.get(method);
       return rpc && RpcSchema.isStreamSchema(rpc.successSchema) ? Stream.never : Effect.never;
-    }),
-});
+    },
+  }) as unknown as WsRpcProtocolClient;
 
-const session: EnvironmentConnectionLease["session"] = {
-  client: client as unknown as WsRpcProtocolClient,
+const session: Omit<EnvironmentConnectionLease["session"], "client"> = {
   initialConfig: Effect.sync(serverConfig),
   subscribeServerConfig: subscribeConfig,
   ready: Effect.void,
@@ -772,7 +775,11 @@ let openSession = openDefaultSession;
 let environmentDisposed = Promise.withResolvers<void>();
 let dropCurrentSession: (error: ConnectionTransientError) => void = () => {};
 
-/** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
+/**
+ * Stands in for client-runtime's ConnectionDriver: every connection opens the session above, so
+ * a second registered machine starts with the same project and threads. Live updates reach only
+ * the first machine.
+ */
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
@@ -780,7 +787,11 @@ export const fakeDriver = {
     Effect.gen(function* () {
       // Each connection's session can be lost on its own, as with a real socket.
       const lost = Deferred.makeUnsafe<never, ConnectionTransientError>();
-      const plain = { ...session, closed: Deferred.await(lost) };
+      const plain = {
+        ...session,
+        client: clientOf(entry.target.environmentId),
+        closed: Deferred.await(lost),
+      };
       // An attempt that a test keeps waiting must not outlive the test and hold up the next one.
       const opened = yield* Effect.raceFirst(
         openSession(plain),
@@ -791,8 +802,8 @@ export const fakeDriver = {
       yield* opened.ready;
       return {
         prepared: {
-          environmentId: ENVIRONMENT_ID,
-          label: descriptor.label,
+          environmentId: entry.target.environmentId,
+          label: entry.target.label,
           httpBaseUrl: window.location.origin,
           socketUrl: window.location.origin.replace(/^http/, "ws"),
           httpAuthorization: null,
@@ -844,6 +855,8 @@ export function installFakeEnvironment(
     readonly requiredWorktreeBootstrap?: boolean;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** Groups the project with its copy on another machine. */
+    readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
 ): Disposable {
   threads = fixtures;
@@ -880,7 +893,7 @@ export function installFakeEnvironment(
   }
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    { ...project, repositoryIdentity: options?.repositoryIdentity ?? null },
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
@@ -976,7 +989,7 @@ export function dropConnection(error: ConnectionTransientError): void {
 }
 
 /** Answers one RPC method with `handler` until disposed. */
-export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
+export function answerRpc(method: string, handler: RpcHandler): Disposable {
   const previous = handlers[method];
   handlers[method] = handler;
   return {

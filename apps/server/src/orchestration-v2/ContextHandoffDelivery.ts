@@ -283,7 +283,10 @@ export const scheduledResponseContext = (response: string): string => {
   ].join("\n");
 };
 
-/** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
+/**
+ * Persist around injection; ambiguous delivery requires a fresh native thread. For inline context,
+ * run offered right before the prompt is sent, and unsent if it is refused before consumption.
+ */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
   function* <
     InjectError = never,
@@ -322,6 +325,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       messages: [] as ReadonlyArray<OrchestrationV2HistoricalMessage>,
       revalidate: Effect.void,
       checkPluginSummaries: Effect.void,
+      offered: Effect.void,
       delivered: Effect.void,
       unsent: Effect.void,
       uncoveredItems: 0,
@@ -380,13 +384,33 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         : yield* input.refreshSources(uniqueMessages);
     // Quoting breaks the command match, so classify first. A record stored without the flag may
     // have lost its attachments, so it keeps its place as an instruction.
-    const messages = attributedMessages.map((message) => ({
-      ...message,
-      ...(isCompactionCommandMessage(message)
-        ? { compactionCommand: message.compactionCommand === true }
-        : {}),
-      text: quoteSlashCommands(conversationEvidenceText(message.text)),
-    }));
+    const messages = attributedMessages.map(
+      ({ attachedComments: _, attachedExcerpts: __, ...message }) => ({
+        ...message,
+        ...(isCompactionCommandMessage(message)
+          ? { compactionCommand: message.compactionCommand === true }
+          : {}),
+        text: quoteSlashCommands(conversationEvidenceText(message.text)),
+      }),
+    );
+    const attachedById = new Map(uniqueMessages.map((message) => [message.itemId, message]));
+    // Asked by message: a plugin summary leaves out some of `messages`, which moves the rest.
+    const attached = (_index: number, { itemId }: OrchestrationV2HistoricalMessage) => {
+      const { attachedComments, attachedExcerpts } = attachedById.get(itemId)!;
+      return {
+        ...(attachedComments === undefined
+          ? {}
+          : { attachedComments: quoteSlashCommands(conversationEvidenceText(attachedComments)) }),
+        ...(attachedExcerpts === undefined
+          ? {}
+          : { attachedExcerpts: quoteSlashCommands(conversationEvidenceText(attachedExcerpts)) }),
+      };
+    };
+    const attachedContext = uniqueMessages.some(
+      (message) => (message.attachedComments ?? message.attachedExcerpts) !== undefined,
+    )
+      ? { attached }
+      : {};
     const oldContext = pending
       .filter((handoff) => handoff.history === undefined)
       .map((handoff) => quoteSlashCommands(formatHistoricalSummary(handoff.summaryText)))
@@ -404,6 +428,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const freshTail = new Set<string>(freshTailMessages(messages).map((message) => message.itemId));
     let selected = selectHistory({
       messages,
+      ...attachedContext,
       coverage: fullCoverage,
       omittedItems: priorOmittedCount,
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
@@ -453,6 +478,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         const proposedIds = new Set<string>(proposed);
         const reduced = selectHistory({
           messages: messages.filter((message) => !proposed.has(message.itemId)),
+          ...attachedContext,
           coverage: `${fullCoverage}\n${proposed.size} older items are represented by the generated conversation summaries below instead of verbatim.\n${summaryBlock}`,
           omittedItems:
             priorOmittedCount - [...proposed].filter((id) => priorOmitted.has(id)).length,
@@ -589,6 +615,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const revalidate = checkPluginSummaries.pipe(
       Effect.tapError(() => Effect.forEach(durable, input.persist, { discard: true })),
     );
+    const unsent = Effect.forEach(durable, input.persist, { discard: true });
+    let promptOffered = persist("pending");
     if (input.inject !== undefined && nativeThreadId !== undefined) {
       if (
         pending.some(
@@ -612,23 +640,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       });
       if (injected) {
         yield* persist("injected");
-        return {
-          context: "",
-          messages: selected.messages,
-          revalidate: Effect.void,
-          checkPluginSummaries: Effect.void,
-          delivered: Effect.void,
-          unsent: Effect.void,
-          uncoveredItems,
-          inlineHandoffs: [] as ReadonlyArray<OrchestrationV2ContextHandoff>,
-        };
+        return { ...empty, messages: selected.messages, uncoveredItems };
       }
-    } else {
-      yield* persist("pending");
+      // The mark this attempt wrote also covers the inline delivery.
+      promptOffered = Effect.void;
     }
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
-      yield* Effect.forEach(durable, input.persist, { discard: true });
+      yield* unsent;
       return empty;
     }
     return {
@@ -638,8 +657,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       revalidate,
       /** Run last, in the transaction that admits the prompt: plugin work follows `revalidate`. */
       checkPluginSummaries,
+      offered: promptOffered,
       delivered: persist("inline"),
-      unsent: Effect.forEach(durable, input.persist, { discard: true }),
+      unsent,
       inlineHandoffs: durable,
     };
   },

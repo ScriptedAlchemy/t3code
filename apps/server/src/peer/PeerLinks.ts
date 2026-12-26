@@ -65,6 +65,11 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
+/**
+ * One failing peer holds up the whole listing, so this is shorter than a real call's retry delay.
+ * It must still outlast a network drop of up to 0.4 s, or a live peer lists as unreachable.
+ */
+const LIST_PROBE_RETRY_DELAY = Duration.millis(500);
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -239,6 +244,32 @@ const connectionCode = (cause: unknown) =>
     .map((error) => (Predicate.hasProperty(error, "code") ? error.code : undefined))
     .find(Predicate.isString);
 
+/** What a silent linked peer reads as, wherever it is told. */
+export const didNotAnswer = (peer: {
+  readonly label: string;
+  readonly urls: ReadonlyArray<string>;
+}) => `${peer.label} did not answer at ${peer.urls.join(", ")}.`;
+
+/**
+ * No address of a linked peer answered as that peer. It names the peer and the addresses tried,
+ * so a caller that says more about the failure builds its own sentence from them. Clients
+ * receive it as the `PeerLinkError` it is.
+ */
+export class LinkedPeerSilent extends PeerLinkError.extend<LinkedPeerSilent>("LinkedPeerSilent")({
+  label: Schema.String,
+  urls: Schema.Array(Schema.String),
+}) {
+  static at(peer: { readonly label: string; readonly urls: ReadonlyArray<string> }) {
+    return new LinkedPeerSilent({
+      reason: "unreachable",
+      message: didNotAnswer(peer),
+      label: peer.label,
+      urls: peer.urls,
+    });
+  }
+}
+export const isLinkedPeerSilent = Schema.is(LinkedPeerSilent);
+
 /** Why `origin` did not answer as T3 Code, short enough for a toast. Never echoes a body. */
 const probeFailure = (
   origin: string,
@@ -357,7 +388,7 @@ const make = Effect.gen(function* () {
    * The environment answering at `origin` and the http(s) endpoint it answered
    * on, or why nothing there answers as T3 Code.
    */
-  const probe = (origin: string) =>
+  const probe = (origin: string, retryDelay = Duration.seconds(1)) =>
     httpOrigin(origin).pipe(
       Effect.flatMap((endpoint) => {
         const timeout = probeTimeout(endpoint);
@@ -366,7 +397,7 @@ const make = Effect.gen(function* () {
           // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
           Effect.retry({
             times: 1,
-            schedule: Schedule.spaced("1 second"),
+            schedule: Schedule.spaced(retryDelay),
             while: (error) => certificateErrorCode(error) === undefined,
           }),
           Effect.timeout(timeout),
@@ -381,8 +412,9 @@ const make = Effect.gen(function* () {
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
     url: string,
     environmentId: EnvironmentId,
+    retryDelay?: Duration.Duration,
   ) {
-    const found = yield* probe(url).pipe(Effect.option);
+    const found = yield* probe(url, retryDelay).pipe(Effect.option);
     return Option.filter(found, ({ peer }) => peer.environmentId === environmentId);
   });
 
@@ -729,7 +761,9 @@ const make = Effect.gen(function* () {
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
     const answered = yield* Effect.raceAll(
       link.urls.map((url) =>
-        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
+        answersAs(url, link.environmentId, LIST_PROBE_RETRY_DELAY).pipe(
+          Effect.flatMap(Effect.fromOption),
+        ),
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
@@ -917,10 +951,7 @@ const make = Effect.gen(function* () {
               ),
             ).pipe(Effect.option);
       if (Option.isNone(answered)) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
-        });
+        return yield* LinkedPeerSilent.at(link);
       }
       // An ssh address answers through a local tunnel, so calls go to its endpoint.
       const { endpoint, peer } = answered.value;

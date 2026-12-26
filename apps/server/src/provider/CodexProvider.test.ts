@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -28,7 +29,7 @@ import {
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
 
-function makeFakeCodexAppServers(config?: object) {
+function makeFakeCodexAppServers(config?: object, sound = false) {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
@@ -38,6 +39,7 @@ function makeFakeCodexAppServers(config?: object) {
   // `busy` stands in for `pgrep -g`: whether Codex's process group still runs its startup work.
   const startupWork = {
     busy: false,
+    loadSound: Deferred.makeUnsafe<Effect.Effect<void>>(),
     polled: Deferred.makeUnsafe<void>(),
     holdAccount: false,
     accountRequested: Deferred.makeUnsafe<void>(),
@@ -76,6 +78,7 @@ function makeFakeCodexAppServers(config?: object) {
       };
       helpers.push(helper);
       yield* Effect.addFinalizer(() => Effect.sync(() => (helper.closed = true)));
+      let soundReady = false;
       const respond = (id: unknown, result: unknown) =>
         Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
       return ChildProcessSpawner.makeHandle({
@@ -113,12 +116,52 @@ function makeFakeCodexAppServers(config?: object) {
                   ? Deferred.succeed(startupWork.accountRequested, undefined)
                   : respond(frame.id, { account: null, requiresOpenaiAuth: true });
               }
+              if (frame.method === "plugin/installed") {
+                const plugin = {
+                  id: "audiogen@openai-curated-remote",
+                  name: "audiogen",
+                  source: { type: "remote" },
+                  installed: true,
+                  enabled: true,
+                  authPolicy: "ON_USE",
+                  installPolicy: "AVAILABLE",
+                };
+                return respond(frame.id, {
+                  marketplaces: sound ? [{ name: "openai-curated-remote", plugins: [plugin] }] : [],
+                  marketplaceLoadErrors: [],
+                }).pipe(
+                  Effect.andThen(
+                    Deferred.succeed(
+                      startupWork.loadSound,
+                      Effect.gen(function* () {
+                        soundReady = true;
+                        yield* Queue.offer(
+                          output,
+                          new TextEncoder().encode('{"method":"skills/changed","params":{}}\n'),
+                        );
+                      }),
+                    ),
+                  ),
+                );
+              }
               helper.requests.push(frame.params);
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
                   cwd,
                   errors: [],
                   skills: [
+                    ...(soundReady
+                      ? [
+                          {
+                            name: "audiogen:generate-audio",
+                            pluginId: "audiogen@openai-curated-remote",
+                            path: "/plugins/audiogen/skills/generate-audio/SKILL.md",
+                            enabled: true,
+                            description: "Generate audio clips",
+                            scope: "user",
+                          },
+                        ]
+                      : []),
                     {
                       name: `skill-in-${cwd}`,
                       path: `${cwd}/SKILL.md`,
@@ -143,6 +186,34 @@ function makeFakeCodexAppServers(config?: object) {
   );
   return { helpers, spawner, startupWork };
 }
+
+it.effect(
+  "the first Codex workspace scan includes Sound when remote skills load after startup",
+  () =>
+    Effect.gen(function* () {
+      const { spawner, startupWork } = makeFakeCodexAppServers(undefined, true);
+      const probe = yield* makeCodexSkillsProbe().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const scan = yield* probe({ binaryPath: "codex", cwd: "/project", environment: {} }).pipe(
+        Effect.forkChild,
+      );
+      const loadSound = yield* Deferred.await(startupWork.loadSound);
+      yield* TestClock.adjust(0);
+      yield* loadSound;
+      const skills = yield* Fiber.join(scan);
+      assert.deepStrictEqual(
+        skills.map(({ name, displayName }) => displayName ?? name),
+        ["Sound", "skill-in-/project"],
+      );
+      assert.strictEqual(skills[0]?.name, "audiogen:generate-audio");
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+      Effect.provide(Path.layer),
+    ),
+);
 
 it.effect("reuses one Codex skills helper per launch until it idles out", () =>
   Effect.gen(function* () {

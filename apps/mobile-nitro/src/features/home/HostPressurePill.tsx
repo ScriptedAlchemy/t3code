@@ -45,6 +45,7 @@ import { environmentThreadShells } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm } from "../../ui/uikit.ts";
+import { StoreUpdatePill, useOfferedStoreUpdate } from "../appStore/StoreUpdatePill.tsx";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage.ts";
 import { HideOption, useWarningPillClearance, WarningPill } from "./WarningPill.tsx";
 
@@ -114,9 +115,11 @@ export function HostPressurePill(props: {
     }
   }
   const visible = loaded && strained.length > 0;
-  useWarningPillClearance(visible, props.onClearanceChange);
+  // With no machine to warn about, the slot offers a store update.
+  const storeUpdate = useOfferedStoreUpdate();
+  useWarningPillClearance(visible || storeUpdate !== null, props.onClearanceChange);
 
-  if (!visible) return null;
+  if (!visible) return storeUpdate === null ? null : <StoreUpdatePill update={storeUpdate} />;
 
   const only = strained.length === 1 ? strained[0]! : null;
   const title = m(

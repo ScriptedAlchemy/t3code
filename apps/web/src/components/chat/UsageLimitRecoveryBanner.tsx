@@ -193,7 +193,7 @@ function ResetCreditAction({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { canManageProviders, confirming, setConfirming, busy, redeem } = useResetCredit(
+  const { canManageProviders, confirming, setConfirming, busyKey, redeem } = useResetCredit(
     environmentId,
     input,
   );
@@ -210,12 +210,12 @@ function ResetCreditAction({
     <>
       <InlineButton
         touchTarget="padded"
-        disabled={busy || !canManageProviders}
+        disabled={busyKey !== null || !canManageProviders}
         onClick={() => {
           if (readEnvironmentScope(environmentId, AuthProvidersManageScope)) setConfirming(true);
         }}
       >
-        {busy ? gt`Resetting...` : gt`Reset usage`}
+        {busyKey !== null ? gt`Resetting...` : gt`Reset usage`}
       </InlineButton>
       <ResetCreditDialog
         open={confirming}

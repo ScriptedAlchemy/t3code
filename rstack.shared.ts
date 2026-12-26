@@ -2,6 +2,8 @@ import type { RstestConfig } from "@rstest/core";
 import type { RstackConfig } from "rstack";
 import * as NodeURL from "node:url";
 
+import { testWorkerLimit } from "./packages/shared/src/testing/workerLimit.ts";
+
 const fromRoot = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
 
 export const TEST_EXCLUDE = [
@@ -40,4 +42,4 @@ export const sharedTest = {
 } satisfies RstestConfig;
 
 // Every package test config extends this, so a package config never re-registers define.test().
-export const sharedConfig: RstackConfig = { test: sharedTest };
+export const sharedConfig: RstackConfig = { test: { ...sharedTest, pool: testWorkerLimit() } };

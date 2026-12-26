@@ -44,6 +44,12 @@ downloaded versions after showing you the list and asking once. Your projects,
 threads, and settings under `~/.t3/userdata` are kept, along with `service.env`
 under T3 home. Pass `--yes` from a script.
 
+## Use the desktop app on the same computer
+
+Only one server can use a T3 home at a time. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
+
+If your projects don't appear, sign in to T3 Connect, or run `t3 pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `t3 service uninstall`, then turn **Local environment** back on.
+
 ## Local network access
 
 A new service answers only on this machine until T3 Connect is on. Your signed-in
@@ -141,7 +147,7 @@ Messages, answers, plans, failed steps, checkpoints, rendered pages, side chats 
 
 With or without it, very long tool input and output is shortened when it is saved.
 
-Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
+T3 Code returns freed space to the disk in the background while you keep working. With 1 GiB or more to return, that takes minutes to a few hours. To get it back at once, use **Reclaim** in **Settings → Maintenance** on any client. T3 Code on that machine goes offline for a few minutes, and running agents stop. Databases from older versions never shrink on their own until you do this once.
 
 For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 

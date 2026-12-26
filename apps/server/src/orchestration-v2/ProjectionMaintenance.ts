@@ -142,6 +142,16 @@ export const layerFromEventStore = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
 
+    // Database recovery can leave blank payloads, and one malformed read fails the whole statement.
+    // Only CASE guarantees that json_valid is checked first.
+    const promptSequence = sql`CASE WHEN json_valid(payload_json) THEN
+      CASE WHEN json_type(payload_json, '$.promptSequence') = 'integer'
+        THEN json_extract(payload_json, '$.promptSequence') END
+    END`;
+    const isRunning = sql`(
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END
+    ) IS 'running'`;
+
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
         projection_name, schema_version, last_sequence, updated_at
@@ -167,12 +177,12 @@ export const layerFromEventStore = Layer.effect(
       for (let cursor = afterSequence; cursor < throughSequence;) {
         const windowEnd = Math.min(cursor + REFERENCE_SCAN_WINDOW, throughSequence);
         const rows = yield* sql<{ readonly prompt_sequence: number }>`
-          SELECT json_extract(payload_json, '$.promptSequence') AS prompt_sequence
+          SELECT ${promptSequence} AS prompt_sequence
           FROM orchestration_events
           WHERE sequence > ${cursor}
             AND sequence <= ${windowEnd}
             AND event_type IN ('subagent.updated', 'turn-item.updated')
-            AND json_type(payload_json, '$.promptSequence') = 'integer'
+            AND ${promptSequence} IS NOT NULL
         `.pipe(NodeSqliteClient.readOnly);
         for (const row of rows) referenced.add(row.prompt_sequence);
         cursor = windowEnd;
@@ -199,7 +209,7 @@ export const layerFromEventStore = Layer.effect(
           : sql`
               SELECT aggregate_kind, stream_id, sequence, 1 FROM (
                 SELECT aggregate_kind, stream_id, sequence FROM orchestration_events
-                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                ORDER BY aggregate_kind DESC, stream_id DESC, stream_version DESC
                 LIMIT 1
               )
             `;
@@ -217,13 +227,13 @@ export const layerFromEventStore = Layer.effect(
               (
                 SELECT sequence FROM orchestration_events
                 WHERE aggregate_kind = heads.aggregate_kind AND stream_id < heads.stream_id
-                ORDER BY stream_id DESC, sequence DESC
+                ORDER BY stream_id DESC, stream_version DESC
                 LIMIT 1
               ),
               (
                 SELECT sequence FROM orchestration_events
                 WHERE aggregate_kind < heads.aggregate_kind
-                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                ORDER BY aggregate_kind DESC, stream_id DESC, stream_version DESC
                 LIMIT 1
               )
             )
@@ -235,8 +245,7 @@ export const layerFromEventStore = Layer.effect(
             CASE
               WHEN event.sequence <= ${throughSequence}
                 AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-                AND json_type(event.payload_json, '$.promptSequence') = 'integer'
-              THEN json_extract(event.payload_json, '$.promptSequence')
+              THEN ${promptSequence}
             END AS prompt_sequence
           FROM heads
           JOIN orchestration_events AS event ON event.sequence = heads.sequence
@@ -268,26 +277,26 @@ export const layerFromEventStore = Layer.effect(
                     INDEXED BY idx_orchestration_events_thread_project_evidence
                   WHERE owner.aggregate_kind = 'thread' AND owner.application_event_version = 2
                     AND owner.event_type IN ('thread.created', 'thread.metadata-updated')
-                    AND COALESCE(json_extract(owner.payload_json, '$.id'), owner.stream_id) = owner.stream_id
+                    AND COALESCE(CASE WHEN json_valid(owner.payload_json) THEN json_extract(owner.payload_json, '$.id') END, owner.stream_id) = owner.stream_id
                     AND owner.stream_id = event.stream_id AND owner.sequence <= ${throughSequence}
                 )
-                AND json_extract(event.payload_json, '$.projectId') IS NOT (
+                AND (CASE WHEN json_valid(event.payload_json) THEN json_extract(event.payload_json, '$.projectId') END) IS NOT (
                   SELECT CASE WHEN first.event_type = 'thread.created'
                     AND first.sequence > ${legacyProjectPrunedThrough}
-                    THEN json_extract(first.payload_json, '$.projectId') END
+                    THEN CASE WHEN json_valid(first.payload_json) THEN json_extract(first.payload_json, '$.projectId') END END
                   FROM orchestration_events AS first INDEXED BY idx_orchestration_events_thread_project_evidence
                   WHERE first.aggregate_kind = 'thread' AND first.application_event_version = 2
                     AND first.event_type IN ('thread.created', 'thread.metadata-updated')
-                    AND COALESCE(json_extract(first.payload_json, '$.id'), first.stream_id) = first.stream_id
+                    AND COALESCE(CASE WHEN json_valid(first.payload_json) THEN json_extract(first.payload_json, '$.id') END, first.stream_id) = first.stream_id
                     AND first.stream_id = event.stream_id
                   ORDER BY first.sequence LIMIT 1
                 ) THEN 0
               -- Codex usage history reads the selection a run attempt started with.
               WHEN event.event_type = 'run.updated'
-                AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
+                AND ${isRunning} THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
-              WHEN event.sequence = (
-                SELECT MAX(newer.sequence) FROM orchestration_events AS newer
+              WHEN event.stream_version = (
+                SELECT MAX(newer.stream_version) FROM orchestration_events AS newer
                 WHERE newer.aggregate_kind = event.aggregate_kind
                   AND newer.stream_id = event.stream_id
               ) THEN 0
@@ -314,8 +323,7 @@ export const layerFromEventStore = Layer.effect(
                   sequence,
                   CASE
                     WHEN event_type IN ('subagent.updated', 'turn-item.updated')
-                      AND json_type(payload_json, '$.promptSequence') = 'integer'
-                    THEN json_extract(payload_json, '$.promptSequence')
+                    THEN ${promptSequence}
                   END AS prompt_sequence
                 FROM orchestration_events
                 WHERE sequence > ${referencesThrough}
@@ -376,36 +384,36 @@ export const layerFromEventStore = Layer.effect(
                 FROM orchestration_events
                 WHERE aggregate_kind = 'thread' AND application_event_version = 2
                   AND event_type IN ('thread.created', 'thread.metadata-updated')
-                  AND COALESCE(json_extract(payload_json, '$.id'), stream_id) = stream_id
+                  AND COALESCE(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.id') END, stream_id) = stream_id
                   AND sequence <= ${throughSequence}
                 GROUP BY stream_id
               ) AS bounds
               JOIN orchestration_events AS first ON first.sequence = bounds.first_sequence
               JOIN orchestration_events AS owner ON owner.sequence = bounds.owner_sequence
               WHERE owner.event_type = 'thread.metadata-updated'
-                AND json_extract(owner.payload_json, '$.projectId') IS NOT (
+                AND (CASE WHEN json_valid(owner.payload_json) THEN json_extract(owner.payload_json, '$.projectId') END) IS NOT (
                   CASE WHEN first.event_type = 'thread.created'
                     AND first.sequence > ${legacyProjectPrunedThrough}
-                    THEN json_extract(first.payload_json, '$.projectId') END
+                    THEN CASE WHEN json_valid(first.payload_json) THEN json_extract(first.payload_json, '$.projectId') END END
                 )
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
-              SELECT json_extract(event.payload_json, '$.promptSequence')
+              SELECT ${promptSequence}
               FROM _prune_stream_heads AS heads
               JOIN orchestration_events AS event ON event.sequence = heads.sequence
               WHERE heads.sequence <= ${throughSequence}
                 AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-                AND json_type(event.payload_json, '$.promptSequence') = 'integer'
+                AND ${promptSequence} IS NOT NULL
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
-              SELECT json_extract(payload_json, '$.promptSequence')
+              SELECT ${promptSequence}
               FROM orchestration_events
               WHERE sequence > ${throughSequence}
                 AND sequence <= ${head}
                 AND event_type IN ('subagent.updated', 'turn-item.updated')
-                AND json_type(payload_json, '$.promptSequence') = 'integer'
+                AND ${promptSequence} IS NOT NULL
             `;
             yield* sql`
               DELETE FROM orchestration_events
@@ -414,7 +422,7 @@ export const layerFromEventStore = Layer.effect(
                 AND event_type <> 'thread.created'
                 AND NOT (
                   event_type = 'run.updated'
-                  AND json_extract(payload_json, '$.status') = 'running'
+                  AND ${isRunning}
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM _prune_keep_sequences AS keep
@@ -525,12 +533,12 @@ export const layerFromEventStore = Layer.effect(
             CASE
               WHEN handoff.strategy IN ('delta_since_target_last_seen', 'full_thread_summary')
                 AND (
-                  instr(json_extract(handoff.payload_json, '$.summaryText'), ${RENDERED_TRANSCRIPT_MARKER}) > 0
+                  instr(CASE WHEN json_valid(handoff.payload_json) THEN json_extract(handoff.payload_json, '$.summaryText') END, ${RENDERED_TRANSCRIPT_MARKER}) > 0
                   OR EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_turn_items AS item
                     WHERE item.run_id = handoff.target_run_id
                       AND item.type = 'handoff'
-                      AND instr(json_extract(item.payload_json, '$.summary'), ${RENDERED_TRANSCRIPT_MARKER}) > 0
+                      AND instr(CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.summary') END, ${RENDERED_TRANSCRIPT_MARKER}) > 0
                   )
                 )
               THEN handoff.payload_json
@@ -554,7 +562,7 @@ export const layerFromEventStore = Layer.effect(
                 SELECT payload_json FROM orchestration_v2_projection_turn_items
                 WHERE run_id IN ${sql.in(sources.map(({ handoff }) => handoff.targetRunId))}
                   AND type = 'handoff'
-                  AND instr(json_extract(payload_json, '$.summary'), ${RENDERED_TRANSCRIPT_MARKER}) > 0
+                  AND instr(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.summary') END, ${RENDERED_TRANSCRIPT_MARKER}) > 0
               `.pipe(NodeSqliteClient.readOnly);
         const handoffRewrites = sources.flatMap(({ handoff, payloadJson }) => {
           const receipt = compactProviderHandoffSummary(handoff, handoff.summaryText);
@@ -694,17 +702,21 @@ export const layerFromEventStore = Layer.effect(
             sql`
               SELECT ${deletedThreadId}
               UNION
-              SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+              SELECT CASE WHEN json_valid(fork.payload_json)
+                THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
               FROM candidate
               JOIN orchestration_v2_projection_threads AS fork
                 ON fork.thread_id = candidate.thread_id
-              WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+              WHERE (CASE WHEN json_valid(fork.payload_json)
+                THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
             `
       })
       SELECT thread.thread_id
       FROM candidate
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
       WHERE thread.deleted_at IS NOT NULL
+        -- A damaged thread row has no valid tombstone to leave, so its thread stays as it is.
+        AND json_valid(thread.payload_json)
         AND thread.thread_id NOT IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
         -- Earlier effects still read the thread; a later purge or sweep takes it.
         AND NOT EXISTS (
@@ -736,9 +748,11 @@ export const layerFromEventStore = Layer.effect(
               AND aggregate_kind = 'thread'
               AND stream_id = thread.thread_id
               AND event_type IN ('thread.created', 'thread.deleted')
-              AND json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE}
+              AND CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE} END
           )`,
-                sql`json_type(thread.payload_json, '$.guestShare') IS NOT NULL`,
+                sql`(CASE WHEN json_valid(thread.payload_json)
+                  THEN json_type(thread.payload_json, '$.guestShare') END) IS NOT NULL`,
                 // An interrupted pass leaves events the purge does not keep.
                 sql`EXISTS (
                   SELECT 1 FROM orchestration_events
@@ -749,7 +763,7 @@ export const layerFromEventStore = Layer.effect(
                     AND event_type NOT IN ('thread.created', 'thread.deleted')
                     AND NOT (
                       event_type = 'run.updated'
-                      AND json_extract(payload_json, '$.status') = 'running'
+                      AND ${isRunning}
                     )
                 )`,
                 // The purge deletes settled requests and clears a failed one's error.
@@ -775,12 +789,12 @@ export const layerFromEventStore = Layer.effect(
     const recordPurgedRemovals = (threadId: ThreadId, now: string) =>
       sql<{ projectId: ProjectId; sequence: number }>`
         WITH membership AS (
-          SELECT sequence, json_extract(payload_json, '$.projectId') AS project_id,
-            LAG(json_extract(payload_json, '$.projectId')) OVER (ORDER BY sequence) AS previous
+          SELECT sequence, CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.projectId') END AS project_id,
+            LAG(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.projectId') END) OVER (ORDER BY sequence) AS previous
           FROM orchestration_events
           WHERE aggregate_kind = 'thread' AND application_event_version = 2
             AND stream_id = ${threadId} AND event_type IN ('thread.created', 'thread.metadata-updated')
-            AND COALESCE(json_extract(payload_json, '$.id'), stream_id) = stream_id
+            AND COALESCE(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.id') END, stream_id) = stream_id
         )
         INSERT INTO orchestration_v2_projection_metadata
           (projection_name, schema_version, last_sequence, updated_at)
@@ -848,6 +862,7 @@ export const layerFromEventStore = Layer.effect(
             AND aggregate_kind = 'thread'
             AND stream_id = ${threadId}
             AND event_type IN ('thread.created', 'thread.deleted')
+            AND json_valid(payload_json)
             AND ${stillDeleted}
         `;
         // The head row only holds the stream's position, so any other head becomes the tombstone.
@@ -863,7 +878,7 @@ export const layerFromEventStore = Layer.effect(
             )
             AND event_type NOT IN ('thread.created', 'thread.deleted')
             AND NOT (
-              event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+              event_type = 'run.updated' AND ${isRunning}
             )
             AND ${stillDeleted}
         `;
@@ -895,7 +910,7 @@ export const layerFromEventStore = Layer.effect(
               AND stream_id = ${threadId}
               AND event_type NOT IN ('thread.created', 'thread.deleted')
               AND NOT (
-                event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                event_type = 'run.updated' AND ${isRunning}
               )
               AND sequence < (
                 SELECT MAX(sequence) FROM orchestration_events
@@ -983,6 +998,7 @@ export const layerFromEventStore = Layer.effect(
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
                 AND event_type IN ('thread.created', 'thread.deleted')
+                AND json_valid(payload_json)
             `;
             yield* sql`
               UPDATE orchestration_events
@@ -995,7 +1011,7 @@ export const layerFromEventStore = Layer.effect(
                 )
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
                 AND NOT (
-                  event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                  event_type = 'run.updated' AND ${isRunning}
                 )
             `;
             for (const table of contentTables) {
@@ -1009,7 +1025,7 @@ export const layerFromEventStore = Layer.effect(
                 AND stream_id = ${threadId}
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
                 AND NOT (
-                  event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                  event_type = 'run.updated' AND ${isRunning}
                 )
                 AND sequence < (
                   SELECT MAX(sequence) FROM orchestration_events

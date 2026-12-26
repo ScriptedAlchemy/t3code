@@ -120,7 +120,7 @@ function Chrome({
           deviceToolbarVisible={false}
           onToggleDeviceToolbar={noop}
           nativePictureInPicture={false}
-          profileName={undefined}
+          profileLabel="Default"
         />
       }
       extensionActions={

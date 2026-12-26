@@ -748,7 +748,7 @@ it.live.each([
             coveredRunOrdinals: { from: 1, to: last.ordinal },
             createdAt: yield* DateTime.now,
           };
-          const items = yield* ContextHandoffService.readForkHistoryItems(store, view, last, fork);
+          const { items } = yield* ContextHandoffService.readForkHistoryItems(store, last, fork);
           const legacy = yield* service.prepareLegacyImport({
             ...common,
             threadId: receiver,

@@ -32,7 +32,8 @@ rs.mock(import("../../state/use-atom-command"), () => ({
 }));
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
+import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import { UsageAccessQuestion } from "./UsageAccessDialog";
 
 const environmentId = EnvironmentId.make("primary");
 const prompt = (driver: string): UsageAccessPrompt => ({

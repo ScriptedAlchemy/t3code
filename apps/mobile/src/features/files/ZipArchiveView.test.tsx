@@ -148,6 +148,9 @@ rs.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 rs.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 rs.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 rs.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
+rs.mock("../voice-input/VoiceInputProvider", () => ({
+  useGlobalVoiceInput: () => ({ pendingSendOwnerKey: null }),
+}));
 rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     appearance: { codeWordBreak: false },

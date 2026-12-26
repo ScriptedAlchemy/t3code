@@ -74,7 +74,7 @@ it.each(["success", "failure", "rejection"] as const)(
     });
     expect(mocks.consume).toHaveBeenCalledTimes(1);
     expect(mocks.consume).toHaveBeenCalledWith({ environmentId, input });
-    expect(fixture.value.busy).toBe(true);
+    expect(fixture.value.busyKey).toBe("next");
     const prompts = rs.mocked(Dialog.alert).mock.calls.length;
     fixture.value.confirm();
     expect(Dialog.alert).toHaveBeenCalledTimes(prompts);
@@ -86,7 +86,7 @@ it.each(["success", "failure", "rejection"] as const)(
       } else pending.resolve(success);
       await pending.promise.catch(() => undefined);
     });
-    expect(fixture.value.busy).toBe(false);
+    expect(fixture.value.busyKey).toBeNull();
     expect(fixture.value.status).toBe(
       outcome === "success"
         ? "Reset applied. Your windows have cleared."
@@ -99,7 +99,7 @@ it.each(["success", "failure", "rejection"] as const)(
       approval()();
     });
     expect(mocks.consume).toHaveBeenCalledTimes(2);
-    expect(fixture.value.busy).toBe(false);
+    expect(fixture.value.busyKey).toBeNull();
   },
 );
 
@@ -110,13 +110,13 @@ it("rechecks management permission after the confirmation opens", () => {
   mocks.canManage.mockReturnValue(false);
   act(() => confirm());
   expect(mocks.consume).not.toHaveBeenCalled();
-  expect(fixture.value.busy).toBe(false);
+  expect(fixture.value.busyKey).toBeNull();
 });
 
 it("redeems the confirmed choice's credit", async () => {
   using fixture = setup();
   const choiceInput = { ...input, creditId: "fable" };
-  fixture.value.confirm({ input: choiceInput, confirmDescription: "Fable reset." });
+  fixture.value.confirm({ key: "fable", input: choiceInput, confirmDescription: "Fable reset." });
   expect(rs.mocked(Dialog.alert).mock.lastCall?.[1]).toBe("Fable reset.");
   await act(async () => approval()());
   expect(mocks.consume).toHaveBeenCalledWith({ environmentId, input: choiceInput });

@@ -195,6 +195,7 @@ export function AttachmentFilePreview(props: {
    * renders its actions into this element. `null` while the host's slot is mounting.
    */
   actionsTarget?: HTMLElement | null | undefined;
+  hideSave?: boolean | undefined;
 }) {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
   const isLocalFile = !!props.file || isClientHost;
@@ -762,7 +763,7 @@ export function AttachmentFilePreview(props: {
           <FolderOpenIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
-      {url ? (
+      {url && !props.hideSave ? (
         <FileSurfaceAction
           label={saving ? gt`Preparing file…` : gt`Save file`}
           disabled={saving}

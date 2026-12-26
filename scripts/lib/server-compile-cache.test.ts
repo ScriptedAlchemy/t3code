@@ -77,7 +77,7 @@ it.each([
     NodeFS.mkdirSync(dist, { recursive: true });
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 42;");
-    NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
+    NodeFS.writeFileSync(NodePath.join(dist, "server.mjs"), "export const answer = 43;");
     NodeFS.writeFileSync(
       NodePath.join(dist, "MigrationPrograms-fixture.mjs"),
       "export default 44;",
@@ -124,7 +124,7 @@ it.each([
     const expected = [
       "apps/server/dist/binCli-fixture.mjs",
       "apps/server/dist/MigrationPrograms-fixture.mjs",
-      "apps/server/dist/server-fixture.mjs",
+      "apps/server/dist/server.mjs",
       "node_modules/undici/index.js",
       "node_modules/undici/lib/api.js",
     ];
@@ -220,7 +220,7 @@ it("keeps both Windows server entries when the warmed cache exceeds its file bud
     }
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 43;");
     NodeFS.writeFileSync(
-      NodePath.join(dist, "server-fixture.mjs"),
+      NodePath.join(dist, "server.mjs"),
       chunks.map((chunk) => `import "./${chunk}";`).join("\n"),
     );
     const helper = new URL("./server-compile-cache.ts", import.meta.url).href;
@@ -251,7 +251,7 @@ it("keeps both Windows server entries when the warmed cache exceeds its file bud
     expect(manifest.entries.map((entry: { module: string }) => entry.module)).toEqual(
       expect.arrayContaining([
         "server.asar/apps/server/dist/binCli-fixture.mjs",
-        "server.asar/apps/server/dist/server-fixture.mjs",
+        "server.asar/apps/server/dist/server.mjs",
       ]),
     );
     expect(NodeFS.readdirSync(prepared).sort()).toEqual(
@@ -291,10 +291,10 @@ it.each(["app"])(
       NodeFS.mkdirSync(NodePath.dirname(NodePath.join(producer, relative)), { recursive: true });
       NodeFS.writeFileSync(
         NodePath.join(producer, relative),
-        "export const answer = 42; export const loadServer = () => import('./server-fixture.mjs');",
+        "export const answer = 42; export const loadServer = () => import('./server.mjs');",
       );
       NodeFS.writeFileSync(
-        NodePath.join(producer, `${archive}.asar/apps/server/dist/server-fixture.mjs`),
+        NodePath.join(producer, `${archive}.asar/apps/server/dist/server.mjs`),
         "export const answer = 43;",
       );
       writePackageFixtures(NodePath.join(producer, `${archive}.asar`));
@@ -311,7 +311,7 @@ it.each(["app"])(
       try {
         const first = consume("first-user");
         expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
-        expect(first).toMatch(/server-fixture\.mjs was accepted/);
+        expect(first).toMatch(/server\.mjs was accepted/);
         expect(first).toMatch(/undici\/lib\/api\.js was accepted/);
 
         const server = NodePath.join(root, "first-user", "server");

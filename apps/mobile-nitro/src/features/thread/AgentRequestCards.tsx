@@ -44,6 +44,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  POP_DIRECTIONAL_ISOLATE,
+  textDirectionIsolate,
+  withTextDirectionMark,
+} from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -56,9 +61,9 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, promptSecrets } from "../../ui/uikit.ts";
-import { Switch } from "../settings/controls.tsx";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
 import {
@@ -95,7 +100,15 @@ export function AgentRequestCard(props: {
     ) : projectedItem.item.type === "link_request" ? (
       <LinkRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
     ) : null;
-  return <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>{content}</View>;
+  return (
+    // The timeline reuses its rows, and what one card was set to must not carry over to the next.
+    <View
+      key={projectedItem.item.id}
+      layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}
+    >
+      {content}
+    </View>
+  );
 }
 
 /** A selectable chip, like apps/mobile's small Chip. */
@@ -176,7 +189,7 @@ function SecretRequestCard(props: {
               ? "checkmark"
               : "minus"
       }
-      label={`${item.label} · ${display.label}`}
+      label={`${textDirectionIsolate(item.label)}${item.label}${POP_DIRECTIONAL_ISOLATE} · ${display.label}`}
     />
   );
 }
@@ -224,6 +237,7 @@ function PendingSecretRequest(props: {
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
   const browserTarget = secretRequestBrowserTarget(item, m);
+  const alertTitle = withTextDirectionMark(item.label);
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -259,7 +273,7 @@ function PendingSecretRequest(props: {
     if (inFlight.current || source !== null || multiple || input === undefined) return false;
     void guarded(async () => {
       const confirmed = await confirmAlert({
-        title: item.label,
+        title: alertTitle,
         message: privacyNote,
         confirmTitle: mNow(msg("Save securely")),
       });
@@ -283,18 +297,21 @@ function PendingSecretRequest(props: {
   const enterValues = () =>
     guarded(async () => {
       const typed = await promptSecrets({
-        title: item.label,
+        title: alertTitle,
         message: privacyNote,
-        fields: inputs.map((input) => ({
-          label: multiple ? input.label : item.label,
-          // An alert's fields have no labels of their own.
-          placeholder: !multiple
-            ? input.placeholder
-            : input.placeholder
-              ? `${input.label} (${input.placeholder})`
-              : input.label,
-          secure: input.secret,
-        })),
+        fields: inputs.map((input) => {
+          const label = withTextDirectionMark(input.label, input.labelDirection);
+          return {
+            label,
+            // An alert's fields have no labels of their own.
+            placeholder: !multiple
+              ? input.placeholder
+              : input.placeholder
+                ? `${label} (${input.placeholder})`
+                : label,
+            secure: input.secret,
+          };
+        }),
         confirmText: secretRequestSaveLabel(item, mNow),
       });
       if (typed === undefined) return;
@@ -412,7 +429,7 @@ function PendingSecretRequest(props: {
             items={[]}
             onSelect={() => {}}
             accessibilityTitle={privacyLabel}
-            onPress={() => alert(item.label, privacyNote)}
+            onPress={() => alert(alertTitle, privacyNote)}
           />
         </View>
         <Button
@@ -530,6 +547,7 @@ function PendingFeedbackRequest(props: {
           <Switch
             value={includeConversation}
             disabled={disabled}
+            accessibilityTitle={m(msg("Include the conversation"))}
             onChange={setIncludeConversation}
           />
         </View>

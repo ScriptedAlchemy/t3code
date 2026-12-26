@@ -45,6 +45,7 @@
         "fixtures/feature-sdk-consumer/{build,isolate}.mjs",
         "fixtures/feature-sdk-consumer/src/{feature.ts,ui.mjs}",
         "pack-feature-sdk.ts",
+        "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "macos-after-pack.ts",
@@ -143,6 +144,8 @@
       // host fixture names its Federation entries by path, and the test configs name their setup files.
       "entry": [
         "src/epubPreviewMain.tsx!",
+        "src/components/wrapped/mobileWrappedEntry.tsx!",
+        "src/components/wrapped/mobileWrappedUtilsShim.ts!",
         "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
         "test/fixtures/plugin-host/{alpha,beta,child,context}.tsx",
@@ -322,7 +325,7 @@
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
       "entry": [
-        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!",
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection}.js!",
         // rstack.shared.ts names these setup files by path.
         "src/testing/{i18n,processProbe,providerEnv}.ts",
       ],

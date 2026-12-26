@@ -75,9 +75,11 @@ export function ModelEvaluationSettings() {
     selection.instanceId,
     selection.model,
   );
-  const disabledReason = useScopedModelDisabledReason(settings, entries, [
-    "generateModelEvaluation",
-  ]);
+  const disabledReason = useScopedModelDisabledReason(
+    "modelEvaluationModelSelection",
+    settings,
+    entries,
+  );
   const selectionIssue = disabledReason(selection.instanceId, selection.model);
   const entry = entries.find((candidate) => candidate.instanceId === selection.instanceId);
   const mixedJudge =

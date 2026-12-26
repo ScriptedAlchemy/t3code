@@ -198,5 +198,10 @@
   "4188ef53a7b02ef1": "Imágenes",
   "c38ec1ad5100c82e": "Se requiere una actualización manual",
   "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
-  "9836bb67559ddebc": "Abrir descargas"
+  "9836bb67559ddebc": "Abrir descargas",
+  "7ac6c5e098aabe51": "Se agotó el tiempo de espera de wslpath mientras esperaba una respuesta de WSL.",
+  "98f22d2462790e6b": "¿Desactivar el entorno local?",
+  "d477df43f982cd14": "El servicio en segundo plano ya está en ejecución, así que T3 Code no puede iniciar su propio servidor. El servicio seguirá en ejecución y puedes conectarte a él en Ajustes → Entornos.",
+  "ef38662af2745542": "Desactivar y abrir",
+  "e7526290d42a763c": ["Abrir ", ["appName"]]
 }

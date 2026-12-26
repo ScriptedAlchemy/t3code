@@ -11,6 +11,7 @@ type SkillFrontmatter =
       readonly description?: string;
       readonly userInvocationOnly?: boolean;
       readonly userInvocable?: boolean;
+      readonly addsSessionHooks?: true;
     };
 
 /** Claude accepts YAML 1.1 booleans that this YAML 1.2 parser leaves as strings or numbers. */
@@ -75,6 +76,14 @@ export function parseSkillFrontmatter(contents: string): SkillFrontmatter {
       : {}),
     ...(parseFrontmatterBoolean(record["user-invocable"]) === false
       ? { userInvocable: false }
+      : {}),
+    // Claude ignores hooks written as a list. A forked skill's hooks end with its own agent.
+    ...(typeof record.hooks === "object" &&
+    record.hooks !== null &&
+    !Array.isArray(record.hooks) &&
+    Object.keys(record.hooks).length > 0 &&
+    record.context !== "fork"
+      ? { addsSessionHooks: true }
       : {}),
   };
 }

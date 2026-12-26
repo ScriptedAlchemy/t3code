@@ -112,6 +112,7 @@ export function makeSubagentChildThread(input: {
     autoSettleDisabledAt: null,
     // A guest link belongs to the thread it was made for.
     guestShare: null,
+    lastResultAt: null,
     lastVisitedAt: null,
     opens: null,
     deletedAt: null,

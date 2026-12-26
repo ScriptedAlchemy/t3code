@@ -36,17 +36,18 @@ export function useResetCredit(
     reportFailure: false,
   });
   const inFlight = useRef(false);
-  const [busy, setBusy] = useState(false);
+  // The credit being used: a choice's key, or "next" for one redeemed without a choice.
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  const redeem = async (creditInput: ProviderConsumeResetCreditInput) => {
+  const redeem = async (creditInput: ProviderConsumeResetCreditInput, key: string) => {
     if (inFlight.current || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     inFlight.current = true;
-    setBusy(true);
+    setBusyKey(key);
     setStatus(null);
     const result = await consume({ environmentId, input: creditInput }).catch(() => null);
     inFlight.current = false;
-    setBusy(false);
+    setBusyKey(null);
     if (result?._tag === "Success") {
       setStatus(result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]));
       return;
@@ -59,17 +60,20 @@ export function useResetCredit(
   };
 
   /** Without a choice, redeems the next credit for the hook's `input`. */
-  const confirm = (choice?: Pick<ResetCreditChoice, "input" | "confirmDescription">) => {
+  const confirm = (choice?: Pick<ResetCreditChoice, "key" | "input" | "confirmDescription">) => {
     if (inFlight.current || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     Dialog.alert(
       m(msg("Use a reset credit?")),
       choice?.confirmDescription ?? m(DEFAULT_CONFIRM_DESCRIPTION),
       [
         { text: m(msg("Cancel")), style: "cancel" },
-        { text: m(msg("Use credit")), onPress: () => void redeem(choice?.input ?? input) },
+        {
+          text: m(msg("Use credit")),
+          onPress: () => void redeem(choice?.input ?? input, choice?.key ?? "next"),
+        },
       ],
     );
   };
 
-  return { canManageProviders, busy, status, confirm };
+  return { canManageProviders, busyKey, status, confirm };
 }

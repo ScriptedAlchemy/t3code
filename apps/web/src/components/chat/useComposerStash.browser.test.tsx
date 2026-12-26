@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import { expect, it, rs } from "@rstest/core";
 
@@ -7,6 +8,7 @@ import {
   COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
   hydrateImagesFromPersisted,
+  settleSavedSend,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
@@ -20,10 +22,12 @@ import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecording
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 
+const releaseUpload = rs.hoisted(() => rs.fn());
 rs.mock(import("../../lib/attachmentUploadQueue"), () => ({
   ...rs.requireActual<typeof import("../../lib/attachmentUploadQueue")>(
     "../../lib/attachmentUploadQueue",
   ),
+  releasePersistedAttachmentUpload: releaseUpload,
   verifyStashedAttachmentUpload: async ({ attachmentId }: { attachmentId: string }) =>
     attachmentId.startsWith("expired-")
       ? { status: "missing" as const }
@@ -230,6 +234,174 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
       .getComposerDraft(target)
       ?.images.map((image) => image.id),
   ).toEqual(["stashed-screenshot"]);
+});
+
+it("keeps a stashed file that shares metadata with a draft file", async () => {
+  const target = DraftId.make("stash-file-same-metadata");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const environmentId = EnvironmentId.make("stash-env");
+  const draftFile = {
+    type: "file" as const,
+    id: "draft-file",
+    name: "same.log",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+    file: null,
+    uploadedAttachmentId: "draft-upload",
+    uploadEnvironmentId: environmentId,
+  };
+  const promptRef = { current: "" };
+  useComposerDraftStore.getState().addFiles(target, [draftFile]);
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-file-same-metadata",
+    createdAt: "2026-12-19T00:00:00.000Z",
+    prompt: "Stashed log",
+    attachments: [],
+    droppedImageNames: [],
+    files: [
+      {
+        id: "stashed-file",
+        name: draftFile.name,
+        mimeType: draftFile.mimeType,
+        sizeBytes: draftFile.sizeBytes,
+        attachmentId: "stashed-upload",
+        environmentId,
+      },
+    ],
+  });
+  await using screen = await render(<RestoreHarness input={queuedEditInput(target, promptRef)} />);
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await rs.waitFor(() => expect(usePromptStashStore.getState().entries).toEqual([]));
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.files).toEqual([
+    draftFile,
+    expect.objectContaining({ id: "stashed-file", uploadedAttachmentId: "stashed-upload" }),
+  ]);
+});
+
+it("a full composer turns stashed recordings away without deleting what other drafts need", async () => {
+  releaseUpload.mockReset();
+  const target = DraftId.make("stash-files-needed-elsewhere");
+  const sending = DraftId.make("stash-files-needed-by-send");
+  const sentMessageId = MessageId.make("message-stash-sending");
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      settleSavedSend(sentMessageId);
+      useComposerDraftStore.getState().clearComposerContent(target);
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+      removeLocalStorageItem(COMPOSER_DRAFT_STORAGE_KEY);
+    },
+  };
+  const environmentId = EnvironmentId.make("stash-env");
+  const recording = new File([new Uint8Array([1, 2, 3, 4])], "recording-other-tab.wav", {
+    type: "audio/wav",
+  });
+  const saved = { name: recording.name, sizeBytes: recording.size };
+  saveVoiceRecording(recording);
+  await rs.waitFor(async () => expect(await readVoiceRecording(saved)).not.toBeNull());
+  const stashed = (id: string, name: string) => ({
+    id,
+    name,
+    mimeType: recording.type,
+    sizeBytes: recording.size,
+    attachmentId: `${id}-upload`,
+    environmentId,
+  });
+  const otherTabFile = stashed("other-tab", recording.name);
+  const drafts = useComposerDraftStore.getState();
+  drafts.addFiles(
+    target,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+      type: "file" as const,
+      id: `full-${index}`,
+      name: `${index}.log`,
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      file: null,
+      uploadedAttachmentId: `full-${index}-upload`,
+      uploadEnvironmentId: environmentId,
+    })),
+  );
+  drafts.addFiles(sending, [
+    {
+      type: "file",
+      id: "sending",
+      name: "recording-sending.wav",
+      mimeType: recording.type,
+      sizeBytes: recording.size,
+      file: null,
+      uploadedAttachmentId: "sending-upload",
+      uploadEnvironmentId: environmentId,
+    },
+  ]);
+  drafts.clearComposerContent(sending, {
+    savedSend: {
+      kind: "thread",
+      deliveries: [
+        {
+          threadId: ThreadId.make("thread-stash-sending"),
+          commandId: CommandId.make("command-stash-sending"),
+          messageId: sentMessageId,
+        },
+      ],
+      settings: {
+        runtimeMode: null,
+        interactionMode: null,
+        modelSelectionByProvider: {},
+        activeProvider: null,
+      },
+    },
+  });
+  localStorage.setItem(
+    COMPOSER_DRAFT_STORAGE_KEY,
+    JSON.stringify({
+      state: {
+        draftsByThreadKey: {
+          "other-tab-thread": { prompt: "", attachments: [], files: [otherTabFile] },
+        },
+        draftThreadsByThreadKey: {},
+        logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+      },
+      version: 9,
+    }),
+  );
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-files-needed-elsewhere",
+    createdAt: "2026-12-19T00:00:00.000Z",
+    prompt: "",
+    attachments: [],
+    droppedImageNames: [],
+    files: [
+      otherTabFile,
+      stashed("sending", "recording-sending.wav"),
+      stashed("unneeded", "recording-unneeded.wav"),
+    ],
+  });
+  await using screen = await render(
+    <RestoreHarness input={queuedEditInput(target, { current: "" })} />,
+  );
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await rs.waitFor(() => expect(usePromptStashStore.getState().entries).toEqual([]));
+  expect(releaseUpload.mock.calls.map(([upload]) => upload.attachmentId)).toEqual([
+    "unneeded-upload",
+  ]);
+  expect(await readVoiceRecording(saved)).not.toBeNull();
 });
 
 it("keeps a stashed thread mention from an unlinked environment in the stash", async () => {

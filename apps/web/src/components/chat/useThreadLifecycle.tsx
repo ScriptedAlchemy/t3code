@@ -1,3 +1,4 @@
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { type M, msg, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
@@ -493,6 +494,19 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     currentRouteThreadKeyRef,
     panelRef: activeThreadRef,
     parentThreadId: activeThread?.lineage?.parentThreadId ?? null,
+    cameFrom: (originEnvironmentId, originThreadId) => {
+      const detail =
+        threadDetailRef === null
+          ? null
+          : appAtomRegistry.get(environmentThreadDetails.threadAtom(threadDetailRef))?.projection;
+      return [
+        activeThread?.delegatedFrom,
+        detail?.thread.launchedFrom,
+        ...(detail?.messages.map((message) => message.linkedSender) ?? []),
+      ].some(
+        (from) => from?.environmentId === originEnvironmentId && from.threadId === originThreadId,
+      );
+    },
   });
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);
   const childThreadInputs = useChildThreadInputs(activeThreadRef);

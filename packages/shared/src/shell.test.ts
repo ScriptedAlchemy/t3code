@@ -53,12 +53,19 @@ const decodeDesktopHostMessage = Schema.decodeUnknownSync(DesktopHostTelemetryMe
 const nativeProbe = rs.hoisted(() => ({
   execFile: rs.fn<typeof import("node:child_process").execFile>(),
   original: undefined as unknown as typeof import("node:child_process").execFile,
+  execFileSync: rs.fn<(file: string, ...rest: Array<unknown>) => unknown>(),
+  originalSync: undefined as unknown as (file: string, ...rest: Array<unknown>) => unknown,
 }));
 
 rs.mock("node:child_process", () => {
   const original = actualNodeChildProcess;
   nativeProbe.original = original.execFile;
-  return { ...original, execFile: nativeProbe.execFile.mockImplementation(original.execFile) };
+  nativeProbe.originalSync = original.execFileSync as typeof nativeProbe.originalSync;
+  return {
+    ...original,
+    execFile: nativeProbe.execFile.mockImplementation(original.execFile),
+    execFileSync: nativeProbe.execFileSync.mockImplementation(nativeProbe.originalSync),
+  };
 });
 
 const withWindowsEnvironmentMocks = <A, E, R>(
@@ -458,6 +465,12 @@ describe("runsGitWithoutConsole", () => {
     [["--git-dir", "C:\\repo\\.git", "symbolic-ref", "refs/remotes/origin/HEAD"], true],
     [["rev-parse", "HEAD"], false],
     [["config", "--get", "--edit"], false],
+    [["-C", "C:\\repo", "--git-dir=.", "config", "--get-regexp", "^remote\\."], true],
+    [["rev-parse", "--symbolic-full-name", "a@{upstream}", "refs/remotes/origin/HEAD"], true],
+    [["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD^{tree}"], false],
+    [["for-each-ref", "--format=%(refname)%00%(upstream:short)", "refs/heads/a", "refs/b"], true],
+    [["for-each-ref", "--format=%(upstream:track)", "refs/heads"], false],
+    [["for-each-ref", "--format=%(refname)", "--contains", "HEAD"], false],
   ])("Git for Windows %j without a console: %s", (args, expected) => {
     expect(runsGitWithoutConsole("win32", git, args)).toBe(expected);
   });
@@ -757,6 +770,35 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         const linux = setup({ platform: "linux", gitOnPath: "/usr/bin/git", xcrunGit: XCODE_GIT });
         expect(yield* linux.resolve).toBe("git");
       }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
+    );
+
+    it.effect(
+      "does not spawn a developer tools shim when no developer directory is installed",
+      () =>
+        Effect.gen(function* () {
+          const shims: Array<string> = [];
+          nativeProbe.execFileSync.mockImplementation((file) => {
+            if (file.startsWith("/usr/bin/") && !file.endsWith("/xcode-select")) shims.push(file);
+            throw new Error("no developer tools were found");
+          });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() =>
+              nativeProbe.execFileSync.mockImplementation(nativeProbe.originalSync),
+            ),
+          );
+
+          const { command } = yield* resolveSpawnCommand("git", ["status"], {
+            env: { PATH: "/usr/bin" },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(SpawnExecutableResolution, (file) =>
+              file === "git" || file === "/usr/bin/git" ? "/usr/bin/git" : undefined,
+            ),
+          );
+
+          expect(shims).toEqual([]);
+          expect(["git", "/usr/bin/git"]).not.toContain(command);
+        }).pipe(Effect.scoped, Effect.provideService(CommandResolutionCache, new Map())),
     );
   });
 

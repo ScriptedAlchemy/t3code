@@ -276,7 +276,10 @@ rs.mock("./environments.ts", () => ({
 rs.mock("./composerAttachments.ts", () => ({
   draftAttachmentKeysAtom: Atom.make([]),
   clearDraftAttachments: rs.fn(),
+  draftImportsPending: () => false,
+  draftPastePending: () => false,
   moveDraftAttachments: rs.fn(),
+  moveDraftImports: rs.fn(),
   readDraftAttachments: () => [],
 }));
 rs.mock("./threads.ts", () => ({

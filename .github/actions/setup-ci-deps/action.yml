@@ -57,6 +57,7 @@ runs:
           vp_executable=vp.exe
         fi
         "$vp_bin/$vp_executable" env use "$NODE_VERSION"
+        # Git Bash's /c/... paths mean nothing to the other shells on Windows.
         if [[ "$RUNNER_OS" == "Windows" ]]; then
           cygpath -w "$vp_bin" >> "$GITHUB_PATH"
         else
@@ -108,9 +109,11 @@ runs:
     # Filtered installs prefer the current full store, which holds every package,
     # over an older store of their own.
     # Keep the pnpm store on the workspace filesystem so installs can hard-link packages.
+    # Windows skips the store: unpacking it takes longer than downloading the
+    # packages (server install: 38s restored, 25s without).
     - name: Restore pnpm store
       id: pnpm_cache
-      if: inputs.install == 'true'
+      if: inputs.install == 'true' && runner.os != 'Windows'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.path }}
@@ -135,8 +138,12 @@ runs:
       shell: bash
       env:
         INSTALL_ARGS: ${{ inputs.install-args }}
-      # Unquoted so each filter is its own argument.
-      run: vp install $INSTALL_ARGS
+      # Git Bash puts its GNU tar first, which reads C:\... as a remote host and
+      # breaks postinstall scripts. INSTALL_ARGS is unquoted so each filter is its
+      # own argument.
+      run: |
+        if [[ "$RUNNER_OS" == Windows ]]; then PATH="$(cygpath -S):$PATH"; fi
+        vp install $INSTALL_ARGS
 
     - name: Save lockfile verification
       if: inputs.install == 'true' && steps.pnpm_verified.outputs.cache-hit != 'true'
@@ -146,14 +153,15 @@ runs:
         key: ${{ steps.pnpm_verified.outputs.cache-primary-key }}
 
     # A filtered install that started from the current full store adds nothing
-    # worth a second copy of it. A stacked PR, based on a branch other than the
-    # default, saves a ~1 GB store only its own reruns can read, so it only restores.
+    # worth a second copy of it. A pull request only restores: its store is 1-2 GB
+    # that only its own reruns can read, and those evict the caches main and
+    # releases use from the repository's 25 GB.
     # Concurrent jobs with the same install args reserve one key, so the losers
     # compress the store for nothing; all but one pass save-pnpm-store: false.
     - name: Save pnpm store
       if: >-
-        inputs.install == 'true' && inputs.save-pnpm-store == 'true' &&
-        (github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch) &&
+        inputs.install == 'true' && inputs.save-pnpm-store == 'true' && runner.os != 'Windows' &&
+        github.event_name != 'pull_request' &&
         steps.pnpm_cache.outputs.cache-hit != 'true' &&
         (steps.pnpm_store.outputs.namespace == 'full' ||
           steps.pnpm_cache.outputs.cache-matched-key != format('pnpm-full-v1-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json')))

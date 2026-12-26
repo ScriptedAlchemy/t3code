@@ -153,11 +153,17 @@ function layerPool(
     readonly state?: DesktopState.DesktopState["Service"];
     readonly relaunch?: DesktopLifecycle.DesktopLifecycle["Service"]["relaunch"];
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
+    readonly onMessageBox?: ElectronDialog.ElectronDialog["Service"]["showMessageBox"];
+    readonly onQuit?: Effect.Effect<void>;
     readonly configuredPort?: string;
     readonly serverExposure?: Partial<DesktopServerExposure.DesktopServerExposure["Service"]>;
     readonly net?: Partial<NetService.NetServiceShape>;
   } = {},
-): Layer.Layer<DesktopBackendPool.DesktopBackendPool | DesktopState.DesktopState> {
+): Layer.Layer<
+  | DesktopAppSettings.DesktopAppSettings
+  | DesktopBackendPool.DesktopBackendPool
+  | DesktopState.DesktopState
+> {
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -252,12 +258,12 @@ function layerPool(
         Layer.succeed(ElectronDialog.ElectronDialog, {
           pickFolder: () => Effect.die("unexpected folder picker"),
           pickFiles: () => Effect.die("unexpected file picker"),
-          showMessageBox: () => Effect.die("unexpected message box"),
+          showMessageBox: options.onMessageBox ?? (() => Effect.die("unexpected message box")),
           showMessageBoxSync: () => Effect.die("unexpected message box"),
           showErrorBox: options.onErrorBox ?? (() => Effect.void),
         } satisfies ElectronDialog.ElectronDialog["Service"]),
-        options.onErrorBox
-          ? Layer.mock(ElectronApp.ElectronApp, { quit: Effect.void })
+        options.onErrorBox || options.onQuit
+          ? Layer.mock(ElectronApp.ElectronApp, { quit: options.onQuit ?? Effect.void })
           : ElectronApp.layer,
         Layer.succeed(DesktopWindow.DesktopWindow, {
           createMain: Effect.die("unexpected window create"),
@@ -724,6 +730,60 @@ describe("DesktopBackendPool", () => {
         }).pipe(Effect.provide(layer));
       }),
     ),
+  );
+
+  it.effect.each(["Turn off and open", "Quit"])(
+    "asks what to do when it cannot join the background service that owns the home: %s",
+    (choice) =>
+      Effect.gen(function* () {
+        const quits = yield* Ref.make(0);
+        const layer = layerPool(Ref.makeUnsafe("Local"), {
+          fileSystem: {
+            exists: () => Effect.succeed(true),
+            readFileString: (path) =>
+              Effect.succeed(
+                path === runtimePath
+                  ? JSON.stringify({ pid: NodeProcess.pid, port: 1, serviceManaged: true })
+                  : "",
+              ),
+          },
+          // The running server refuses to issue this app a session.
+          spawner: ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+                exitStatus: Effect.succeed({
+                  _tag: "Exited",
+                  code: ChildProcessSpawner.ExitCode(1),
+                }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              }),
+            ),
+          ),
+          onMessageBox: ({ buttons = [] }) =>
+            Effect.sync(() => {
+              assert.include(buttons, choice);
+              return { response: buttons.indexOf(choice), checkboxChecked: false };
+            }),
+          onQuit: Ref.update(quits, (count) => count + 1),
+        });
+        yield* Effect.gen(function* () {
+          const pool = yield* DesktopBackendPool.DesktopBackendPool;
+          assert.isFalse(yield* pool.connectToHomeOwner);
+          const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
+          assert.equal(settings.localEnvironmentEnabled, choice === "Quit");
+          assert.equal(yield* Ref.get(quits), choice === "Quit" ? 1 : 0);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>

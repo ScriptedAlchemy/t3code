@@ -153,11 +153,12 @@ const findPluginRepositoryRoot = Effect.fnUntraced(function* (cwd: string) {
  * siblings the CLI ignores.
  */
 const SkillOverrideValue = Schema.Literals(["on", "name-only", "user-invocable-only", "off"]);
+export const SkillOverrides = Schema.Record(Schema.String, SkillOverrideValue);
 
 // Lenient because these settings files are hand-edited and Claude Code itself
 // tolerates comments and trailing commas in them.
 const SkillSettings = Schema.Struct({
-  skillOverrides: Schema.optional(Schema.Record(Schema.String, SkillOverrideValue)),
+  skillOverrides: Schema.optional(SkillOverrides),
   enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   syncClaudeAiPlugins: Schema.optional(Schema.Unknown),
   syncClaudeAiSkills: Schema.optional(Schema.Unknown),
@@ -1046,12 +1047,17 @@ export function claudeLaunchArgPluginDirectories(launchArgs?: string): ReadonlyA
   return directories;
 }
 
+interface ClaudeSkill extends ServerProviderSkill {
+  /** Claude keeps the hooks this skill brings until its process ends. */
+  readonly addsSessionHooks?: true;
+}
+
 /** First name wins: managed skills, then user skills, then project skills. */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
-): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<ReadonlyArray<ClaudeSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const env = environment ?? process.env;
@@ -1113,7 +1119,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
     )),
   ];
 
-  const skillsByName = new Map<string, ServerProviderSkill>();
+  const skillsByName = new Map<string, ClaudeSkill>();
   for (const root of roots) {
     const singleSkill =
       root.prefix !== undefined &&
@@ -1192,6 +1198,9 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
         ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
         ...(frontmatter.kind === "parsed" && frontmatter.userInvocable === false
           ? { userInvocable: false }
+          : {}),
+        ...(frontmatter.kind === "parsed" && frontmatter.addsSessionHooks
+          ? { addsSessionHooks: true }
           : {}),
       });
     }

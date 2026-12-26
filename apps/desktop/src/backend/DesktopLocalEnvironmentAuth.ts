@@ -26,6 +26,7 @@ import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 // Each /oauth/token attempt may take 10 s, so a backend busy after ready needs several attempts.
 const BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT = Duration.seconds(60);
 const BOOTSTRAP_TRANSIENT_RETRY_INTERVAL = Duration.millis(500);
+const BEARER_REFRESH_SKEW_MS = 60_000;
 const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
 
 const isTransientBearerBootstrapError = (error: RemoteEnvironmentRequestError): boolean => {
@@ -91,6 +92,8 @@ export class DesktopLocalEnvironmentAuth extends Context.Service<
   {
     /** For the server this window uses: this app's own, or the owner of a shared T3 home. */
     readonly getBearerToken: Effect.Effect<string, DesktopLocalEnvironmentAuthError>;
+    /** Drops a token the server refused, so the next `getBearerToken` signs in again. */
+    readonly forgetBearerToken: (token: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/backend/DesktopLocalEnvironmentAuth") {}
 
@@ -149,7 +152,9 @@ export const make = Effect.gen(function* () {
   );
 
   // A server refuses the tokens of the one before it, so a token belongs to one process.
-  const tokenRef = yield* Ref.make(Option.none<{ token: string; server: string }>());
+  const tokenRef = yield* Ref.make(
+    Option.none<{ token: string; server: string; refreshAtMs: number }>(),
+  );
 
   /** Undefined when the server was replaced during the login. */
   const readOwnToken = Effect.gen(function* () {
@@ -190,12 +195,20 @@ export const make = Effect.gen(function* () {
           deviceType: "desktop",
         },
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
-      return { token: session.access_token, server };
+      const refreshAtMs =
+        (yield* Clock.currentTimeMillis) + session.expires_in * 1_000 - BEARER_REFRESH_SKEW_MS;
+      return { token: session.access_token, server, refreshAtMs };
     });
 
     const { server } = yield* readReadyServer;
     const cached = yield* Ref.get(tokenRef);
-    if (Option.isSome(cached) && cached.value.server === server) return cached.value.token;
+    if (
+      Option.isSome(cached) &&
+      cached.value.server === server &&
+      (yield* Clock.currentTimeMillis) < cached.value.refreshAtMs
+    ) {
+      return cached.value.token;
+    }
     const session = yield* exchange.pipe(
       Effect.retry({
         while: (error) =>
@@ -229,7 +242,14 @@ export const make = Effect.gen(function* () {
     )
     .pipe(Effect.withSpan("desktop.localEnvironmentAuth.getBearerToken"));
 
-  return DesktopLocalEnvironmentAuth.of({ getBearerToken });
+  const forgetBearerToken = (token: string) =>
+    Ref.update(
+      tokenRef,
+      Option.filter((cached) => cached.token !== token),
+      // A shared home's token is challenged again too: its server may have been replaced.
+    ).pipe(Effect.andThen(Ref.set(passedRef, { server: "", until: 0 })));
+
+  return DesktopLocalEnvironmentAuth.of({ getBearerToken, forgetBearerToken });
 });
 
 export const layer = Layer.effect(DesktopLocalEnvironmentAuth, make);

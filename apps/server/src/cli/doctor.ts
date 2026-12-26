@@ -15,7 +15,7 @@ import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import { readServerSettingsFileFailure } from "../serverSettings.ts";
+import { readServerSettingsFileReport } from "../serverSettings.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 
@@ -74,17 +74,27 @@ const interruptOnHangup = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 // The server only logs this and runs on defaults, which hides every custom provider.
 const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
-  const failure = yield* readServerSettingsFileFailure;
-  if (Option.isNone(failure)) return;
-  const { settingsPath, fault } = failure.value;
-  const reason =
-    fault.reason === "unreadable"
-      ? "The file cannot be read. Check its permissions."
-      : fault.reason === "not-an-object"
+  const report = yield* readServerSettingsFileReport;
+  if (Option.isNone(report)) return;
+  if (report.value._tag === "Unreadable") {
+    yield* Console.log(
+      `Cannot read settings file (${report.value.reason}): ${report.value.settingsPath}`,
+    );
+    return;
+  }
+  if (report.value._tag === "Rejected") {
+    const { settingsPath, fault } = report.value;
+    const reason =
+      fault.reason === "not-an-object"
         ? "The file is not a valid JSON object."
         : `${fault.setting ?? "A setting"} is not valid.`;
+    yield* Console.log(
+      `Settings file rejected: ${settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${reason}`,
+    );
+    return;
+  }
   yield* Console.log(
-    `Settings file rejected: ${settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${reason}`,
+    `Settings file skipped invalid provider instance keys: ${report.value.settingsPath}\n  T3 Code loaded the other settings and skipped:\n  ${report.value.skippedProviderInstanceIds.join("\n  ")}`,
   );
 });
 

@@ -50,7 +50,7 @@ const state = rs.hoisted(() => ({
       (request: {
         environmentId: EnvironmentId;
         input: DeleteProjectInput;
-      }) => Promise<AsyncResult.Success<void>>
+      }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
   confirm: rs.fn<() => Promise<boolean>>(),
   releaseUploads: rs.fn(),
@@ -477,6 +477,24 @@ describe("project settings permissions", () => {
     expect(screen.router.state.location.href).toBe(initialHref);
   });
 
+  it("does not navigate when removal finishes after leaving for another project", async () => {
+    setup();
+    state.projects = [state.projects[0]!];
+    const deletion = deferred<AsyncResult.Success<void>>();
+    state.delete.mockReturnValueOnce(deletion.promise);
+    await using screen = await mountPanel();
+
+    await page.getByRole("button", { name: "Remove project" }).click();
+    await rs.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
+    await screen.router.navigate({ to: "/settings/projects", search: { project: "another" } });
+    await act(async () => deletion.resolve(AsyncResult.success(undefined)));
+
+    await rs.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+    await rs.waitFor(() =>
+      expect(screen.router.state.location.search).toEqual({ project: "another" }),
+    );
+  });
+
   it("moves a draft on the removed checkout to a remaining checkout of the group", async () => {
     setup();
     const draftId = DraftId.make("draft-handed-off");
@@ -502,11 +520,17 @@ describe("project settings permissions", () => {
       { group: { id: "release", name: "Release work" } },
     );
     drafts.setPrompt(groupDraftId, "keep this group prompt");
+    let ownerAtRelease: EnvironmentId | undefined;
+    state.releaseUploads.mockImplementationOnce(() => {
+      ownerAtRelease = drafts.getDraftSession(draftId)?.environmentId;
+    });
     await using screen = await mountPanel();
 
     await asLocator(removeCheckout(screen, "/work/remote")).click();
     await rs.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
 
+    // Released any earlier, the draft's files would go with the checkout.
+    expect(ownerAtRelease).toBe(primaryId);
     for (const [id, prompt] of [
       [draftId, "keep this prompt"],
       [groupDraftId, "keep this group prompt"],
@@ -551,6 +575,35 @@ describe("project settings permissions", () => {
     expect(state.delete).toHaveBeenCalledOnce();
     expect(drafts.getDraftSession(draftId)?.environmentId).toBe(primaryId);
     expect(drafts.getComposerDraft(draftId)?.prompt).toBe("Review");
+  });
+
+  it("keeps a removed checkout's draft when removing the rest of the project fails", async () => {
+    setup();
+    const draftId = DraftId.make("draft-partial-removal");
+    const [primaryProject, remoteProject] = state.projects;
+    const drafts = useComposerDraftStore.getState();
+    drafts.setLogicalProjectDraftThreadId(
+      "github.com/example/shared-repo",
+      scopeProjectRef(primaryId, primaryProject!.id),
+      draftId,
+    );
+    drafts.setPrompt(draftId, "keep this prompt");
+    state.delete.mockImplementation(async ({ environmentId }) =>
+      environmentId === primaryId
+        ? AsyncResult.success(undefined)
+        : AsyncResult.failure(Cause.fail(new Error("Disconnected"))),
+    );
+    await using screen = await mountPanel();
+
+    await asLocator(removeAll(screen)).click();
+    await rs.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+
+    expect(state.delete).toHaveBeenCalledTimes(2);
+    expect(drafts.getDraftSession(draftId)).toMatchObject({
+      environmentId: remoteId,
+      projectId: remoteProject!.id,
+    });
+    expect(drafts.getComposerDraft(draftId)?.prompt).toBe("keep this prompt");
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {

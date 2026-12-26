@@ -2,6 +2,7 @@
 import * as NodePath from "node:path";
 import { define } from "rstack";
 import { sharedConfig, sharedTest, TEST_EXCLUDE } from "./rstack.shared.ts";
+import { testWorkerLimit } from "./packages/shared/src/testing/workerLimit.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 
 const packageProjects = [
@@ -29,7 +30,7 @@ if (NodePath.relative(import.meta.dirname, process.cwd()) === "") {
     );
   define.test({
     // Rstest reads `pool` only from the root config, so apps/server's own limit is lost here.
-    ...(owners?.has("apps/server") ? { pool: { maxWorkers: 1 } } : {}),
+    pool: owners?.has("apps/server") ? { maxWorkers: 1 } : testWorkerLimit(),
     projects: [
       ...packageProjects.filter((dir) => !owners || owners.has(dir)),
       ...(!owners || owners.has("root")
