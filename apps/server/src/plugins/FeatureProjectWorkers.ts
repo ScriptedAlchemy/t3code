@@ -11,7 +11,11 @@ import {
   FeatureProjectWorker,
   FeatureProjectWorkerError,
   FeatureProjectWorkerResources,
+  type FeatureProjectMemberPage,
+  type FeatureProjectMemberQuery,
   type FeatureProjectWorkerImplementation,
+  type FeatureProjectWorktreePage,
+  type FeatureProjectWorktreeQuery,
 } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
@@ -443,6 +447,72 @@ const make = Effect.gen(function* () {
             }
             if (!isCurrent())
               return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+            const readWorktrees = Effect.fn("FeatureProjectWorker.worktrees")(
+              function* (query: FeatureProjectWorktreeQuery | FeatureProjectMemberQuery) {
+                if (!(yield* current))
+                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                const readPage = readProjectWorktrees(project.projectId, query).pipe(
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                );
+                const page = yield* readPage;
+                const position = {
+                  complete: page.complete,
+                  ...(page.nextThreadId === undefined ? {} : { nextThreadId: page.nextThreadId }),
+                };
+                if (query.checkouts === false) {
+                  if (!(yield* current))
+                    return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                  return {
+                    items: page.rows.map(({ threadId, archived }) => ({ threadId, archived })),
+                    ...position,
+                  };
+                }
+                const bindings = yield* binding.checkouts(page.rows.map((row) => row.worktreePath));
+                if (input.projectFolder && !sameWorktreePage(page, yield* readPage)) {
+                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                }
+                if (!(yield* current))
+                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                return {
+                  items: page.rows.map((row) => {
+                    const repositories = bindings.get(row.worktreePath);
+                    return input.projectFolder && !repositories
+                      ? {
+                          threadId: row.threadId,
+                          archived: row.archived,
+                          checkoutUnavailable: true as const,
+                          worktreePath: null,
+                          branch: null,
+                          repositories: [],
+                        }
+                      : { ...row, repositories: repositories ?? [] };
+                  }),
+                  ...position,
+                };
+              },
+              Effect.mapError((cause) =>
+                isProjectWorkerError(cause)
+                  ? cause
+                  : new FeatureProjectWorkerError({
+                      reason:
+                        cause._tag === "FeatureProjectRepositoryError" ? "unavailable" : "storage",
+                    }),
+              ),
+            );
+            function worktrees(
+              query: FeatureProjectMemberQuery,
+            ): Effect.Effect<FeatureProjectMemberPage, FeatureProjectWorkerError>;
+            function worktrees(
+              query: FeatureProjectWorktreeQuery,
+            ): Effect.Effect<FeatureProjectWorktreePage, FeatureProjectWorkerError>;
+            function worktrees(
+              query: FeatureProjectWorktreeQuery | FeatureProjectMemberQuery,
+            ): Effect.Effect<
+              FeatureProjectMemberPage | FeatureProjectWorktreePage,
+              FeatureProjectWorkerError
+            > {
+              return readWorktrees(query);
+            }
             const context: FeatureProjectWorker["Service"] = {
               get project() {
                 return Object.freeze({
@@ -460,51 +530,7 @@ const make = Effect.gen(function* () {
                 return binding.cache;
               },
               projectsStarted: Deferred.await(projectsStarted),
-              worktrees: Effect.fn("FeatureProjectWorker.worktrees")(
-                function* (query) {
-                  if (!(yield* current))
-                    return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                  const readPage = readProjectWorktrees(project.projectId, query).pipe(
-                    Effect.provideService(SqlClient.SqlClient, sql),
-                  );
-                  const page = yield* readPage;
-                  const bindings = yield* binding.checkouts(
-                    page.rows.map((row) => row.worktreePath),
-                  );
-                  if (input.projectFolder && !sameWorktreePage(page, yield* readPage)) {
-                    return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                  }
-                  if (!(yield* current))
-                    return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                  return {
-                    items: page.rows.map((row) => {
-                      const repositories = bindings.get(row.worktreePath);
-                      return input.projectFolder && !repositories
-                        ? {
-                            threadId: row.threadId,
-                            archived: row.archived,
-                            checkoutUnavailable: true as const,
-                            worktreePath: null,
-                            branch: null,
-                            repositories: [],
-                          }
-                        : { ...row, repositories: repositories ?? [] };
-                    }),
-                    complete: page.complete,
-                    ...(page.nextThreadId === undefined ? {} : { nextThreadId: page.nextThreadId }),
-                  };
-                },
-                Effect.mapError((cause) =>
-                  isProjectWorkerError(cause)
-                    ? cause
-                    : new FeatureProjectWorkerError({
-                        reason:
-                          cause._tag === "FeatureProjectRepositoryError"
-                            ? "unavailable"
-                            : "storage",
-                      }),
-                ),
-              ),
+              worktrees,
             };
             entry.status = { ...entry.status, generation, attempt, status: "running" };
             // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote worker's failure ABI is normalized at its host lifetime boundary.
