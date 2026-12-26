@@ -150,7 +150,7 @@ describe("authenticated plugin preview image route", () => {
     expect(response.headers.get("access-control-allow-origin")).toBe(desktopOrigin);
     expect(response.headers.get("access-control-allow-credentials")).toBe("true");
     expect(new Set(response.headers.get("access-control-expose-headers")?.split(/,\s*/))).toEqual(
-      new Set(["etag", PLUGIN_PREVIEW_OBSERVATION_HEADER]),
+      new Set(["etag", "content-range", PLUGIN_PREVIEW_OBSERVATION_HEADER]),
     );
     expect(response.headers.get("content-type")).toBe("image/png");
     expect(response.headers.get("cache-control")).toContain("no-store");

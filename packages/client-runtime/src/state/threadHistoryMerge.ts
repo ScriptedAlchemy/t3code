@@ -79,9 +79,10 @@ export function clearActiveHistoryLoading(
   return { ...history, loading: false };
 }
 
-function projectedItemKey(row: OrchestrationV2ProjectedTurnItem): string {
-  return `${row.sourceThreadId}:${row.sourceItemId}`;
-}
+type HistoryRowKey = (row: OrchestrationV2ProjectedTurnItem) => string;
+
+const projectedItemKey: HistoryRowKey = (row) => `${row.sourceThreadId}:${row.sourceItemId}`;
+const sourceItemKey: HistoryRowKey = (row) => row.sourceItemId;
 
 function renumberVisible(
   rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -93,9 +94,10 @@ function renumberVisible(
 function placeByOrdinal(
   current: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  keyOf: HistoryRowKey,
+  currentIndex: ReadonlyMap<string, number>,
 ): OrchestrationV2ProjectedTurnItem[] {
-  const held = new Set(current.map(projectedItemKey));
-  const fresh = page.filter((row) => !held.has(projectedItemKey(row)));
+  const fresh = page.filter((row) => !currentIndex.has(keyOf(row)));
   const merged: OrchestrationV2ProjectedTurnItem[] = [];
   let next = 0;
   for (const row of current) {
@@ -109,24 +111,27 @@ function placeByOrdinal(
 
 // A page is a contiguous history range, so current rows before its first
 // visible row are older than the page start and new page rows sit just
-// before the next row both lists share.
+// before the next row both lists share. `shared` lists, ascending, every current
+// index whose row the page replaces.
 function interleavePage(
   current: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  pageKeys: ReadonlySet<string>,
+  keyOf: HistoryRowKey,
+  currentIndex: ReadonlyMap<string, number>,
+  shared: ReadonlyArray<number>,
 ): OrchestrationV2ProjectedTurnItem[] {
-  const currentIndex = new Map(current.map((row, index) => [projectedItemKey(row), index]));
   const merged: OrchestrationV2ProjectedTurnItem[] = [];
   let pending: OrchestrationV2ProjectedTurnItem[] = [];
   let next = 0;
+  let skip = 0;
   const emitCurrentThrough = (end: number) => {
     for (; next < end; next += 1) {
-      const row = current[next]!;
-      if (!pageKeys.has(projectedItemKey(row))) merged.push(row);
+      if (shared[skip] === next) skip += 1;
+      else merged.push(current[next]!);
     }
   };
   for (const row of page) {
-    const index = currentIndex.get(projectedItemKey(row));
+    const index = currentIndex.get(keyOf(row));
     if (index === undefined) {
       pending.push(row);
       continue;
@@ -190,16 +195,33 @@ export function mergeOlderHistoryIntoProjection(
   ) {
     return projection;
   }
-  const currentByKey = new Map(
-    projection.visibleTurnItems.map((row) => [projectedItemKey(row), row]),
-  );
+  const isOwnRow = (row: OrchestrationV2ProjectedTurnItem) =>
+    row.sourceThreadId === projection.thread.id;
+  // When every row comes from this thread, its item ID alone identifies it.
+  const keyOf =
+    olderItems.every(isOwnRow) && projection.visibleTurnItems.every(isOwnRow)
+      ? sourceItemKey
+      : projectedItemKey;
+  // Index only the visible rows the page names; the last of any duplicate wins.
+  const requestedKeys = new Set(olderItems.map(keyOf));
+  const indexRequested = (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => {
+    const index = new Map<string, number>();
+    const shared: number[] = [];
+    rows.forEach((row, at) => {
+      const key = keyOf(row);
+      if (!requestedKeys.has(key)) return;
+      index.set(key, at);
+      shared.push(at);
+    });
+    return { index, shared };
+  };
+  const held = indexRequested(projection.visibleTurnItems);
   const rolledBackRuns = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageKeys = new Set<string>();
   const page: ThreadHistoryRow[] = [];
-  let overlapsCurrent = false;
   const earlierWork =
     work &&
     !work.deferredTurn &&
@@ -216,16 +238,14 @@ export function mergeOlderHistoryIntoProjection(
         pageRow.item.ordinal > deferred.lastOrdinal)
     )
       continue;
-    const key = projectedItemKey(pageRow);
+    const key = keyOf(pageRow);
     if (pageKeys.has(key)) continue;
-    const current = currentByKey.get(key);
+    const heldAt = held.index.get(key);
+    const current = heldAt === undefined ? undefined : projection.visibleTurnItems[heldAt]!;
     let row = current?.outsideHistoryWindow
       ? { ...pageRow, item: current.item }
       : (current ?? pageRow);
-    if (
-      !currentByKey.has(key) &&
-      (row.visibility === "local" || row.sourceThreadId === projection.thread.id)
-    ) {
+    if (!current && (row.visibility === "local" || row.sourceThreadId === projection.thread.id)) {
       const currentItem = turnItemById.get(String(row.sourceItemId));
       // Hidden live items stay hidden. Snapshots also retain interrupt requests and
       // pending request cards outside the visible window; their history page shows them.
@@ -248,7 +268,6 @@ export function mergeOlderHistoryIntoProjection(
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
     pageKeys.add(key);
-    if (current !== undefined && !current.outsideHistoryWindow) overlapsCurrent = true;
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
@@ -276,9 +295,7 @@ export function mergeOlderHistoryIntoProjection(
     const updated = { ...anchor, item, ...earlierWork };
     const section = [
       ...page,
-      ...projection.visibleTurnItems
-        .slice(start, end)
-        .filter((row) => !pageKeys.has(projectedItemKey(row))),
+      ...projection.visibleTurnItems.slice(start, end).filter((row) => !pageKeys.has(keyOf(row))),
     ];
     const ordered = section
       .map((row) => (row.sourceItemId === anchor.sourceItemId ? updated : row))
@@ -295,10 +312,12 @@ export function mergeOlderHistoryIntoProjection(
       retained.length === 0
         ? projection.visibleTurnItems
         : projection.visibleTurnItems.filter((row) => !row.outsideHistoryWindow);
+    const { index, shared } = retained.length === 0 ? held : indexRequested(current);
     const merged = detached
-      ? placeByOrdinal(current, page)
-      : overlapsCurrent
-        ? interleavePage(current, page, pageKeys)
+      ? placeByOrdinal(current, page, keyOf, index)
+      : // Outside deferred work, every held row the page names joins it.
+        shared.length > 0
+        ? interleavePage(current, page, keyOf, index, shared)
         : // With no shared row to place it by, interleavePage puts the whole page first.
           [...page, ...current];
     visible = retained.length === 0 ? merged : [...includeRetainedHistoryRows(retained, merged)];

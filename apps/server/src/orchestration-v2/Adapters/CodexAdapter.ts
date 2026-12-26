@@ -15,7 +15,9 @@ import {
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
+  canSuggestPrompt,
   offerablePromptSuggestion,
+  promptSuggestionSource,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import {
@@ -1324,6 +1326,31 @@ export const resolveCodexForkBoundary = Effect.fn("CodexAdapter.resolveForkBound
   }
 
   return { lastTurnId: nativeTurnId, rollbackTurnCount: 0 };
+});
+
+const isCodexThreadList = Schema.is(
+  Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+);
+
+// The generated thread/list params omit includedThreadIds. Older servers can ignore
+// the filter, so only a matching ID confirms an archive from a previous session.
+const wasArchivedByCodex = Effect.fn("CodexAdapter.wasArchivedByCodex")(function* (
+  raw: Pick<CodexClient.CodexAppServerClient["Service"]["raw"], "request">,
+  threadId: string,
+) {
+  const result = yield* raw
+    .request("thread/list", {
+      archived: true,
+      includedThreadIds: [threadId],
+      modelProviders: [],
+      useStateDbOnly: true,
+      limit: 1,
+    })
+    .pipe(
+      Effect.timeout("1 second"),
+      Effect.orElseSucceed(() => null),
+    );
+  return isCodexThreadList(result) && result.data.some((thread) => thread.id === threadId);
 });
 
 /** Generated thread/read schemas omit historyMode; probe through the raw request channel. */
@@ -3148,10 +3175,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nativeThreadId: string,
             nativeTurnId: string,
           ) {
-            if (
-              isDelegatedAppThread(context.input.appThread) ||
-              !(yield* promptSuggestionsEnabled)
-            ) {
+            const source = promptSuggestionSource(context.input, context.lastRecordedSteer);
+            if (!canSuggestPrompt(source) || !(yield* promptSuggestionsEnabled)) {
               return;
             }
             const response = yield* client.raw.request("thread/sample", {
@@ -3181,7 +3206,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               );
             const suggestion = offerablePromptSuggestion(
-              context.input,
+              source,
               (yield* decodeCodexThreadSampleResponse(response)).text ?? "",
             );
             if (suggestion === null) return;
@@ -4781,6 +4806,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         });
 
         const codexEncodedAudioBudget = 50 * 1024 * 1024;
+        // Codex caps each audio data URL at 50 MiB, `data:audio/wav;base64,` prefix included. Base64 comes
+        // in 4-character blocks, so reserving 24 gives the exact boundary for any 21-24 character prefix.
+        const codexAudioFileBudget = ((codexEncodedAudioBudget - 24) / 4) * 3;
 
         // A queued message can outlive the original file size.
         const nativeAudioBytes = Effect.fn("CodexAdapter.nativeAudioBytes")(
@@ -4824,6 +4852,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           let sendAudio: boolean | undefined;
           let audioBytes = 0;
           let decodedAudioBytes = 0;
+          let oversizedAudio = false;
           for (const attachment of message.attachments) {
             if (isProviderNativeImageAttachment(attachment)) {
               inputItems.push(yield* resolveCodexAttachment(attachment));
@@ -4845,6 +4874,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             if (path === null) continue;
             if (
+              oversizedAudio ||
               audioBytes > codexEncodedAudioBudget ||
               decodedAudioBytes > codexDecodedAudioBudget
             ) {
@@ -4856,12 +4886,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               codexEncodedAudioBudget - audioBytes,
             );
             if (audio === undefined) continue;
+            oversizedAudio ||= audio.size > codexAudioFileBudget;
             audioBytes += audio.size;
             decodedAudioBytes += audio.decoded;
             inputItems.push({ type: "localAudio", path });
           }
-          // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
-          if (audioBytes > codexEncodedAudioBudget || decodedAudioBytes > codexDecodedAudioBudget) {
+          // Send audio natively only when every clip and the request as a whole fit Codex's limits.
+          if (
+            oversizedAudio ||
+            audioBytes > codexEncodedAudioBudget ||
+            decodedAudioBytes > codexDecodedAudioBudget
+          ) {
             return inputItems.filter((item) => item.type !== "localAudio");
           }
           if (inputItems.length === 0) {
@@ -8916,8 +8951,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 recordsSteersBeforeCompletion &&
                 (status === "completed" || status === "failed")
               ) {
-                for (const { event, accepted } of context.pendingSteers.values()) {
-                  if (accepted) yield* emitProviderEvent({ ...event, declined: true });
+                for (const { update, accepted } of context.pendingSteers.values()) {
+                  if (accepted) yield* emitProviderEvent({ ...update, declined: true });
                 }
               }
             }
@@ -10463,7 +10498,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 messageId: turnInput.message.messageId,
                 status: "pending",
               } satisfies CodexSteerUpdate;
-              const offer = { event: pendingSteer, accepted: false };
+              const offer = {
+                update: pendingSteer,
+                message: turnInput.message,
+                accepted: false,
+              };
               pendingSteers.set(clientUserMessageId, offer);
               yield* emitProviderEvent(pendingSteer);
               const reply = yield* client
@@ -10565,6 +10604,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
+                if (
+                  !archivedThreads.has(nativeThreadId) &&
+                  !loadedConfig.has(nativeThreadId) &&
+                  (yield* wasArchivedByCodex(client.raw, nativeThreadId))
+                ) {
+                  archivedThreads.add(nativeThreadId);
+                }
                 if (!archivedThreads.has(nativeThreadId)) {
                   yield* client.request("thread/archive", { threadId: nativeThreadId }).pipe(
                     Effect.tapError((cause) =>

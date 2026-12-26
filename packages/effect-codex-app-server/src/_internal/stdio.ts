@@ -3,6 +3,7 @@ import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
+import type { PlatformError } from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -131,14 +132,24 @@ type ChildProcessTerminationHandle = Pick<
   "exitCode" | "isRunning" | "pid"
 >;
 
+const exitSignal = ({ reason }: PlatformError): string | undefined =>
+  reason.module === "ChildProcess" && reason.method === "exitCode" && reason.cause instanceof Error
+    ? /^Process interrupted due to receipt of signal: '(SIG[A-Z0-9]+)'$/.exec(
+        reason.cause.message,
+      )?.[1]
+    : undefined;
+
 export const makeTerminationError = Effect.fn("CodexAppServer.makeTerminationError")(function* (
   handle: ChildProcessTerminationHandle,
   stderrTail: Effect.Effect<string>,
 ) {
   const status = yield* Effect.result(handle.exitCode);
-  // A signal exit and a failed stdin write can both fail the exit-code read.
+  // The Node spawner reports signal exits as a platform error rather than an exit code.
+  const signal = Result.isFailure(status) ? exitSignal(status.failure) : undefined;
+  // A failed stdin write can fail the exit-code read too, with the process still running.
   if (
     Result.isFailure(status) &&
+    signal === undefined &&
     (yield* handle.isRunning.pipe(Effect.orElseSucceed(() => true)))
   ) {
     return new CodexError.CodexAppServerTransportError({
@@ -150,6 +161,7 @@ export const makeTerminationError = Effect.fn("CodexAppServer.makeTerminationErr
   const stderr = stderrExcerpt(yield* stderrTail);
   return new CodexError.CodexAppServerProcessExitedError({
     ...(Result.isSuccess(status) ? { code: status.success } : { cause: status.failure }),
+    ...(signal === undefined ? {} : { signal }),
     pid: handle.pid,
     ...(stderr ? { stderr } : {}),
   });

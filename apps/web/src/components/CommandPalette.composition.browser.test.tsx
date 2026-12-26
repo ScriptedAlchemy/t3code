@@ -152,6 +152,7 @@ rs.mock("../state/entities", () => ({
   useAnyEnvironmentHiding: () => false,
   useEnvironmentThreadRefs: () => [],
   useServerConfigs: () => new Map(),
+  useProjectOrganizationEnvironmentIds: () => new Set(),
   waitForProject: scopes.waitForProject,
 }));
 rs.mock("../state/queries", () => ({

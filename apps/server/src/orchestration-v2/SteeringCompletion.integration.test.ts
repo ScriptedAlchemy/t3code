@@ -459,7 +459,7 @@ it.effect.each(
       assert.equal(started[1]?.message.messageId, messageId);
       if (mailbox) {
         assert.include(started[1]?.message.text ?? "", "[T3 message source: agent (server;");
-        assert.include(started[1]?.message.text ?? "", String(taskId));
+        assert.include(started[1]?.message.text ?? "", `(…${taskId.slice(-4)})`);
       } else if (question) {
         assertAttributedMessage(started[1]?.message.text, "agent (server;", "fix the popover");
       } else assert.equal(started[1]?.message.text, "fix the popover");

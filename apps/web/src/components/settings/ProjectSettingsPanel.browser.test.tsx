@@ -93,6 +93,15 @@ rs.mock(import("~/state/entities"), () => ({
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
     )) as never,
+  useProjectOrganizationEnvironmentIds: (() =>
+    new Set(
+      environments
+        .filter(
+          (environment) =>
+            environment.serverConfig?.environment.capabilities.projectOrganization === true,
+        )
+        .map((environment) => environment.environmentId),
+    )) as never,
   waitForProjectRemoval: async () => true,
 }));
 rs.mock(import("~/state/filesystem"), () => {

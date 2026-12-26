@@ -39,6 +39,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SecretRequests from "./SecretRequests.ts";
+import * as SecretResolver from "./SecretResolver.ts";
 import * as ApprovedSecretUse from "./ApprovedSecretUse.ts";
 import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
@@ -314,6 +315,8 @@ const withService = <A, E>(
       Effect.provide(
         SecretRequests.layer.pipe(
           Layer.provide(ApprovedSecretUse.layer),
+          // The agent session's runtime builds the shared resolver over its own empty settings.
+          Layer.provide(Layer.fresh(SecretResolver.layer)),
           Layer.provide(layerDependencies),
         ),
       ),
@@ -772,6 +775,38 @@ it.effect("an external approval can retry when recording its answer failed", () 
       }),
     { failedRecords: 1 },
   ),
+);
+
+it.effect(
+  "a pasted secret can be read through a reference, and a locked provider writes nothing",
+  () => {
+    const vaultProvider = fakeVault();
+    const { state } = vaultProvider;
+    state.unlocked = false;
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const input = {
+              threadId,
+              requestNamespace: "composer",
+              requestKey: "key-1",
+              reference: { provider: vault, reference: "fake://github/token" },
+            };
+            const locked = yield* service.savePasted(input).pipe(Effect.flip);
+            assert.equal(locked.reason, "reference_unreadable");
+            assert.isFalse(yield* fs.exists(`${directory}/files`));
+
+            state.unlocked = true;
+            const file = Option.getOrThrow(yield* service.savePasted(input));
+            assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
+          }),
+        { directory, vault: vaultProvider },
+      );
+    }).pipe(Effect.provide(NodeServices.layer));
+  },
 );
 
 it.effect("a ref only works in the project it was entered for", () =>

@@ -17,12 +17,14 @@ import {
 
 import { EnvironmentId, MessageId, type ServerProviderSkill, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -53,6 +55,16 @@ rs.mock(import("../state/server"), () => {
         { key: "mod+arrowdown", command: "thread.next" },
       ]),
     ),
+  };
+});
+
+rs.mock(import("@t3tools/shared/composerContextReferences"), () => {
+  const module = rs.requireActual<typeof import("@t3tools/shared/composerContextReferences")>(
+    "@t3tools/shared/composerContextReferences",
+  );
+  return {
+    ...module,
+    collectComposerContextReferences: rs.fn(module.collectComposerContextReferences),
   };
 });
 
@@ -320,6 +332,41 @@ it("leaves an Escape the composer does not handle unclaimed for app commands", a
   expect(reached).toEqual([false]);
 });
 
+it("leaves an Escape to the input method while the editor is composing", async () => {
+  const reached: boolean[] = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") reached.push(event.defaultPrevented);
+  };
+  window.addEventListener("keydown", onKeyDown);
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
+  let composerCalls = 0;
+  await using screen = await mountEditor("", true, [], undefined, () => {
+    composerCalls += 1;
+    return false;
+  });
+  const { editor } = screen;
+  await act(async () => {
+    editor.view.focus();
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
+  });
+  expect(editor.view.composing).toBe(true);
+  // Some browsers report isComposing false on an Escape the input method still owns.
+  await act(async () => {
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        keyCode: 27,
+        isComposing: false,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(composerCalls).toBe(0);
+  expect(reached.every((claimed) => claimed)).toBe(true);
+});
+
 it.each([true])(
   "composes an umlaut without wrapping the preedit text (rich text: %s)",
   async (richTextEnabled) => {
@@ -398,6 +445,34 @@ it.each([{ richText: true, composing: false, text: "*", expected: "*word*" }])(
     await rs.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
   },
 );
+
+it("collects a typed draft's context references once per keystroke", async () => {
+  const chip = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
+  const value = [
+    "```ts",
+    "const a = 1;",
+    "```",
+    `Compare ${chip("a")} with @src/a.ts and ${chip("b")}`,
+    "~~~",
+    "still code",
+    "~~~",
+    `Then ${chip("c")}`,
+  ].join("\n");
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+  });
+  const collect = rs.mocked(collectComposerContextReferences);
+  collect.mockClear();
+  await act(async () => {
+    const { from, to } = editor.state.selection;
+    typeText(editor, from, to, "!");
+  });
+  const next = `${value}!`;
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(next);
+  expect(collect.mock.calls.filter(([text]) => text === next)).toHaveLength(1);
+});
 
 it.each(["Check why __init__ is called twice"])(
   "restores the typed underscores of the draft %j",
@@ -962,6 +1037,27 @@ it.each([true])(
     await rs.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
   },
 );
+
+it("syncs the code block language picker with the composer editable state", async () => {
+  const ui = (disabled: boolean) => (
+    <Composer value={"```ts\nconst x = 1\n```"} richTextEnabled skills={[]} disabled={disabled} />
+  );
+  await using screen = await render(ui(true));
+  const editor = editorIn(screen.container);
+  const picker = screen.getByRole("combobox", { name: /Code language:/ });
+  await expect.element(picker).toBeDisabled();
+  await screen.rerender(ui(false));
+  await expect.element(picker).toBeEnabled();
+  await screen.rerender(ui(true));
+  await expect.element(picker).toBeDisabled();
+  await screen.rerender(ui(false));
+  await picker.click();
+  const python = page.getByRole("option", { name: "Python" });
+  await expect.element(python).toBeVisible();
+  await screen.rerender(ui(true));
+  await python.click();
+  expect(editor.state.doc.firstChild?.attrs.language).toBe("ts");
+});
 
 // regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
 it.each([

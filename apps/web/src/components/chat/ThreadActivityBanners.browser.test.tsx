@@ -14,6 +14,7 @@ it.each([false, true])(
       isWorking,
       driver: null,
       onSendCommand: send,
+      locale: undefined,
     });
     await using screen = await render(<>{item.actions}</>);
     await screen

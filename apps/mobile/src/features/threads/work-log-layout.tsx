@@ -70,7 +70,7 @@ export function WorkLogLabel({
   return (
     <Text
       selectable={false}
-      numberOfLines={wrap ? undefined : 1}
+      numberOfLines={wrap ? 0 : 1}
       ellipsizeMode="tail"
       className={cn(
         "min-w-0 flex-1 text-sm text-foreground-muted",

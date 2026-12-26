@@ -36,14 +36,15 @@ export class WorktreeBranches extends Context.Service<
   {
     readonly observe: (worktreePath: string) => Effect.Effect<WorktreeHead, WorktreeBranchError>;
     /**
-     * Rebinds the worktree's threads to its checked-out branch. `runId` names the one run allowed
-     * to stay active during the write. `threadPaths` lists how those threads store the path, when
-     * that can differ from `worktreePath`.
+     * Rebinds the worktree's threads to its checked-out branch. `runId` names the one run allowed to
+     * stay active. `threadPaths` lists how those threads store the path. `renamed` means the caller
+     * just renamed this branch, so the folder is theirs even outside the project's repository.
      */
     readonly sync: (input: {
       readonly worktreePath: string;
       readonly threadPaths?: ReadonlyArray<string>;
       readonly runId?: RunId;
+      readonly renamed?: true;
     }) => Effect.Effect<WorktreeCheckout, WorktreeBranchError>;
     /** False when either side cannot be read, so a caller about to delete keeps what it found. */
     readonly sameRepository: (worktreePath: string, projectRoot: string) => Effect.Effect<boolean>;
@@ -268,6 +269,7 @@ const make = Effect.gen(function* () {
     worktreePath,
     threadPaths,
     runId,
+    renamed,
   }) {
     // Not `observe`: a held index lock says nothing about which branch is checked out.
     const head = yield* readHead(worktreePath);
@@ -288,7 +290,8 @@ const make = Effect.gen(function* () {
       allowNonZeroExit: true,
     });
     if (born.exitCode !== 0) return { _tag: "Unavailable" };
-    if (!(yield* inProjectRepository(worktreePath, paths))) return { _tag: "Unavailable" };
+    if (!renamed && !(yield* inProjectRepository(worktreePath, paths)))
+      return { _tag: "Unavailable" };
     if (
       (yield* isDefaultBranch(worktreePath, branch)) ||
       (yield* heldByAnotherCheckout(worktreePath, branch))

@@ -5,11 +5,13 @@ import { watchMacSettingsWindow } from "./MacSettingsWindow.ts";
 const mocks = rs.hoisted(() => ({ spawn: rs.fn() }));
 rs.mock("node:child_process", () => ({ spawn: mocks.spawn }));
 let child: NodeEvents.EventEmitter & {
+  stdin: { on: ReturnType<typeof rs.fn>; end: ReturnType<typeof rs.fn> };
   stdout: NodeEvents.EventEmitter & { setEncoding: ReturnType<typeof rs.fn> };
   kill: ReturnType<typeof rs.fn>;
 };
 beforeEach(() => {
   child = Object.assign(new NodeEvents.EventEmitter(), {
+    stdin: { on: rs.fn(), end: rs.fn() },
     stdout: Object.assign(new NodeEvents.EventEmitter(), { setEncoding: rs.fn() }),
     kill: rs.fn(),
   });

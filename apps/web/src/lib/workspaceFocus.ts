@@ -334,10 +334,14 @@ export function createWorkspaceFocusController(doc: Document) {
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
-    requestAnimationFrame(() => {
+    const attempt = () => {
+      // A requested area is still loading. Focus parked elsewhere would read as the user's
+      // choice, so recovery waits for the request to give up.
+      if (pending) {
+        deferredRecovery = attempt;
+        return;
+      }
       if (
-        // A requested area is still loading. Focus parked elsewhere would read as the user's choice.
-        pending ||
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
@@ -388,7 +392,8 @@ export function createWorkspaceFocusController(doc: Document) {
         // A dialog without a tabindex cannot take focus.
         if (doc.activeElement !== dialog) focus("content");
       }
-    });
+    };
+    requestAnimationFrame(attempt);
   };
   doc.addEventListener("focusout", recover);
 
@@ -400,10 +405,12 @@ export function createWorkspaceFocusController(doc: Document) {
   let deadline = 0;
   let cancelOnInput = false;
   let canFocus: (() => boolean) | undefined;
+  let deferredRecovery: (() => void) | undefined;
   const observer = new MutationObserver(() => schedule());
   const cancelRequest = () => {
     pending = undefined;
     canFocus = undefined;
+    deferredRecovery = undefined;
     cancelOnInput = false;
     observer.disconnect();
     cancelAnimationFrame(frame);
@@ -422,7 +429,9 @@ export function createWorkspaceFocusController(doc: Document) {
     isAvailable?: () => boolean,
     lifetimeMs: number | null = 2000,
   ) => {
+    const recovery = deferredRecovery;
     cancelRequest();
+    deferredRecovery = recovery;
     pending = target;
     canFocus = isAvailable;
     // The key or click that made the request may still be propagating.
@@ -435,7 +444,12 @@ export function createWorkspaceFocusController(doc: Document) {
       attributes: true,
       attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
     });
-    if (lifetimeMs !== null) deadline = window.setTimeout(cancelRequest, lifetimeMs);
+    if (lifetimeMs !== null)
+      deadline = window.setTimeout(() => {
+        const recovery = deferredRecovery;
+        cancelRequest();
+        recovery?.();
+      }, lifetimeMs);
     schedule();
     return () => {
       if (pending === target) cancelRequest();

@@ -119,6 +119,8 @@ rs.mock(import("~/state/entities"), () => {
             ]
           : [],
       )) as never,
+    useServerConfigEnvironmentIds: () =>
+      new Set(state.configLoaded ? [EnvironmentId.make("environment")] : []),
   };
 });
 rs.mock(import("~/state/server"), () => {

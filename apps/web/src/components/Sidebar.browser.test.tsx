@@ -6,13 +6,13 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -51,7 +51,8 @@ import {
   readThreadShell,
   useProjects,
   useQuietThreadShells,
-  useServerConfigs,
+  useServerConfigEnvironmentIds,
+  useThreadShellPolicyKindEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
@@ -83,6 +84,7 @@ rs.mock(import("../state/olderSettledShelf"), () => {
   return { ...actual, useOlderSettledShelf: rs.fn(actual.useOlderSettledShelf) };
 });
 rs.mock("../state/assets", { spy: true });
+rs.mock("@t3tools/client-runtime/state/thread-sort", { spy: true });
 rs.mock("../state/entities", { spy: true });
 rs.mock("../state/environments", { spy: true });
 rs.mock("../hooks/useHandleNewThread", { spy: true });
@@ -407,6 +409,55 @@ describe("sidebar render isolation", () => {
     expect(jumpLabelsSince(beforeRelease)).toEqual([]);
   });
 
+  it("reuses the sorted Settled shelf while only an active thread changes", async () => {
+    const activeProject = project("active");
+    const active = threadShell(activeProject.id, 0);
+    const settled = Array.from({ length: 40 }, (_, index) => ({
+      ...threadShell(activeProject.id, index + 1),
+      settledOverride: "settled" as const,
+      settledAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+    }));
+    rs.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    rs.mocked(useProjects).mockReturnValue([activeProject]);
+    rs.mocked(useQuietThreadShells).mockReturnValue([active, ...settled]);
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => {
+        rs.mocked(useNowMinute).mockReset();
+        rs.mocked(useProjects).mockReset();
+        rs.mocked(useQuietThreadShells).mockReset();
+      },
+    };
+    const ui = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+    await expect.element(screen.getByText("Thread 0").first()).toBeAttached();
+
+    const sortsBefore = rs.mocked(sortSettledThreads).mock.calls.length;
+    const readsBefore = rs.mocked(useQuietThreadShells).mock.calls.length;
+    for (let tick = 1; tick <= 5; tick += 1) {
+      rs.mocked(useQuietThreadShells).mockReturnValue([
+        { ...active, runningSubagentCount: tick },
+        ...settled,
+      ]);
+      await screen.rerender(ui());
+    }
+    expect(rs.mocked(useQuietThreadShells).mock.calls.length - readsBefore).toBeGreaterThan(4);
+    expect(
+      rs.mocked(sortSettledThreads).mock.calls.length - sortsBefore,
+      "redundant settled sorts while only an active thread changed",
+    ).toBe(0);
+
+    const resettled = { ...settled[0]!, settledAt: "2026-01-02T00:00:00.000Z" };
+    rs.mocked(useQuietThreadShells).mockReturnValue([active, resettled, ...settled.slice(1)]);
+    await screen.rerender(ui());
+    const resorts = rs.mocked(sortSettledThreads).mock.results.slice(sortsBefore);
+    expect(resorts).toHaveLength(1);
+    expect(resorts[0]?.value[0]).toBe(resettled);
+  });
+
   it("virtualizes a large projects menu, isolates thread rows, and defers offscreen and flyby favicons", async () => {
     using stack = new DisposableStack();
     const style = document.createElement("style");
@@ -598,13 +649,8 @@ describe("sidebar render isolation", () => {
     rs.mocked(useProjects).mockReturnValue([activeProject]);
     rs.mocked(useQuietThreadShells).mockReturnValue(threads);
     rs.mocked(useThreadRouteTarget).mockReset();
-    rs.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     rs.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
     rs.mocked(useOrchestrationCommand).mockReturnValue(settle);
@@ -617,7 +663,7 @@ describe("sidebar render isolation", () => {
       rs.mocked(useNowMinute).mockReset();
       rs.mocked(useProjects).mockReset();
       rs.mocked(useQuietThreadShells).mockReset();
-      rs.mocked(useServerConfigs).mockReset();
+      rs.mocked(useServerConfigEnvironmentIds).mockReset();
       rs.mocked(readEnvironmentServerConfigLoaded).mockReset();
       rs.mocked(useOrchestrationCommand).mockReset();
       rs.mocked(readThreadShell).mockReset();
@@ -701,20 +747,15 @@ describe("sidebar settle sweep", () => {
     const settle = rs.fn().mockResolvedValue(AsyncResult.success(undefined));
     rs.mocked(useProjects).mockReturnValue([activeProject]);
     rs.mocked(useQuietThreadShells).mockReturnValue(threads);
-    rs.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     rs.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
     rs.mocked(useOrchestrationCommand).mockReturnValue(settle);
     stack.defer(() => {
       rs.mocked(useProjects).mockReset();
       rs.mocked(useQuietThreadShells).mockReset();
-      rs.mocked(useServerConfigs).mockReset();
+      rs.mocked(useServerConfigEnvironmentIds).mockReset();
       rs.mocked(readEnvironmentServerConfigLoaded).mockReset();
       rs.mocked(useOrchestrationCommand).mockReset();
     });
@@ -843,16 +884,8 @@ describe("sidebar settled pagination", () => {
     );
     rs.mocked(useProjects).mockReturnValue([activeProject]);
     rs.mocked(useQuietThreadShells).mockReturnValue(threads);
-    rs.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          {
-            scratchWorkspaceRoot: null,
-            shellThreadFamilies: false,
-          } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     await using screen = await render(
       <SidebarProvider>
@@ -919,16 +952,8 @@ describe("sidebar settled pagination", () => {
     );
     rs.mocked(useProjects).mockReturnValue([activeProject]);
     rs.mocked(useQuietThreadShells).mockReturnValue(threads);
-    rs.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          {
-            scratchWorkspaceRoot: null,
-            shellThreadFamilies: false,
-          } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     await using screen = await render(
       <SidebarProvider>
@@ -976,18 +1001,8 @@ describe("sidebar settled pagination", () => {
     let shells: readonly EnvironmentThreadShell[] = recent;
     rs.mocked(useQuietThreadShells).mockImplementation(() => shells);
     rs.mocked(useProjects).mockReturnValue([activeProject]);
-    rs.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          environmentId,
-          {
-            environment: { capabilities: { threadShellPolicyKind: true } },
-            scratchWorkspaceRoot: null,
-            shellThreadFamilies: true,
-          } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
-    );
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId]));
+    rs.mocked(useThreadShellPolicyKindEnvironmentIds).mockReturnValue(new Set([environmentId]));
     rs.mocked(useThreadRouteTarget).mockReturnValue(null);
     stack.defer(() => rs.mocked(useThreadRouteTarget).mockReset());
     using _shelf = rs.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => {
@@ -1146,14 +1161,14 @@ describe("sidebar settled pagination", () => {
     });
     rs.mocked(useProjects).mockReturnValue([activeProject]);
     rs.mocked(useQuietThreadShells).mockReturnValue([...threads, child]);
-    rs.mocked(useServerConfigs).mockReturnValue(new Map());
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set());
     rs.mocked(useThreadRouteTarget).mockReturnValue({
       kind: "server",
       threadRef: scopeThreadRef(child.environmentId, child.id),
     });
     stack.defer(() => {
       rs.mocked(useQuietThreadShells).mockReset();
-      rs.mocked(useServerConfigs).mockReset();
+      rs.mocked(useServerConfigEnvironmentIds).mockReset();
       rs.mocked(useThreadRouteTarget).mockReset();
     });
     const collection = {
@@ -1240,7 +1255,7 @@ describe("sidebar settled placement", () => {
         settledAt: "2026-01-01T00:00:00.000Z",
       }),
     ]);
-    rs.mocked(useServerConfigs).mockReturnValue(new Map());
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set());
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -1259,6 +1274,46 @@ describe("sidebar settled placement", () => {
           ).length,
       )
       .toBe(1);
+  });
+
+  // regression: #61399 Settled rows drew the project icon after the layout hid it
+  it("hides the project icon on a settled row when the layout hides it", async () => {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { hidden: ["projectIcon"] },
+    });
+    const activeProject = project("active");
+    rs.mocked(useProjects).mockReturnValue([activeProject]);
+    rs.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("settled-thread"),
+        title: "Settled thread",
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ]);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
+    const shelf = () =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
+    await expect.poll(shelf).not.toBeNull();
+    if (shelf()!.getAttribute("aria-expanded") === "false") await act(() => shelf()!.click());
+    const settledRow = () =>
+      screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
+      );
+    await expect.poll(settledRow).not.toBeNull();
+
+    expect(settledRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
 });
 
@@ -1563,15 +1618,7 @@ describe("sidebar thread card layout", () => {
     );
     stack.defer(() => rs.mocked(useThreadRunningTerminalIds).mockRestore());
     // A server config is what lets rows show linked pull requests and issues.
-    const serverConfig = {
-      environment: { capabilities: {} },
-    } as unknown as EnvironmentServerConfig;
-    rs.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [environmentId, serverConfig],
-        [remoteId, serverConfig],
-      ]),
-    );
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId, remoteId]));
     rs.mocked(useProjects).mockReturnValue([shortProject, longProject]);
     rs.mocked(useQuietThreadShells).mockReturnValue(states.map(thread));
     rs.mocked(useThreadRouteTarget).mockReturnValue(null);
@@ -1828,11 +1875,7 @@ describe("sidebar thread group collapse", () => {
       thread("snoozed-1", true),
       thread("snoozed-2", true),
     ]);
-    rs.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
-      ]),
-    );
+    rs.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
     rs.mocked(useThreadRouteTarget).mockReturnValue(null);
     rs.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,

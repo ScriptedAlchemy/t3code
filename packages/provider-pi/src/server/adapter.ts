@@ -8,7 +8,6 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
-  isDelegatedAppThread,
   ProviderDriverKind,
   type ChatAttachment,
   type ModelSelection,
@@ -49,8 +48,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  canSuggestPrompt,
   makeLatestPromptSampler,
   offerablePromptSuggestion,
+  promptSuggestionSource,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
@@ -318,6 +319,7 @@ interface ActivePiTurn {
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
   hasModelPrompt: boolean;
+  lastAcceptedSteer?: ProviderAdapter.ProviderAdapterTurnMessage;
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
@@ -403,7 +405,7 @@ interface PiPromptSend {
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
-  readonly messageId?: MessageId;
+  readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
 }
 
 interface PiThreadState {
@@ -745,8 +747,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         >();
         // The session permit orders registration before even an early message_start.
         const active = threadState?.activeTurn;
-        if (prompt.messageId && active?.providerTurn.id === prompt.providerTurnId)
-          active.unreadSteers.set(prompt.messageId, {
+        if (prompt.steer && active?.providerTurn.id === prompt.providerTurnId)
+          active.unreadSteers.set(prompt.steer.messageId, {
             requestId: id,
             prompt: String(prompt.record["message"]),
             accepted: false,
@@ -2269,18 +2271,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
         yield* cancelPendingPrompts(completedAt);
         // Pi never got a held steer, and may have one it did not answer.
-        for (const { providerTurnId, kind, messageId } of heldPrompts) {
-          if (providerTurnId === turn.providerTurn.id && kind === "steer" && messageId)
-            yield* emitSteerStatus(turn, messageId, "pending", { declined: true });
+        for (const { providerTurnId, steer } of heldPrompts) {
+          if (providerTurnId === turn.providerTurn.id && steer)
+            yield* emitSteerStatus(turn, steer.messageId, "pending", { declined: true });
         }
-        for (const { providerTurnId, kind, messageId } of pendingPromptResponses) {
+        for (const { providerTurnId, steer } of pendingPromptResponses) {
           if (
             providerTurnId === turn.providerTurn.id &&
-            kind === "steer" &&
-            messageId &&
-            turn.unreadSteers.delete(messageId)
+            steer &&
+            turn.unreadSteers.delete(steer.messageId)
           )
-            yield* emitSteerStatus(turn, messageId, "completed", { deliveryUnknown: true });
+            yield* emitSteerStatus(turn, steer.messageId, "completed", { deliveryUnknown: true });
         }
         if (interrupted) {
           for (const messageId of turn.unreadSteers.keys())
@@ -2385,18 +2386,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             threadDisposition: "reusable",
           });
           const sessionFile = state.providerThread.nativeThreadRef?.nativeId;
-          const message = turn.turnInput.message;
-          // Continuations and commands such as /compact are not conversation the user continues.
-          if (
-            !interrupted &&
-            sessionFile != null &&
-            !(message.createdBy === "agent" && message.creationSource === "provider") &&
-            !isDelegatedAppThread(turn.turnInput.appThread) &&
-            !message.text.trim().startsWith("/")
-          ) {
+          if (!interrupted && sessionFile != null) {
+            const source = promptSuggestionSource(turn.turnInput, turn.lastAcceptedSteer);
+            const predict =
+              turn.hasModelPrompt &&
+              canSuggestPrompt(source) &&
+              !source.message.text.trim().startsWith("/");
             yield* runPromptSampler(
               turn.turnInput.threadId,
-              turn.hasModelPrompt ? samplePromptSuggestion(sessionFile, turn.turnInput) : null,
+              predict ? samplePromptSuggestion(sessionFile, source) : null,
             );
           }
         }
@@ -2983,8 +2981,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               responseTurn !== null
             ) {
               if (
-                pendingPrompt.messageId &&
-                !responseTurn.unreadSteers.delete(pendingPrompt.messageId)
+                pendingPrompt.steer &&
+                !responseTurn.unreadSteers.delete(pendingPrompt.steer.messageId)
               )
                 return;
               heldPrompts.splice(rejectedHeldCount++, 0, pendingPrompt);
@@ -2994,8 +2992,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (event["success"] === true && responseTurn !== null) {
               // Agent activity does not prove the model saw this turn's input: a buffered wake runs
               // without it, and an accepted steer can follow an initial prompt handled locally.
-              if (disposition !== "handled") responseTurn.hasModelPrompt = true;
-              else if (pendingPrompt?.kind === "turn_start")
+              if (disposition !== "handled") {
+                responseTurn.hasModelPrompt = true;
+                if (pendingPrompt?.steer !== undefined)
+                  responseTurn.lastAcceptedSteer = pendingPrompt.steer;
+              } else if (pendingPrompt?.kind === "turn_start")
                 responseTurn.promptMayBeCommandOnly = true;
             }
             const consumedInputIsIdleCandidate =
@@ -3006,17 +3007,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 (pending) => pending.providerTurnId === responseTurn.providerTurn.id,
               );
             if (event["success"] === true) {
-              const steer =
-                pendingPrompt?.messageId && responseTurn?.unreadSteers.get(pendingPrompt.messageId);
-              if (pendingPrompt?.messageId && responseTurn && steer) {
+              const steerId = pendingPrompt?.steer?.messageId;
+              const steer = steerId && responseTurn?.unreadSteers.get(steerId);
+              if (steerId && responseTurn && steer) {
                 // Handled extension commands have no user message. Started is preflight,
                 // queued is admission, and older Pi omits the disposition entirely.
                 if (disposition === "handled" || disposition === "consumed") {
-                  responseTurn.unreadSteers.delete(pendingPrompt.messageId);
-                  yield* emitSteerStatus(responseTurn, pendingPrompt.messageId, "completed");
+                  responseTurn.unreadSteers.delete(steerId);
+                  yield* emitSteerStatus(responseTurn, steerId, "completed");
                 } else {
                   steer.accepted = true;
-                  yield* emitSteerStatus(responseTurn, pendingPrompt.messageId, "pending");
+                  yield* emitSteerStatus(responseTurn, steerId, "pending");
                 }
               }
               // Consumed input may emit no agent_settled; probe idle behind preceding native events.
@@ -3041,10 +3042,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 errorLength: recordString(event, "error")?.length,
               });
               if (
-                pendingPrompt?.messageId &&
-                responseTurn?.unreadSteers.delete(pendingPrompt.messageId)
+                pendingPrompt?.steer &&
+                responseTurn?.unreadSteers.delete(pendingPrompt.steer.messageId)
               )
-                yield* emitSteerStatus(responseTurn, pendingPrompt.messageId, "pending", {
+                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "pending", {
                   declined: true,
                 });
               if (consumedInputIsIdleCandidate && responseTurn !== null)
@@ -4547,7 +4548,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   yield* sendPrompt({
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
-                    messageId: steerInput.message.messageId,
+                    steer: steerInput.message,
                     record: {
                       type: "prompt",
                       message: payload.message,

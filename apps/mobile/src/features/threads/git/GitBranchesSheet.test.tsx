@@ -49,7 +49,7 @@ rs.mock("../../../components/ui/ListChoiceRow", () => ({
 }));
 rs.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({
-    data: state.refName === null ? undefined : { refName: state.refName },
+    data: state.refName === null ? undefined : { isRepo: true, refName: state.refName },
   }),
 }));
 rs.mock("../../../state/use-thread-selection", () => ({

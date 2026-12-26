@@ -1113,19 +1113,44 @@ const make = Effect.gen(function* () {
           Effect.flatMap(({ branch: newBranch }) =>
             Effect.gen(function* () {
               // Finish the rename and all shared thread updates before cleanup or retry.
+              // A reused task folder renames as a whole only when the thread owns all of it.
+              const existingFolder =
+                createdTaskFolder === null && input.workspaceStrategy.type === "existing_worktree"
+                  ? yield* taskFolders
+                      .find(worktreeCwd)
+                      .pipe(
+                        Effect.map((taskFolder) =>
+                          taskFolder !== null &&
+                          path.resolve(taskFolder.projectPath) === path.resolve(worktreeCwd)
+                            ? taskFolder
+                            : null,
+                        ),
+                      )
+                  : null;
+              const taskFolderRoot = createdTaskFolder ?? existingFolder?.root ?? null;
               const renamed =
-                createdTaskFolder === null
+                taskFolderRoot === null
                   ? yield* git.renameBranch({ cwd: worktreeCwd, oldBranch, newBranch })
                   : yield* taskFolders.renameBranch({
-                      root: createdTaskFolder,
+                      root: taskFolderRoot,
                       oldBranch,
                       newBranch,
                     });
+              const sharedPaths = [
+                worktreeCwd,
+                ...(existingFolder?.repositories ?? [])
+                  .map((repository) => repository.worktreePath)
+                  .filter((checkout) => checkout !== worktreeCwd),
+              ];
               createdBranch = renamed.branch;
-              yield* worktreeBranches.sync({
-                worktreePath: worktreeCwd,
-                ...(runId === null ? {} : { runId }),
-              });
+              // A folder's other checkouts belong to their own repositories, so each binds by its HEAD.
+              for (const worktreePath of sharedPaths) {
+                yield* worktreeBranches.sync({
+                  worktreePath,
+                  renamed: true,
+                  ...(runId === null ? {} : { runId }),
+                });
+              }
             }).pipe(Effect.uninterruptible),
           ),
           Effect.catchCause((cause) =>
