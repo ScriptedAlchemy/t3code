@@ -14,11 +14,13 @@ const threadRef = {
 const otherRef = { ...threadRef, threadId: ThreadId.make("other") };
 const key = scopedThreadKey(threadRef);
 const open = () => openDraftTab(threadRef);
-/** The texts a user can still reach, whatever tabs are open. */
-const saved = () =>
-  visibleDraftVersions(readDraftVersions(localStorage), key)
+/** The texts a user can still reach, whatever tabs are open, once the writes of `tabs` are here. */
+const saved = async (...tabs: ReadonlyArray<DraftTab>) => {
+  await Promise.all(tabs.map((tab) => tab.writesArrived()));
+  return visibleDraftVersions(readDraftVersions(localStorage), key)
     .map(({ content }) => (content as { prompt: string }).prompt)
     .toSorted();
+};
 /** Two tabs with the same text, in an empty browser. */
 const openTwo = async (text = "") => {
   await closeDraftTabs();
@@ -47,7 +49,7 @@ describe("two real tabs", () => {
     await b.type("Fix the build and the tests");
     await soon(async () => expect(await a.text()).toBe("Fix the build and the tests"));
     expect([await a.offered(), await b.offered()]).toEqual([null, null]);
-    expect(saved()).toEqual(["Fix the build and the tests"]);
+    expect(await saved(a, b)).toEqual(["Fix the build and the tests"]);
     // Nothing of the earlier saves is left behind.
     expect(readDraftVersions(localStorage)).toHaveLength(1);
   });
@@ -56,7 +58,7 @@ describe("two real tabs", () => {
     const { a, b } = await openTwo("Fix the build");
     await Promise.all([a.type("From A"), b.type("From B")]);
     await Promise.all([a.save(), b.save()]);
-    expect(saved()).toEqual(["From A", "From B"]);
+    expect(await saved(a, b)).toEqual(["From A", "From B"]);
     await soon(async () => expect(await a.offered()).toBe("From B"));
     await soon(async () => expect(await b.offered()).toBe("From A"));
     await Promise.all([a.act("reload"), b.act("reload")]);
@@ -72,7 +74,7 @@ describe("two real tabs", () => {
     expect(await copy.text()).toBe("Fix the build");
     await Promise.all([a.type("From the first"), copy.type("From the copy")]);
     await Promise.all([a.save(), copy.save()]);
-    expect(saved()).toEqual(["From the copy", "From the first"]);
+    expect(await saved(a, copy)).toEqual(["From the copy", "From the first"]);
     expect(await a.text()).toBe("From the first");
     expect(await copy.text()).toBe("From the copy");
   });
@@ -95,7 +97,7 @@ describe("a message sent in one real tab", () => {
     await soon(async () => expect(await b.text()).toBe(""));
     await b.save();
     const [, later] = await Promise.all([b.act("reload"), open()]);
-    expect([await b.text(), await later.text(), saved()]).toEqual(["", "", []]);
+    expect([await b.text(), await later.text(), await saved(a, b)]).toEqual(["", "", []]);
   });
 
   it("cannot be sent again by a tab with a menu open", async () => {
@@ -107,7 +109,7 @@ describe("a message sent in one real tab", () => {
     expect(await b.maySend()).toBe(false);
     expect(await b.text()).toBe("");
     expect(await b.maySend()).toBe(true);
-    expect(saved()).toEqual([]);
+    expect(await saved(a, b)).toEqual([]);
   });
 
   it("cannot be sent again by a tab that was asleep", async () => {
@@ -127,7 +129,7 @@ describe("a message sent in one real tab", () => {
     await b.act("wake");
     expect(await b.maySend()).toBe(true);
     expect(await b.text()).toBe("Fix the build and the tests");
-    expect(saved()).toEqual(["Fix the build and the tests"]);
+    expect(await saved(a, b)).toEqual(["Fix the build and the tests"]);
   });
 
   it("leaves its composer empty, so that a second Enter sends nothing", async () => {
@@ -166,7 +168,7 @@ describe("a message sent in one real tab", () => {
     expect(await b.maySend()).toBe(true);
     await b.send();
     await soon(async () => expect(await a.text()).toBe(""));
-    expect(saved()).toEqual([]);
+    expect(await saved(a, b)).toEqual([]);
   });
 
   it("comes back beside what was typed since, once", async () => {
@@ -175,7 +177,7 @@ describe("a message sent in one real tab", () => {
     await a.type("Next message");
     await a.run(isNotThere("failed") + isNotThere("failed"));
     expect(await a.text()).toBe("Next message");
-    expect(saved()).toEqual(["Fix the build", "Next message"]);
+    expect(await saved(a)).toEqual(["Fix the build", "Next message"]);
     // The other tab asks the server itself.
     await soon(async () => expect(await b.text()).toBe("Next message"));
     await b.run(isNotThere("failed"));
@@ -202,7 +204,7 @@ describe("a message sent in one real tab", () => {
       await a.run(isNotThere("again"));
       const both = ["Fix the build", "Fix the build, edited"];
       expect([await a.text(), await a.offered()].toSorted()).toEqual(both);
-      expect(saved()).toEqual(both);
+      expect(await saved(a, b)).toEqual(both);
     },
   );
 });
@@ -214,7 +216,7 @@ describe("a message whose attachments are still uploading", () => {
     const { a, b } = await openTwo("Fix the build");
     await b.openMenu();
     await a.run(sendWithUpload);
-    await soon(async () => expect(saved()).toEqual(["Fix the build"]));
+    await soon(async () => expect(await saved()).toEqual(["Fix the build"]));
     expect(await b.maySend()).toBe(false);
     expect([await b.text(), await b.offered()]).toEqual(["", null]);
     await a.act("reload");
@@ -226,7 +228,7 @@ describe("a message whose attachments are still uploading", () => {
     const { a, b } = await openTwo("Fix the build");
     await a.run(sendWithUpload);
     await a.run("app.finish();");
-    await soon(async () => expect(saved()).toEqual([]));
+    await soon(async () => expect(await saved()).toEqual([]));
     await soon(async () => expect(await b.text()).toBe(""));
 
     await a.type("Run the tests");
@@ -236,7 +238,7 @@ describe("a message whose attachments are still uploading", () => {
     await a.save();
     await a.run("app.finish();");
     await a.save();
-    expect(saved()).toEqual(["Typed meanwhile"]);
+    expect(await saved(a)).toEqual(["Typed meanwhile"]);
     expect(await a.text()).toBe("Typed meanwhile");
   });
 });
@@ -249,7 +251,7 @@ describe("a message that could not be sent", () => {
     await a.save();
     await a.run(isNotThere("first"));
     expect(await a.text()).toBe("Second message");
-    expect(saved()).toEqual(["First message", "Second message"]);
+    expect(await saved(a)).toEqual(["First message", "Second message"]);
   });
 
   it("does not bring back an earlier one when it was too big to save", async () => {
@@ -261,7 +263,7 @@ describe("a message that could not be sent", () => {
     await a.run(send("big"));
     await a.type("Next message");
     await a.run(isNotThere("big"));
-    expect(saved()).toEqual(["Next message"]);
+    expect(await saved(a)).toEqual(["Next message"]);
   });
 });
 
@@ -276,9 +278,9 @@ it("another version waits until the message being sent has uploaded", async () =
   // The message has a version of its own, so the composer is free while it goes out.
   expect(await a.run(useOther)).toBeNull();
   expect(await a.text()).toBe("From B");
-  expect(saved()).toEqual(["From B", "With a file"]);
+  expect(await saved(a, b)).toEqual(["From B", "With a file"]);
   await a.run("app.settleSavedSend('with-file');");
-  await soon(async () => expect(saved()).toEqual(["From B"]));
+  await soon(async () => expect(await saved()).toEqual(["From B"]));
   expect(await a.text()).toBe("From B");
 });
 
@@ -323,15 +325,15 @@ describe("a draft erased in one real tab", () => {
     await closed.save();
     await closed.act("close");
     await a.run(erase);
-    expect(saved()).toEqual([]);
+    expect(await saved(a)).toEqual([]);
     await b.act("wake");
     await b.run("Storage.prototype.setItem = app.setItem; app.draftSync.sync();");
     expect(await b.text()).toBe("");
-    expect(saved()).toEqual([]);
+    expect(await saved(a, b)).toEqual([]);
     // The thread can be used again.
     await b.type("After that");
     await b.save();
-    expect(saved()).toEqual(["After that"]);
+    expect(await saved(b)).toEqual(["After that"]);
   });
 });
 
@@ -400,7 +402,7 @@ describe("the browser's storage", () => {
     await a.type("With an image, and more");
     await a.save();
     expect(await isUnsaved(a)).toBe(false);
-    expect(saved()).toEqual(["With an image, and more"]);
+    expect(await saved(a)).toEqual(["With an image, and more"]);
     await soon(async () => expect(await b.text()).toBe("With an image, and more"));
     expect(await b.run("return store.getComposerDraft(ref).images.length;")).toBe(1);
   });
@@ -413,7 +415,7 @@ describe("the browser's storage", () => {
     await a.save();
     expect(await isUnsaved(a)).toBe(true);
     expect(await a.text()).toBe(long);
-    expect(saved()).toEqual(["Saved before"]);
+    expect(await saved(a)).toEqual(["Saved before"]);
     // The other tab's short text still fits.
     await b.type("Short");
     await b.save();
@@ -422,7 +424,7 @@ describe("the browser's storage", () => {
     await soon(async () => expect(await a.run("return localStorage.getItem('fill');")).toBeNull());
     await a.maySend();
     expect(await isUnsaved(a)).toBe(false);
-    expect(saved()).toEqual(["Short", long]);
+    expect(await saved(a, b)).toEqual(["Short", long]);
   });
 
   it.each(["is nearly full", "takes nothing"])(
@@ -450,7 +452,7 @@ describe("the browser's storage", () => {
       expect(
         await a.run("return [...app.seen].filter((text) => text !== 'Saved before');"),
       ).toEqual([]);
-      expect(saved()).toEqual(["Saved before"]);
+      expect(await saved(a)).toEqual(["Saved before"]);
     },
   );
 
@@ -485,10 +487,10 @@ describe("the browser's storage", () => {
     await soon(async () => expect(await a.offered()).toBe("From the old tab"));
     old("From the old tab, more");
     await soon(async () => expect(await a.offered()).toBe("From the old tab, more"));
-    expect(saved()).toEqual(["From the new version", "From the old tab, more"]);
+    expect(await saved(a)).toEqual(["From the new version", "From the old tab, more"]);
     await a.send();
     await a.act("reload");
     expect(await a.text()).toBe("");
-    expect(saved()).toEqual(["From the old tab, more"]);
+    expect(await saved(a)).toEqual(["From the old tab, more"]);
   });
 });
