@@ -26,6 +26,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as ServerConfig from "../config.ts";
 import * as Resources from "./FeatureWorkerResources.ts";
 import * as Staging from "./FeatureWorkerStaging.ts";
 
@@ -146,6 +147,101 @@ describe("verified project worker resources", () => {
       }),
     ),
   );
+
+  describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("native code on macOS", () => {
+    const setupEngine = Effect.fn("FeatureWorkerResources.test.setupEngine")(function* () {
+      const { fs, path, sha, root, staging, worker, add, prepare } = yield* setup();
+      const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
+        Effect.provide(ServerConfig.layerTest(root, root)),
+      );
+      const kept = path.join(stateDir, "plugin-worker-stages");
+      const engine = Effect.fnUntraced(function* (text: string) {
+        const bytes = encoder.encode(text);
+        return yield* add("addon", "engine.node.gz", NodeZlib.gzipSync(bytes), {
+          kind: "data",
+          gzip: { size: bytes.length, sha256: yield* sha(bytes) },
+        });
+      });
+      /** One server start: returns the engine path, which stays in use until the scope closes. */
+      const start = Effect.fnUntraced(
+        function* (resource: FeatureProjectWorkerResource) {
+          const prepared = yield* prepare([resource]);
+          return yield* prepared.bind(worker, () => true, yield* Effect.scope).dataPath("addon");
+        },
+        Effect.provide(ServerConfig.layerTest(root, root)),
+      );
+      return { fs, path, root, staging, kept, engine, start };
+    });
+
+    it.live("reuses one verified engine and rewrites anything altered or updated", () =>
+      live(
+        Effect.gen(function* () {
+          const { fs, path, root, kept, engine, start } = yield* setupEngine();
+          let resource = yield* engine("engine one");
+          const file = yield* Effect.scoped(start(resource));
+          expect(file.startsWith(kept + path.sep)).toBe(true);
+          const restart = Effect.fnUntraced(function* (text: string) {
+            expect(yield* Effect.scoped(start(resource))).toBe(file);
+            expect(yield* fs.readFileString(file)).toBe(text);
+            expect((yield* fs.stat(file)).mode & 0o7777).toBe(0o400);
+            expect(yield* fs.readDirectory(path.dirname(file))).toEqual(["engine.node"]);
+            return (yield* fs.stat(file)).ino;
+          });
+          let current = (yield* fs.stat(file)).ino;
+          expect(yield* restart("engine one")).toEqual(current);
+
+          const outside = path.join(root, "outside");
+          yield* fs.writeFileString(outside, "engine one", { mode: 0o400 });
+          const alterations = [
+            fs
+              .chmod(file, 0o600)
+              .pipe(
+                Effect.andThen(fs.writeFileString(file, "engine bad")),
+                Effect.andThen(fs.chmod(file, 0o400)),
+              ),
+            fs.chmod(file, 0o600),
+            // A crash while writing leaves a short file.
+            fs.remove(file).pipe(Effect.andThen(fs.writeFileString(file, "eng", { mode: 0o400 }))),
+            fs.remove(file).pipe(Effect.andThen(fs.symlink(outside, file))),
+            fs.writeFileString(path.join(path.dirname(file), "package.json"), "{}"),
+          ];
+          for (const alter of alterations) {
+            yield* alter;
+            const replaced = yield* restart("engine one");
+            expect(replaced).not.toEqual(current);
+            current = replaced;
+          }
+          resource = yield* engine("engine two");
+          yield* restart("engine two");
+        }),
+      ),
+    );
+
+    it.live("never touches an engine that a running server uses", () =>
+      live(
+        Effect.gen(function* () {
+          const { fs, path, staging, kept, engine, start } = yield* setupEngine();
+          const running = yield* Scope.fork(yield* Effect.scope);
+          const file = yield* start(yield* engine("engine one")).pipe(Scope.provide(running));
+          const stage = path.dirname(path.dirname(file));
+          // Old enough to belong to an uninstalled plugin.
+          yield* fs.utimes(stage, 0, 0);
+          const updated = yield* engine("engine two");
+          const other = yield* start(updated);
+          expect(other.startsWith(staging + path.sep)).toBe(true);
+          expect(yield* fs.readFileString(other)).toBe("engine two");
+          expect(yield* fs.readFileString(file)).toBe("engine one");
+
+          yield* Scope.close(running, Exit.void);
+          // The next start no longer has that plugin.
+          const { gzip: _gzip, ...plain } = updated;
+          yield* start(plain);
+          expect(yield* fs.readDirectory(kept)).toEqual([path.basename(stage)]);
+          expect(yield* fs.readDirectory(stage)).toEqual([]);
+        }),
+      ),
+    );
+  });
 
   it.live("stages a large engine without handing it to the system in one write", () =>
     live(

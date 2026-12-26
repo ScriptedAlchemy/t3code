@@ -18,12 +18,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Digest from "effect/crypto/Digest";
 
+import * as ServerConfig from "../config.ts";
 import * as WorkerStaging from "./FeatureWorkerStaging.ts";
 import { resolvePluginNodeProcess } from "./pluginNodeProcess.ts";
 import * as WorkerProcessStreams from "./workerProcessStreams.ts";
@@ -127,15 +129,24 @@ const make = Effect.gen(function* () {
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const node = yield* resolvePluginNodeProcess();
+  const configuration = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  // Only macOS scans native code by path. It also deletes idle files from the temporary directory,
+  // and refreshing a native file's times there would cost another scan.
+  const keptRoot =
+    platform === "darwin"
+      ? Option.map(configuration, ({ stateDir }) => path.join(stateDir, "plugin-worker-stages"))
+      : Option.none<string>();
+  if (Option.isSome(keptRoot)) yield* WorkerStaging.emptyUnusedStages(keptRoot.value);
   const realPath = (pathname: string) => fs.realPath(pathname).pipe(Effect.mapError(integrity));
 
   const verifiedBytes = Effect.fn("FeatureWorkerResources.verifiedBytes")(
-    function* (filename: string, entry: FeatureProjectWorkerResource) {
+    function* (
+      filename: string,
+      entry: { readonly size: number; readonly sha256: string },
+      allowed: (info: FileSystem.File.Info) => boolean,
+    ) {
       const eligible = (info: FileSystem.File.Info) =>
-        info.type === "File" &&
-        info.size === BigInt(entry.size) &&
-        (info.mode & 0o6000) === 0 &&
-        (entry.kind !== "native-worker" || (info.mode & 0o100) !== 0);
+        info.type === "File" && info.size === BigInt(entry.size) && allowed(info);
       if (!eligible(yield* fs.lstat(filename))) return yield* integrity();
       const file = yield* fs.open(filename, { flag: "r", noFollow: platform !== "win32" });
       if (!eligible(yield* file.stat)) return yield* integrity();
@@ -172,6 +183,7 @@ const make = Effect.gen(function* () {
   const stageResources = Effect.fn("FeatureWorkerResources.stageResources")(function* (
     resourceRoot: string,
     release: FeaturePluginIdentity,
+    workerId: string,
     selected: ReadonlyMap<string, FeatureProjectWorkerResource>,
   ) {
     const resources = new Map<
@@ -186,29 +198,79 @@ const make = Effect.gen(function* () {
       featureResourceDirectory(release.pluginId, release.releaseId),
     );
     if ((yield* realPath(directory)) !== directory) return yield* integrity();
-    const stage = yield* WorkerStaging.stageDirectory().pipe(
+    const source = Effect.fnUntraced(function* (entry: FeatureProjectWorkerResource) {
+      const filename = path.join(directory, entry.path);
+      if ((yield* realPath(filename)) !== filename) return yield* integrity();
+      return yield* verifiedBytes(
+        filename,
+        entry,
+        (info) =>
+          (info.mode & 0o6000) === 0 &&
+          (entry.kind !== "native-worker" || (info.mode & 0o100) !== 0),
+      );
+    });
+    const stagedPath = (entry: FeatureProjectWorkerResource) =>
+      path.join("resources", entry.gzip ? entry.path.slice(0, -3) : entry.path);
+    const stagedMode = (entry: FeatureProjectWorkerResource) =>
+      entry.kind === "native-worker" ? 0o500 : 0o400;
+
+    const write = Effect.fn("FeatureWorkerResources.writeStage")(function* (stage: string) {
+      for (const entry of selected.values()) {
+        const bytes = yield* source(entry);
+        const expansion = entry.gzip;
+        const contents = expansion
+          ? yield* expandFeatureWorkerResource(bytes, expansion).pipe(
+              Effect.provideService(Digest.Digest, digest),
+              Effect.mapError(integrity),
+            )
+          : bytes;
+        const target = path.join(stage, stagedPath(entry));
+        yield* fs.makeDirectory(path.dirname(target), { recursive: true, mode: 0o700 });
+        yield* writeStaged(target, contents, stagedMode(entry));
+      }
+    });
+    const verify = Effect.fn("FeatureWorkerResources.verifyStage")(function* (stage: string) {
+      const expected = new Set<string>();
+      for (const entry of selected.values()) {
+        yield* source(entry);
+        const relative = stagedPath(entry);
+        for (let name = relative; name !== "."; name = path.dirname(name)) expected.add(name);
+        const target = path.join(stage, relative);
+        if ((yield* realPath(target)) !== target) return yield* integrity();
+        yield* verifiedBytes(
+          target,
+          entry.gzip ?? entry,
+          (info) => (info.mode & 0o7777) === stagedMode(entry),
+        );
+      }
+      const found = yield* fs.readDirectory(stage, { recursive: true });
+      if (found.some((name) => !expected.has(name))) return yield* integrity();
+    });
+
+    const temporary = WorkerStaging.stageDirectory().pipe(Effect.tap(write));
+    // macOS scans native code on its first load from a new path, about a second for a large engine.
+    const native = [...selected.values()].some(
+      (entry) => entry.gzip !== undefined || entry.kind === "native-worker",
+    );
+    const stage = yield* (
+      Option.isSome(keptRoot) && native
+        ? Effect.gen(function* () {
+            const worker = yield* encodeEnvelope([release.pluginId, workerId]);
+            const name = yield* digest.digestHex(Digest.sha256, encoder.encode(worker));
+            return yield* WorkerStaging.keptStage({ root: keptRoot.value, name, verify, write });
+          }).pipe(
+            Effect.tapError((cause) =>
+              Effect.logDebug("Staging worker resources for this process only", { cause }),
+            ),
+            Effect.catch(() => temporary),
+          )
+        : temporary
+    ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
     for (const [localId, entry] of selected) {
-      const filename = path.join(directory, entry.path);
-      if ((yield* realPath(filename)) !== filename) return yield* integrity();
-      const bytes = yield* verifiedBytes(filename, entry);
-      const expansion = entry.gzip;
-      const contents = expansion
-        ? yield* expandFeatureWorkerResource(bytes, expansion).pipe(
-            Effect.provideService(Digest.Digest, digest),
-            Effect.mapError(integrity),
-          )
-        : bytes;
-      const target = path.join(
-        stage,
-        "resources",
-        expansion ? entry.path.slice(0, -3) : entry.path,
-      );
-      yield* fs.makeDirectory(path.dirname(target), { recursive: true, mode: 0o700 });
-      yield* writeStaged(target, contents, entry.kind === "native-worker" ? 0o500 : 0o400);
-      resources.set(localId, { declaration: entry, path: target });
+      resources.set(localId, { declaration: entry, path: path.join(stage, stagedPath(entry)) });
     }
     return resources;
   });
@@ -244,7 +306,12 @@ const make = Effect.gen(function* () {
       }
       if (selected.size !== localIds.size) return yield* incompatible();
       const stageScope = yield* Scope.fork(yield* Effect.scope);
-      const resources = yield* stageResources(resourceRoot, release, selected).pipe(
+      const resources = yield* stageResources(
+        resourceRoot,
+        release,
+        declaration.localId,
+        selected,
+      ).pipe(
         Scope.provide(stageScope),
         Effect.onError((cause) => Scope.close(stageScope, Exit.failCause(cause))),
       );
