@@ -156,7 +156,7 @@ rs.mock("../../state/use-atom-query-runner", () => ({
 }));
 rs.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
 rs.mock("../../state/presentation", () => ({
-  useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
+  useEnvironmentConnection: () => ({ isReady: true, connection: null }),
 }));
 rs.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
 rs.mock("../../state/sourceControl", () => ({

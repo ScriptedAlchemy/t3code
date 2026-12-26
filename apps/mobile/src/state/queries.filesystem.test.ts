@@ -28,9 +28,9 @@ rs.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));
 rs.mock("./presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: state.phase, error: null } },
+    connection: { phase: state.phase, error: null },
   }),
 }));
 rs.mock("./pull-requests", () => ({ composerPullRequests: {} }));

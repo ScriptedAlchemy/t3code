@@ -40,6 +40,7 @@ import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
+import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
@@ -212,6 +213,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
   if (!canOperate(job.environmentId)) {
     return yield* failUpload(job, msg("This connection cannot upload attachments."));
   }
+  let file = job.image.file;
   if (job.persistedAttachmentId) {
     const verification = yield* verifyPersistedAttachmentUpload({
       registry: appAtomRegistry,
@@ -228,7 +230,10 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
       stampDraftFileUpload(job, job.persistedAttachmentId);
       return job.persistedAttachmentId;
     }
-    if (verification.status === "missing" && !job.image.file && job.image.type === "file") {
+    if (verification.status === "missing" && !file && job.image.type === "file") {
+      file = yield* Effect.promise(() => readVoiceRecording(job.image));
+    }
+    if (verification.status === "missing" && !file && job.image.type === "file") {
       const draftTarget = resolveCurrentFileDraftTarget(job);
       if (
         draftTarget !== undefined &&
@@ -246,7 +251,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
         return yield* attachmentUploadError(translatableError(msg("Uploaded file expired.")));
       }
     }
-    if (verification.status === "failed" || !job.image.file) {
+    if (verification.status === "failed" || !file) {
       // Failed-state ids get deleted on retry/release; exclude persisted ids after transient verification failure.
       return yield* failUpload(
         job,
@@ -264,7 +269,9 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
           (supportedMimeType) => supportedMimeType === job.image.mimeType.toLowerCase(),
         );
   if (!mimeType) return yield* failUpload(job, msg("Unsupported image type"));
-  const file = job.image.file;
+  if (!file && job.image.type === "file") {
+    file = yield* Effect.promise(() => readVoiceRecording(job.image));
+  }
   if (!file) return yield* failUpload(job, msg("Original file is no longer available"));
   if (!canOperate(job.environmentId)) {
     return yield* failUpload(job, msg("This connection cannot upload attachments."));
@@ -618,7 +625,11 @@ export async function refreshExpiredAttachmentUploads(input: {
       // The user may have removed or replaced the attachment while verification was in flight.
       if (readAttachmentUpload(image.id) !== upload) return;
       if (verification.status === "verified") return;
-      if (verification.status === "missing" && image.file) {
+      if (
+        verification.status === "missing" &&
+        (image.file || (image.type === "file" && (await readVoiceRecording(image)) !== null))
+      ) {
+        if (readAttachmentUpload(image.id) !== upload) return;
         clearUploadState(image.id);
         startAttachmentUpload({
           environmentId: input.environmentId,
@@ -669,6 +680,7 @@ export function getUploadedAttachments(input: {
 export function releaseDraftAttachment(
   attachment: ComposerImageAttachment | ComposerFileAttachment,
 ): void {
+  if (attachment.type === "file") forgetVoiceRecording(attachment.name);
   if (
     attachment.type === "file" &&
     attachment.uploadedAttachmentId !== undefined &&

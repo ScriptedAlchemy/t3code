@@ -3877,22 +3877,24 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           return {
             ...(agent === undefined ? {} : { agent }),
             ...(variant === undefined ? {} : { variant }),
-            system: [
-              t3OrchestrationSystemPrompt(
-                mcpSession !== undefined,
-                mcpSession?.capabilities?.has("device") === true,
-                mcpSession?.capabilities?.has("preview") === true,
-              ),
-              mcpSession === undefined ? undefined : OPENCODE_NATIVE_CHILD_INSTRUCTIONS,
-              buildRuntimeInstructions({
-                harness: "OpenCode",
-                model: turn.modelSelection.model,
-                agentFeedback: mcpSession === undefined ? "off" : turn.agentFeedback,
-                runtimePolicy: turn.runtimePolicy,
-              }),
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
+            system: (variant: string | undefined) =>
+              [
+                t3OrchestrationSystemPrompt(
+                  mcpSession !== undefined,
+                  mcpSession?.capabilities?.has("device") === true,
+                  mcpSession?.capabilities?.has("preview") === true,
+                ),
+                mcpSession === undefined ? undefined : OPENCODE_NATIVE_CHILD_INSTRUCTIONS,
+                buildRuntimeInstructions({
+                  harness: "OpenCode",
+                  model: turn.modelSelection.model,
+                  reasoningEffort: variant,
+                  agentFeedback: mcpSession === undefined ? "off" : turn.agentFeedback,
+                  runtimePolicy: turn.runtimePolicy,
+                }),
+              ]
+                .filter(Boolean)
+                .join("\n\n"),
           };
         });
 
@@ -3900,9 +3902,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const submitPrompt = Effect.fn("OpenCode.submitPrompt")(function* (
           state: OpenCodeThreadState,
           turn: ActiveOpenCodeTurn,
-          inputPayload: Parameters<typeof client.session.promptAsync>[0] & {
+          inputPayload: Omit<Parameters<typeof client.session.promptAsync>[0], "system"> & {
             messageID: string;
             sessionID: string;
+            // Built from the variant actually sent, which drops one the catalog does not list.
+            system: (variant: string | undefined) => string;
           },
           abortController: AbortController,
           messageText: string,
@@ -3917,7 +3921,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               }
               return send(requestSignal);
             };
-          const { variant, ...payloadWithoutVariant } = inputPayload;
+          const { variant, system, ...payloadWithoutVariant } = inputPayload;
           const selectedVariant = yield* OpenCodeRuntime.resolveOpenCodeVariant(
             client,
             inputPayload.model,
@@ -3927,6 +3931,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           );
           const payload = {
             ...payloadWithoutVariant,
+            system: system(selectedVariant),
             ...(selectedVariant === undefined ? {} : { variant: selectedVariant }),
           };
           const match = messageText.trim().match(/^\/(\S+)(?:\s+([\s\S]*))?$/);

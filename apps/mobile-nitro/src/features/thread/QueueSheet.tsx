@@ -38,11 +38,13 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
+  isQueuedRunEditSaving,
   removeQueuedRun,
   reorderQueuedRun,
   resumeQueue,
   sendQueuedRunNow,
   useQueuedRunEdit,
+  useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -110,6 +112,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
+  const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
@@ -145,7 +148,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       return;
     }
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -263,7 +266,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
             (canSteer || (workflow?.canSendNow ?? false)) &&
             !isEditing;
           const canEdit =
-            !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
+            !busy &&
+            !savingEdit &&
+            !isEditing &&
+            context?.guest === undefined &&
+            editBlockedReason === null;
           const presentation = message ? resolveUserMessagePresentation(message) : null;
           const attribution = presentation?.attribution ?? null;
           const displayText = queuedDisplayText(

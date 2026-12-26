@@ -24,7 +24,7 @@ About 80 conflicts is a reviewable step. Merge one step before starting the next
 4. Resolve the rest with `git checkout --conflict=diff3 -- <file>`. Compare each side with the base and keep both intents. When the fork moved the code, port upstream's change to its new home.
 5. Renumber migrations as described below.
 6. Install dependencies, then type check. Cleanly merged tests that use old Vitest APIs only show up here.
-7. Run every test file the merge changed, and rerun failures alone before calling them load. Some conflicts compile: in the first step, a rule for confirming steers and a lazy import failed only in tests.
+7. Run every test file the merge changed, and rerun failures alone before calling them load. A package without its own `rstack.config.ts` needs `-c ../../rstack.config.ts`, or its tests miss their setup files. Some conflicts compile: in the first step, a rule for confirming steers and a lazy import failed only in tests.
 
 Land the pull request with a merge commit. Squashing or rebasing drops upstream's commits from the history, and the next step then repeats every conflict.
 
@@ -47,3 +47,4 @@ A file without conflicts can still be wrong. Look at these every time:
 - `.github/`: this fork publishes nightly only, so take no stable release triggers.
 - Code both sides fixed separately, such as the service launcher's backup checks. Keep one check for each failure.
 - Callers of functions the fork gave extra parameters, such as the pstack skills argument.
+- Reads that upstream narrows. Its callers are updated to match, but the fork's are not. In the third step the turn start context began leaving out completed runs, and the fork's context restarts and plugin session transitions would have stopped without an error.

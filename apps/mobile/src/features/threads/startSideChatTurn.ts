@@ -83,9 +83,9 @@ export async function startSideChatTurn<E>(input: {
       runtimeMode,
       interactionMode,
       createdAt,
-      // The server confirms a resent command id from its receipt, so a lost reply cannot
-      // restore a question it already accepted.
-      resendUntilAnswered: true,
+      // A replay after a lost reply could run under permissions another client raised since, so the
+      // saved delivery asks the server what arrived instead.
+      resendAfterSocketLoss: false,
     },
   });
   return result._tag === "Failure" ? ({ step: "message", result } as const) : null;

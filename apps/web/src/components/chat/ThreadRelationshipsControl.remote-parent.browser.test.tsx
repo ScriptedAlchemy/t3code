@@ -52,7 +52,7 @@ rs.mock(import("../../state/entities"), () => ({
 }));
 rs.mock(import("../../state/environments"), () => ({
   ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
-  useEnvironment: (() => ({ label: "Linked" })) as never,
+  useEnvironmentLabel: () => "Linked",
 }));
 rs.mock(import("../ui/toast"), () => {
   const actual = {

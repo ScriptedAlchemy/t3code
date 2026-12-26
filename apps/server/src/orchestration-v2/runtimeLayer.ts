@@ -480,6 +480,7 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
 export const layerProduction = Layer.mergeAll(
+  layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(
     Layer.provide(Layer.merge(layerWorktreeBranchesProvided, ProjectionStore.layer)),
   ),

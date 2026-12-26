@@ -162,6 +162,9 @@ export function useSideChat(input: {
     // Drops the empty side chat a failed start leaves behind; one that got its message stays.
     const discard = () => {
       unconfirmedForks.write(threadRef, null);
+      // A recovered fork may belong to another client even if it still has no messages.
+      const shell = readTarget(targetThreadId);
+      if (reused !== null || (shell && shell.archivedAt !== null)) return;
       void deleteThread({
         environmentId: threadRef.environmentId,
         input: { threadId: targetThreadId, onlyIfUnused: true },
@@ -175,10 +178,9 @@ export function useSideChat(input: {
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
       return false;
     }
-    const sideChat = readThreadShell(targetRef);
-    if (sideChat === null) {
+    const sideChat = readTarget(targetThreadId);
+    if (sideChat === null || sideChat.archivedAt !== null) {
       input.onError(m(msg("The side chat is no longer available.")));
-      discard();
       return false;
     }
     // A reused side chat not yet loaded at the retry may turn out to have its own run.
@@ -231,9 +233,9 @@ export function useSideChat(input: {
               runtimeMode,
               interactionMode,
               createdAt: new Date().toISOString(),
-              // The server confirms a resent command id from its receipt, so a lost reply cannot
-              // restore a question it already accepted.
-              resendUntilAnswered: true,
+              // A replay after a lost reply could run under permissions another client raised since, so the
+              // saved delivery asks the server what arrived instead.
+              resendAfterSocketLoss: false,
             },
           }),
         onDelivery,

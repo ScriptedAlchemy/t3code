@@ -79,7 +79,8 @@ rs.mock("../state/entities", () => ({
 }));
 rs.mock("../state/threadWorkspace", () => ({
   openThreadWorkspaceDialog: () => recordEffect("move-workspace"),
-  readCanMoveThreadWorkspace: (environmentId: string) => state.granted.has(environmentId),
+  canMoveThreadWorkspace: ({ environmentId }: { environmentId: string }) =>
+    state.granted.has(environmentId),
 }));
 rs.mock("../state/threadHandoff", () => ({
   openThreadHandoffDialog: () => {},

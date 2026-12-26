@@ -25,9 +25,9 @@ rs.mock("~/state/session", () => ({
 }));
 
 rs.mock("~/state/presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: authorizationMocks.phase, error: null } },
+    connection: { phase: authorizationMocks.phase, error: null },
   }),
 }));
 

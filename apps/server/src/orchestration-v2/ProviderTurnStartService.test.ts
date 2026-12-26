@@ -259,6 +259,7 @@ function startWithMissingWorktree(
                   childThreadId,
                   providerThreadId,
                 })),
+              omittedCompletedRuns: false,
               hasConversation: projection.messages.some(
                 (m) =>
                   m.role === "user" &&
@@ -1473,6 +1474,7 @@ function makeLocalCommandHarness(input: {
           childThreadId,
           providerThreadId,
         })),
+      omittedCompletedRuns: false,
       hasConversation: projection.messages.some(
         (m) =>
           m.role === "user" &&
@@ -3570,6 +3572,25 @@ effectIt.effect(
       expect(harness.checks.slice(1)).toHaveLength(3);
       expect(harness.checks.slice(1).every((sequence) => sequence !== undefined)).toBe(true);
     }),
+);
+
+effectIt.effect("offers a transition when the start context omits completed runs", () =>
+  Effect.gen(function* () {
+    const harness = transitionHarness();
+    const read = harness.getTurnStartContext.getMockImplementation()!;
+    harness.getTurnStartContext.mockImplementation(() =>
+      read().pipe(
+        Effect.map((context) => ({
+          ...context,
+          runs: context.runs.filter((run) => run.status !== "completed"),
+          omittedCompletedRuns: true,
+        })),
+      ),
+    );
+    yield* harness.start;
+    expect(harness.prepare).toHaveBeenCalledOnce();
+    expect(harness.checks.slice(1).every((sequence) => sequence !== undefined)).toBe(true);
+  }),
 );
 
 effectIt.effect("refuses a retired transition before dispatch to the replacement", () =>

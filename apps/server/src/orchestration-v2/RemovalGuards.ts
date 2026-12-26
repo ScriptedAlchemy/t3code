@@ -3,6 +3,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   ProjectId,
+  type RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -141,8 +142,9 @@ export const refuseRemovedFiles = Effect.fn("RemovalGuards.refuseRemovedFiles")(
  * `read` holds threads this transaction has already read. An event that leaves one of them live in
  * its project enters nothing and brings nothing back, so it needs no lookup.
  */
-export const refuseRemovedTargets = Effect.fnUntraced(function* (
+export const refuseRemovedTargets = Effect.fnUntraced(function* <E, R>(
   storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+  isRunShownByLiveFork: (threadId: ThreadId, runId: RunId) => Effect.Effect<boolean, E, R>,
   read: ReadonlyArray<Pick<OrchestrationV2AppThread, "id" | "projectId" | "deletedAt">> = [],
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -180,7 +182,12 @@ export const refuseRemovedTargets = Effect.fnUntraced(function* (
     // Built from a read before the deletion, it would bring the thread back without its content.
     if (state!.thread === 1 && !created)
       return yield* new RemovedTargetError({ threadId: thread.id, target: "thread" });
-    if (state!.source === 1)
+    // A live fork keeps the deleted source's history through the runs it shows.
+    if (
+      state!.source === 1 &&
+      forkedFrom !== null &&
+      !(yield* isRunShownByLiveFork(forkedFrom.threadId, forkedFrom.runId))
+    )
       return yield* new RemovedTargetError({ threadId: thread.id, target: "fork-source" });
   }
 });

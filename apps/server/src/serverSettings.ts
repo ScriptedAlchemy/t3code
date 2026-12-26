@@ -526,6 +526,8 @@ export class ServerSettingsService extends Context.Service<
       options?: {
         readonly allowThreadPolicyDefaultChanges?: boolean;
         readonly preserveSavedPluginModelChoices?: boolean;
+        /** Checked against the latest settings under the write lock; false writes nothing. */
+        readonly guard?: (current: ServerSettings) => boolean;
       },
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
@@ -599,24 +601,29 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
 
   const updateTestSettings = (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-    options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
+    options?: {
+      readonly allowThreadPolicyDefaultChanges?: boolean;
+      readonly guard?: (current: ServerSettings) => boolean;
+    },
     intent?: SecretUseWriteIntent,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
-      Ref.get(currentSettingsRef).pipe(
-        Effect.flatMap((current) =>
-          update(current).pipe(
-            Effect.flatMap(normalizeServerSettings),
-            Effect.tap((next) =>
-              refuseThreadPolicyDefaultChange(current, next, "test settings", options),
-            ),
+      Effect.gen(function* () {
+        const current = yield* Ref.get(currentSettingsRef);
+        if (options?.guard && !options.guard(current))
+          return resolveTextGenerationProvider(current);
+        const next = yield* update(current).pipe(
+          Effect.flatMap(normalizeServerSettings),
+          Effect.tap((settings) =>
+            refuseThreadPolicyDefaultChange(current, settings, "test settings", options),
           ),
-        ),
-        Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        Effect.map(resolveTextGenerationProvider),
-        Effect.tap((resolved) => Effect.sync(() => secretUseRevisions.observe(resolved, intent))),
-        Effect.tap((resolved) => PubSub.publish(changesPubSub, resolved)),
-      ),
+        );
+        yield* Ref.set(currentSettingsRef, next);
+        const resolved = resolveTextGenerationProvider(next);
+        secretUseRevisions.observe(resolved, intent);
+        yield* PubSub.publish(changesPubSub, resolved);
+        return resolved;
+      }),
     );
 
   return {
@@ -2097,7 +2104,10 @@ const make = Effect.gen(function* () {
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-    options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
+    options?: {
+      readonly allowThreadPolicyDefaultChanges?: boolean;
+      readonly guard?: (current: ServerSettings) => boolean;
+    },
     mutation?: ProviderInstanceMutation,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
@@ -2110,6 +2120,11 @@ const make = Effect.gen(function* () {
             operation: "read-file",
             fault: { reason, ...(setting === undefined ? {} : { setting }) },
           });
+        }
+        if (options?.guard) {
+          // Stored settings contain redaction markers in place of the credentials being compared.
+          const snapshot = yield* getMaterializedSettings;
+          if (!options.guard(snapshot)) return snapshot;
         }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.

@@ -11,6 +11,7 @@ const CLI_ONLY_COMMANDS = [
   "browser",
   "project",
   "thread",
+  "usage",
   "feedback",
   "workflow",
   "up",

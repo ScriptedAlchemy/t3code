@@ -347,6 +347,27 @@ it.effect("saving a project keeps a policy saved after the save began", () =>
   ),
 );
 
+it.effect("preserves a concurrent MCP override when saving project settings", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projectId = ProjectId.make("project:mcp-race");
+    const addMcp = settings.updateProjectMcpServer(projectId, "docs", { enabled: false });
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        getSettings: settings.getSettings.pipe(Effect.tap(() => addMcp)),
+        updateSettings: (patch) => addMcp.pipe(Effect.andThen(settings.updateSettings(patch))),
+      }),
+    );
+    const cmd = (suffix: string) => CommandId.make(`command:mcp-race:${suffix}`);
+    yield* service.create({ commandId: cmd("c"), projectId, title: "MCP", workspaceRoot: "/w" });
+    yield* service.update({ commandId: cmd("u"), projectId, autoPull: true });
+    assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+      defaultAutoPull: true,
+      mcpServers: { docs: { enabled: false } },
+    });
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
   service: ProjectService.ProjectService["Service"],
   projectId: ProjectId,

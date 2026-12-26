@@ -152,8 +152,8 @@ rs.mock(import("../../state/peerLinks"), () => ({
 }));
 rs.mock(import("../../state/environments"), () => ({
   ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
-  useEnvironment: ((id: EnvironmentId | null) =>
-    id === environmentId ? { environmentId, label: "Laptop" } : null) as never,
+  useEnvironmentLabel: ((id: EnvironmentId | null) =>
+    id === environmentId ? "Laptop" : null) as never,
 }));
 // The run detail is the Runs view's own; here only where it shows and how it comes back matters.
 rs.mock(import("./WorkflowRunFeed"), () => ({
