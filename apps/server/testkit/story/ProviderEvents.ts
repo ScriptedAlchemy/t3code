@@ -1026,7 +1026,9 @@ export const ProviderEvents = {
               ...input,
             },
           ],
-          ...(input.status === "pending" && !input.declined
+          // Stop can settle the steer before the adapter reports it dropped.
+          ...((input.status === "pending" && !input.declined) ||
+          (input.status === "cancelled" && steer.status === "cancelled")
             ? {}
             : {
                 ingested: (event) =>

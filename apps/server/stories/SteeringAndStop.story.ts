@@ -1012,6 +1012,15 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.emit(Provider.steerUpdated(target, { status: "cancelled" })),
       Story.emit(Provider.turnCompleted(target)),
 
+      Story.projection(target, (p) => {
+        assert.lengthOf(
+          p.turnItems.filter(
+            (item) =>
+              item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+          ),
+          1,
+        );
+      }),
       Story.turnStarts(sender, /Review the README/),
     );
   });
