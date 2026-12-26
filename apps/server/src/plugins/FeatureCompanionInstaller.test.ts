@@ -5,7 +5,10 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DesktopBackendBootstrap } from "@t3tools/contracts/desktopBootstrap";
 import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
 import type { FeatureDependencyDefinition } from "@t3tools/plugin-api/feature-dependency-plan";
-import { selectCompanionVariant } from "@t3tools/plugin-api/feature-installation";
+import {
+  selectCompanionVariant,
+  verifyInstalledCompanionArtifact,
+} from "@t3tools/plugin-api/feature-installation";
 import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
@@ -850,6 +853,28 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(
             (yield* service.enable(source, badExpansion.pin).pipe(Effect.flip)).message,
           ).toMatch(/Expanded worker resource/);
+          // Reads of installed files skip the expansion, but still hash its compressed bytes.
+          const variant = yield* onCompanionHost(
+            selectCompanionVariant(
+              yield* fs.readFile(path.join(source, "federation-artifacts.json")),
+            ),
+          );
+          const data = path.join(badExpansion.artifact, "files", badExpansion.resources, "data.gz");
+          for (const file of (yield* fs.readDirectory(badExpansion.artifact, {
+            recursive: true,
+          })).map((name) => path.join(badExpansion.artifact, name))) {
+            if ((yield* fs.lstat(file)).type === "File") yield* fs.chmod(file, 0o444);
+          }
+          const read = verifyInstalledCompanionArtifact(badExpansion.artifact, variant);
+          expect((yield* read).files.size).toBe(6);
+          yield* fs.chmod(data, 0o644);
+          const bytes = yield* fs.readFile(data);
+          bytes[bytes.length - 1]! ^= 1;
+          yield* fs.writeFile(data, bytes);
+          yield* fs.chmod(data, 0o444);
+          expect((yield* read.pipe(Effect.flip)).message).toBe(
+            "Artifact file size or SHA-256 differs from inventory.",
+          );
           const corrupt = yield* writeCompanion(source, { hosted: true, releaseId: "corrupt" });
           yield* fs.writeFileString(
             path.join(corrupt.artifact, "files", "web", "remoteEntry.js"),
