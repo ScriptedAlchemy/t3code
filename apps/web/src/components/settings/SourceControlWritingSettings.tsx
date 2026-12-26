@@ -469,10 +469,16 @@ export function SourceControlWritingSettingsSection() {
                         return;
                       }
                       if (initialReviewGuideSelection === undefined) return;
-                      const reason = reviewGuideModelDisabledReason(
-                        initialReviewGuideSelection.instanceId,
-                        initialReviewGuideSelection.model,
-                      );
+                      const seed = separateModelSeed({
+                        key: "reviewGuideModelSelection",
+                        targets,
+                        source: target,
+                        settings,
+                        providers: projectAgentProviders,
+                        entries: instanceEntries,
+                        preferred: initialReviewGuideSelection,
+                      });
+                      const reason = reviewGuideModelDisabledReason(seed.instanceId, seed.model);
                       if (reason) {
                         toastManager.add({
                           type: "error",
@@ -483,9 +489,9 @@ export function SourceControlWritingSettingsSection() {
                       }
                       updateSettings({
                         reviewGuideModelSelection: createModelSelection(
-                          initialReviewGuideSelection.instanceId,
-                          initialReviewGuideSelection.model,
-                          initialReviewGuideSelection.options,
+                          seed.instanceId,
+                          seed.model,
+                          seed.options,
                         ),
                       });
                     }}

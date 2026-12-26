@@ -535,7 +535,7 @@ it("copies every row of a long file after select all inside its diff", async () 
   using context = setup("origin/orphan");
   const diff = await renderLongFileDiff(context, "select-all.sql");
   await using _screen = diff.screen;
-  await asLocator(diff.row(2)!).click();
+  await page.getByText(longFileLines[1]!, { exact: true }).click();
   await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}");
   expect(await diff.copiedRows()).toEqual(longFileLines);
 });
@@ -544,7 +544,7 @@ it("copies a selection whose first row has scrolled out of the mounted rows", as
   using context = setup("origin/orphan");
   const diff = await renderLongFileDiff(context, "scrolled-selection.sql");
   await using _screen = diff.screen;
-  await asLocator(diff.row(1)!).click();
+  await page.getByText(longFileLines[0]!, { exact: true }).click();
   const last = diff.row(20)!;
   const selected = new Promise((resolve) =>
     document.addEventListener("selectionchange", resolve, { once: true }),
