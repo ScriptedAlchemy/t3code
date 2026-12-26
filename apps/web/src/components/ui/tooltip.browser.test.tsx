@@ -257,7 +257,7 @@ it("waits for the pointer to move before opening on a trigger that appears under
     await screen.getByRole("button", { name: "Cite" }).click();
     const save = screen.container.querySelector("button")!;
     expect(save.textContent).toBe("Save");
-    expect(save.matches(":hover")).toBe(true);
+    await rs.waitFor(() => expect(save.matches(":hover")).toBe(true));
     await act(() => rs.advanceTimersByTime(1_000));
     expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
   }
