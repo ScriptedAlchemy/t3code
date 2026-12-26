@@ -1,11 +1,11 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, useMessages } from "gt-react";
 import { PuzzleIcon, SettingsIcon } from "lucide-react";
 
 import { getUiComposition, useUiComposition } from "../federation/uiComposition";
-import { composerRequiresModifier } from "../composer-logic";
 import { useClientSettings } from "../hooks/useSettings";
 import { shortcutContextForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";

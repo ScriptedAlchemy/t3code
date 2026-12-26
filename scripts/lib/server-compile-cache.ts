@@ -6,6 +6,7 @@ import * as NodeModule from "node:module";
 import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 import * as NodeURL from "node:url";
+import { enableRuntimeCompileCache } from "./compile-cache.ts";
 
 export const MAX_WINDOWS_CACHE_MODULES = 128;
 
@@ -53,6 +54,7 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       manifest.entries.length === 0
     )
       return false;
+    let checkExisting = false;
     for (const entry of manifest.entries) {
       if (
         typeof entry?.module !== "string" ||
@@ -69,11 +71,15 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
         active,
         cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module), entry.esm),
       );
+      if (checkExisting && NodeFS.existsSync(destination)) continue;
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
         if (process.platform === "win32") NodeFS.linkSync(source, destination);
         else NodeFS.symlinkSync(source, destination);
-      } catch {}
+      } catch {
+        // Once a link already exists, check the remaining destinations before trying to create them.
+        checkExisting = true;
+      }
       if (!NodeFS.existsSync(destination)) return false;
     }
     return true;
@@ -148,8 +154,7 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
       Reflect.set(globalThis, Symbol.for("t3code.serverCacheDirectory"), directory);
       return false;
     }
-    const result = NodeModule.enableCompileCache({ directory, portable: true });
-    if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED) return false;
+    if (!enableRuntimeCompileCache(cacheRoot, directory)) return false;
     Reflect.set(globalThis, Symbol.for("t3code.preparedServerCache"), true);
     return true;
   } catch {
@@ -169,7 +174,9 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED)
     throw new Error("Cannot enable release compile cache");
   const files = NodeFS.readdirSync(dist);
-  const cli = files.find((file) => /^binCli-.*\.mjs$/.test(file));
+  const clis = files.filter((file) => /^binCli-.*\.mjs$/.test(file));
+  if (clis.length > 1) throw new Error("Ambiguous bundled CLI entry");
+  const cli = clis[0];
   if (!cli) throw new Error("Missing bundled server CLI");
   const servers = files.filter((file) => /^server-.*\.mjs$/.test(file));
   if (servers.length > 1) throw new Error("Ambiguous bundled server entry");

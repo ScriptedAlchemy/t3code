@@ -1,9 +1,12 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
@@ -209,16 +212,46 @@ const migrationEntries = [
   [182, "WorkflowRunsParentWaitIndex", migrationProgram("core", 182)],
   [183, "LiveRunForkIndex", migrationProgram("core", 183)],
   [184, "ProjectSettledThreadsIndex", migrationProgram("core", 184)],
+  [185, "TimelineHistoryReadIndexes", migrationProgram("core", 185)],
+  [186, "LegacyCommandReceiptsIndex", migrationProgram("core", 186)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
-// Each of these scans or rewrites every turn item, event, or message: 163 took 38s on a 10 GB
-// database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
+// Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 78, 79, 80, 82, 98, 99, 102, 103, 105, 109, 111, 112, 122, 153, 156, 158, 163,
-  173,
+  173, 177, 185,
 ]);
+
+// The item and event scans that a sequential read ahead of SQLite speeds up.
+const PREFETCHED_MIGRATION_IDS: ReadonlySet<number> = new Set([163, 173, 177]);
+
+// On cold APFS files, skipping overflow pages defeats read-ahead during the item and event scans.
+// Read sequentially alongside SQLite. Closing a second descriptor in this process would release
+// SQLite's POSIX locks, so a scoped child does the read and discards the bytes.
+const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(function* () {
+  if ((yield* HostProcess.Platform) !== "darwin") return;
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  if (Option.isNone(spawner)) return;
+  const sql = yield* SqlClient.SqlClient;
+  const [db] = yield* sql<{ file: string; bytes: number }>`
+    SELECT file, page_count * page_size AS bytes
+    FROM pragma_database_list, pragma_page_count, pragma_page_size
+    WHERE name = 'main'
+  `;
+  const MiB = 1024 * 1024;
+  if (!db?.file || db.bytes < 128 * MiB) return;
+  const totalMemory = yield* HostProcess.TotalMemoryBytes;
+  const blocks = Math.floor(totalMemory() / 2 / MiB);
+  yield* spawner.value.spawn(
+    ChildProcess.make("/bin/dd", [`if=${db.file}`, "of=/dev/null", "bs=1m", `count=${blocks}`], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    }),
+  );
+}, Effect.ignore);
 
 const FIRST_V2_MIGRATION_ID = 55;
 const manifestNames = new Map<number, string>(migrationManifest);
@@ -319,6 +352,8 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   182,
   183,
   184,
+  185,
+  186,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(
@@ -661,6 +696,14 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
   yield* Effect.gen(function* () {
+    if (
+      latestRecordedId > 0 &&
+      pending.some(
+        ({ entry: [id], table }) => table !== federationTable && PREFETCHED_MIGRATION_IDS.has(id),
+      )
+    ) {
+      yield* prefetchMigrationPages();
+    }
     for (const [index, { entry, table }] of pending.entries()) {
       const [id, name, load] = entry;
       const step = {
@@ -693,6 +736,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
       executedMigrations.push(...applied);
     }
   }).pipe(
+    Effect.scoped,
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);

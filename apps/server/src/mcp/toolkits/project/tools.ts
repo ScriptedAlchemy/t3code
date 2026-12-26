@@ -163,7 +163,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Create one top-level thread, binding workspace before its first turn. Task in message. Inherit project/model/modes if omitted (outside threads give projectId or scratch); modes cannot exceed yours. A clientRequestId names one request for good. Follow via t3_thread_read or t3_thread_wait; cite its link.",
+    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. A `clientRequestId` names one request for good: reuse it to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -242,6 +242,7 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
     ThreadImportService.ThreadImportService,
     ProviderRegistry.ProviderRegistry,
     HandoffImport.HandoffImport,
+    ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
   ],

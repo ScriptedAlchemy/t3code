@@ -182,6 +182,8 @@ import m181 from "./Migrations/181_FreshContextRunIndex.ts";
 import m182 from "./Migrations/182_WorkflowRunsParentWaitIndex.ts";
 import m183 from "./Migrations/183_LiveRunForkIndex.ts";
 import m184 from "./Migrations/184_ProjectSettledThreadsIndex.ts";
+import m185 from "./Migrations/185_TimelineHistoryReadIndexes.ts";
+import m186 from "./Migrations/186_LegacyCommandReceiptsIndex.ts";
 import f134 from "./FederationMigrations/134_FeaturePluginState.ts";
 import f135 from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import f136 from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
@@ -393,6 +395,8 @@ export const core = new Map([
   [182, m182],
   [183, m183],
   [184, m184],
+  [185, m185],
+  [186, m186],
 ]);
 
 export const federation = new Map([

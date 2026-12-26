@@ -5,7 +5,6 @@ import {
   RelayConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import type * as Effect from "effect/Effect";
 import {
   EnvironmentId,
   type EnvironmentSpeechModel,
@@ -36,28 +35,18 @@ rs.mock(import("../../state/session"), { spy: true });
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
 rs.mock("../../connection/runtime", () => {
-  const [{ ManagedRelay }, rpc, { Atom }, Context, Effect, Layer] = [
+  const [{ ManagedRelay }, rpc, { RemoteEnvironmentAuthorization }, { Atom }, Effect, Layer] = [
     rs.requireActual<typeof import("@t3tools/client-runtime/relay")>(
       "@t3tools/client-runtime/relay",
     ),
     rs.requireActual<typeof import("@t3tools/client-runtime/rpc")>("@t3tools/client-runtime/rpc"),
+    rs.requireActual<typeof import("@t3tools/client-runtime/authorization")>(
+      "@t3tools/client-runtime/authorization",
+    ),
     rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity"),
-    rs.requireActual<typeof import("effect/Context")>("effect/Context"),
     rs.requireActual<typeof import("effect/Effect")>("effect/Effect"),
     rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
   ];
-  type AuthorizedHttp =
-    import("@t3tools/client-runtime/authorization").AuthorizedRemoteHttpEnvironment;
-  // Services resolve by key, and client-runtime does not export this one.
-  class RemoteEnvironmentAuthorization extends Context.Service<
-    RemoteEnvironmentAuthorization,
-    {
-      readonly authorizeDpopHttp: (input: {
-        readonly expectedEnvironmentId: AuthorizedHttp["environmentId"];
-      }) => Effect.Effect<AuthorizedHttp>;
-    }
-    // oxlint-disable-next-line effecttsgo/deterministic-keys -- the key must equal client-runtime's unexported service key so this fake resolves in its place
-  >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
   return {
     connectionAtomRuntime: Atom.runtime(
       Layer.mergeAll(
@@ -66,7 +55,7 @@ rs.mock("../../connection/runtime", () => {
           thumbprint: Effect.succeed("thumbprint"),
           createProof: () => Effect.succeed("proof"),
         }),
-        Layer.succeed(RemoteEnvironmentAuthorization, {
+        Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
           authorizeDpopHttp: ({ expectedEnvironmentId }) =>
             Effect.succeed({
               environmentId: expectedEnvironmentId,

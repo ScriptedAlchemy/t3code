@@ -346,23 +346,30 @@ export function buildReviewSubmission(input: {
   readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
   readonly expectedHeadSha?: string | undefined;
 }): typeof ReviewSubmissionSchema.Type {
+  const comments = new Map<string, (typeof ReviewSubmissionSchema.Type)["comments"][number]>();
+  for (const comment of input.comments) {
+    const end = gitHubReviewPosition(comment.position);
+    const start =
+      comment.startPosition === undefined ? null : gitHubReviewPosition(comment.startPosition);
+    // GitHub refuses a start that is the end itself, so a one-line range is sent as one line.
+    const ranged = start !== null && (start.line !== end.line || start.side !== end.side);
+    const anchor = {
+      path: comment.path,
+      ...(ranged ? { start_line: start.line, start_side: start.side } : {}),
+      ...end,
+    };
+    // GitHub answers 500 when one review holds two comments at the same position, so drafts
+    // sharing a position (range start included) are sent as one comment.
+    const key = JSON.stringify(anchor);
+    const previous = comments.get(key);
+    const body = previous === undefined ? comment.body : `${previous.body}\n\n${comment.body}`;
+    comments.set(key, { ...anchor, body });
+  }
   return {
     ...(input.expectedHeadSha === undefined ? {} : { commit_id: input.expectedHeadSha }),
     event: REVIEW_EVENTS[input.verdict],
     body: input.body,
-    comments: input.comments.map((comment) => {
-      const end = gitHubReviewPosition(comment.position);
-      const start =
-        comment.startPosition === undefined ? null : gitHubReviewPosition(comment.startPosition);
-      // GitHub refuses a start that is the end itself, so a one-line range is sent as one line.
-      const ranged = start !== null && (start.line !== end.line || start.side !== end.side);
-      return {
-        path: comment.path,
-        ...(ranged ? { start_line: start.line, start_side: start.side } : {}),
-        ...end,
-        body: comment.body,
-      };
-    }),
+    comments: [...comments.values()],
   };
 }
 
@@ -1192,7 +1199,8 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
   const rollupCommit = nodesOf(pr.commits)[0]?.commit;
-  const contexts = rollupCommit?.statusCheckRollup?.contexts;
+  const rollup = rollupCommit?.statusCheckRollup;
+  const contexts = rollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
   return {
     ...checksRevisionsOf(rollupCommit?.oid, pr.baseRefOid),
@@ -1229,7 +1237,18 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
               ],
       ),
       labels: nodesOf(pr.labels),
-      statusCheckRollup: toCheckContexts(nodesOf(contexts)),
+      statusCheckRollup:
+        rollup != null && contexts === undefined
+          ? [
+              {
+                context: "Overall check status",
+                state: rollup.state,
+                description:
+                  "Individual checks are unavailable with the current GitHub credential.",
+                targetUrl: `${pr.url}/checks`,
+              },
+            ]
+          : toCheckContexts(nodesOf(contexts)),
     }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
@@ -1403,7 +1422,9 @@ function toCheckContexts(nodes: ReadonlyArray<CheckContext>): ReadonlyArray<GitH
   );
 }
 
-export function toPullRequestCheckContextsPage(result: PullRequestCheckContexts.Result): {
+export function toPullRequestCheckContextsPage(
+  result: PullRequestCheckContexts.Result | PullRequestCore.Result,
+): {
   readonly headSha: string;
   readonly headBranch: string;
   readonly headRepositoryOwner: string | null;
@@ -1415,7 +1436,7 @@ export function toPullRequestCheckContextsPage(result: PullRequestCheckContexts.
 } | null {
   const pr = result.repository?.pullRequest;
   if (pr == null) return null;
-  const rollupCommit = nodesOf(pr.commits)[0]?.commit;
+  const rollupCommit = pr.commits.nodes?.[0]?.commit;
   const contexts = rollupCommit?.statusCheckRollup?.contexts;
   return {
     ...checksRevisionsOf(rollupCommit?.oid, pr.baseRefOid),

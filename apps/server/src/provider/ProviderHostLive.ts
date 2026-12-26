@@ -15,6 +15,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ServerLifecycleEvents from "../serverLifecycleEvents.ts";
+import { isOtherServerOnBaseDir } from "../serverOwnership.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { prepareAgentGitHubEnvironment } from "../sourceControl/agentGitHubEnvironment.ts";
 import * as DocumentText from "./DocumentText.ts";
@@ -85,6 +86,7 @@ export const layer = Layer.effect(
           ),
         ),
       ),
+      isBaseDirShared: Effect.sync(() => isOtherServerOnBaseDir(config.baseDir, config.stateDir)),
       ...Option.match(lifecycleEvents, {
         onNone: () => ({}),
         onSome: (events) => ({ awaitServerReady: events.awaitReady }),

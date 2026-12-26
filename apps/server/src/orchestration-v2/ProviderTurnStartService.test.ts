@@ -1594,6 +1594,9 @@ function makeLocalCommandHarness(input: {
           getInheritedBackgroundTurnItems,
           getThread,
           getRun,
+          sumTurnStartHistory: () => Effect.succeed(0),
+          getHandoffItems: (id) =>
+            getThreadRecords(id, ["turnItems"]).pipe(Effect.map(({ turnItems }) => turnItems)),
           getTurnStartHistory: () =>
             !("historyReadFailureAfterFallback" in input)
               ? Effect.succeed([])

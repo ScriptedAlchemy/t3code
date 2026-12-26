@@ -9,7 +9,10 @@ rs.mock("@effect/atom-react", () => ({
   ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: () => state.providers,
 }));
-rs.mock("../../state/server", () => ({ primaryServerProvidersAtom: {} }));
+rs.mock("../../state/server", () => ({
+  primaryServerProvidersAtom: {},
+  primaryServerProvidersIgnoringCheckedAtAtom: {},
+}));
 
 const checkedAt = "2026-10-19T03:00:00.000Z";
 

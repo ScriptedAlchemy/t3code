@@ -60,9 +60,7 @@ rs.mock(import("../../cloud/publicConfig"), () => ({
 }));
 rs.mock(import("../../state/environments"), () => ({
   ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
-  useEnvironments: (() => ({
-    environments: [{ environmentId: "primary", label: "primary" }],
-  })) as never,
+  useEnvironmentIdentities: (() => [{ environmentId: "primary", label: "primary" }]) as never,
   usePrimaryEnvironmentId: (() => "primary") as never,
 }));
 rs.mock(import("../../localApi"), () => ({
@@ -83,6 +81,7 @@ rs.mock(import("../../state/server"), () => {
   type Target = { input: { instanceId: string } };
   return {
     ...actual,
+    environmentProvidersIgnoringCheckedAtAtom: (() => state.providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => state.providers) as never,
@@ -427,6 +426,7 @@ it("offers a copyable sign-in link when the browser blocks the pop-up", async ()
   using writeText = rs
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new Error("Denied."));
+  using _execCommand = rs.spyOn(document, "execCommand").mockReturnValue(false);
   using copyFailed = rs.spyOn(console, "error").mockImplementation(() => {});
 
   await click("Set up Claude Code");

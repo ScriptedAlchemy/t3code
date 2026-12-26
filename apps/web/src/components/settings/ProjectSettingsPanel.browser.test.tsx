@@ -56,6 +56,7 @@ const state = rs.hoisted(() => ({
   releaseUploads: rs.fn(),
   clearDraft: rs.fn(),
   toast: rs.fn(),
+  refreshFavicon: rs.fn(),
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
@@ -73,6 +74,10 @@ rs.mock(import("@t3tools/client-runtime/state/session"), () => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
+rs.mock(import("../../state/assets"), () => ({
+  ...rs.requireActual<typeof import("../../state/assets")>("../../state/assets"),
+  refreshProjectFaviconUrl: state.refreshFavicon,
+}));
 rs.mock(import("~/state/environments"), () => ({
   ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironments: (() => ({ environments })) as never,

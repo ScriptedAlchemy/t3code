@@ -25,6 +25,7 @@ import {
   rawToolEvidenceBytes,
   summaryToolText,
 } from "./conversationEvidence.ts";
+import { omitConversationPayloads } from "./conversationPayload.ts";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const HANDOFF_BYTE_CAP = 64_000;
@@ -287,7 +288,7 @@ export function handoffBudget(input: {
   );
 }
 
-const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+export const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
 
 // Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
 export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
@@ -295,6 +296,22 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   if (item.output.length <= HANDOFF_COMMAND_OUTPUT_CHARS) return item;
   const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
   return { ...item, output: `[truncated]\n${tail}` };
+}
+
+// `selectHistory` keeps an item whole or omits it, so nothing past the byte cap is ever sent. One
+// extra unit keeps a cut item too large to select. Copy the slice: V8 otherwise retains the original.
+const cutEvidence = (text: string) =>
+  text.length <= HANDOFF_BYTE_CAP
+    ? text
+    : Buffer.from(text.slice(0, HANDOFF_BYTE_CAP + 1), "utf16le").toString("utf16le");
+
+export const boundEvidenceText = (text: string) => cutEvidence(conversationEvidenceText(text));
+
+/** Tool input or output without binary payloads, cut only when it is too large to hand off. */
+export function boundEvidence(value: unknown): unknown {
+  const evidence = omitConversationPayloads(value);
+  const text = typeof evidence === "string" ? evidence : JSON.stringify(evidence);
+  return text === undefined || text.length <= HANDOFF_BYTE_CAP ? evidence : cutEvidence(text);
 }
 
 /** A bare /compact only asks the old provider to compact; it carries no user instruction. */

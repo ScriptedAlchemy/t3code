@@ -83,6 +83,7 @@ rs.mock(import("~/state/session"), () => ({
 }));
 rs.mock(import("~/state/issues"), () => {
   const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const Cause = rs.requireActual<typeof import("effect/Cause")>("effect/Cause");
   const actual = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   const detailAtom = Atom.make(AsyncResult.success(detail));
   const serviceDeskDetail = {
@@ -119,6 +120,9 @@ rs.mock(import("~/state/issues"), () => {
       truncated: false,
     }),
   );
+  const failedAtom = Atom.make(
+    AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
+  );
   const allowed = Atom.make(true);
   return {
     ...actual,
@@ -129,7 +133,9 @@ rs.mock(import("~/state/issues"), () => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : detailAtom) as never,
+            : input.key === "404"
+              ? failedAtom
+              : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -274,5 +280,19 @@ describe("IssueDetailPanel", () => {
     } finally {
       (detail as { title: string }).title = title;
     }
+  });
+
+  it("offers the issue on GitHub when it fails to load", async () => {
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, host: "github.com", key: "404" }}
+        url="https://github.com/owner/repo/issues/404#issuecomment-1"
+      />,
+    );
+    await expect.element(page.getByText("Could not load this issue")).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "Open on GitHub" }))
+      .toHaveAttribute("href", "https://github.com/owner/repo/issues/404#issuecomment-1");
   });
 });

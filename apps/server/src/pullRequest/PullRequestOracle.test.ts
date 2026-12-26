@@ -195,6 +195,7 @@ const makeOracle = Effect.fn("makeOracle")(function* (options: Harness = {}) {
           ]),
         ),
         Layer.mock(PullRequestService.PullRequestService)({
+          pollsChecks: () => false,
           summary: (ref) => record("summary", ref).pipe(Effect.as(summaryOf(ref))),
           checks: (ref) =>
             record("checks", ref).pipe(Effect.as(checksOf([check("build", "success")]))),

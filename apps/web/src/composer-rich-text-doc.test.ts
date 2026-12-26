@@ -28,7 +28,7 @@ import {
   stepCaretAcrossStyledEdge,
   type ComposerChipResolver,
   surroundSelectionWithMark,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 const knownChips: ComposerChipResolver = {
   skill: (name) => ({ label: name, description: null }),

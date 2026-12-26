@@ -1,7 +1,9 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "effect-rstest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -111,6 +113,8 @@ const upstreamHistory = [
     "WorkflowRunsParentWaitIndex",
     "LiveRunForkIndex",
     "ProjectSettledThreadsIndex",
+    "TimelineHistoryReadIndexes",
+    "LegacyCommandReceiptsIndex",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -165,6 +169,7 @@ const userRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return {
     messages: yield* sql`SELECT * FROM orchestration_v2_projection_messages ORDER BY message_id`,
+    items: yield* sql`SELECT turn_item_id, ordinal FROM orchestration_v2_projection_turn_items`,
     links: yield* sql`SELECT * FROM peer_environment_links ORDER BY environment_id`,
     knowledge:
       yield* sql`SELECT name FROM sqlite_schema WHERE name = 'project_knowledge_facts'`.pipe(
@@ -180,6 +185,9 @@ const seedUserRows = Effect.gen(function* () {
   yield* sql`INSERT INTO orchestration_v2_projection_messages
     (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
     VALUES ('kept', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01', '{"text":"keep me"}')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+    (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+    VALUES ('item', 'thread-1', 2048, 'dynamic_tool', 'completed', '2026-12-01', '{}')`;
   yield* sql`INSERT INTO peer_environment_links
     (environment_id, secret_name, label, urls_json, access, linked_at, expires_at, fenced)
     VALUES ('peer', 'secret', 'Box', '["https://box.example"]', 'auto', '2026-12-01', '2027-01-01', 1)`;
@@ -339,6 +347,8 @@ describe("V2 preview upgrade", () => {
         [182, "WorkflowRunsParentWaitIndex"],
         [183, "LiveRunForkIndex"],
         [184, "ProjectSettledThreadsIndex"],
+        [185, "TimelineHistoryReadIndexes"],
+        [186, "LegacyCommandReceiptsIndex"],
         ...federationManifest,
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -547,6 +557,8 @@ describe("V2 preview upgrade", () => {
         [182, "WorkflowRunsParentWaitIndex"],
         [183, "LiveRunForkIndex"],
         [184, "ProjectSettledThreadsIndex"],
+        [185, "TimelineHistoryReadIndexes"],
+        [186, "LegacyCommandReceiptsIndex"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -559,6 +571,7 @@ describe("V2 preview upgrade", () => {
         const sql = yield* SqlClient.SqlClient;
         for (const through of [
           102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
+          161, 162,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -608,57 +621,83 @@ describe("V2 preview upgrade", () => {
     { source: "upstream", through: 150 },
     { source: "upstream", through: 155 },
     { source: "upstream", through: 160 },
+    { source: "upstream", through: 162 },
     { source: "fork", through: 173 },
+    { source: "fork", through: 184 },
   ] as const)(
-    "gives a $source database at $through the schema of a new one and keeps its rows",
+    "gives a $source database at $through the schema of a new one and keeps its rows on reopen",
     ({ source, through }) =>
       Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
+        const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        // Each use is a new connection, as after a restart.
+        const openDatabase = <A, E>(use: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+          use.pipe(Effect.provide(NodeSqliteClient.layer({ filename: `${directory}/t3.sqlite` })));
         const fresh = yield* runMigrations().pipe(
           Effect.andThen(databaseSchema),
           Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
         );
-        if (source === "upstream") yield* upstreamDatabase(through);
-        else {
-          yield* runMigrations({ toMigrationInclusive: through });
-          yield* sql`INSERT INTO project_knowledge_facts
-            (id, project_id, status, revision, content, entities_json, tags_json, kind, trust,
-             retrieval_count, created_at, updated_at, forgotten_at, sources_json, origin_json)
-            VALUES ('fact', 'project', 'saved', 1, 'keep this fact', '[]', '[]', 'note', 0.6, 0,
-              '2026-12-01', '2026-12-01', NULL, '[]', '{"kind":"user"}')`;
-        }
-        yield* seedUserRows;
-        const before = yield* userRows;
-        const receipts = yield* sql<{ readonly name: string; readonly created_at: string }>`
-          SELECT name, created_at FROM effect_sql_migrations WHERE migration_id >= 68`;
+        const { before, receipts } = yield* openDatabase(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            if (source === "upstream") yield* upstreamDatabase(through);
+            else {
+              yield* runMigrations({ toMigrationInclusive: through });
+              yield* sql`INSERT INTO project_knowledge_facts
+                (id, project_id, status, revision, content, entities_json, tags_json, kind, trust,
+                 retrieval_count, created_at, updated_at, forgotten_at, sources_json, origin_json)
+                VALUES ('fact', 'project', 'saved', 1, 'keep this fact', '[]', '[]', 'note', 0.6, 0,
+                  '2026-12-01', '2026-12-01', NULL, '[]', '{"kind":"user"}')`;
+            }
+            yield* seedUserRows;
+            return {
+              before: yield* userRows,
+              receipts: yield* sql<{ readonly name: string; readonly created_at: string }>`
+                SELECT name, created_at FROM effect_sql_migrations WHERE migration_id >= 68`,
+            };
+          }),
+        );
 
-        yield* runMigrations();
-
-        assert.deepStrictEqual(yield* databaseSchema, fresh);
-        assert.deepStrictEqual(yield* userRows, before);
-        const history = yield* sql<{
-          readonly id: number;
-          readonly name: string;
-          readonly created_at: string;
-        }>`SELECT migration_id AS id, name, created_at FROM effect_sql_migrations ORDER BY id`;
+        const read = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return {
+            schema: yield* databaseSchema,
+            rows: yield* userRows,
+            buckets: yield* sql`SELECT level, bucket, item_count
+              FROM orchestration_v2_projection_turn_item_ordinal_buckets ORDER BY level`,
+            history: yield* sql<{
+              readonly id: number;
+              readonly name: string;
+              readonly created_at: string;
+            }>`SELECT migration_id AS id, name, created_at FROM effect_sql_migrations ORDER BY id`,
+          };
+        });
+        const upgraded = yield* openDatabase(runMigrations().pipe(Effect.andThen(read)));
+        assert.deepStrictEqual(upgraded.schema, fresh);
+        assert.deepStrictEqual(upgraded.rows, before);
+        assert.deepStrictEqual(upgraded.buckets, [
+          { level: 1, bucket: 0, item_count: 1 },
+          { level: 2, bucket: 2, item_count: 1 },
+        ]);
         assert.deepStrictEqual(
-          history.map(({ id, name }) => [id, name] as const),
+          upgraded.history.map(({ id, name }) => [id, name] as const),
           migrationManifest,
         );
-        const appliedAt = new Map(history.map((row) => [row.name, row.created_at]));
+        const appliedAt = new Map(upgraded.history.map((row) => [row.name, row.created_at]));
         for (const { name, created_at } of receipts) {
           if (appliedAt.has(name)) assert.strictEqual(appliedAt.get(name), created_at, name);
         }
-        assert.deepStrictEqual(yield* runMigrations(), []);
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+
+        const reopened = yield* openDatabase(Effect.all([runMigrations(), read]));
+        assert.deepStrictEqual(reopened, [[], upgraded]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it("refuses an upstream database newer than the last reconciled migration", () => {
-    const next = [...upstreamHistory, { id: 161, name: "TimelineHistoryReadIndexes" }];
+    const next = [...upstreamHistory, { id: 163, name: "NotReconciledYet" }];
     assert.isDefined(checkMigrationHistory(next).reason);
   });
 
-  it.effect.each([121, 128, 143, 159, 173])(
+  it.effect.each([121, 128, 143, 159, 173, 184])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {
