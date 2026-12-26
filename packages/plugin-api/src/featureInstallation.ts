@@ -336,12 +336,12 @@ export const expandFeatureWorkerResource = Effect.fn("FeatureInstallation.expand
   },
 );
 
-const verifyCompanionContents = Effect.fn("FeatureInstallation.verifyCompanionContents")(function* (
+const verifyCompanionManifests = (
   inventory: FeatureInventory,
   variant: FeatureCompanionVariant,
   files: ReadonlyMap<string, Uint8Array>,
-) {
-  yield* Effect.try({
+) =>
+  Effect.try({
     try: () => {
       const { node, web } = variant.release.artifacts;
       for (const [entry, artifact] of [
@@ -357,18 +357,26 @@ const verifyCompanionContents = Effect.fn("FeatureInstallation.verifyCompanionCo
     },
     catch: invalidFederationManifest,
   });
-  const verifiedExpansions = new Set<string>();
-  for (const worker of variant.release.projectWorkers ?? []) {
-    for (const resource of worker.resources ?? []) {
-      if (!resource.gzip) continue;
-      const file = inventory.targets.resources + "/" + resource.path;
-      const key = file + ":" + resource.gzip.sha256 + ":" + resource.gzip.size;
-      if (verifiedExpansions.has(key)) continue;
-      yield* expandFeatureWorkerResource(files.get(file)!, resource.gzip);
-      verifiedExpansions.add(key);
+
+const verifyCompanionExpansions = Effect.fn("FeatureInstallation.verifyCompanionExpansions")(
+  function* (
+    targets: FeatureInventory["targets"],
+    variant: FeatureCompanionVariant,
+    files: ReadonlyMap<string, Uint8Array>,
+  ) {
+    const verifiedExpansions = new Set<string>();
+    for (const worker of variant.release.projectWorkers ?? []) {
+      for (const resource of worker.resources ?? []) {
+        if (!resource.gzip) continue;
+        const file = targets.resources + "/" + resource.path;
+        const key = file + ":" + resource.gzip.sha256 + ":" + resource.gzip.size;
+        if (verifiedExpansions.has(key)) continue;
+        yield* expandFeatureWorkerResource(files.get(file)!, resource.gzip);
+        verifiedExpansions.add(key);
+      }
     }
-  }
-});
+  },
+);
 
 const companionArtifact = (
   inventoryBytes: Uint8Array,
@@ -381,30 +389,51 @@ const companionArtifact = (
   modes: new Map(inventory.files.map((file) => [file.path, file.mode])),
 });
 
+const readCompanionArtifact = Effect.fn("FeatureInstallation.readCompanionArtifact")(function* (
+  directory: string,
+  variant: FeatureCompanionVariant,
+  mode: InstallationMode,
+) {
+  const path = yield* Path.Path;
+  const fileRoot = path.join(directory, "files");
+  yield* requireDirectory(directory);
+  yield* requireDirectory(fileRoot);
+  const inventoryBytes = yield* readPluginFile(
+    path.join(directory, "inventory.json"),
+    MAX_METADATA_BYTES,
+  );
+  const { inventory, directories, hasReleaseResources } = yield* verifyCompanionInventory(
+    inventoryBytes,
+    variant,
+  );
+  const files = yield* readArtifactFiles(fileRoot, inventory.files, directories, mode);
+  yield* verifyCompanionManifests(inventory, variant, files);
+  const resourceRoot = hasReleaseResources ? path.join(fileRoot, "resources") : undefined;
+  return { ...companionArtifact(inventoryBytes, inventory, files), resourceRoot };
+});
+
+/** The full check, for files that are being installed or packaged. */
 export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyCompanionArtifact")(
   function* (
     directory: string,
     variant: FeatureCompanionVariant,
     mode: InstallationMode = "installed",
   ) {
-    const path = yield* Path.Path;
-    const fileRoot = path.join(directory, "files");
-    yield* requireDirectory(directory);
-    yield* requireDirectory(fileRoot);
-    const inventoryBytes = yield* readPluginFile(
-      path.join(directory, "inventory.json"),
-      MAX_METADATA_BYTES,
-    );
-    const { inventory, directories, hasReleaseResources } = yield* verifyCompanionInventory(
-      inventoryBytes,
-      variant,
-    );
-    const files = yield* readArtifactFiles(fileRoot, inventory.files, directories, mode);
-    yield* verifyCompanionContents(inventory, variant, files);
-    const resourceRoot = hasReleaseResources ? path.join(fileRoot, "resources") : undefined;
-    return { ...companionArtifact(inventoryBytes, inventory, files), resourceRoot };
+    const artifact = yield* readCompanionArtifact(directory, variant, mode);
+    yield* verifyCompanionExpansions(artifact.targets, variant, artifact.files);
+    return artifact;
   },
 );
+
+/**
+ * Rechecks every stored file of an installed companion without expanding its worker resources.
+ * The full check passed on the same pinned bytes at install, and staging checks each expansion
+ * again before a worker can use it.
+ */
+export const verifyInstalledCompanionArtifact = (
+  directory: string,
+  variant: FeatureCompanionVariant,
+) => readCompanionArtifact(directory, variant, "installed");
 
 export const acquireCompanionArtifact = Effect.fn("FeatureInstallation.acquireCompanionArtifact")(
   function* <E, R>(
@@ -427,7 +456,8 @@ export const acquireCompanionArtifact = Effect.fn("FeatureInstallation.acquireCo
       }
       files.set(file.path, bytes);
     }
-    yield* verifyCompanionContents(inventory, variant, files);
+    yield* verifyCompanionManifests(inventory, variant, files);
+    yield* verifyCompanionExpansions(inventory.targets, variant, files);
     return companionArtifact(inventoryBytes, inventory, files);
   },
 );

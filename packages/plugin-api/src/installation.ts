@@ -33,7 +33,7 @@ import {
 import {
   readPinnedCompanionVariant,
   validateCompanionHostCompatibility,
-  verifyCompanionArtifact,
+  verifyInstalledCompanionArtifact,
 } from "./featureInstallation.ts";
 import {
   decodeInstalledFeatureSelection,
@@ -959,7 +959,7 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
         Effect.andThen(featureInventoryName(installed, inventorySha256, pointer.lockSha256)),
         Effect.map((name) => path.join(installed, name)),
         Effect.flatMap((directory) =>
-          Effect.map(verifyCompanionArtifact(directory, variant), (verified) => ({
+          Effect.map(verifyInstalledCompanionArtifact(directory, variant), (verified) => ({
             ...verified,
             directory,
           })),
@@ -1142,7 +1142,7 @@ export const verifyFeatureCompanion = Effect.fn("FeatureInstallation.verifyCompa
 ) {
   if (pin === undefined || pin === use.enabled?.manifestSha256) return use.enabled;
   const { files, variant } = yield* locateFeatureCompanion(root, use.companionPluginId, pin);
-  yield* verifyCompanionArtifact(files.directory, variant);
+  yield* verifyInstalledCompanionArtifact(files.directory, variant);
   return files;
 }, unreadableCompanion);
 
