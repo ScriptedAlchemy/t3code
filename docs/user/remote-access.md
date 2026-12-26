@@ -4,7 +4,7 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 ## T3 Connect (recommended)
 
-T3 Connect links your host to your other devices without router port-forwarding.
+T3 Connect links your host to your other devices without router port-forwarding. When a device can reach the host over your LAN or Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. This needs no setup. On Windows, allow T3 Code when Windows Firewall asks.
 
 - **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
@@ -103,8 +103,9 @@ is placed by speed, in that order, and you can reorder routes at any time.
 
 While connected through T3 Connect or a paired address, T3 Code learns the
 machine's current LAN and Tailscale addresses and adds them as routes. The
-machine must allow network access: **Network access** in the desktop app, or the
-[local network](./background-service.md#local-network-access) choice in `t3 up`.
+machine must have T3 Connect on, or allow network access: **Network access** in the
+desktop app, or the [local network](./background-service.md#local-network-access)
+choice in `t3 up`.
 You can reorder a learned route, but not remove it. It goes away with the route
 it was learned through, or when the machine stops reporting that address.
 
@@ -130,10 +131,9 @@ access when prompted. A device paired over HTTPS or Tailscale does the same once
 it has a local network credential. Browsers and devices on another network still need a reachable route,
 as do networks that block Bonjour or isolate guests.
 
-On Android, connections follow the saved route order, giving each direct route time
-to respond before trying a relay.
-
-T3 Code connects over the first route that answers. Away from home, a LAN
+T3 Code reconnects over the route that worked last. It then moves to an earlier
+route once that one is connected, so switching never interrupts your session.
+Otherwise it follows the saved order and connects over the first route that answers. Away from home, a LAN
 address that does not answer is checked briefly and skipped. It is only tried
 again, after the other routes, if none of them connect. While connected over a
 later route, T3 Code checks the earlier ones when your network changes, when you
@@ -172,7 +172,7 @@ on that machine. Existing threads stay where they started. If resource checks ar
 unavailable or all eligible machines are full, choose a machine manually to continue.
 Mobile keeps its manual environment selection.
 
-Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
+Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working within an hour if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
 
 ### Tailscale HTTPS
 

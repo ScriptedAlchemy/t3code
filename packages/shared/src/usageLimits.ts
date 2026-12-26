@@ -399,6 +399,10 @@ export interface LimitAccount {
     readonly displayName: string;
     readonly environmentId: EnvironmentId;
   }>;
+  /** The instance `displayName` came from; merged reports can span several. Absent for hub names. */
+  readonly namedBy?:
+    | { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId }
+    | undefined;
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
@@ -506,14 +510,15 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     );
     const isDriverName = (name: string | null) =>
       name?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase();
-    const displayName =
-      [previous.displayName, next.displayName].find((name) => name && !isDriverName(name)) ??
-      previous.displayName ??
-      next.displayName;
+    const { displayName, namedBy } =
+      [previous, next].find(
+        (account) => account.displayName && !isDriverName(account.displayName),
+      ) ?? (previous.displayName === null ? next : previous);
     accounts.set(key, {
       ...previous,
       instances,
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
+      namedBy,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
@@ -540,6 +545,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         driver: provider.driver,
         displayName: instanceName,
         instances: [{ instanceId: provider.instanceId, displayName: instanceName, environmentId }],
+        namedBy: { environmentId, instanceId: provider.instanceId },
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,

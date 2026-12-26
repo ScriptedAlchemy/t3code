@@ -1,14 +1,20 @@
 import { render, fakeTimers } from "../../../test/render";
-import { AuthFilesystemWriteScope, type AuthSessionState, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  type AuthSessionState,
+  EnvironmentId,
+  ProjectWriteFileError,
+} from "@t3tools/contracts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode } from "react";
 import { describe, expect, it, rs } from "@rstest/core";
 
-const { runAtomCommand, getUnsavedFile, sessionState } = rs.hoisted(() => ({
+const { runAtomCommand, sessionState, disk } = rs.hoisted(() => ({
   runAtomCommand: rs.fn(),
-  getUnsavedFile: rs.fn(),
   sessionState: { atom: null as unknown },
+  disk: { text: "read" },
 }));
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
   ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
@@ -17,7 +23,7 @@ rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
   runAtomCommand: runAtomCommand as never,
 }));
 // The real session atom boots the connection runtime, whose endless discovery poll
-// would keep vi.runAllTimersAsync from ever draining once its timers are faked.
+// would keep rs.runAllTimersAsync from ever draining once its timers are faked.
 rs.mock(import("~/state/session"), () => {
   const actual = rs.requireActual<typeof import("~/state/session")>("~/state/session");
   const reactivity = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
@@ -29,14 +35,30 @@ rs.mock(import("~/state/session"), () => {
     readEnvironmentScope: () => true,
   };
 });
-rs.mock(import("./projectFilesQueryState"), () => ({
-  ...rs.requireActual<typeof import("./projectFilesQueryState")>("./projectFilesQueryState"),
-  confirmProjectFileQueryData: () => true,
-  getUnsavedProjectFileQueryData: getUnsavedFile,
-}));
+// The same goes for a real file read, so this one answers at once.
+rs.mock(import("~/state/projects"), () => {
+  const actual = rs.requireActual<typeof import("~/state/projects")>("~/state/projects");
+  const { AsyncResult: Result, Atom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      readFile: Atom.family(() =>
+        Atom.make(() => Result.success({ contents: disk.text, truncated: false })),
+      ) as never,
+    },
+  };
+});
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import {
+  changeFileSaveSession,
+  dropFileDraft,
+  saveOverChangedFile,
+  useFileSaveSession,
+} from "./fileSaveSessions";
+import { getUnsavedProjectFile, setProjectFileQueryData } from "./projectFilesQueryState";
 
 const target = {
   environmentId: EnvironmentId.make("file-save-sessions-browser"),
@@ -44,6 +66,13 @@ const target = {
   relativePath: "README.md",
 };
 const onPendingChange = rs.fn();
+
+/** What an editor showing `shown` does when the person's typing makes it `contents`. */
+function edit(contents: string, shown: string) {
+  setProjectFileQueryData(target.environmentId, target.cwd, target.relativePath, contents, shown);
+  changeFileSaveSession(target, contents);
+}
+const draft = () => getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath);
 
 // The editor and rendered-markdown surfaces are different component types, so
 // switching between them unmounts one session holder and mounts another.
@@ -65,7 +94,6 @@ describe("file save sessions in React", () => {
           finishWrite = () => resolve(AsyncResult.success(undefined));
         }),
     );
-    getUnsavedFile.mockReset().mockReturnValue(null);
     await using screen = await render(
       <StrictMode>
         <EditorSurface />
@@ -73,9 +101,7 @@ describe("file save sessions in React", () => {
       { router: false }, // no routes involved; the surfaces are bare effect hosts
     );
     using _timers = fakeTimers();
-    // An edit lands in the query cache, unconfirmed until its write settles.
-    getUnsavedFile.mockReturnValue({ contents: "draft" });
-    changeFileSaveSession(target, "draft");
+    edit("draft", "read");
 
     await screen.rerender(
       <StrictMode>
@@ -83,13 +109,17 @@ describe("file save sessions in React", () => {
       </StrictMode>,
     );
     finishWrite();
-    getUnsavedFile.mockReturnValue(null);
     await rs.runAllTimersAsync();
 
     expect(runAtomCommand.mock.calls.map(([, , request]) => request)).toEqual([
       {
         environmentId: target.environmentId,
-        input: { cwd: "/workspace", relativePath: "README.md", contents: "draft" },
+        input: {
+          cwd: "/workspace",
+          relativePath: "README.md",
+          contents: "draft",
+          ifRevisions: [fileContentRevision("read")],
+        },
       },
     ]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
@@ -106,14 +136,12 @@ describe("file save sessions in React", () => {
       .mockReset()
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("host is not connected")))
       .mockResolvedValue(AsyncResult.success(undefined));
-    getUnsavedFile.mockReset().mockReturnValue(null);
     await using _screen = await render(<EditorSurface />, { router: false });
     using _timers = fakeTimers();
 
     // The socket is down, but the last session state still grants write access.
     appAtomRegistry.set(sessionAtom, AsyncResult.waiting(AsyncResult.success(session)));
-    getUnsavedFile.mockReturnValue({ contents: "- jam" });
-    changeFileSaveSession(target, "- jam");
+    edit("- jam", "");
     await rs.runAllTimersAsync();
     expect(runAtomCommand).toHaveBeenCalledOnce();
 
@@ -126,5 +154,67 @@ describe("file save sessions in React", () => {
       "- jam",
     ]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
+  });
+
+  it("never writes over a change from outside until the person chooses", async () => {
+    disk.text = "read";
+    runAtomCommand.mockReset().mockImplementation(async (_registry, _command, { input }) => {
+      if (input.ifRevisions && !input.ifRevisions.includes(fileContentRevision(disk.text))) {
+        const failure = "changed_on_disk";
+        return AsyncResult.failure(
+          Cause.fail(new ProjectWriteFileError({ cwd: "/", relativePath: "f", failure })),
+        );
+      }
+      disk.text = input.contents;
+      return AsyncResult.success(undefined);
+    });
+    await using _screen = await render(<EditorSurface />, { router: false });
+    using _timers = fakeTimers();
+    edit("read, mine", "read");
+    await rs.runAllTimersAsync();
+    expect(disk.text).toBe("read, mine");
+
+    disk.text = "from an agent";
+    edit("read, mine, more", "read, mine");
+    await rs.runAllTimersAsync();
+    edit("read, mine, more, still", "read, mine, more");
+    await rs.runAllTimersAsync();
+    expect(disk.text).toBe("from an agent");
+    expect(draft()?.data.contents).toBe("read, mine, more, still");
+
+    // The decision covers one save. If that one fails, the next must not remove a later change.
+    runAtomCommand.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("host is not connected")));
+    saveOverChangedFile(target, onPendingChange);
+    await rs.runAllTimersAsync();
+    disk.text = "from an agent, later";
+    edit("mine, still", "read, mine, more, still");
+    await rs.runAllTimersAsync();
+    expect(disk.text).toBe("from an agent, later");
+
+    // It writes at once, and the question stays until the answer.
+    saveOverChangedFile(target, onPendingChange);
+    expect(disk.text).toBe("mine, still");
+    expect(draft()?.changedOnDisk).toBe(true);
+    await rs.runAllTimersAsync();
+    expect(draft()).toBeNull();
+
+    disk.text = "from an agent again";
+    edit("mine again", "mine, still");
+    await rs.runAllTimersAsync();
+    dropFileDraft(target);
+    await rs.runAllTimersAsync();
+    expect(disk.text).toBe("from an agent again");
+    expect(draft()).toBeNull();
+
+    // A save can arrive while its answer is lost. The next one is not a conflict with itself.
+    runAtomCommand.mockImplementationOnce(async (_registry, _command, { input }) => {
+      disk.text = input.contents;
+      return AsyncResult.failure(Cause.interrupt());
+    });
+    edit("arrived", "from an agent again");
+    await rs.runAllTimersAsync();
+    edit("arrived, more", "arrived");
+    await rs.runAllTimersAsync();
+    expect(disk.text).toBe("arrived, more");
   });
 });

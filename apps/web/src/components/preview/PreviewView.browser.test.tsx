@@ -366,7 +366,7 @@ describe("PreviewView", () => {
     setup();
     const artifact = savedCapture(capture.kind);
     const attachFilesToThread = rs.fn(async (_threadRef: unknown, _files: File[]) => true);
-    const attachmentLimitFor = rs.fn(() => ({ maxBytes: 1024 }));
+    const attachmentLimitFor = rs.fn(() => ({ maxBytes: 1024, indirectRoute: null }));
     await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
     await page.getByRole("button", { name: capture.capture }).click();
     await expect.element(page.getByText(capture.saved)).toBeVisible();

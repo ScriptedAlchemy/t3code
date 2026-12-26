@@ -20,6 +20,7 @@ export const browserApiCorsAllowedHeaders = [
 export const browserApiCorsExposedHeaders = [
   "etag",
   "content-range",
+  "content-encoding",
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
 ] as const;
 

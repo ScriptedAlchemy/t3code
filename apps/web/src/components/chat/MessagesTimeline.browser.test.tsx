@@ -1,6 +1,6 @@
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { AudioPreview } from "../files/AudioPreview";
-import { page } from "@rstest/browser";
+import { commands, page } from "@rstest/browser";
 import { RegistryContext } from "@effect/atom-react";
 import {
   CheckpointId,
@@ -68,7 +68,6 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 
 import { within } from "@testing-library/dom";
 import { pressKeys, accessibleName, typeKeys } from "../../../test/browserActions";
-import { commands as commands2 } from "@rstest/browser";
 
 const environmentQuery = rs.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -486,12 +485,12 @@ describe("MessagesTimeline work rows", () => {
 
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
     // Exercise end-follow independently of smooth-scroll animation timing.
-    await commands2.sendCdp("Emulation.setEmulatedMedia", {
+    await commands.sendCdp("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value: "reduce" }],
     });
     await using _media = {
       [Symbol.asyncDispose]: async () => {
-        await commands2.sendCdp("Emulation.setEmulatedMedia", { features: [] });
+        await commands.sendCdp("Emulation.setEmulatedMedia", { features: [] });
       },
     };
     const props = { ...baseProps(), isWorking: true };
@@ -1548,7 +1547,7 @@ describe("MessagesTimeline citations", () => {
     using _listener = { [Symbol.dispose]: () => viewport.removeEventListener("wheel", record) };
 
     await screen.getByRole("button", { name: /^Jump to message/ }).hover();
-    await commands2.wheel(180, -100);
+    await commands.wheel(180, -100);
 
     await rs.waitFor(() => expect(viewport.scrollTop).toBeLessThan(start));
     expect(
@@ -1629,7 +1628,7 @@ describe("MessagesTimeline citations", () => {
       y: number,
       buttons: number,
     ) =>
-      commands2.sendCdp("Input.dispatchMouseEvent", {
+      commands.sendCdp("Input.dispatchMouseEvent", {
         type,
         x,
         y,
@@ -1704,23 +1703,23 @@ describe("MessagesTimeline agent messages", () => {
       ],
       { onOpenThread },
     );
-    const row = screen.button(/^Agent/);
-    expect(row.textContent).toContain("Review finished");
+    // The sender's name opens its thread in one click, without unfolding the message.
+    await click(screen.button("Agent"));
+    expect(onOpenThread).toHaveBeenLastCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
+    // The linked sender shows the title it sent; the opener decides how to reach it.
+    await click(screen.button("Release lead"));
+    expect(onOpenThread).toHaveBeenLastCalledWith(
+      SENDER_THREAD_ID,
+      EnvironmentId.make("environment-linked"),
+    );
+    const row = screen.button("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
-    expect(screen.buttons("Open thread")).toHaveLength(0);
 
     await click(row);
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
-    await click(screen.button("Open thread"));
-    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
-
-    await click(screen.button(/^Agent/));
+    await click(row);
     expect(screen.text()).not.toContain("drops the index");
-
-    // The linked sender shows the title it sent, and its thread cannot be opened from here.
-    await click(screen.button(/^Release lead/));
-    expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
   it("truncates a right-to-left folded preview from its end", async () => {
@@ -1731,9 +1730,9 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const [label, summary] = screen.button(/^Agent/).querySelectorAll("span");
+    const [summary] = screen.button("הסקירה הסתיימה").querySelectorAll("span");
     expect(summary?.getAttribute("dir")).toBe("rtl");
-    expect(label?.hasAttribute("dir")).toBe(false);
+    expect(screen.button("Agent").hasAttribute("dir")).toBe(false);
   });
 
   it("reveals a find match inside a folded agent message", async () => {
@@ -1748,7 +1747,7 @@ describe("MessagesTimeline agent messages", () => {
       },
     );
     await rs.waitFor(() =>
-      expect(screen.button(/^Agent/).getAttribute("aria-expanded")).toBe("true"),
+      expect(screen.button("Checked the next file.").getAttribute("aria-expanded")).toBe("true"),
     );
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;

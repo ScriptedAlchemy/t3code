@@ -32,6 +32,7 @@ const {
 
 rs.mock("electron", () => ({
   app: {
+    on: rs.fn(),
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
     isPackaged: true,

@@ -84,6 +84,7 @@ rs.mock("~/state/entities", () => ({
   useThreadCheckpointSummaries: () => state.checkpoints,
   useQuietThreadVisibleTurnItems: () => [],
   useQuietThreadProjection: () => null,
+  useEnvironmentSupportsReviewFileGroups: () => true,
 }));
 rs.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),

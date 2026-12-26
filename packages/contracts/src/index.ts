@@ -11,6 +11,7 @@ export * from "./auth.ts";
 export * from "./lanDiscovery.ts";
 export * from "./environment.ts";
 export * from "./environmentHttp.ts";
+export * from "./environmentConnectHttp.ts";
 export * from "./relayClient.ts";
 export * from "./desktopBootstrap.ts";
 export * from "./desktopBrowser.ts";

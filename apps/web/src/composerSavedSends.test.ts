@@ -374,6 +374,24 @@ describe("what a message was sent with", () => {
 });
 
 describe("a message that came back", () => {
+  it("restores an image-only send that failed before the image was encoded", async () => {
+    const tab = await openTab();
+    const file = new File(["x"], "x.png", { type: "image/png" });
+    store(tab).addImage(threadRef, {
+      type: "image",
+      id: "x",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      previewUrl: "blob:x",
+      file,
+    });
+    send(tab, "message");
+    expect(sends(tab)[0]?.status).toBe("sending");
+    tab.returnSavedSend(id("message"));
+    expect(store(tab).getComposerDraft(threadRef)?.images[0]?.file).toBe(file);
+  });
+
   const returned = async () => {
     const tab = await openTab();
     store(tab).setPrompt(threadRef, "Message");

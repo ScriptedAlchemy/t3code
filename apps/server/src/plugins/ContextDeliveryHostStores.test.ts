@@ -24,11 +24,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import {
-  makePersistenceLayers,
-  makeThread,
-  threadCreatedEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 

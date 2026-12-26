@@ -37,7 +37,7 @@ import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { isWebUrl } from "~/browser/webUrl";
+import { isWebUrl } from "@t3tools/shared/url";
 import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { getUiComposition, useUiComposition } from "~/federation/uiComposition";

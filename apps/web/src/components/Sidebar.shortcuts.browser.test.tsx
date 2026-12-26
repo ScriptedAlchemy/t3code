@@ -1,21 +1,15 @@
-import { createMemoryHistory } from "@tanstack/react-router";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { asLocator, pressKeys } from "../../test/browserActions";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 
-import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
-
-import { asLocator, pressKeys } from "../../test/browserActions";
+import { openApp } from "../../test/openApp";
 
 // The socket is the only fake layer.
 rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
@@ -51,28 +45,19 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using app = await openApp(path(first.id));
   const composer = page.getByTestId("composer-editor");
   await asLocator(composer).click();
   await pressKeys("{Control>}e{/Control}");
-  await rs.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await rs.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
   await asLocator(composer).click();
   await pressKeys("{Control>}e{/Control}");
-  await rs.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
+  await rs.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
   await asLocator(composer).click();
   await pressKeys("{Control>}q{/Control}");
-  await rs.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await rs.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -81,7 +66,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
     await pressKeys("{Control>}e{/Control}");
-    expect(router.history.location.pathname).toBe(path(second.id));
+    expect(app.router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
 
@@ -89,5 +74,5 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
   await pressKeys("{Meta>}1{/Meta}");
-  expect(router.history.location.pathname).toBe(path(second.id));
+  expect(app.router.history.location.pathname).toBe(path(second.id));
 });

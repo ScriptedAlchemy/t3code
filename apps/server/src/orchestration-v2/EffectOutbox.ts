@@ -7,6 +7,7 @@ import {
   NodeId,
   NonNegativeInt,
   OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadReference,
   ProjectId,
   PluginOperationScope,
   ProviderSessionId,
@@ -277,6 +278,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
+    stoppedBy: Schema.optional(OrchestrationV2ThreadReference),
     scope: Schema.optionalKey(DelegatedStopScope),
     modeLimit: Schema.optionalKey(
       Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),

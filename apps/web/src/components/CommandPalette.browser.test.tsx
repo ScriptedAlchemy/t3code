@@ -1,3 +1,4 @@
+import { asLocator, pressKeys } from "../../test/browserActions";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
@@ -11,7 +12,6 @@ import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
 
-import { pressKeys } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const entities = rs.hoisted(() => ({
@@ -19,6 +19,13 @@ const entities = rs.hoisted(() => ({
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
   handleNewThread: rs.fn(async () => undefined),
+  preloadThreadPullRequestsPanel: rs.fn(),
+}));
+rs.mock("./chat/rightPanelSurfacePreload", () => ({
+  ...rs.requireActual<typeof import("./chat/rightPanelSurfacePreload")>(
+    "./chat/rightPanelSurfacePreload",
+  ),
+  preloadThreadPullRequestsPanel: entities.preloadThreadPullRequestsPanel,
 }));
 rs.mock("../state/server", () => {
   const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
@@ -55,6 +62,8 @@ rs.mock("../state/entities", () => ({
   useProjects: () => entities.projects,
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
+  useServerConfigs: () =>
+    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
 }));
 
 function setup(state: Partial<typeof entities> = {}) {
@@ -66,6 +75,26 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
   entities.handleNewThread.mockClear();
+  entities.preloadThreadPullRequestsPanel.mockClear();
+}
+
+function setupThreadWithLinkedPullRequest() {
+  const thread = makeThreadFixture({
+    environmentId: EnvironmentId.make("local"),
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "acme/app",
+        number: 1,
+        url: "https://github.com/acme/app/pull/1",
+        source: "manual",
+        linkedAt: "2026-03-01T00:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  });
+  setup({ threads: [thread], activeThread: thread });
 }
 
 function makeProject(title: string): Project {
@@ -214,5 +243,32 @@ describe("CommandPalette open intents", () => {
     const option = page.getByRole("option", { name: /Scratchpad investigation/ });
     await expect.element(option).toBeVisible();
     await expect.element(option.getByText("Remote")).toBeVisible();
+  });
+
+  it("preloads the linked items panel when hover after typing highlights its row", async () => {
+    setupThreadWithLinkedPullRequest();
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    await asLocator(page.getByRole("combobox")).fill("linked");
+    const option = page.getByRole("option", { name: /Show linked items/ });
+    await option.hover();
+
+    await expect.element(option).toHaveAttribute("data-highlighted");
+    expect(entities.preloadThreadPullRequestsPanel).toHaveBeenCalled();
+  });
+
+  it("preloads the linked items panel when ArrowDown after typing highlights its row", async () => {
+    setupThreadWithLinkedPullRequest();
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    await asLocator(page.getByRole("combobox")).fill("linked");
+    const option = page.getByRole("option", { name: /Show linked items/ });
+    await expect.element(option).toBeVisible();
+    await pressKeys("{ArrowDown}");
+
+    await expect.element(option).toHaveAttribute("data-highlighted");
+    expect(entities.preloadThreadPullRequestsPanel).toHaveBeenCalled();
   });
 });

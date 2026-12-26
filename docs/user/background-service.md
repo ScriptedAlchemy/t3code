@@ -46,14 +46,19 @@ under T3 home. Pass `--yes` from a script.
 
 ## Local network access
 
-A new service answers only on this machine. Other devices reach it through
-T3 Connect, or directly once you choose the local network in `t3 up` (or run
-`t3 up --lan`, which sets `T3CODE_LAN=true` in `service.env`). It then listens on
-your local network and Tailscale addresses, so the desktop and mobile apps on
-the same network connect directly instead of through T3 Connect. It still does
-not answer on public addresses. Anyone on the same network can reach the port,
-so a pairing code is all that keeps them out. The upstream hosted web app at app.t3.codes
-stays on T3 Connect, because browsers block plain HTTP from an HTTPS page.
+A new service answers only on this machine until T3 Connect is on. Your signed-in
+desktop and mobile apps then connect directly over your local network or
+Tailscale when they can reach the machine there, and through T3 Connect
+otherwise. There is nothing to turn on, and it does not answer on public
+addresses. Direct connections use plain HTTP. On a network you don't trust, add
+`T3CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside T3
+Connect. The upstream hosted web app at app.t3.codes stays on T3 Connect, because
+browsers block plain HTTP from an HTTPS page.
+
+To pair devices over your local network or tailnet without T3 Connect, choose the
+local network in `t3 up` (or run `t3 up --lan`, which sets `T3CODE_LAN=true` in
+`service.env`). Anyone on the same network can then reach the port, so a pairing
+code is all that keeps them out.
 
 A service installed before `T3CODE_LAN` existed keeps listening on the local
 network. `t3 status` says so, and `t3 up --no-lan` turns it off. Any

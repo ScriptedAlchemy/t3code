@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, rs } from "@rstest/core";
 import type { ServerConfig } from "@t3tools/contracts";
 
-import type { ZipTreeRow } from "./zipTree";
+import type { ZipTreeRow } from "@t3tools/client-runtime/zip/tree";
 
 const files = rs.hoisted(() => new Map<string, Uint8Array>());
 const fetchArchive = rs.hoisted(() =>

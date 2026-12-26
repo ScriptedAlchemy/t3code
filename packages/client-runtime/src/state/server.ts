@@ -2419,6 +2419,14 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRefreshSkillsLibrary,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    setTelemetryTier: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-telemetry-tier",
+      tag: WS_METHODS.serverSetTelemetryTier,
+    }),
+    reportClientError: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:report-client-error",
+      tag: WS_METHODS.serverReportClientError,
+    }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,

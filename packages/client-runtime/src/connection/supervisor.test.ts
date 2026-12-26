@@ -419,7 +419,11 @@ describe("EnvironmentSupervisor routes", () => {
           Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
         ),
       ).toBe(`learned:${TARGET.environmentId}:http://192.168.1.23:3773@bearer:lan`);
-      expect(yield* Ref.get(harness.releaseCount)).toBe(2);
+      // Each older session closes once its successor is on screen.
+      yield* Effect.yieldNow.pipe(
+        Effect.andThen(Ref.get(harness.releaseCount)),
+        Effect.repeat({ until: (count) => count === 2 }),
+      );
     }),
   );
 

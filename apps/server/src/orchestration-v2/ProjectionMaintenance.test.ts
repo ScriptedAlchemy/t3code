@@ -46,7 +46,6 @@ import {
   makeDynamicToolItem,
   makeMessage,
   makeNode,
-  makePersistenceLayers,
   makeProviderThread,
   makeRun,
   makeThread as makeFixtureThread,
@@ -60,6 +59,7 @@ import {
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 
 const database = SqlitePersistence.layerMemory;

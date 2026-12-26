@@ -1,5 +1,6 @@
 import type { ProjectReadFileResult } from "@t3tools/contracts";
 import { EnvironmentId } from "@t3tools/contracts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 const registryTasks = rs.hoisted(() => new Set<() => void>());
@@ -21,6 +22,7 @@ import {
   clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getOptimisticProjectFileQueryData,
+  getUnsavedProjectFile,
   resolveProjectFileQueryData,
   setProjectFileQueryData,
 } from "./projectFilesQueryState";
@@ -52,8 +54,14 @@ describe("project files queries", () => {
       byteLength: 20,
       truncated: false,
     } satisfies ProjectReadFileResult;
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}');
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}');
+    const older = '{"nodeVersion":"220"}';
+    const latest = '{"nodeVersion":"22"}';
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", older, initial.contents);
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", latest, older);
+    // Nothing is saved yet, so a save still replaces the text that was read.
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
+      fileContentRevision(initial.contents),
+    ]);
 
     expect(getOptimisticProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
       '{"nodeVersion":"22"}',
@@ -62,6 +70,9 @@ describe("project files queries", () => {
     expect(
       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}'),
     ).toBe(false);
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
+      fileContentRevision(older),
+    ]);
 
     expect(resolveProjectFileQueryData(environmentId, "/repo", "convex.json", initial)).toEqual({
       relativePath: "convex.json",

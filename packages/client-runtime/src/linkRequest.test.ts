@@ -11,6 +11,8 @@ import {
   ANOTHER_ADDRESS,
   linkableMachines,
   linkableMachineUrls,
+  linkedEnvironmentName,
+  linkedEnvironmentNames,
   linkPairing,
   linkRequestAnswerInput,
   linkRequestFailureMessage,
@@ -146,6 +148,31 @@ const discovered = (
           },
         } as unknown as RelayEnvironmentStatusResponse),
   error: Option.none(),
+});
+
+describe("linkedEnvironmentName", () => {
+  const vm = EnvironmentId.make("environment-vm");
+  const links = [
+    { environmentId: vm, label: "old name" },
+    { environmentId: EnvironmentId.make("environment-other"), label: "other" },
+    { environmentId: vm, label: "fs-17" },
+  ];
+
+  it("names one machine as the full map does", () => {
+    for (const localLabel of [null, "My VM"]) {
+      const environments = localLabel === null ? [] : [{ environmentId: vm, label: localLabel }];
+      expect(linkedEnvironmentName({ links, environmentId: vm, localLabel })).toBe(
+        linkedEnvironmentNames({ links, environments }).get(vm),
+      );
+    }
+    expect(
+      linkedEnvironmentName({
+        links,
+        environmentId: EnvironmentId.make("environment-unlinked"),
+        localLabel: "Saved",
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe("linkableMachines", () => {

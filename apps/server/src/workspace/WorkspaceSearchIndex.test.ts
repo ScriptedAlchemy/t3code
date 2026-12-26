@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Counts the folder reads the index makes through this module.
+import * as NodeFSP from "node:fs/promises";
+
 import {
   type GrepOptions,
   type GrepCursor,
@@ -21,6 +24,9 @@ import { rs } from "@rstest/core";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
+
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Rstest binds Node builtins at load, so patching their exports later has no effect.
+rs.mock("node:fs/promises", { spy: true });
 
 const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -146,6 +152,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
     expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    expect(yield* paths("(?-x)^  hello")).toEqual(["src/app.ts"]);
     const caseSensitive = yield* searchIndex.searchContents({
       query: "^  HELLO",
       limit: 10,
@@ -739,13 +746,15 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
-        .searchContents({ query, limit: 10, caseSensitive, wholeWord, useRegex: false })
+        .searchContents({ query, limit: 200, caseSensitive, wholeWord, useRegex: false })
         .pipe(
           Effect.map((result) =>
             result.matches
               .filter((match) => wholeWord || match.path === "notes.md")
+              .toSorted((a, b) => a.path.localeCompare(b.path) || a.lineNumber - b.lineNumber)
               .map(({ path, lineNumber, matchRanges }) => [path, lineNumber, matchRanges]),
           ),
         );
@@ -1203,6 +1212,8 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
     for (const directory of directories.filter((directory) => directory !== "late")) {
       yield* fs.makeDirectory(path.join(cwd, directory));
     }
+    // A past mtime makes adding the link change the stamp even on a coarse filesystem clock.
+    yield* fs.utimes(path.join(cwd, "linked"), 0, 0);
     yield* fs.writeFileString(path.join(cwd, "target"), "target\n");
     yield* fs.writeFileString(path.join(cwd, "kept"), "kept\n");
 
@@ -1234,10 +1245,32 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
       return entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
     });
 
-    expect(yield* listLinks).toEqual([]);
+    const { readdir } = yield* Effect.promise(() =>
+      rs.importActual<typeof NodeFSP>("node:fs/promises"),
+    );
+    const readFolders: string[] = [];
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        rs.spyOn(NodeFSP, "readdir").mockImplementation(((
+          target: string,
+          options: { withFileTypes: true },
+        ) => {
+          const relative = path.relative(cwd, target);
+          if (!relative.startsWith("..")) readFolders.push(relative.split(path.sep).join("/"));
+          return readdir(target, options);
+        }) as typeof NodeFSP.readdir),
+      ),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
 
+    expect(yield* listLinks).toEqual([]);
+    expect(readFolders.toSorted()).toEqual(["", "late", "linked", "tree", "tree/sub"]);
+
+    // The first scan's reads are reused: only the changed folder and the unreadable one are read.
+    readFolders.length = 0;
     yield* fs.symlink(path.join(cwd, "target"), path.join(cwd, "linked/link"));
     expect(yield* listLinks).toEqual(["linked/link"]);
+    expect(readFolders.toSorted(), "folders reread after one change").toEqual(["late", "linked"]);
 
     // A link's target changes outside the link's folder, and `late` could not be read before.
     yield* fs.remove(path.join(cwd, "target"));

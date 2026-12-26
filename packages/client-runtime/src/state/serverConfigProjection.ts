@@ -191,16 +191,21 @@ export function expandServerConfigStreamEvent(
             payload: { providers: expandProviderModelCapabilities(providers, profiles) },
           };
     }
-    case "settingsPatched":
-      return currentConfig === undefined
-        ? event
-        : {
-            version: 1,
-            type: "settingsUpdated",
-            payload: {
-              settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
-            },
-          };
+    case "settingsPatched": {
+      if (currentConfig === undefined) return event;
+      const { set, reset, ...telemetryStatus } = event.payload;
+      return {
+        version: 1,
+        type: "settingsUpdated",
+        payload: {
+          settings: applyServerSettingsWirePatch(currentConfig.settings, {
+            set,
+            ...(reset === undefined ? {} : { reset }),
+          }),
+          ...telemetryStatus,
+        },
+      };
+    }
     default:
       return event;
   }
@@ -286,11 +291,20 @@ export function applyServerConfigProjection(
                 config.issues,
                 replaceServerConfigIssues(config.issues, "settings", event.payload.issues),
               );
+        const { telemetry, relayTracingAllowed } = event.payload;
+        // A host sends its telemetry status with the push when the status changed.
+        const observability = reuseUnchanged(config.observability, {
+          ...config.observability,
+          ...(telemetry === undefined ? {} : { telemetry }),
+          ...(relayTracingAllowed === undefined ? {} : { relayTracingAllowed }),
+        });
         return {
           config:
-            settings === config.settings && issues === config.issues
+            settings === config.settings &&
+            issues === config.issues &&
+            observability === config.observability
               ? config
-              : { ...config, settings, issues },
+              : { ...config, settings, issues, observability },
           latestEvent: event,
           source: "live",
         };

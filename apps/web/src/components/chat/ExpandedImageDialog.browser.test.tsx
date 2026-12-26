@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, rs } from "@rstest/core";
-import { page } from "@rstest/browser";
+import { commands, page } from "@rstest/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -10,7 +10,6 @@ import { isMacPlatform } from "~/lib/utils";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import { ZoomableImage } from "./ZoomableImage";
-import { commands } from "@rstest/browser";
 import { accessibleName, asLocator, pressKeys, typeKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
@@ -130,6 +129,87 @@ describe("ExpandedImageDialog", () => {
     await rs.waitFor(() => expect(save).toHaveBeenCalledOnce());
     await expect.element(done).not.toBeAttached();
     await expect.element(page.getByRole("button", { name: "Draw on image" })).toBeFocused();
+  });
+
+  it("undoes and switches tools on non-Latin layouts and keeps Dvorak mappings", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 120;
+    const src = canvas.toDataURL("image/png");
+    const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
+    const save = rs.fn(async (saved: File) => ({ src, file: saved }));
+    const edit = { file, name: "shot.png", mimeType: "image/png", save };
+    await using _screen = await render(
+      <ExpandedImageDialog
+        preview={{ images: [{ src, name: "shot.png", mimeType: "image/png", edit }], index: 0 }}
+        onClose={rs.fn()}
+      />,
+      { router: false },
+    );
+
+    await page.getByRole("button", { name: "Draw on image" }).click();
+    const overlay = page.getByRole("img", { name: "Draw on shot.png" });
+    await expect.element(overlay).toBeVisible();
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+      commands.sendCdp("Input.dispatchMouseEvent", {
+        type,
+        x: frame.left + x,
+        y: frame.top + y,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    const overlayElement = () =>
+      within(document.body).getByRole("img", { name: "Draw on shot.png" });
+    const strokeCount = () => overlayElement().querySelectorAll(":scope > path").length;
+    const drawStroke = async () => {
+      const before = strokeCount();
+      const box = overlayElement().getBoundingClientRect();
+      await mouse("mousePressed", box.left + 10, box.top + 20);
+      await mouse("mouseMoved", box.left + 45, box.top + 20);
+      await mouse("mouseReleased", box.left + 45, box.top + 20);
+      await rs.waitFor(() => expect(strokeCount()).toBe(before + 1));
+    };
+    const modMask = isMacPlatform(navigator.platform) ? 4 : 2;
+    const press = async (key: string, code: string, vk: number, modifiers: number) => {
+      await act(async () => {
+        await commands.sendCdp("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key,
+          code,
+          modifiers,
+          windowsVirtualKeyCode: vk,
+        });
+        await commands.sendCdp("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key,
+          code,
+          modifiers,
+          windowsVirtualKeyCode: vk,
+        });
+      });
+    };
+
+    // Russian, Russian CapsLock and Greek layouts report a localized key with physical code KeyZ.
+    for (const key of ["я", "Я", "ζ"]) {
+      await drawStroke();
+      await press(key, "KeyZ", 90, modMask);
+      await rs.waitFor(() => expect(strokeCount()).toBe(0));
+    }
+
+    // On Dvorak physical KeyZ types ";", so it must not undo; physical Slash types "z" and does.
+    await drawStroke();
+    await press(";", "KeyZ", 186, modMask);
+    expect(strokeCount()).toBe(1);
+    await press("z", "Slash", 90, modMask);
+    await rs.waitFor(() => expect(strokeCount()).toBe(0));
+
+    // Tool letters follow the layout the same way: Russian types "у" on physical KeyE.
+    await press("у", "KeyE", 69, 0);
+    await expect
+      .element(page.getByRole("button", { name: "Erase a stroke (E)" }))
+      .toHaveAttribute("aria-pressed", "true");
   });
 
   it("picking a color swatch while typing a text label recolors the preview and saved image", async () => {

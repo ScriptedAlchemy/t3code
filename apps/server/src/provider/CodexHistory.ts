@@ -50,8 +50,8 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isHistoryError = Schema.is(ProviderNativeHistoryError);
 const isRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
 type Operation = ProviderNativeHistoryError["operation"];
-type NativeItem = CodexSchema.V2ThreadItemsListResponse__ThreadItem;
-type NativeEntry = CodexSchema.V2ThreadItemsListResponse__ThreadItemEntry;
+type NativeItem = CodexSchema.V2ThreadItem;
+type NativeEntry = CodexSchema.V2ThreadItemEntry;
 
 const failure = (
   operation: Operation,
