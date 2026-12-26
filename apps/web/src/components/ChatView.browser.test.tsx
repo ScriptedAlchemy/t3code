@@ -3465,8 +3465,11 @@ it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", a
   ]);
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
-  const hydrated = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
-  expect(hydrated && composerFileNeedsReattach(hydrated)).toBe(true);
+  // Draft sync can defer showing the saved version while the page has recent input.
+  await rs.waitFor(() => {
+    const hydrated = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+    expect(hydrated && composerFileNeedsReattach(hydrated)).toBe(true);
+  });
 
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   using _uploads = acceptAttachmentUploads();
