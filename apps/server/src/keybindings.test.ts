@@ -292,6 +292,50 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("backfills defaults past saved rules for removed commands and keeps those rules", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const removedDefault = {
+        key: "mod+shift+u",
+        command: "projectMemory.open",
+        when: "!terminalFocus",
+      };
+      const removedCustom = { key: "mod+alt+k", command: "projectMemory.open" };
+      const custom = { key: "mod+shift+y", command: "terminal.toggle", note: "mine" };
+      const oldUsage = { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" };
+      const typo = { key: "mod+x", command: "invalid.command" };
+      const read = fs.readFileString(keybindingsConfigPath).pipe(Effect.map(JSON.parse));
+      const keybindings = yield* Keybindings.Keybindings;
+
+      const withTypo = [removedDefault, typo, custom];
+      yield* fs.writeFileString(keybindingsConfigPath, JSON.stringify(withTypo));
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual(yield* read, withTypo);
+      assert.deepEqual(
+        (yield* keybindings.loadConfigState).issues.map(
+          (issue) => issue.kind === "keybindings.invalid-entry" && issue.index,
+        ),
+        [1],
+      );
+
+      yield* fs.writeFileString(
+        keybindingsConfigPath,
+        JSON.stringify([removedDefault, oldUsage, removedCustom, custom]),
+      );
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const persisted: ReadonlyArray<{ readonly command: string }> = yield* read;
+      assert.deepEqual(persisted.slice(-4), [
+        removedDefault,
+        { ...oldUsage, when: "usagePageOpen && !isMac" },
+        removedCustom,
+        custom,
+      ]);
+      assert.isTrue(persisted.some((entry) => entry.command === "composer.host"));
+      assert.deepEqual((yield* keybindings.loadConfigState).issues, []);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("skips conflicting default keybindings on startup and logs a detailed warning", () => {
     const messages: string[] = [];
     const logger = Logger.make(({ message }) => {
