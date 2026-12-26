@@ -24,6 +24,7 @@ About 80 conflicts is a reviewable step. Merge one step before starting the next
 4. Resolve the rest with `git checkout --conflict=diff3 -- <file>`. Compare each side with the base and keep both intents. When the fork moved the code, port upstream's change to its new home.
 5. Renumber migrations as described below.
 6. Install dependencies, then type check. Cleanly merged tests that use old Vitest APIs only show up here.
+7. Run every test file the merge changed, and rerun failures alone before calling them load. Some conflicts compile: in the first step an unread steer rule and a lazy import only failed in tests.
 
 Land the pull request with a merge commit. Squashing or rebasing drops upstream's commits from the history, and the next step then repeats every conflict.
 

@@ -14,8 +14,7 @@ import * as Runtime from "effect/Runtime";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
-import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
-import { endOnRequestedRestart } from "./requestedRestart.ts";
+import { endOnRequestedRestart, SupervisedRestart } from "./requestedRestart.ts";
 import * as ServerRestart from "./serverRestart.ts";
 
 const setup = Effect.gen(function* () {
@@ -30,7 +29,7 @@ const setup = Effect.gen(function* () {
       ServerRestart.layer.pipe(
         Layer.provide(
           Layer.succeed(
-            DatabaseStorage.ServerRestart,
+            SupervisedRestart,
             Deferred.succeed(supervised, undefined).pipe(Effect.asVoid),
           ),
         ),

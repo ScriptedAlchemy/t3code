@@ -11750,6 +11750,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               steer.attemptDispatched !== null && Deferred.isDoneUnsafe(steer.attemptDispatched),
           );
 
+        // The outcome check found a reply after input agy read since the last prompt. With one steer
+        // waiting, that input is the steer; with more, it could be any of them, so none is confirmed.
+        const confirmReadSteer = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          if (context.pendingPromptSteers.length !== 1) return;
+          for (const steer of context.pendingPromptSteers.splice(0)) {
+            yield* emitPendingSteer(context, steer);
+            yield* emitSteerStatus(context, steer.messageId, "completed");
+          }
+        });
+
         const retireFinishedSilentPrompt = Effect.fn("AcpAdapter.retireFinishedSilentPrompt")(
           function* (
             context: ActiveAcpTurn,
@@ -11845,6 +11855,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // Keep agy and its running commands alive; releasing foregroundIdle lets
                   // queued turns send a new prompt without cancelling background work.
                   yield* Deferred.succeed(context.foregroundIdle, undefined);
+                  yield* confirmReadSteer(context);
                   yield* finalizeTurn(context, "completed");
                   return "detached" as const;
                 }
@@ -11856,6 +11867,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* advanceRuntimeCallbackGeneration;
                 yield* requireRuntimeRestart;
                 yield* cancelPendingRuntimeRequests();
+                yield* confirmReadSteer(context);
                 yield* finalizeTurn(context, "completed");
                 return "recycled" as const;
               }),
@@ -12056,6 +12068,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // Retirement stops background work the last check still saw, so a finished reply
               // does not make the turn completed.
               const stopsBackgroundWork = context.lastBackgroundProgressTokens !== undefined;
+              if (recorded === "completed") yield* confirmReadSteer(context);
               if (recorded === "completed" && !stopsBackgroundWork) {
                 yield* finalizeTurn(context, "completed");
                 return "retired" as const;

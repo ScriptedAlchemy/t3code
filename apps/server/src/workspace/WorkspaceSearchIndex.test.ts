@@ -69,7 +69,7 @@ it.effect("continues whole-word searches after a filtered grep page", () =>
         waitForIndexReady: rs.fn(async () => ({ ok: true as const, value: true })),
         getScanProgressAsync: async () => ({
           ok: true as const,
-          value: { isScanning: false },
+          value: { isScanning: false, isWarmupComplete: true },
         }),
         watchAsync: async () => ({ ok: true as const, value: () => undefined }),
         grepAsync: grep,

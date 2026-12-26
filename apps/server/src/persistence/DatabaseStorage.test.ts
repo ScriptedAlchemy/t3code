@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import { SupervisedRestart } from "../cloud/requestedRestart.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import * as DatabaseStorage from "./DatabaseStorage.ts";
@@ -86,7 +87,7 @@ const reclaimLayer = (
 ) =>
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
-    Layer.provide(Layer.succeed(DatabaseStorage.ServerRestart, restart)),
+    Layer.provide(Layer.succeed(SupervisedRestart, restart)),
     Layer.provide(
       Layer.effectDiscard(
         Effect.gen(function* () {

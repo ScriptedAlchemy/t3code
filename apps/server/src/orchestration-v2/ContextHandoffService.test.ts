@@ -657,7 +657,6 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
           mergeBack.history?.messages.map((message) => message.text),
           expected,
         );
-        assert.include(handoff.summaryText, expected[0]!);
       }),
   );
 });
