@@ -1035,7 +1035,8 @@ export const ProviderEvents = {
               ...input,
             },
           ],
-          // A repeated status, or a launch notice dropped unread, changes nothing.
+          // A repeated status, or a launch notice dropped unread, changes nothing. Stop
+          // can also settle a steer before the adapter reports it dropped.
           ...(!input.declined &&
           (input.status === "pending" ||
             steer.status === input.status ||

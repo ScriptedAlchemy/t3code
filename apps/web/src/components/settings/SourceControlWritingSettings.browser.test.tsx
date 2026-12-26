@@ -86,7 +86,7 @@ rs.mock(import("./SettingsScopeContext"), () => ({
 }));
 rs.mock(import("../../state/environments"), () => ({
   ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
-  useEnvironmentProviders: () =>
+  useEnvironmentProvidersIgnoringCheckedAt: () =>
     new Map([
       [EnvironmentId.make("writing-settings"), state.providers],
       ...(state.otherProviders === null
