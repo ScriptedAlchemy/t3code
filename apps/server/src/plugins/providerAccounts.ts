@@ -20,7 +20,7 @@ import {
   withLocalDigests,
 } from "@t3tools/plugin-api/provider-sources";
 import type { ProviderPluginRelease } from "@t3tools/plugin-api/release";
-import { canonicalizeJson } from "@t3tools/contracts";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { looksLikeAnotherName, visibleText } from "@t3tools/shared/displayText";
 import * as Context from "effect/Context";

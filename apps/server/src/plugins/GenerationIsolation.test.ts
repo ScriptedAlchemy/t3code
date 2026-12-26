@@ -10,10 +10,10 @@ import {
   MessageId,
   ProjectId,
   RunId,
-  TextGenerationError,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

@@ -1,13 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Receipt fingerprints use a synchronous digest of canonical command identity.
 import * as NodeCrypto from "node:crypto";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PLUGIN_SUBSCRIPTION_MAX_BYTES,
   PLUGIN_SUBSCRIPTION_MAX_EVENTS,
   PluginOperationJson,
   PluginOperationScope,
   PluginReadScope,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import {
   FeatureDomainDeclaration,
   FeatureDomainEvent,

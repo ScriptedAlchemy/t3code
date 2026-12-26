@@ -1,4 +1,7 @@
-import type { OrchestrationV2ExecutionNode, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   workspaceResourceKey,
   type ActivityActor,

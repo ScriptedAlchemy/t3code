@@ -12,20 +12,21 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthNativeInputScope,
   AuthPreviewOperateScope,
+  AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
   RunId,
   ScheduledTaskId,
-  AuthOrchestrationReadScope,
   EnvironmentId,
   EventId,
-  type FeatureCompanionManagementResult,
   MessageId,
-  PluginPreviewHandle,
-  PluginPreviewObservation,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { PluginPreviewHandle, PluginPreviewObservation } from "@t3tools/contracts/pluginPreview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { FeatureCompanionManagementResult } from "@t3tools/contracts/server";
 import { FEATURE_COMPANION_MANIFEST } from "@t3tools/plugin-api/feature-installation";
 import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
 import { featureInstallationRoot, readFeatureInstallation } from "@t3tools/plugin-api/installation";

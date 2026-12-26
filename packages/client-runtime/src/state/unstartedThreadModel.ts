@@ -1,9 +1,9 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   readProviderPreparationSelection,
-  type ModelSelection,
   type ProviderInstanceConfigMap,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { isProviderCheckPending } from "./providerInstanceDisplay.ts";

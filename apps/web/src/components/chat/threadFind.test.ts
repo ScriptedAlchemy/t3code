@@ -1,4 +1,5 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@rstest/core";
 import {
   buildThreadFindInput,

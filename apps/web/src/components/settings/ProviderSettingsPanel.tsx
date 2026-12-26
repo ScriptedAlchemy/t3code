@@ -4,7 +4,7 @@ import {
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
@@ -45,20 +45,21 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
-  type EnvironmentId,
-  type AcpRegistryUrlAuthAction,
-  PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
-  type ProjectId,
   readProviderPreparationSelection,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
   type ServerProvider,
   type ServerProviderPlugin,
   resolveEnvironmentMachineKind,
-  resolveProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
   getBackgroundActivityPresetSettings,

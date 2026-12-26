@@ -1,3 +1,5 @@
+// The plugin ABI: hosts share this module as "@t3tools/contracts" (`t3_api/contracts`) with released
+// plugins, so it must keep exporting every module. All other code imports a subpath.
 export * from "./browserCredential.ts";
 export * from "./baseSchemas.ts";
 export * from "./externalHistory.ts";

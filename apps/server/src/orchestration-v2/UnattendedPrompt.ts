@@ -1,4 +1,5 @@
-import type { MessageId, OrchestrationV2Run } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { reportLabel } from "@t3tools/provider-core/server/notification";
 
 /**

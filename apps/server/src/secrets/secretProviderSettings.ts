@@ -1,4 +1,4 @@
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

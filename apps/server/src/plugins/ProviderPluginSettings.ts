@@ -8,11 +8,11 @@ import {
   type PluginSettingsChangeResult,
   type PluginSettingsInputValue,
   type PluginSettingsValue,
-  ProviderInstanceId,
-  ProviderPreparationPresets,
-  SecretReference,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginCatalog";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretReference } from "@t3tools/contracts/secretReference";
+import { ProviderPreparationPresets } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
   ProviderPreparationSettingsHooks,
   ProviderPreparationSettings,

@@ -12,15 +12,15 @@ import {
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import {
-  type DevicePlatform,
-  type OrchestrationV2TurnItem,
-  type PreviewSessionSnapshot,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import {

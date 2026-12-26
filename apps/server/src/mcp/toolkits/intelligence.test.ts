@@ -1,10 +1,7 @@
 import { expect, it } from "effect-rstest";
-import {
-  EnvironmentId,
-  OrchestratorMcpFailure,
-  ProjectCodeQueryResult,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProjectCodeQueryResult } from "@t3tools/contracts/projectCode";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

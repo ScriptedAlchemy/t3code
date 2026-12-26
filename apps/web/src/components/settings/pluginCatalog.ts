@@ -5,13 +5,13 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PluginCatalogEntry,
   PluginChangeInput,
   PluginSettingsChangeInput,
   PluginSettingsChangeResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginCatalog";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react";

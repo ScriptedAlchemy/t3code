@@ -1,11 +1,7 @@
-import {
-  pluginModelRoleId,
-  ProviderInstanceId,
-  ServerSettingsPatch,
-  type PluginModelRoleSeat,
-  type ProviderOptionSelection,
-  type ServerFeaturePlugin,
-} from "@t3tools/contracts";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import { pluginModelRoleId, type ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsPatch, type PluginModelRoleSeat } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

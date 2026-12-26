@@ -1,4 +1,6 @@
-import { AuthSessionId, PluginContextSource, PluginOperationScope } from "@t3tools/contracts";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { PluginContextSource } from "@t3tools/contracts/composerContext";
+import { PluginOperationScope } from "@t3tools/contracts/plugins";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

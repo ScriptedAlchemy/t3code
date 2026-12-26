@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";

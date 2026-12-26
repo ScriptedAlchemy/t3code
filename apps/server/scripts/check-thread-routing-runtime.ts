@@ -5,22 +5,25 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
-  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-  threadPolicySummaryOf,
-  type OrchestrationV2Command,
-  type OrchestrationV2Run,
   type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  threadPolicySummaryOf,
+} from "@t3tools/contracts/threadPolicy";
 import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import {

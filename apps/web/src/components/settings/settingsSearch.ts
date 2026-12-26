@@ -1,8 +1,9 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
-import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
-import type { EnvironmentId, ExecutionEnvironmentCapabilities } from "@t3tools/contracts";
+import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {

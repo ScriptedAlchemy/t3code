@@ -1,19 +1,25 @@
 import { expect, it } from "@rstest/core";
 import {
-  ComposerContextId,
   MessageId,
-  type ModelEvaluationVerdict,
   NodeId,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ComposerContextId,
   type OrchestrationMessageContext,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2TurnItem,
-  type BlindModelEvaluationPacket,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type {
+  ModelEvaluationVerdict,
+  BlindModelEvaluationPacket,
+} from "@t3tools/contracts/modelEvaluation";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import {

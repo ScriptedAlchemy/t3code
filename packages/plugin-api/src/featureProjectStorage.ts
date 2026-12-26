@@ -1,4 +1,4 @@
-import { PluginOperationDeclaration, PluginOperationScope } from "@t3tools/contracts";
+import { PluginOperationDeclaration, PluginOperationScope } from "@t3tools/contracts/plugins";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

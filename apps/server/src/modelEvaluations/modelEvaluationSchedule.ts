@@ -1,10 +1,6 @@
-import {
-  CommandId,
-  type ModelEvaluationRunOutcome,
-  type RunId,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelEvaluationRunOutcome } from "@t3tools/contracts/modelEvaluation";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { PendingOrchestrationEffectV2 } from "../orchestration-v2/EffectOutbox.ts";
 
 export function modelEvaluationEffects(input: {

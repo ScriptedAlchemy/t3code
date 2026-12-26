@@ -1,7 +1,9 @@
+import { canonicalizeJson, canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import type {
+  FeatureInstallPointer,
+  ProviderInstallPointer,
+} from "@t3tools/contracts/desktopBootstrap";
 import {
-  canonicalizeJson,
-  canonicalJsonDigest,
-  type FeatureInstallPointer,
   PluginIntelligenceCapability,
   type PluginCatalog as PluginCatalogResult,
   type PluginCatalogEntry,
@@ -9,9 +11,8 @@ import {
   type PluginChangeResult,
   type PluginInstallSource,
   type PluginKind,
-  type ProviderInstallPointer,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginCatalog";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   ProviderInstallationError,
   WEB_INSTALLED_PREFIX,

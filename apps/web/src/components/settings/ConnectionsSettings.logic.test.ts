@@ -1,4 +1,4 @@
-import { type DesktopUpdateState, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
+import { type DesktopUpdateState, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 
 import { describe, expect, it } from "@rstest/core";
 import type { ServerClientSessionRecord } from "~/environments/primary";

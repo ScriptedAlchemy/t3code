@@ -1,7 +1,5 @@
 import {
   CommandId,
-  OrchestratorMcpTaskCancelResult,
-  OrchestratorMcpThreadInterruptResult,
   EnvironmentId,
   GitRefName,
   MessageId,
@@ -11,8 +9,12 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2StoredEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpTaskCancelResult,
+  OrchestratorMcpThreadInterruptResult,
+} from "@t3tools/contracts/orchestratorMcp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

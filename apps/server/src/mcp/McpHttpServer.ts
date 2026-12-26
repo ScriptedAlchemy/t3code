@@ -34,20 +34,14 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  AuthSessionId,
-  DeviceToolError,
-  managedCapabilityDenial,
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-  ProviderInteractionMode,
-  type RunId,
-  RuntimeMode,
-  OrchestrationV2LinkedSender,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DeviceToolError } from "@t3tools/contracts/device";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import { OrchestrationV2LinkedSender } from "@t3tools/contracts/messageProvenance";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";

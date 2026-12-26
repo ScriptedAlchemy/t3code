@@ -1,11 +1,10 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isProviderTextGenerationCapable,
   isProviderCheckoutInvestigationCapable,
-  textGeneratorForSelection,
-  type ProviderInstanceId,
   type TextGenerationOperation,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { textGeneratorForSelection, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { isModelEvaluationJudge } from "@t3tools/client-runtime/modelEvaluations";
 import { msg, useGT, useMessages } from "gt-react";
 

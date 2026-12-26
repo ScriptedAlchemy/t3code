@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as Effect from "effect/Effect";

@@ -1,10 +1,8 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
-import {
-  AuthSettingsWriteScope,
-  codexMcpToolApprovalKey,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { codexMcpToolApprovalKey } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";

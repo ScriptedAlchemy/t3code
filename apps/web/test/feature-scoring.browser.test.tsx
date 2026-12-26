@@ -1,11 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import {
-  CheckpointId,
-  RunId,
-  WS_METHODS,
-  type PluginOperationInput,
-  type PluginOperationResult,
-} from "@t3tools/contracts";
+import { CheckpointId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { PluginOperationInput, PluginOperationResult } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import {

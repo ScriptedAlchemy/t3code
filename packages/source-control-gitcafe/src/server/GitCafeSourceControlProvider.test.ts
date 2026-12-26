@@ -1,6 +1,6 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, describe, it } from "effect-rstest";
-import { GitCommandError } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

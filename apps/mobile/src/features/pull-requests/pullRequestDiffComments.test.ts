@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import type { PullRequestReviewThread } from "@t3tools/contracts";
+import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import { annotatePullRequestDiff } from "./pullRequestDiffComments";
 const data: NativeReviewDiffData = {

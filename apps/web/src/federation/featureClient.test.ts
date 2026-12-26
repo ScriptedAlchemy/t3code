@@ -5,12 +5,10 @@ import * as FeatureOperations from "@t3tools/client-runtime/rpc/feature-operatio
 import * as FeatureCommands from "@t3tools/client-runtime/rpc/feature-commands";
 import * as FeatureSubscriptions from "@t3tools/client-runtime/rpc/feature-subscriptions";
 import * as Runtime from "@t3tools/client-runtime/state/runtime";
-import {
-  EnvironmentId,
-  WS_METHODS,
-  type ProjectCodeQueryResult,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCodeQueryResult } from "@t3tools/contracts/projectCode";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { defineFeatureCommand } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureReadScope } from "@t3tools/plugin-api/feature-client";

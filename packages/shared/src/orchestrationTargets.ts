@@ -1,10 +1,9 @@
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import {
   isProviderAvailable,
   type ServerProvider,
   type ServerProviderModel,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 
 export function isCapabilityModelVisible(
   model: Pick<ServerProviderModel, "slug" | "isCustom">,

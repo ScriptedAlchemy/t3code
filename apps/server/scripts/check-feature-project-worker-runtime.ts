@@ -4,7 +4,8 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthOrchestrationReadScope, EnvironmentId, EventId, ProjectId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FeatureProjectStorage,
   FeatureProjectStorageWriter,

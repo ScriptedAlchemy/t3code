@@ -1,6 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 
-import { type PreviewViewportSetting } from "@t3tools/contracts";
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 
 const mocks = rs.hoisted(() => ({
   resize: Symbol("preview-resize"),

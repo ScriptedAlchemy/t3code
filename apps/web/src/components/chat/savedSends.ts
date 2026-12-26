@@ -10,15 +10,16 @@ import {
 import {
   CommandId,
   type EnvironmentId,
-  type OrchestrationV2GetThreadProjectionInput,
   MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
-  type ModelSelection,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2GetThreadProjectionInput,
+  ORCHESTRATION_V2_WS_METHODS,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect } from "react";

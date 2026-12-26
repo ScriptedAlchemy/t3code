@@ -1,4 +1,4 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import { describe, expect, it, rs } from "@rstest/core";
 

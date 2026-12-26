@@ -1,11 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  DEFAULT_BROWSER_PROFILE_ID,
-  type PreviewSessionSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import {
   BrowserExtensionSurface as PublicBrowserExtensionSurface,
   createBrowserController,

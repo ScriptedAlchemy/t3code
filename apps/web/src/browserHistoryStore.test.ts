@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type BrowserProfileId,
-  EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type PreviewSessionSnapshot,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 
 const { readPreparedConnection, entities, settingsHydration } = rs.hoisted(() => ({
   readPreparedConnection: rs.fn<() => { httpBaseUrl: string } | null>(() => null),

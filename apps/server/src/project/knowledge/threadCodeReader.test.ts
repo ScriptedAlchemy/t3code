@@ -1,19 +1,19 @@
 import { describe, expect, it } from "effect-rstest";
 import {
-  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   type AuthEnvironmentScope,
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
+import {
   AuthSessionId,
   EnvironmentId,
   EventId,
-  ProjectCodeQuery,
-  ProjectCodeQueryResult,
   ProjectId,
   ThreadId,
-  WS_METHODS,
-  WsProjectCodeRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts/plugins";
+import { ProjectCodeQuery, ProjectCodeQueryResult } from "@t3tools/contracts/projectCode";
+import { WS_METHODS, WsProjectCodeRpcGroup } from "@t3tools/contracts/rpc";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
   FEATURE_PLUGIN_API_VERSION,

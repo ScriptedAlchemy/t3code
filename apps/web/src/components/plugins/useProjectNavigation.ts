@@ -1,13 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { FeatureClient, FeatureProjectScope } from "@t3tools/plugin-api/feature-client";
 import type {
   PluginPageScope,

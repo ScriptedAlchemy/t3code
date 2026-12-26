@@ -4,23 +4,27 @@ import * as Ref from "effect/Ref";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { expect, it } from "effect-rstest";
+import { McpServerName } from "@t3tools/contracts/agentTools";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  McpServerName,
-  SecretRequestError,
-  type ServerSettingsPatch,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   SecretRef,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettingsPatch,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

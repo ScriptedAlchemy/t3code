@@ -1,4 +1,5 @@
-import { PluginOperationInput, type PluginIntelligenceCapability } from "@t3tools/contracts";
+import type { PluginIntelligenceCapability } from "@t3tools/contracts/pluginCatalog";
+import { PluginOperationInput } from "@t3tools/contracts/plugins";
 import type { InstalledFeatureRelease } from "@t3tools/plugin-api/feature-release";
 import { ProviderInstallationError, readPluginFile } from "@t3tools/plugin-api/installation";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";

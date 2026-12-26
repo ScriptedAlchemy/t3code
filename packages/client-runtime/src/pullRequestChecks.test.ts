@@ -1,4 +1,4 @@
-import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "@rstest/core";
 
 import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";

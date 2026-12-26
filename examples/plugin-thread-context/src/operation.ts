@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import * as Schema from "effect/Schema";
 

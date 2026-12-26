@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
-import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 
 import {
   canForkProjectedAssistantItem,

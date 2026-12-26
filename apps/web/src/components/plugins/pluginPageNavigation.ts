@@ -3,7 +3,8 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ProjectId, ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";

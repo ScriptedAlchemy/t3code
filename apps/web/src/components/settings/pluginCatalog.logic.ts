@@ -1,4 +1,5 @@
-import type { PluginCatalog, PluginCatalogEntry, ServerProviderPlugin } from "@t3tools/contracts";
+import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import { visibleText } from "@t3tools/shared/displayText";
 import { parseUrl } from "@t3tools/shared/url";
 

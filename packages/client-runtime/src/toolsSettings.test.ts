@@ -2,7 +2,7 @@ import {
   suggestMcpServerName,
   type AgentMcpServer,
   type McpServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
 import { describe, expect, it } from "@rstest/core";
 
 import { isAgentMcpServerInT3 } from "./toolsSettings.ts";

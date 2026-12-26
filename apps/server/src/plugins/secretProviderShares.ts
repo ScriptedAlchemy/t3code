@@ -1,3 +1,4 @@
+// oxlint-disable-next-line eslint/no-restricted-imports -- Hosts share the package root with plugins.
 import * as Contracts from "@t3tools/contracts";
 import * as SecretRelease from "@t3tools/plugin-api/secret-provider-release";
 import {

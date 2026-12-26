@@ -1,9 +1,9 @@
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import {
-  canonicalizeJson,
   FeatureInstallPointer,
   LocalProviderInstallPointer,
   type LocalFeatureInstallPointer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
 import {
   FEATURE_COMPANION_MANIFEST,
   readPinnedCompanionVariant,

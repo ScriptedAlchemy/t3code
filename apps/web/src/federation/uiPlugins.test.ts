@@ -1,5 +1,5 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   defineFeatureService,
   FeatureServiceInvocation,

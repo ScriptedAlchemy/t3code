@@ -5,15 +5,15 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
   CommandId,
   EnvironmentId,
   EventId,
   ProjectId,
   ThreadId,
-  type PluginOperationInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { PluginOperationInput } from "@t3tools/contracts/plugins";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { FeatureServiceInvocation, FeatureServices } from "@t3tools/plugin-api/feature-services";
 import {

@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { PullRequestChecks, PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestChecks, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

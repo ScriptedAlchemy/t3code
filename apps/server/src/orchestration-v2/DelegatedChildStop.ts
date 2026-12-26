@@ -1,4 +1,4 @@
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import type { ProjectionRecords } from "./ProjectionStore.ts";

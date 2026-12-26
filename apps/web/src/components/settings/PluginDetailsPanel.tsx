@@ -9,16 +9,14 @@ import {
   supportsPluginGeneration,
   usesPluginGeneration,
 } from "@t3tools/client-runtime/pluginGeneration";
-import {
-  readProviderPreparationSelection,
-  type EnvironmentId,
-  type PluginCatalog,
-  type PluginCatalogEntry,
-  type PluginInstalledRelease,
-  type ProjectId,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PluginCatalog,
+  PluginCatalogEntry,
+  PluginInstalledRelease,
+} from "@t3tools/contracts/pluginCatalog";
+import { readProviderPreparationSelection } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
 import {
   ChevronRightIcon,

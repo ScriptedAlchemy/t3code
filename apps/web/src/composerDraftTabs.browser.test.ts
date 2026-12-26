@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { closeDraftTabs, duplicateDraftTab, type DraftTab, openDraftTab } from "../test/draftTab";

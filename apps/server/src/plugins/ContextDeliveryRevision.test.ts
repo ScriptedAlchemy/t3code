@@ -1,5 +1,6 @@
 import { describe, expect, it } from "effect-rstest";
-import { EnvironmentId, ProjectId, ThreadId, type PluginOperationScope } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";

@@ -2,16 +2,17 @@ import { describe, expect, it } from "effect-rstest";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
-  EnvironmentId,
-  ProjectId,
-  WS_METHODS,
   type AuthSessionState,
-  type ProjectCodeError,
-  type ProjectCodeQueryInput,
-  type ProjectFileHistoryInput,
   type AuthEnvironmentScope,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectCodeError,
+  ProjectCodeQueryInput,
+  ProjectFileHistoryInput,
+} from "@t3tools/contracts/projectCode";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

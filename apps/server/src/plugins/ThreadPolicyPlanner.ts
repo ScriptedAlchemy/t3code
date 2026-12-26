@@ -1,15 +1,17 @@
 import {
   CommandId,
-  ThreadPolicyRefusal,
   type MessageId,
-  type OrchestrationV2Subagent,
   type RunId,
   type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import {
+  ThreadPolicyRefusal,
   type ThreadPolicyBinding,
   type ThreadPolicyActiveExecution,
   type ThreadPolicyWorkOwner,
   type ThreadPolicyRunWork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import {
   FEATURE_THREAD_RELATED_EXECUTION_LIMIT,

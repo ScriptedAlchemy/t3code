@@ -3,27 +3,31 @@ import {
   CheckpointScopeId,
   CommandId,
   MessageId,
-  ModelSelection,
   NodeId,
   NonNegativeInt,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ThreadReference,
   ProjectId,
-  PluginOperationScope,
   ProviderSessionId,
   RunAttemptId,
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
-  ProviderInteractionMode,
-  RuntimeMode,
   RunId,
   RuntimeRequestId,
   ThreadId,
-  ThreadPolicyRunWork,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadReference,
+} from "@t3tools/contracts/orchestrationV2";
+import { PluginOperationScope } from "@t3tools/contracts/plugins";
+import {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+  ProviderInteractionMode,
+  RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import { ThreadPolicyRunWork } from "@t3tools/contracts/threadPolicy";
 import {
   FeatureDomainDeclaration,
   FeatureDomainIdentifier,

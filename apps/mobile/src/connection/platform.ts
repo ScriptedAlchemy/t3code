@@ -6,7 +6,7 @@ import {
   makeLanDiscoveryVerifier,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import { LanDiscoveryService } from "@t3tools/contracts";
+import { LanDiscoveryService } from "@t3tools/contracts/lanDiscovery";
 import * as Schema from "effect/Schema";
 import { lanDiscovery } from "../../modules/t3-lan-discovery/src";
 import * as Clock from "effect/Clock";

@@ -1,5 +1,8 @@
-import { OrchestrationV2ContextHandoffJson, OrchestrationV2TurnItemJson } from "@t3tools/contracts";
-import type { ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  OrchestrationV2ContextHandoffJson,
+  OrchestrationV2TurnItemJson,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

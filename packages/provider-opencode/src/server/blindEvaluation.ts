@@ -1,8 +1,6 @@
-import {
-  TextGenerationError,
-  type ModelSelection,
-  type TextGenerationOperation,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { TextGenerationOperation } from "@t3tools/contracts/server";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as HostProcess from "@t3tools/shared/HostProcess";

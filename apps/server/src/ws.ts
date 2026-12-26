@@ -5,21 +5,21 @@ import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
 import * as CodeIntelligence from "./project/knowledge/CodeIntelligence.ts";
 import { selectedThreadCodeReader } from "./project/knowledge/threadCodeReader.ts";
 import * as FileHistory from "./project/knowledge/FileHistory.ts";
+import { AgentToolsListError } from "@t3tools/contracts/agentTools";
 import {
-  AgentToolsListError,
-  GitCommandError,
-  OrchestrationDispatchCommandError,
-  ProjectCodeError,
-  type ProjectFileHistoryError,
   ProjectId as ProjectIdSchema,
-  FeatureCompanionManagementError,
-  PluginCatalogError,
-  ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
-  ThreadPolicyOperationError,
-  ThreadPolicyRefusal,
-  SecretRequestError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import { PluginCatalogError } from "@t3tools/contracts/pluginCatalog";
+import { ProjectCodeError, type ProjectFileHistoryError } from "@t3tools/contracts/projectCode";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import {
+  FeatureCompanionManagementError,
+  ProviderPluginManagementError,
+} from "@t3tools/contracts/server";
+import { ThreadPolicyOperationError, ThreadPolicyRefusal } from "@t3tools/contracts/threadPolicy";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -63,7 +63,17 @@ import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
   AcpRegistryOperationError,
-  CommandId,
+  type AcpRegistryDisableProviderInput,
+  type AcpRegistryListProvidersInput,
+  type AcpRegistrySetProviderInput,
+} from "@t3tools/contracts/acpRegistry";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import {
+  AssetWorkspaceContextNotFoundError,
+  AssetWorkspaceContextResolutionError,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts/assets";
+import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
@@ -74,53 +84,59 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type RpcScopeAuthorization,
-  type ScheduledTaskListResult,
-  WorkflowRequestError,
+  EnvironmentAuthorizationError,
+} from "@t3tools/contracts/auth";
+import {
+  CommandId,
   AuthSessionId,
   ClientConnectionMethod,
   ClientDeviceType,
   ClientOs,
-  CLIENT_LABS_SETTING_KEYS,
   ClientSurface,
   ClientWebDeployment,
-  type DiscoveredLocalServerList,
-  type EditorId,
-  type ExecutionEnvironmentCapabilities,
-  type FileManagerRevealKind,
-  type OrchestrationV2Command,
-  type GitActionProgressEvent,
-  type GitManagerServiceError,
-  type GitRunStackedActionInput,
-  type GitRunStackedActionResult,
-  type AcpRegistryDisableProviderInput,
-  type AcpRegistryListProvidersInput,
-  type AcpRegistrySetProviderInput,
+  RpcClientId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import {
   OrchestrationGetFullThreadDiffError,
-  OrchestrationSearchThreadsError,
-  OrchestrationV2SearchThreadError,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2ThreadProjection,
   OrchestrationGetTurnDiffError,
-  ORCHESTRATION_V2_WS_METHODS,
+} from "@t3tools/contracts/checkpointDiff";
+import type { EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
+import {
+  type ExecutionEnvironmentCapabilities,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+} from "@t3tools/contracts/environment";
+import { type FilesystemBrowseFailure, FilesystemBrowseError } from "@t3tools/contracts/filesystem";
+import type {
+  GitActionProgressEvent,
+  GitManagerServiceError,
+  GitRunStackedActionInput,
+  GitRunStackedActionResult,
+} from "@t3tools/contracts/git";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import {
+  type OrchestrationV2Command,
+  OrchestrationV2SearchThreadError,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2ThreadProjection,
+  ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
-  type OrchestrationProjectShell,
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
-  type ApplicationStoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { DiscoveredLocalServerList } from "@t3tools/contracts/preview";
+import {
   type ProjectEntriesFailure,
   type ProjectFileFailure,
   type ProjectFileOperation,
@@ -131,13 +147,27 @@ import {
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   ProjectMutationError,
-  ProviderUploadFeedbackError,
-  ProviderSetupError,
+} from "@t3tools/contracts/project";
+import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import {
   RelayClientInstallFailedError,
   type RelayClientInstallProgressEvent,
+} from "@t3tools/contracts/relayClient";
+import {
+  type RpcScopeAuthorization,
+  WS_METHODS,
+  WsRpcGroup,
+  WsModelEvaluationsRpcGroup,
+  WsExternalHistoryRpcGroup,
+  WsProjectCodeRpcGroup,
+} from "@t3tools/contracts/rpc";
+import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
+import {
   type CompactServerConfig,
-  type ResolvedKeybindingsConfig,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerDirectEndpoint,
@@ -146,34 +176,27 @@ import {
   type ServerTelemetryStatus,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
-  type ServerSettings as ContractServerSettings,
   compactProviderModelCapabilities,
-  diffServerSettingsWire,
-  encodeSparseServerSettings,
   serverConfigSnapshotDigest,
   serverConfigSnapshotUnchangedEvent,
   serverProviderCheckStamps,
   serverProviderDeltas,
-  type UsageLimitSourceSnapshot,
   usageLimitSourceCheckStamps,
-  type FilesystemBrowseFailure,
-  FilesystemBrowseError,
-  AssetWorkspaceContextNotFoundError,
-  AssetWorkspaceContextResolutionError,
-  SOURCE_CONTROL_MEDIA_ASSET,
-  RpcClientId,
-  EnvironmentAuthorizationError,
-  ThreadId,
-  type TerminalMetadataStreamEvent,
-  type PullRequestRef,
-  type WorkspaceListFoldersInput,
-  type WorkspaceListFoldersResult,
-  WS_METHODS,
-  WsRpcGroup,
-  WsModelEvaluationsRpcGroup,
-  WsExternalHistoryRpcGroup,
-  WsProjectCodeRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import {
+  CLIENT_LABS_SETTING_KEYS,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  type ServerSettings as ContractServerSettings,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+} from "@t3tools/contracts/settings";
+import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
+import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch";
+import { WorkflowRequestError } from "@t3tools/contracts/workflow";
+import type {
+  WorkspaceListFoldersInput,
+  WorkspaceListFoldersResult,
+} from "@t3tools/contracts/workspaceFolders";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";

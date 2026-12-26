@@ -25,7 +25,8 @@ import {
   type ThreadListProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
-import { isListedThreadLineage, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";

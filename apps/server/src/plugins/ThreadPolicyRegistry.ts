@@ -1,12 +1,12 @@
+import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   ThreadPolicyBinding,
   ThreadPolicyContinuationHandler,
   ThreadPolicySummary,
-  PluginOperationJson,
   type ThreadPolicyDefaultSelection,
   type ThreadPolicyWorkOwner,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import {
   FeatureThreadContinuationDecision,

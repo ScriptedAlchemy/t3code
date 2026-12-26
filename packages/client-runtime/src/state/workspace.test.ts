@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@rstest/core";
 
 import { leftOutEnvironmentIds, type WorkspaceEnvironment } from "./workspace.ts";

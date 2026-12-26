@@ -1,15 +1,14 @@
 import { describe, expect, it } from "effect-rstest";
+import { CommandId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   PluginCommandError,
-  WS_METHODS,
   type PluginCommandInput,
   type PluginCommandResult,
-  type ServerConfig,
   type ServerFeaturePlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { defineFeatureCommand } from "@t3tools/plugin-api/feature-domain";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

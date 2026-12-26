@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel } from "@t3tools/contracts";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import { expect, it, rs } from "@rstest/core";
 
 import { filterSpeechModels } from "./speechModelBrowser";

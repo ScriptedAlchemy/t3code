@@ -4,9 +4,8 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -15,18 +14,19 @@ import {
   EventId,
   MessageId,
   NodeId,
-  PluginOperationResult,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { PluginOperationResult } from "@t3tools/contracts/plugins";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { FeatureTaskContext } from "@t3tools/plugin-api/feature-domain";
 import { FeatureGeneration } from "@t3tools/plugin-api/feature-generation";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";

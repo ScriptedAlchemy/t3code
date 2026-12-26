@@ -2,23 +2,24 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
   AuthSessionId,
-  McpServerName,
   EnvironmentId,
-  BrowserCredentialError,
-  type BrowserCredentialBinding,
-  ProviderInstanceId,
   ProjectId,
-  type OrchestrationV2ServerCommand,
-  SecretProviderId,
-  SecretProviderKind,
   SecretRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  BrowserCredentialError,
+  type BrowserCredentialBinding,
+} from "@t3tools/contracts/browserCredential";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import { makeSecretProviderDefinitionRegistry } from "@t3tools/secret-provider-core/shared/definition";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";

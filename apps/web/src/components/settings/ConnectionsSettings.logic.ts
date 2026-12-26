@@ -11,24 +11,26 @@ import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import type { ServerClientSessionRecord, ServerPairingLinkRecord } from "~/environments/primary";
 import {
-  type AdvertisedEndpoint,
   type AuthClientMetadata,
   type AuthClientSession,
   type AuthGrantScope,
   type AuthPairingLink,
+  type ServerAuthPolicy,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopServerExposureState,
-  type DesktopSshEnvironmentTarget,
   type DesktopUpdateState,
   type DesktopWslState,
-  type EnvironmentId,
-  type ServerAuthPolicy,
-  type ServerDirectEndpoint,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
 import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,

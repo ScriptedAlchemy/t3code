@@ -1,6 +1,6 @@
 import * as NodeZlib from "node:zlib";
 
-import { LocalProviderInstallPointer } from "@t3tools/contracts";
+import { LocalProviderInstallPointer } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

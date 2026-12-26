@@ -1,5 +1,11 @@
 import { assert, it } from "effect-rstest";
-import { CommandId, EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   defineFeatureDomainCommand,
   defineFeatureTask,

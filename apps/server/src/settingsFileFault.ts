@@ -1,4 +1,4 @@
-import type { SettingsFileFault } from "@t3tools/contracts";
+import type { SettingsFileFault } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type * as SchemaIssue from "effect/SchemaIssue";

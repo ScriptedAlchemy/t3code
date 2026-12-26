@@ -1,11 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  NodeId,
-  RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2RuntimeRequest,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, rs } from "@rstest/core";
 

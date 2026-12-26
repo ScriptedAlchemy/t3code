@@ -2,7 +2,7 @@ import { useComposerAttachmentActions } from "./use-composer-attachment-actions"
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
@@ -35,13 +35,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CommandId,
   MessageId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
-  type ModelSelection,
-  type ProviderInteractionMode,
-  type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 
 import {
   parseCodexFeedbackCommand,

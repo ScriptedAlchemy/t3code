@@ -1,5 +1,6 @@
 import { UNCONFIRMED_DELIVERY_TITLES } from "@t3tools/shared/orchestrationV2Timeline";
-import { type OrchestrationV2TurnItem, type MessageId, TurnItemId } from "@t3tools/contracts";
+import { type MessageId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 
 type Steer = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;

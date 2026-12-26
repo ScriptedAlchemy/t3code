@@ -5,10 +5,10 @@ import {
   PluginOperationInput,
   PluginOperationJson,
   PluginReadScope,
-  WS_METHODS,
   type FeatureOperationDeclaration,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { FeatureOperation, FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type {
   FeatureAvailability,

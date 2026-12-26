@@ -1,4 +1,5 @@
-import { CheckpointId, ProviderInstanceId, RunId } from "@t3tools/contracts";
+import { CheckpointId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
   defineFeatureCommand,

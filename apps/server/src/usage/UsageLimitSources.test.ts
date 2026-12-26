@@ -1,25 +1,26 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a plain loopback server stands in for a CPA hub.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "effect-rstest";
+import { AuthSessionId, EnvironmentId, RpcClientId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AuthSessionId,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RpcClientId,
-  SecretProviderId,
-  SecretProviderKind,
-  ServerConfigStreamEvent,
   UsageLimitSourceError,
-  UsageLimitSourceId,
+  type ServerProviderUsageWindow,
+  type UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import {
+  ServerConfigStreamEvent,
   applyUsageLimitSourceCheckStamps,
   usageLimitSourceCheckStamps,
   type ServerProvider,
-  type ServerProviderUsageWindow,
+} from "@t3tools/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderKind,
   type ServerSettings as ServerSettingsValue,
-  type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { ProviderPluginRelease, ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type {

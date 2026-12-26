@@ -1,4 +1,7 @@
-import type { PluginContextPrepared, PluginContextSource } from "@t3tools/contracts";
+import type {
+  PluginContextPrepared,
+  PluginContextSource,
+} from "@t3tools/contracts/composerContext";
 import { useGT } from "gt-react";
 import { BookOpenIcon } from "lucide-react";
 

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "effect-rstest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
   PullRequestOperationError,
   PullRequestUnavailableError,
-  SourceControlProviderKind,
   type PullRequestListEntry,
   type PullRequestListResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

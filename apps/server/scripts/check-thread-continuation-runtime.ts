@@ -11,14 +11,13 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
-  ProviderDriverKind,
   TurnItemId,
   ThreadId,
-  type OrchestrationV2Command,
   type RunId,
-  type ThreadPolicySelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ThreadPolicySelection } from "@t3tools/contracts/threadPolicy";
 import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { FeatureThreadContinuationInput } from "@t3tools/plugin-api/feature-thread-policy";

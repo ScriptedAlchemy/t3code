@@ -1,10 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import {
-  ProjectId,
-  WS_METHODS,
-  type PluginOperationInput,
-  type ServerFeaturePlugin,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PluginOperationInput, ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";

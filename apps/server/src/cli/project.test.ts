@@ -9,15 +9,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
 import {
-  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
   EnvironmentId,
   EventId,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2AppThread,
   type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { BUILTIN_CHAT_POLICY_BINDING } from "@t3tools/contracts/threadPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as DateTime from "effect/DateTime";

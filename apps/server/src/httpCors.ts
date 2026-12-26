@@ -1,7 +1,5 @@
-import {
-  ORCHESTRATION_PROTOCOL_HEADER,
-  PLUGIN_PREVIEW_OBSERVATION_HEADER,
-} from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
+import { PLUGIN_PREVIEW_OBSERVATION_HEADER } from "@t3tools/contracts/pluginPreview";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [

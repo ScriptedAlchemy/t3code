@@ -1,4 +1,4 @@
-import { MessageId, NodeId, RunId } from "@t3tools/contracts";
+import { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "@rstest/core";
 

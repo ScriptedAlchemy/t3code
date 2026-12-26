@@ -1,8 +1,8 @@
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
-  type ServerConfig,
   type ThreadPolicyDefaultSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as Equal from "effect/Equal";
 import { mSource, msg, type M } from "gt-i18n";
 

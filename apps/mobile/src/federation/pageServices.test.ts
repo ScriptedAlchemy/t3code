@@ -1,4 +1,4 @@
-import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts";
+import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts/plugins";
 import { defineNativePlugin } from "@t3tools/plugin-api/native";
 import {
   NATIVE_PLUGIN_CAPABILITIES,

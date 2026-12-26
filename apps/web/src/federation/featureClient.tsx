@@ -36,16 +36,12 @@ import {
   runEnvironmentCommand,
   withEnvironmentRpcPermissions,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  CLIENT_GUARDED_RPC_SCOPES,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  WS_METHODS,
-  type ProjectCodeQueryInput,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
+import type { ProjectCodeQueryInput } from "@t3tools/contracts/projectCode";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   FeatureClientProvider,
   type FeatureClient,

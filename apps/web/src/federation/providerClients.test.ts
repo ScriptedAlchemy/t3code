@@ -1,4 +1,4 @@
-import { PROVIDER_PREPARATION_ENV, ProviderDriverKind } from "@t3tools/contracts";
+import { PROVIDER_PREPARATION_ENV, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   initializeProviderClients,
   providerClients,

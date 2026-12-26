@@ -1,10 +1,10 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpModelRole,
   OrchestratorMcpTargetOptions,
-  ProviderInstanceId,
-  ServerSettingsPatch,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import type { ResolvedModelRole } from "../provider/modelRoles.ts";
 

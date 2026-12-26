@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "effect-rstest";
-import { ExternalHistoryError } from "@t3tools/contracts";
+import { ExternalHistoryError } from "@t3tools/contracts/externalHistory";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { TranscriptItem } from "../agentTranscripts.ts";

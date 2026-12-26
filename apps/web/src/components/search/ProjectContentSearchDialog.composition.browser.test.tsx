@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 

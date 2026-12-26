@@ -1,10 +1,7 @@
 import "~/index.css";
 
-import {
-  EnvironmentId,
-  type PeekabooAccessInput,
-  type PeekabooAccessStatus,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeekabooAccessInput, PeekabooAccessStatus } from "@t3tools/contracts/peekabooAccess";
 import { useState } from "react";
 import { expect, it } from "@rstest/core";
 import { page } from "@rstest/browser";

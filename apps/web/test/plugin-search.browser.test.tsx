@@ -1,10 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import {
-  WS_METHODS,
-  type PluginOperationInput,
-  type PluginOperationResult,
-} from "@t3tools/contracts";
+import type { PluginOperationInput, PluginOperationResult } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";

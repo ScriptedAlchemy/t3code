@@ -1,12 +1,12 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import {
-  ThreadId,
   ThreadKindIdentity,
   ThreadPolicyBinding,
   ThreadPolicyRefusal,
   threadPolicyOf,
   sameThreadPolicy,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import {
   FeatureThreadRoutingRequest,
   isThreadRoutingReplacementPlan,

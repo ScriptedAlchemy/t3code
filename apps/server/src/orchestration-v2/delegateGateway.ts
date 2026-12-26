@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 // A local Codex router can rotate credentials between requests. A reset on
 // one upstream response is not a reset for the router's entire launch queue.

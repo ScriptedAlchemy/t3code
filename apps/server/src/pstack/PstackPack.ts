@@ -1,14 +1,14 @@
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import {
-  AuthOrchestrationReadScope,
   PLUGIN_OPERATION_MAX_DEADLINE_MS,
-  resolveProjectProviderInstanceEnabled,
-  type ComposerContextRecord,
-  type ModelSelection,
-  type OrchestrationV2ConversationMessage,
-  type ProjectId,
   type ServerFeaturePlugin,
-  type ServerProviderSkill,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { parseSkillFrontmatter } from "@t3tools/shared/skillFrontmatter";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Base64 from "effect/encoding/Base64";

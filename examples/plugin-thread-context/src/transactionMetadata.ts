@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
 import {

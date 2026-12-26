@@ -1,15 +1,14 @@
 import { describe, expect, it } from "@rstest/core";
 
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ModelSelection,
-  type ServerConfig,
-  type ServerSettings,
   withProviderPreparationSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 
 import {
   buildModelOptions,

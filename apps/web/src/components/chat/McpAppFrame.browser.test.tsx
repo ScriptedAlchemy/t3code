@@ -1,5 +1,5 @@
 import { asLocator } from "../../../test/browserActions";
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import {

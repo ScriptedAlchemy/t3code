@@ -1,17 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  ThreadPolicyOperationError,
-  ThreadPolicyRefusal,
-  CommandId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { ThreadPolicyOperationError, ThreadPolicyRefusal } from "@t3tools/contracts/threadPolicy";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";

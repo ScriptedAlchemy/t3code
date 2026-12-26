@@ -7,12 +7,11 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProviderInstanceId,
-  SecretProviderId,
-  SecretProviderKind,
   type ProviderInstanceConfig,
   type ResolvedProviderInstanceEnvironment,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import type { SecretProviderPluginRelease } from "@t3tools/plugin-api/secret-provider-release";
 import { FixtureDriver } from "@t3tools/provider-fixture/server";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";

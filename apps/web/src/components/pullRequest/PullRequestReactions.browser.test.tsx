@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, type PullRequestReaction } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestReaction } from "@t3tools/contracts/pullRequest";
 import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";

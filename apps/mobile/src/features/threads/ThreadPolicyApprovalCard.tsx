@@ -3,12 +3,8 @@ import {
   heldApprovalMessageDisplay,
   threadPolicyApprovalDisplay,
 } from "@t3tools/client-runtime/thread-policy-approval";
-import {
-  CommandId,
-  type EnvironmentId,
-  type ThreadId,
-  type ThreadPolicyApproval,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadPolicyApproval } from "@t3tools/contracts/threadPolicy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react-native";

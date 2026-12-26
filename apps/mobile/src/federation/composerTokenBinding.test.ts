@@ -1,10 +1,6 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- The projected stores and Expo Crypto need the native runtime; the real inserter runs against atoms in the app registry.
-import {
-  EnvironmentId,
-  ProjectId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type { NativePluginScope } from "@t3tools/plugin-api/native-release";
 import type * as Atom from "effect/reactivity/Atom";
 import { expect, it, rs } from "@rstest/core";

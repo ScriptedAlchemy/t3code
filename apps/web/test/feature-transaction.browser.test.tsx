@@ -1,10 +1,10 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
-  WS_METHODS,
   PluginCommandError,
   type PluginCommandInput,
   type PluginCommandResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import {

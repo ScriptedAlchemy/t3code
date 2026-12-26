@@ -1,11 +1,8 @@
 import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
-import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestRef,
-  type PullRequestReviewGuide,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { expect, it, rs } from "@rstest/core";
 

@@ -3,7 +3,7 @@ import type {
   ProjectCodeQueryResult,
   ProjectCodeSymbol,
   ProjectCodeSymbolSelector,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/projectCode";
 
 import { GRADE_RANK } from "../files/codeRelationshipRows";
 

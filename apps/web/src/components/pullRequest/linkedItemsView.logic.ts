@@ -1,4 +1,5 @@
-import type { ThreadIssueLink, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   pullRequestListLines,
   resolveThreadPullRequestChains,

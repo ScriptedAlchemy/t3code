@@ -1,4 +1,4 @@
-import { ComposerContextId } from "@t3tools/contracts";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { expect, it } from "@rstest/core";
 
 import { createNativeComposerTokenLease } from "./composerTokenLease";

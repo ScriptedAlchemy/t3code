@@ -1,5 +1,6 @@
 import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-policy-approval";
-import type { CommandId, EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect } from "react";
 import { create } from "zustand";
 

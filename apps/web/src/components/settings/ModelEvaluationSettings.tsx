@@ -1,12 +1,11 @@
 import { part, plural } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelEvaluationGuidance } from "@t3tools/contracts/modelEvaluation";
 import {
   resolveProjectProviderInstanceEnabled,
   textGeneratorForSelection,
-  type EnvironmentId,
-  type ModelEvaluationGuidance,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   modelEvaluationGuidanceKey,
   modelEvaluationScoreRows,

@@ -9,7 +9,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

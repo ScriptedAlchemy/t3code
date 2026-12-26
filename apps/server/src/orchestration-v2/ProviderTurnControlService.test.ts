@@ -1,6 +1,8 @@
 import * as FileSystem from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ComposerContextId, EnvironmentId, ServerSettingsError } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { claudeProvider, disabledLayer, makeFixture } from "../pstack/PstackPack.testkit.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -8,15 +10,8 @@ import { assert, it } from "effect-rstest";
 import {
   CommandId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -24,7 +19,15 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

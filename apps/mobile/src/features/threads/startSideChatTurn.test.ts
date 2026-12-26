@@ -1,12 +1,7 @@
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  OrchestrationV2DispatchCommandError,
-  ProviderInstanceId,
-  ThreadId,
-  type ProviderInteractionMode,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

@@ -1,28 +1,31 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
   AuthSessionId,
-  BrowserCredentialError,
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EventId,
   EnvironmentId,
-  type BrowserCredentialBinding,
-  McpServerName,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
-  SecretProviderId,
-  SecretProviderKind,
   SecretRef,
-  SecretRequestError,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  BrowserCredentialError,
+  type BrowserCredentialBinding,
+} from "@t3tools/contracts/browserCredential";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderKind,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import {
   defineSecretProvider,

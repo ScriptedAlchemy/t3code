@@ -1,15 +1,16 @@
 import { mSource, useMessages, T, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { MessageResolver } from "~/i18n/messages";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type OrchestrationV2LimitRecovery,
-  type OrchestrationV2LimitRecoveryUpdate,
-  type ProviderConsumeResetCreditInput,
-  type RunId,
-  type ServerProviderResetCredits,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2LimitRecovery,
+  OrchestrationV2LimitRecoveryUpdate,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
+} from "@t3tools/contracts/providerUsageLimits";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";

@@ -1,10 +1,12 @@
-import {
-  canonicalizeJson,
-  type LocalProviderInstallPointer,
-  type ProviderInstallPointer,
-  type ProviderPluginManagementInput,
-  type ProviderPluginManagementResult,
-} from "@t3tools/contracts";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
+import type {
+  LocalProviderInstallPointer,
+  ProviderInstallPointer,
+} from "@t3tools/contracts/desktopBootstrap";
+import type {
+  ProviderPluginManagementInput,
+  ProviderPluginManagementResult,
+} from "@t3tools/contracts/server";
 import {
   ProviderInstallationError,
   encodeProviderActivation,

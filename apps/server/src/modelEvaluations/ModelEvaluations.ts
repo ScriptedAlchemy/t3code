@@ -1,16 +1,13 @@
+import { MessageId, RunId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   BlindModelEvaluationPacket,
-  MessageId,
   ModelEvaluationError,
   ModelEvaluationRecord,
-  ModelSelection,
-  RunId,
-  ThreadId,
   type ModelEvaluationGuidance,
   type ModelEvaluationReport,
   type ModelEvaluationRunOutcome,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/modelEvaluation";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   MODEL_EVALUATION_RUBRIC_VERSION,
   buildModelEvaluationEvidence,

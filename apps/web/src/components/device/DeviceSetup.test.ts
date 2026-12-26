@@ -1,4 +1,4 @@
-import type { DeviceServiceState } from "@t3tools/contracts";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
 import { describe, expect, it } from "@rstest/core";
 
 import { deviceHubReadiness, platformSetupStatus } from "./DeviceSetup";

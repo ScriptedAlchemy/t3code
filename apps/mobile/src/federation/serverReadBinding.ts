@@ -7,7 +7,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
-import { AuthOrchestrationReadScope, EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type { NativePageController } from "@t3tools/plugin-api/native";
 import * as Effect from "effect/Effect";

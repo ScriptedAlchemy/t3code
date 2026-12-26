@@ -1,5 +1,5 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts";
+import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts/plugins";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {

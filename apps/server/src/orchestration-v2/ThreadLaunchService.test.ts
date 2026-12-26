@@ -1,5 +1,5 @@
 import * as ProjectStore from "./ProjectStore.ts";
-import { EventId } from "@t3tools/contracts";
+import { EventId } from "@t3tools/contracts/baseSchemas";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -16,15 +16,14 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import {
   CommandId,
   EnvironmentId,
-  OrchestrationV2ThreadProjectionJson,
   ScheduledTaskId,
-  type ServerProvider,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ThreadProjectionJson } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

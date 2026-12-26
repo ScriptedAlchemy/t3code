@@ -1,12 +1,11 @@
+import { EnvironmentId, IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  IsoDateTime,
   PeekabooAccessError,
   PeekabooAccessLevel,
   PeekabooExecutionHostId,
   type PeekabooAccessInput,
   type PeekabooAccessStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peekabooAccess";
 import {
   type FeatureInstallation,
   ProviderInstallationError,

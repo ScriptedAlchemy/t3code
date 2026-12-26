@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 

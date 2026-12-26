@@ -1,11 +1,6 @@
 import { expect, it } from "effect-rstest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  CommandId,
-  EventId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, EventId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { FeatureThreadKindImplementation } from "@t3tools/plugin-api/feature-thread-policy";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

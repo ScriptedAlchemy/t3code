@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
-import type { ModelSelection, PluginModelRole } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PluginModelRole } from "@t3tools/contracts/plugins";
 import type { ResolvedModelRole } from "@t3tools/shared/modelRoles";
 
 import { rolesAtEffort } from "./PluginModelRoles.logic";

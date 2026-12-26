@@ -4,13 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import {
-  type ChatAttachment,
-  type ModelSelection,
-  TextGenerationError,
-  type TextGenerationOperation,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import type { TextGenerationOperation } from "@t3tools/contracts/server";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 
 import {

@@ -1,6 +1,7 @@
+import { CommandId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ChatAttachment,
-  CommandId,
   IDLE_COMPACTION_TEXT,
   isCompactionCommandMessage,
   type OrchestrationV2Command,
@@ -8,14 +9,11 @@ import {
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
-  type ModelSelection,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   parseGoalCommand,
-  ProviderInstanceId,
-  type RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -134,7 +132,9 @@ export function isNativeMaintenanceCommand(
   message: NativeMessageCommand & {
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
-    readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+    readonly context?:
+      | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
+      | undefined;
   },
 ): boolean {
   return (

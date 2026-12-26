@@ -1,6 +1,6 @@
 import { part, plural } from "gt-react";
 import { T, useGT, useMessages } from "gt-react";
-import type { SkillsLibraryStatus } from "@t3tools/contracts";
+import type { SkillsLibraryStatus } from "@t3tools/contracts/server";
 import {
   filterSkillsLibraryIssues,
   skillsLibraryIssues,

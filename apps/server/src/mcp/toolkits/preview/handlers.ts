@@ -3,17 +3,17 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BrowserCredentialError } from "@t3tools/contracts/browserCredential";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
   PreviewAutomationRecordingTransferError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
-  OrchestratorMcpFailure,
-  BrowserCredentialError,
-  type ToolActivityIcon,
-  type ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
@@ -22,8 +22,8 @@ import {
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ToolActivityTarget } from "@t3tools/shared/toolOutput";
 
 import {
@@ -67,7 +67,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     toolIcon?: ToolActivityIcon;
     activityTargets?: ReadonlyArray<Extract<ToolActivityTarget, { kind: "preview" }>>;
   },
-  import("@t3tools/contracts").PreviewAutomationError,
+  import("@t3tools/contracts/previewAutomation").PreviewAutomationError,
   McpInvocationContext.McpInvocationContext | PreviewAutomationBroker.PreviewAutomationBroker
 > {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");

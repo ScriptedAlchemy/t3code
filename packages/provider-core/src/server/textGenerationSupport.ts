@@ -1,4 +1,4 @@
-import { TextGenerationOperation } from "@t3tools/contracts";
+import { TextGenerationOperation } from "@t3tools/contracts/server";
 
 export interface TextGenerationSupport {
   readonly supportsInvestigation: boolean;

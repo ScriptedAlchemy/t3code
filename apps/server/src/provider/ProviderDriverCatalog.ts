@@ -1,5 +1,5 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
-import type { ServerProviderPlugin } from "@t3tools/contracts";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -3,13 +3,9 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  PluginPreviewHandle,
-  RunId,
-  ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { PluginPreviewHandle } from "@t3tools/contracts/pluginPreview";
 import { msg } from "gt-react";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";

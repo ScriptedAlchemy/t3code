@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { needsCodePlugin, projectCodeIndexBadge } from "@t3tools/client-runtime/projectCode";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg, useMessages } from "gt-react";
 
 import { Badge } from "~/components/ui/badge";

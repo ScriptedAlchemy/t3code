@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { FeatureDomainReadError } from "@t3tools/plugin-api/feature-server";
 import * as Effect from "effect/Effect";
 import type { FeatureProviders } from "../textGeneration/FeatureProviders.ts";

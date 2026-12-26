@@ -6,8 +6,8 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-  ThreadPolicyRunWork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ThreadPolicyRunWork } from "@t3tools/contracts/threadPolicy";
 import * as Schema from "effect/Schema";
 
 /** Host-owned authority captured in the same transaction that accepts a parent's Stop. */

@@ -1,12 +1,12 @@
 import {
-  ChatAttachmentId,
   EnvironmentId,
   MessageId,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { it as effectIt } from "effect-rstest";

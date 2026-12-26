@@ -2,15 +2,15 @@ import { describe, expect, it } from "effect-rstest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  CommandId,
-  EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ThreadId,
-  ThreadPolicyOperationError,
   type AuthSessionState,
+} from "@t3tools/contracts/auth";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import {
+  ThreadPolicyOperationError,
   type ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyApprovalRespondResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

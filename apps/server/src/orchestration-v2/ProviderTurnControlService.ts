@@ -17,21 +17,25 @@ import {
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
-  type ModelSelection,
-  type NodeId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ProviderTurnTokenUsage,
-  type OrchestrationV2ProviderThread,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
+  type NodeId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderTurnTokenUsage,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   ThreadPolicyRefusal,
   isBuiltinChatPolicy,
   sameThreadPolicy,
   threadPolicyOf,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

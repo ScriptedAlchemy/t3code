@@ -1,15 +1,13 @@
-import { isCompactionCommandMessage } from "@t3tools/contracts";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
+import type { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ConversationMessage,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
-import { withMessageSenderNote } from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import { conversationEvidenceText } from "@t3tools/provider-core/server/conversationEvidence";

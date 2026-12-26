@@ -1,15 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "effect-rstest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CommandId,
   EnvironmentId,
   EventId,
   ProjectId,
   ThreadId,
-  type PluginSubscriptionInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { PluginSubscriptionInput } from "@t3tools/contracts/plugins";
 import {
   defineFeatureDomainCommand,
   validateFeatureDomainImplementation,

@@ -7,6 +7,7 @@ rs.mock("../files/decodeImagePreview", () => ({
   decodeImagePreview: rs.fn(),
 }));
 
+const src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const revokeUrl = rs.fn();
 const bitmap = new Blob(["png"], { type: "image/png" });
 
@@ -40,17 +41,12 @@ it.each([
     using _createUrl = rs.spyOn(URL, "createObjectURL").mockReturnValue("blob:jpeg");
     using _revokeUrl = rs.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
     await using screen = await render(
-      <AttachmentImage src="https://environment.test/photo" name={name} mimeType={mimeType} />,
+      <AttachmentImage src={src} name={name} mimeType={mimeType} />,
     );
     expect(decodeImagePreview).not.toHaveBeenCalled();
     await failDecode(screen);
     await rs.waitFor(() => expect(image(screen).getAttribute("src")).toBe("blob:jpeg"));
-    expect(decodeImagePreview).toHaveBeenCalledWith(
-      "https://environment.test/photo",
-      heif,
-      expect.any(AbortSignal),
-      false,
-    );
+    expect(decodeImagePreview).toHaveBeenCalledWith(src, heif, expect.any(AbortSignal), false);
     await screen.unmount();
     expect(revokeUrl).toHaveBeenCalledWith("blob:jpeg");
   },

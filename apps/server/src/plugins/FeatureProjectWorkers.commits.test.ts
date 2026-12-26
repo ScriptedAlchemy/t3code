@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
-import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   type FeatureProjectStorageError,
   FeatureProjectStorageWriter,

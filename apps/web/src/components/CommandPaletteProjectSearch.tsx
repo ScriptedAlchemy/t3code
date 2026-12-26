@@ -1,12 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type EnvironmentId,
-  type ProjectCodeError,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectCodeError } from "@t3tools/contracts/projectCode";
 import { useNavigate } from "@tanstack/react-router";
 import { BracesIcon, MessageSquareIcon, NetworkIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";

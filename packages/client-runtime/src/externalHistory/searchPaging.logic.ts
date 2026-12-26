@@ -1,4 +1,4 @@
-import type { ExternalHistoryResponse } from "@t3tools/contracts";
+import type { ExternalHistoryResponse } from "@t3tools/contracts/externalHistory";
 
 type SearchPage = Extract<ExternalHistoryResponse, { operation: "search" }>;
 type Position = {

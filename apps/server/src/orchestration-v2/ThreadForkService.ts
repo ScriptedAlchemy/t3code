@@ -1,19 +1,20 @@
+import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  threadPolicyOf,
-  ContextTransferId,
   OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+} from "@t3tools/contracts/messageProvenance";
+import {
   OrchestrationV2AppThread,
   OrchestrationV2ContextSourcePoint,
   OrchestrationV2ContextTransfer,
-  OrchestrationV2CreationSource,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   sideChatContextThreadId,
   ThreadGroup,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { threadPolicyOf } from "@t3tools/contracts/threadPolicy";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

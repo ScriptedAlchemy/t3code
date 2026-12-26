@@ -62,6 +62,7 @@ import * as Observability from "effect/observability";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+// oxlint-disable-next-line eslint/no-restricted-imports -- Hosts share the package root with plugins.
 import * as Contracts from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

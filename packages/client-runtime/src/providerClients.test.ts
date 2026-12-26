@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it, rs } from "@rstest/core";
 
 describe("provider client startup catalog", () => {

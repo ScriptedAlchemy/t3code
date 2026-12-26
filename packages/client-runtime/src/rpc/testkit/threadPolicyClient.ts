@@ -1,10 +1,9 @@
+import { CommandId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  CommandId,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
   ThreadPolicyApproval,
-  type ServerConfig,
   type ThreadPolicyApprovalRecoveryResult,
   type ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyApprovalRespondResult,
@@ -14,7 +13,7 @@ import {
   type ThreadPolicyRebindResult,
   type ThreadPolicyRecoveryResult,
   type ThreadPolicyState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

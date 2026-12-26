@@ -1,15 +1,12 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Exercises the real composer store and send path with native storage, React and React Native mocked.
 // Real composer store + real send code; only I/O is mocked.
-import {
-  AuthOrchestrationOperateScope,
-  ComposerContextId,
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";

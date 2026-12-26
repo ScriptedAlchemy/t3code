@@ -1,15 +1,14 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   ComposerContextId,
   ComposerContextRecord,
   PluginContextPrepared,
   PluginContextRecord,
   type OrchestrationMessageContext,
   type PluginContextSource,
-  type PluginOperationScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { PluginSearchQuery } from "@t3tools/plugin-api/ui";
 import type { RegisteredContextCodec } from "@t3tools/plugin-api/ui-registry";

@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  PluginOperationDeclaration,
-  PluginOperationJson,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PluginOperationDeclaration, PluginOperationJson } from "@t3tools/contracts/plugins";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "effect-rstest";
-import { DesktopBackendBootstrap, type FeatureInstallPointer } from "@t3tools/contracts";
+import {
+  DesktopBackendBootstrap,
+  type FeatureInstallPointer,
+} from "@t3tools/contracts/desktopBootstrap";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,

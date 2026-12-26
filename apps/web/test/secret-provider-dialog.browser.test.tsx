@@ -1,15 +1,13 @@
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { SecretProviderDescriptor } from "@t3tools/contracts/secretProvider";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
 import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
-  WS_METHODS,
-  SecretProviderId,
-  type SecretProviderDescriptor,
-  type SecretReference,
   type ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   configuredSecretSources,
   secretProviderCatalog,

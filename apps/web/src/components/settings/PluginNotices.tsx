@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PluginCatalog,
   PluginCatalogEntry,
   PluginKind,
-  ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginCatalog";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
 import { BotIcon, InfoIcon, PuzzleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 

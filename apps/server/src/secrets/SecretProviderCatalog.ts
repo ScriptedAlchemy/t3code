@@ -1,4 +1,5 @@
-import { SecretProviderDescriptor, SecretProviderKind } from "@t3tools/contracts";
+import { SecretProviderDescriptor } from "@t3tools/contracts/secretProvider";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import {
   decodeSecretProviderPluginSelection,
   planSecretProviderOwnership,

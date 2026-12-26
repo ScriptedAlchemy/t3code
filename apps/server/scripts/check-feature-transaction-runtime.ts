@@ -4,19 +4,20 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
-  PluginCommandResult,
-  PluginOperationResult,
   ProjectId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  PluginCommandResult,
+  PluginOperationResult,
   type PluginCommandInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import {
   transactionDomain,

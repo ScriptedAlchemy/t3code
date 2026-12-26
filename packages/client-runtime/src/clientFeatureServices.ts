@@ -1,10 +1,8 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import type { FeatureResult } from "@t3tools/plugin-api/feature-client";
 import type { PlannedFeatureService } from "@t3tools/plugin-api/feature-dependency-plan";
 import {

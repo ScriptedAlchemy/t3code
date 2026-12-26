@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 
-import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
 
 import { nextTerminalId } from "./terminalLabels.ts";
 

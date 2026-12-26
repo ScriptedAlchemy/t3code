@@ -5,25 +5,25 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  THREAD_POLICY_HISTORY_MAX_BYTES,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  THREAD_POLICY_HISTORY_MAX_BYTES,
   ThreadPolicyRefusal,
-  type OrchestrationV2Command,
-  type ServerFeaturePlugin,
-  type ServerSettingsPatch,
   type ThreadPolicySelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { FeatureThreadKindDeclaration } from "@t3tools/plugin-api/feature-thread-policy";
 import {

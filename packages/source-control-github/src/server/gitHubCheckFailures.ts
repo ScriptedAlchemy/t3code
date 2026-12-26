@@ -1,10 +1,9 @@
-import {
-  NonNegativeInt,
-  PositiveInt,
-  type PullRequestCheck,
-  type PullRequestCheckFailure,
-  type PullRequestCheckStatus,
-} from "@t3tools/contracts";
+import { NonNegativeInt, PositiveInt } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestCheck,
+  PullRequestCheckFailure,
+  PullRequestCheckStatus,
+} from "@t3tools/contracts/pullRequest";
 import { CheckLogExcerpt } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { ProviderRepositoryRef } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Effect from "effect/Effect";

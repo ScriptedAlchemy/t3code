@@ -3,12 +3,12 @@ import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-
 import {
   CommandId,
   EnvironmentId,
-  type OrchestrationV2TurnItem,
   ProjectId,
   ThreadId,
-  type ThreadPolicyApproval,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPolicyApproval } from "@t3tools/contracts/threadPolicy";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";

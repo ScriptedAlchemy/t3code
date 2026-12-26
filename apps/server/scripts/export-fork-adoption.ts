@@ -2,7 +2,12 @@
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, PositiveInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as Console from "effect/Console";

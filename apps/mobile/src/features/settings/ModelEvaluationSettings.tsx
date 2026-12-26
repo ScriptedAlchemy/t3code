@@ -1,16 +1,15 @@
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ModelEvaluationGuidance } from "@t3tools/contracts/modelEvaluation";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  isManagedSettingPath,
   textGeneratorForSelection,
-  type EnvironmentId,
-  type ModelEvaluationGuidance,
-  type ProjectId,
-  type ProviderInstanceId,
   type ServerSettingsPatch,
   type TextGeneratorConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   modelEvaluationGuidanceKey,
   modelEvaluationScoreRows,

@@ -8,8 +8,8 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-  type ThreadPolicyBinding,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ThreadPolicyBinding } from "@t3tools/contracts/threadPolicy";
 import {
   FEATURE_THREAD_RELATED_EXECUTION_LIMIT,
   type FeatureThreadRelatedWork,

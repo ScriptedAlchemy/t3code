@@ -1,5 +1,5 @@
 import { describe, expect, it } from "effect-rstest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   BUILT_IN_PROVIDER_PLUGIN_ID,
   type ProviderOwnership,

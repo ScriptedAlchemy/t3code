@@ -7,7 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { lanDiscoveryProofMessage } from "@t3tools/contracts";
+import { lanDiscoveryProofMessage } from "@t3tools/contracts/lanDiscovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";

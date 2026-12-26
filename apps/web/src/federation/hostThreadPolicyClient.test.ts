@@ -3,7 +3,7 @@ import {
   type ThreadPolicyReadInput,
   type ThreadPolicyRebindRequest,
   type ThreadPolicyRebindResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type { FeatureThreadPolicyResult } from "@t3tools/plugin-api/feature-client";
 import { expect, it } from "@rstest/core";
 

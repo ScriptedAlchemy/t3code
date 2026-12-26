@@ -1,7 +1,13 @@
 import { appAtomRegistry } from "./atom-registry";
 import * as atomRegistry from "./atom-registry" with { rstest: "importActual" };
 import * as threadOutboxManager2 from "./thread-outbox-manager" with { rstest: "importActual" };
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 const harness = rs.hoisted(() => ({

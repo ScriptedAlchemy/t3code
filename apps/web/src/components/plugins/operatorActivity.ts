@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ThreadId, type ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
+import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ActivityScope, WorkspacePanelProps } from "@t3tools/plugin-api/ui";
 import { isHostPath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";

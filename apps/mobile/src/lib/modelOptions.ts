@@ -7,19 +7,17 @@ import {
 import type { MenuAction } from "@react-native-menu/menu";
 import { msg, type M, mSource } from "gt-react-native";
 
-import type {
-  ModelCapabilities,
-  ModelSelection,
-  ProjectId,
-  RuntimeMode,
-  ServerConfig as T3ServerConfig,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
-  isManagedDriverAllowed,
   isProviderDriverKind,
   readProviderPreparationSelection,
-  resolveReportedProviderEnabled,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import {
   isPreparationUnavailable,

@@ -12,7 +12,7 @@ import * as Console from "effect/Console";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A fresh process shows what an import loads.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
-import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
+import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,

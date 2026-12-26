@@ -3,17 +3,16 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProjectId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2StoredEvent,
-  type PluginOperationScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
+import type { PluginOperationScope } from "@t3tools/contracts/plugins";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   FeatureContextDeliveryObservation,
   FeatureContextDeliveryQuery,

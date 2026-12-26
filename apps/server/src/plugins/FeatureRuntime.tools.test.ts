@@ -5,16 +5,17 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
   EnvironmentId,
   EventId,
-  PluginCommandError,
-  PluginOperationJson,
   ProjectId,
-  ProviderInstanceId,
-  type RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { PluginCommandError, PluginOperationJson } from "@t3tools/contracts/plugins";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";

@@ -1,5 +1,5 @@
 import { expect, it } from "effect-rstest";
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
 import * as ToolFailures from "./ToolFailures.ts";
 

@@ -7,24 +7,29 @@ import {
   MessageId,
   NodeId,
   NonNegativeInt,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2RunStatus,
-  OrchestrationV2Subagent,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderOptionSelection,
   RunAttemptId,
   RunId,
   ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+} from "@t3tools/contracts/messageProvenance";
+import { ProviderOptionSelection } from "@t3tools/contracts/model";
+import {
+  OrchestrationV2RunStatus,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   ThreadKindDeclaration,
   ThreadPolicyActiveExecution,
   ThreadPolicyBinding,
   ThreadPolicyContinuationLineage,
   ThreadPolicyWorkTarget,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 

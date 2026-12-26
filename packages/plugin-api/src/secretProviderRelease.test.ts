@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { SecretProviderKind } from "@t3tools/contracts";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 
 import {
   decodeSecretProviderPluginSelection,

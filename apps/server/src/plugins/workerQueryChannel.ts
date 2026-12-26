@@ -1,4 +1,4 @@
-import { PluginOperationJson } from "@t3tools/contracts";
+import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";

@@ -1,5 +1,6 @@
 import { startSpeechSynthesis } from "@t3tools/client-runtime/voice-input";
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { expect, it, rs } from "@rstest/core";
 import * as Speech from "expo-speech";
 import { AppState, Platform } from "react-native";
@@ -8,7 +9,7 @@ import { File } from "expo-file-system";
 import { acquireAudioSession, releaseAudioSession } from "../../lib/audioSession";
 import { readAloudController } from "./playback";
 import * as effectOption from "effect/Option" with { rstest: "importActual" };
-import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
+import * as t3toolsContracts from "@t3tools/contracts/readAloud" with { rstest: "importActual" };
 
 rs.mock("react-native", () => ({
   AppState: {

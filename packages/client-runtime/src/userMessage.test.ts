@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 
-import { ComposerContextId, GuestMessageId } from "@t3tools/contracts";
+import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
 

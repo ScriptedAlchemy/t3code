@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import {
-  OrchestrationV2RemoteTaskChild,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -15,13 +14,14 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
-} from "./index.ts";
+} from "./baseSchemas.ts";
 import { ThreadTurnRepositoryDiff } from "./checkpointDiff.ts";
 import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
   OrchestrationV2ProviderCapabilities,
+  OrchestrationV2RemoteTaskChild,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,

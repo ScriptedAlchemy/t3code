@@ -6,22 +6,17 @@ import type {
 } from "@t3tools/client-runtime/operations";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { sideChatHasStarted } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import { TurnItemId, OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { SideMessageAttempt } from "../../state/sent-side-messages";
 import type { SideMessageReceipt } from "../../state/side-message-lookup";
 import type { SideMessageIds } from "../../state/use-composer-drafts";
-import type {
-  ScopedThreadRef,
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ModelSelection,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],

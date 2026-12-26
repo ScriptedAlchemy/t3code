@@ -1,10 +1,10 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderDriverKind,
   UsageLimitSourceError,
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import type {
   UsageLimitSourceHost,
   UsageLimitSourceHub,

@@ -2,7 +2,7 @@ import type {
   PluginSubscriptionDeclaration,
   PluginSubscriptionFrame,
   PluginSubscriptionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import type * as Schema from "effect/Schema";
 
 import type { FeatureScope } from "./featureClient.ts";

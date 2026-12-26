@@ -5,7 +5,7 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import type { Page } from "playwright-core";
 

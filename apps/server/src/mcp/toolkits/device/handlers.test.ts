@@ -1,4 +1,4 @@
-import type { DeviceHostSummary } from "@t3tools/contracts";
+import type { DeviceHostSummary } from "@t3tools/contracts/device";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "effect-rstest";

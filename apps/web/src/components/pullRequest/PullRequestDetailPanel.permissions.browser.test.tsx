@@ -5,14 +5,14 @@ import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  EnvironmentId,
-  ProjectId,
-  SourceControlProviderKind,
-  ThreadId,
-  type PullRequestDetailView,
-  type PullRequestChangeBreakdown,
-  type PullRequestDiffResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestDetailView,
+  PullRequestChangeBreakdown,
+  PullRequestDiffResult,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";

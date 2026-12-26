@@ -13,7 +13,7 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { defaultInstanceIdForDriver } from "@t3tools/contracts";
+import { defaultInstanceIdForDriver } from "@t3tools/contracts/providerInstance";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";

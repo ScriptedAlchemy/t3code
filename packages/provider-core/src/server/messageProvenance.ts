@@ -1,9 +1,9 @@
+import type { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2MessageProvenance } from "@t3tools/contracts/messageProvenance";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2HistoricalMessage,
-  ScheduledTaskId,
-  OrchestrationV2MessageProvenance,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 type MessageSource = OrchestrationV2MessageProvenance & {
   readonly notification?: unknown;

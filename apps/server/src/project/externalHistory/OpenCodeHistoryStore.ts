@@ -1,5 +1,5 @@
 import * as NodeSqlite from "node:sqlite";
-import { ExternalHistoryError } from "@t3tools/contracts";
+import { ExternalHistoryError } from "@t3tools/contracts/externalHistory";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";

@@ -1,5 +1,7 @@
 import { Debouncer } from "@tanstack/react-pacer";
-import { DESKTOP_RELAUNCH_EVENT, EnvironmentId, PullRequestMergeMethod } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DESKTOP_RELAUNCH_EVENT } from "@t3tools/contracts/desktopBootstrap";
+import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";

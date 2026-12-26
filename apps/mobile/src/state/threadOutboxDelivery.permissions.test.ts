@@ -2,15 +2,15 @@ import * as effectReactivity from "effect/reactivity" with { rstest: "importActu
 import * as atomRegistry from "./atom-registry" with { rstest: "importActual" };
 import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
 import * as threadOutboxManager2 from "./thread-outbox-manager" with { rstest: "importActual" };
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

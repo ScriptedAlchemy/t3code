@@ -1,9 +1,8 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";

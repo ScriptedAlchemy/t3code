@@ -1,10 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PluginCatalog,
   PluginCatalogEntry,
   PluginKind,
   PluginRegistryStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginCatalog";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { ChevronRightIcon, EllipsisIcon, SearchIcon } from "lucide-react";

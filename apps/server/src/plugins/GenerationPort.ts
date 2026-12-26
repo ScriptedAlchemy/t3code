@@ -1,8 +1,6 @@
-import {
-  PluginOperationJson,
-  ProviderOptionSelections,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderOptionSelections } from "@t3tools/contracts/model";
+import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {

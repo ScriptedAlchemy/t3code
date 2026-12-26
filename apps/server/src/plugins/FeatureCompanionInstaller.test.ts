@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
-import { DesktopBackendBootstrap, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DesktopBackendBootstrap } from "@t3tools/contracts/desktopBootstrap";
 import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
 import type { FeatureDependencyDefinition } from "@t3tools/plugin-api/feature-dependency-plan";
 import { selectCompanionVariant } from "@t3tools/plugin-api/feature-installation";

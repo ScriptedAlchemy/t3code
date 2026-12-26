@@ -1,12 +1,10 @@
+import { EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginOperationDeclaration,
   PluginOperationJson,
   PluginOperationResult,
-  type ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import { FeatureDomainReadError } from "@t3tools/plugin-api/feature-server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

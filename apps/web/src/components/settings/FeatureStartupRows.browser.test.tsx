@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import type { ServerFeaturePlugin } from "@t3tools/contracts";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 

@@ -1,13 +1,14 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 
 const state = rs.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
 
 rs.mock(import("~/state/use-atom-command"), () => {
-  const { PullRequestOperationError } =
-    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
+  const { PullRequestOperationError } = rs.requireActual<
+    typeof import("@t3tools/contracts/pullRequest")
+  >("@t3tools/contracts/pullRequest");
   const { Cause } = rs.requireActual<typeof import("effect")>("effect");
   const { AsyncResult } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {

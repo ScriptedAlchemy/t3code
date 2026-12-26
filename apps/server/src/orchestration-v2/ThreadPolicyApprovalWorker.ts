@@ -1,4 +1,5 @@
-import { CommandId, type ThreadPolicyScope } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadPolicyScope } from "@t3tools/contracts/threadPolicy";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -1,7 +1,7 @@
 import * as Queue from "effect/Queue";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { GitCommandError } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { assert, it } from "effect-rstest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

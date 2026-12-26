@@ -1,14 +1,11 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
-import {
-  AuthOrchestrationOperateScope,
-  type PullRequestRef,
-  type EnvironmentId,
-  type PullRequestSummary,
-  type ScopedThreadRef,
-  type ThreadIssueLink,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,

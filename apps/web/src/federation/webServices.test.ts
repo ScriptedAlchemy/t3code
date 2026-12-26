@@ -1,6 +1,6 @@
 import { expect, it } from "effect-rstest";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   defineFeatureService,

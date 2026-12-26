@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
-import { canonicalizeJson } from "@t3tools/contracts";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
 import { FEATURE_COMPANION_MANIFEST } from "@t3tools/plugin-api/feature-installation";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";

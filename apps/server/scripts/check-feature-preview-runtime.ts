@@ -8,14 +8,13 @@ import {
   AuthNativeInputScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
-  EnvironmentId,
-  EventId,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   PLUGIN_PREVIEW_MEDIA_PATH,
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import { openPreview, previewRelease } from "@t3tools/plugin-thread-context/preview-metadata";
 import * as Clock from "effect/Clock";

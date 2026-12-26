@@ -1,4 +1,4 @@
-import { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts";
+import { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts/issue";
 import { describe, expect, it } from "@rstest/core";
 
 import { boundIssueTrackerScopes, issueTrackerBindingFor } from "./issueTrackers.ts";

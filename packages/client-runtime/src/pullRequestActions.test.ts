@@ -1,4 +1,4 @@
-import type { PullRequestAction } from "@t3tools/contracts";
+import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "@rstest/core";
 
 import {

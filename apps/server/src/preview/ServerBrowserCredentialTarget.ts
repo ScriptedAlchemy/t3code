@@ -1,5 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- CDP identities and deadlines belong to the native Promise boundary.
-import { BrowserCredentialError, BrowserCredentialReceipt } from "@t3tools/contracts";
+import {
+  BrowserCredentialError,
+  BrowserCredentialReceipt,
+} from "@t3tools/contracts/browserCredential";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

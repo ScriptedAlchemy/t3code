@@ -1,5 +1,5 @@
 import type { SecretRequestItem } from "@t3tools/client-runtime/secret-request";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "@rstest/core";
 

@@ -1,4 +1,6 @@
-import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   getProviderPluginClients,
   initializeProviderPluginClients,
@@ -35,8 +37,9 @@ const preparedAgent = rs.hoisted((): AcpRegistrySearchAgent => ({
 // The Add dialog captures its options at import time, as it does after plugin bootstrap.
 rs.mock(import("./providerDriverMeta"), () => {
   const actual = rs.requireActual<typeof import("./providerDriverMeta")>("./providerDriverMeta");
-  const { ProviderDriverKind } =
-    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
+  const { ProviderDriverKind } = rs.requireActual<
+    typeof import("@t3tools/contracts/providerInstance")
+  >("@t3tools/contracts/providerInstance");
   const { makeProviderClientRegistry } = rs.requireActual<
     typeof import("@t3tools/provider-core/client")
   >("@t3tools/provider-core/client");

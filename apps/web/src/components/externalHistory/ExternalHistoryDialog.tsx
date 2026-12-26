@@ -10,13 +10,13 @@ import {
   externalHistorySourceStatusLabel,
 } from "@t3tools/client-runtime/externalHistory";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ExternalHistoryMatch,
   ExternalHistoryRequest,
   ExternalHistorySettings,
   ExternalHistorySource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalHistory";
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 
 import { externalHistory } from "../../state/externalHistory";

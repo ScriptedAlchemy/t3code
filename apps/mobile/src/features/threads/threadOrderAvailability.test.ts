@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
   computeThreadMoveAvailability,

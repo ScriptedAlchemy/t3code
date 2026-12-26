@@ -1,7 +1,11 @@
+import { CommandId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Run,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { PluginOperationScope } from "@t3tools/contracts/plugins";
 import {
-  CommandId,
-  PluginOperationScope,
-  RunId,
   ThreadPolicyApproval,
   ThreadPolicyBinding,
   ThreadPolicyContinuationLineage,
@@ -9,11 +13,7 @@ import {
   isBuiltinChatPolicy,
   threadPolicyOf,
   threadPolicySummaryOf,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2StoredEvent,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import {
   FeatureThreadContinuationObservation,

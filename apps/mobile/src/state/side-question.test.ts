@@ -1,4 +1,4 @@
-import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts";
+import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "@rstest/core";
 

@@ -1,4 +1,4 @@
-import { threadIssueKeyOf } from "@t3tools/contracts";
+import { threadIssueKeyOf } from "@t3tools/contracts/issue";
 import {
   FeatureServiceError,
   type FeatureServiceInvocation,

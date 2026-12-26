@@ -2,7 +2,7 @@ import {
   PluginPreviewError,
   PluginPreviewHandle,
   PluginPreviewObservation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";

@@ -1,14 +1,11 @@
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
   isProviderDriverKind,
   readProviderPreparationSelection,
   ProviderDriverKind,
   type ProviderInstanceConfig,
-  type ServerProvider,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import {
   makeProviderClientRegistry,

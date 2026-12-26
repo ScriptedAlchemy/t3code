@@ -1,11 +1,7 @@
 import { derivePhysicalProjectKeyFromPath } from "@t3tools/client-runtime/state/project-grouping";
-import {
-  AuthOrchestrationReadScope,
-  AuthSettingsWriteScope,
-  DEFAULT_SERVER_SETTINGS,
-  WS_METHODS,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createMemoryHistory } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";

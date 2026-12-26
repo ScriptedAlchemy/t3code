@@ -10,17 +10,18 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import {
-  DEFAULT_SERVER_SETTINGS,
   ManagedPolicyLimits,
   ManagedProviderInstance,
   ManagedProviderLimits,
   ManagedUpdatesPolicy,
+} from "@t3tools/contracts/managedPolicy";
+import {
   PROVIDER_PREPARATION_ENV,
   ProviderDriverKind,
   ProviderInstanceId,
-  ServerSettings,
-  type ThreadPolicySelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@t3tools/contracts/settings";
+import type { ThreadPolicySelection } from "@t3tools/contracts/threadPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 

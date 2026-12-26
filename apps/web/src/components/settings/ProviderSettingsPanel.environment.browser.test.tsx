@@ -7,18 +7,16 @@ import {
   initializeProviderClients,
   providerClients,
 } from "@t3tools/client-runtime/provider-clients";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  DEFAULT_UNIFIED_SETTINGS,
-  EnvironmentId,
   PROVIDER_PREPARATION_ENV,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceEnvironment,
-  type ProviderAuthState,
-  type ServerProvider,
-  type ServerProviderPlugin,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";

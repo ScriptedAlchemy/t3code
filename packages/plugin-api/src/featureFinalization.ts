@@ -1,4 +1,4 @@
-import { CheckpointId, RunId } from "@t3tools/contracts";
+import { CheckpointId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import {

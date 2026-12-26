@@ -5,7 +5,7 @@ import {
   ProjectId,
   ProviderSessionId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import type { FeatureTaskDeclaration } from "@t3tools/plugin-api/feature-domain";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

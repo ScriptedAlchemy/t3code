@@ -1,6 +1,6 @@
 import * as NodeModule from "node:module";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   layerWindowsRegistry,

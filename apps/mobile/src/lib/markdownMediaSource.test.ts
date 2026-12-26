@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@rstest/core";
 import { resolveMobileMarkdownMediaSource } from "./markdownMediaSource";
 

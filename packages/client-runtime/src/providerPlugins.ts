@@ -1,12 +1,14 @@
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
   isProviderPreparationVariable,
   type ProviderInstanceConfig,
   type ProviderDriverKind,
-  type ManagedPolicySummary,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type {
+  ServerConfig,
+  ServerConfigStreamEvent,
+  ServerProviderPlugin,
+} from "@t3tools/contracts/server";
 import { mSource, msg, type M } from "gt-i18n";
 
 let clientPlugins: ReadonlyArray<ServerProviderPlugin> = Object.freeze([]);

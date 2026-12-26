@@ -1,4 +1,4 @@
-import { PluginOperationDeclaration } from "@t3tools/contracts";
+import { PluginOperationDeclaration } from "@t3tools/contracts/plugins";
 import * as Schema from "effect/Schema";
 
 import { FeatureStateMigrationDeclaration } from "./featureState.ts";

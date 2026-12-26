@@ -1,12 +1,9 @@
 import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
-import {
-  ComposerContextId,
-  ProjectId,
-  ServerSettingsError,
-  type SkillContextRecord,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, type SkillContextRecord } from "@t3tools/contracts/composerContext";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,

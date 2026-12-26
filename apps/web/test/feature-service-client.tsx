@@ -1,6 +1,6 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

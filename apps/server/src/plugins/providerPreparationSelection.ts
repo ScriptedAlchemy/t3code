@@ -2,7 +2,7 @@ import {
   readProviderPreparationSelection,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 import type { ProviderPreparationDeclaration } from "@t3tools/plugin-api/provider-preparation";
 import * as Predicate from "effect/Predicate";
 

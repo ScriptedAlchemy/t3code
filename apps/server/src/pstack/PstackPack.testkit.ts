@@ -1,13 +1,11 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PluginOperationError,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type PluginOperationInput,
   type ServerFeaturePlugin,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

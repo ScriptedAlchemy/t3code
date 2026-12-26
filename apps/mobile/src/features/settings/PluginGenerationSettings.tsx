@@ -11,7 +11,7 @@ import {
   DEFAULT_PLUGIN_DAILY_CALL_LIMIT,
   resolvePluginGeneration,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 

@@ -4,13 +4,15 @@ import {
   ContextTransferId,
   EventId,
   MessageId,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2Run,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ContextHandoff,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";

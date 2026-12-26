@@ -1,11 +1,9 @@
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "effect-rstest";
 
 import {

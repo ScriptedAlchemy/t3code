@@ -4,7 +4,8 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
 import { verifyLoopbackDiscoveryProof } from "@t3tools/client-runtime/connection";
-import { AuthSessionId, DESKTOP_SHARED_HOME_SUBJECT } from "@t3tools/contracts";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { DESKTOP_SHARED_HOME_SUBJECT } from "@t3tools/contracts/desktopBootstrap";
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";

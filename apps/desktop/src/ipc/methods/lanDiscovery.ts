@@ -1,4 +1,4 @@
-import { LanDiscoveryService } from "@t3tools/contracts";
+import { LanDiscoveryService } from "@t3tools/contracts/lanDiscovery";
 import { browseLanServices, type LanService } from "@t3tools/shared/nodeLanDiscovery";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

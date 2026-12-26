@@ -1,5 +1,5 @@
 import { describe, expect, it } from "effect-rstest";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   FeatureDomainCommandDeclaration,
   FeatureDomainDeclaration,

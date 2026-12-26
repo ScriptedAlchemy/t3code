@@ -1,17 +1,18 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { SecretProviderDescriptor } from "@t3tools/contracts/secretProvider";
 import {
-  isSecretReference,
   SecretReference,
   SecretReferencePath,
-  secretRequestPageUrl,
-  type OrchestrationV2TurnItem,
   type SecretProviderId,
-  SecretProviderKind,
-  type SecretProviderDescriptor,
+} from "@t3tools/contracts/secretReference";
+import {
+  secretRequestPageUrl,
   type SecretRequestAnswerInput,
-  type ServerConfig,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/secretRequest";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { SecretProviderKind, type ServerSettings } from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import {
   formatComposerContextHref,

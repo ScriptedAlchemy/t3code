@@ -1,15 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   BUILTIN_CHAT_POLICY_BINDING,
-  CommandId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   type ThreadPolicyRebindRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import {
   threadPolicyControlsRelease,
   reviewSelection,

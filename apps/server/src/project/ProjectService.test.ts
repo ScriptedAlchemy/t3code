@@ -6,15 +6,14 @@ import * as Tracer from "effect/Tracer";
 import { assert, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   type Project,
-  ProjectId,
   ProjectUpdatePayload,
   type ProjectTrackedFolder,
-  ProviderInstanceId,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

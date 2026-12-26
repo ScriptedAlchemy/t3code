@@ -1,14 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind the production routes to an ephemeral loopback port.
 import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ThreadId, type AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import {
-  AuthOrchestrationReadScope,
-  EnvironmentHttpApi,
   PLUGIN_PREVIEW_MEDIA_PATH,
-  ThreadId,
-  type AuthSessionId,
   type PluginPreviewSessionInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

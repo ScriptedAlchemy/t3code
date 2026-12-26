@@ -1,15 +1,15 @@
+import { EventId, CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EventId,
-  CommandId,
   OrchestrationV2Command,
-  ThreadPolicyRefusal,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
-  type ThreadId,
-  type ThreadPolicyApproval,
   type ThreadPolicyApprovalMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ThreadPolicyRefusal,
+  type ThreadPolicyApproval,
   type ThreadPolicyScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPolicy";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

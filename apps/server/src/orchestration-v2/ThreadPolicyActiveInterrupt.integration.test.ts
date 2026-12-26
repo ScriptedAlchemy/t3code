@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
-import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadKindImplementation } from "@t3tools/plugin-api/feature-thread-policy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";

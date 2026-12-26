@@ -18,20 +18,21 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it } from "effect-rstest";
 import {
-  ChatAttachmentId,
   CommandId,
-  ComposerContextId,
-  type ComposerContextRecord,
   EnvironmentId,
   MessageId,
-  OrchestrationV2DispatchCommandError,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
-  type ModelSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { onTestFinished, rs } from "@rstest/core";
 
 import { buildIncomingShareDraft } from "../features/sharing/incoming-share-model";

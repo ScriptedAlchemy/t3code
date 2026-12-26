@@ -1,4 +1,4 @@
-import type { OrchestrationV2ContextRestart } from "@t3tools/contracts";
+import type { OrchestrationV2ContextRestart } from "@t3tools/contracts/orchestrationV2";
 
 /**
  * When a turn starts a fresh native conversation seeded from summaries instead of re-reading a

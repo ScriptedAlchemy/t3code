@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "effect-rstest";
 import { rs } from "@rstest/core";
 rs.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));

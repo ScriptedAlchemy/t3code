@@ -1,4 +1,5 @@
-import { CommandId, GitCommandError, type RunId, trimAsciiWhitespace } from "@t3tools/contracts";
+import { CommandId, type RunId, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

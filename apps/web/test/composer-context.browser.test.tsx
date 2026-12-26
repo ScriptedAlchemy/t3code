@@ -1,15 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import {
-  AuthSessionId,
-  AuthOrchestrationReadScope,
-  AuthOrchestrationOperateScope,
-  ComposerContextId,
-  EnvironmentId,
-  ThreadId,
-  WS_METHODS,
-  type PluginContextRecord,
-  type PluginOperationInput,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, type PluginContextRecord } from "@t3tools/contracts/composerContext";
+import type { PluginOperationInput } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";

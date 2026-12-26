@@ -1,16 +1,18 @@
 import * as NodeAssert from "node:assert/strict";
 
 import {
-  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
   type ProjectId,
-  type ProviderApprovalDecision,
-  type ProviderInstanceId,
   type RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import { BUILTIN_CHAT_POLICY_BINDING } from "@t3tools/contracts/threadPolicy";
 import {
   requestNavigationIdentity,
   requestPage,

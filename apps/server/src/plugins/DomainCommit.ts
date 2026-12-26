@@ -2,7 +2,9 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  CommandId,
+} from "@t3tools/contracts/auth";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginCommandError,
   PluginCommandInput,
@@ -11,8 +13,7 @@ import {
   type PluginOperationScope,
   type PluginProjectScope,
   type PluginReadScope,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import {
   type FeatureDomainPlan,
   FeatureTaskClaim,

@@ -3,7 +3,8 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { canonicalizeJson, DesktopBackendBootstrap } from "@t3tools/contracts";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
+import { DesktopBackendBootstrap } from "@t3tools/contracts/desktopBootstrap";
 import {
   BrowserFeatureSelection,
   BrowserProviderSelection,

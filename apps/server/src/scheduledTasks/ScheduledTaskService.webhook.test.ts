@@ -8,14 +8,11 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "effect-rstest";
-import {
-  EnvironmentId,
-  type ManagedPolicyDocument,
-  ProviderInstanceId,
-  ScheduledTaskUpsertInput,
-  SecretRequestError,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import type { SkillsLibraryStatus } from "@t3tools/contracts";
+import type { SkillsLibraryStatus } from "@t3tools/contracts/server";
 import {
   filterSkillsLibraryIssues,
   skillsLibraryIssues,

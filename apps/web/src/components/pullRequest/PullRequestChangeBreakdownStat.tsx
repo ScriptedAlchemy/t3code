@@ -1,5 +1,6 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import type { EnvironmentId, PullRequestChangeBreakdown, PullRequestRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestChangeBreakdown, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { T, useGT } from "gt-react";
 import { FlaskConicalOffIcon } from "lucide-react";
 import { useState } from "react";

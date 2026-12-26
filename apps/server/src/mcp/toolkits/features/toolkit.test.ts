@@ -2,18 +2,22 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
   type EnvironmentId,
-  OrchestratorMcpFailure,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginOperationError,
   PluginOperationJson,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { FeatureInvocation } from "@t3tools/plugin-api/feature-server";
 import { expect, it } from "effect-rstest";
 import * as Context from "effect/Context";

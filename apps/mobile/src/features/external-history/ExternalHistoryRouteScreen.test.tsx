@@ -4,11 +4,11 @@ import { expect, it, rs } from "@rstest/core";
 import { RegistryContext } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ExternalHistoryRequest,
-  type ExternalHistoryResponse,
-} from "@t3tools/contracts";
+import type {
+  ExternalHistoryRequest,
+  ExternalHistoryResponse,
+} from "@t3tools/contracts/externalHistory";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
 const state = rs.hoisted(() => ({
   config: null as unknown,

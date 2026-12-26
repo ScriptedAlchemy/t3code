@@ -1,5 +1,6 @@
 import { createInstance } from "@module-federation/runtime";
 import * as Router from "@tanstack/react-router";
+// oxlint-disable-next-line eslint/no-restricted-imports -- Hosts share the package root with plugins.
 import * as Contracts from "@t3tools/contracts";
 import * as PluginFeature from "@t3tools/plugin-api/feature";
 import * as PluginFeatureClient from "@t3tools/plugin-api/feature-client";

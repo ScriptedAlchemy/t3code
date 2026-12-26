@@ -1,11 +1,7 @@
-import {
-  EnvironmentId,
-  isSecretReference,
-  type ExtensionSettingValue,
-  type ProjectId,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ExtensionSettingValue } from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,

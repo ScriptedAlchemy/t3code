@@ -1,9 +1,6 @@
 import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-policy-approval";
-import {
-  ChatAttachmentId,
-  ComposerContextId,
-  type ComposerContextRecord,
-} from "@t3tools/contracts";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { expect, it } from "@rstest/core";
 

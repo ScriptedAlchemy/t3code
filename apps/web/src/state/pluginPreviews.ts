@@ -6,14 +6,14 @@ import {
   EMPTY_PLUGIN_PREVIEW_SNAPSHOT,
 } from "@t3tools/client-runtime/state/pluginPreviews";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   PLUGIN_PREVIEW_MEDIA_PATH,
-  type EnvironmentId,
   type PluginPreviewHandle,
   type PluginPreviewSession,
   type PluginPreviewSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pluginPreview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

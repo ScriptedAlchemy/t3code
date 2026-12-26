@@ -1,15 +1,11 @@
 import * as NodeAssert from "node:assert/strict";
 
-import {
-  MessageId,
-  RunId,
-  ThreadId,
-  type NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type ThreadPolicyApproval,
-  type ThreadPolicyState,
-} from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId, type NodeId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPolicyApproval, ThreadPolicyState } from "@t3tools/contracts/threadPolicy";
 import {
   policyRecoveryDomain,
   policyRecoveryFollowUp,

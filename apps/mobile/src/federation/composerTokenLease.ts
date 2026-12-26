@@ -1,8 +1,5 @@
-import {
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type ComposerContextId,
-  type MentionContextRecord,
-} from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import type { ComposerContextId, MentionContextRecord } from "@t3tools/contracts/composerContext";
 import {
   decodeNativeComposerToken,
   type NativeComposerToken,

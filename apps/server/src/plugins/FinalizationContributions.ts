@@ -1,11 +1,10 @@
-import {
-  canonicalizeJson,
-  CommandId,
-  PLUGIN_OPERATION_MAX_BYTES,
-  type OrchestrationV2Run,
-  type OrchestrationV2StoredEvent,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { PLUGIN_OPERATION_MAX_BYTES } from "@t3tools/contracts/plugins";
 import {
   FEATURE_FINALIZATION_RESULT_MAX_LENGTH,
   FeatureFinalizationDeclaration,

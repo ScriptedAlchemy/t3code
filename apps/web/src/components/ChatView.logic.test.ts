@@ -29,34 +29,38 @@ import {
   deriveProactiveSubagentsKey,
   reconcileProjectedSubagent,
 } from "./chat/threadSubagentsPanel.logic";
-import { NodeId, TurnItemId } from "@t3tools/contracts";
+import { NodeId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import {
   ensureInlineContextReferences,
   formatInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
-  ChatAttachmentId,
   CheckpointId,
   CheckpointScopeId,
-  ComposerContextId,
-  type ComposerContextRecord,
   ContextHandoffId,
   CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  ProviderInstanceId,
-  withProviderPreparationSelection,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
   RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import {
+  ProviderInstanceId,
+  withProviderPreparationSelection,
+} from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as RpcClientError from "effect/rpc/RpcClientError";

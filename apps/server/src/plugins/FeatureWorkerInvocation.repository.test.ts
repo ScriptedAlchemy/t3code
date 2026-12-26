@@ -1,13 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it, rs } from "effect-rstest";
-import {
-  EnvironmentId,
-  EventId,
-  PluginOperationError,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PluginOperationError } from "@t3tools/contracts/plugins";
 import { FeatureProjectWorkerError } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";

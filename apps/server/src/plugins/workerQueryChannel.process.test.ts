@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
-import { PluginOperationJson } from "@t3tools/contracts";
+import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

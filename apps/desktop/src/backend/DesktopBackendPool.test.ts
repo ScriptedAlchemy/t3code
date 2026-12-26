@@ -5,11 +5,11 @@ import type * as NodeNet from "node:net";
 import * as NodeProcess from "node:process";
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import {
-  lanDiscoveryProofMessage,
   SERVER_EXIT_CODE_PORT_IN_USE,
   SERVER_EXIT_CODE_RESTART_REQUESTED,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
+import { lanDiscoveryProofMessage } from "@t3tools/contracts/lanDiscovery";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";

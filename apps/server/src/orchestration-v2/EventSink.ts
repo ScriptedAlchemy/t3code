@@ -1,16 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   type MessageId,
-  ThreadPolicyRefusal,
-  ThreadPolicyOperationError,
   EventId,
-  type ThreadPolicyApproval,
-  type ThreadPolicyApprovalRespondRequest,
-  type ThreadPolicyScope,
-  type ThreadPolicyRebindRequest,
-  sameThreadPolicy,
-  threadPolicyOf,
   CommandId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
+  NodeId,
+  type ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2AppThread,
@@ -18,17 +19,20 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2StoredEvent,
-  type PluginReadScope,
-  ProviderThreadId,
-  RunAttemptId,
-  RunId,
-  RuntimeRequestId,
-  NodeId,
-  type ProjectId,
-  ProviderUserInputAnswers,
-  ThreadId,
-  ThreadTokenUsageSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { PluginReadScope } from "@t3tools/contracts/plugins";
+import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
+import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import {
+  ThreadPolicyRefusal,
+  ThreadPolicyOperationError,
+  type ThreadPolicyApproval,
+  type ThreadPolicyApprovalRespondRequest,
+  type ThreadPolicyScope,
+  type ThreadPolicyRebindRequest,
+  sameThreadPolicy,
+  threadPolicyOf,
+} from "@t3tools/contracts/threadPolicy";
 import type { FinalizationContributions } from "../plugins/FinalizationContributions.ts";
 import type { ThreadPolicyPin } from "../plugins/ThreadPolicyRegistry.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";

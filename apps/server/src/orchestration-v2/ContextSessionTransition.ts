@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type { ContextTurn } from "../plugins/ContextCoordinator.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 

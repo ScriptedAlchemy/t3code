@@ -167,6 +167,10 @@
       "types": "./src/featureClient.ts",
       "import": "./src/featureClient.ts"
     },
+    "./contracts-sharing": {
+      "types": "./src/contractsSharing.ts",
+      "import": "./src/contractsSharing.ts"
+    },
     "./feature-sharing": {
       "types": "./src/featureSharing.ts",
       "import": "./src/featureSharing.ts"

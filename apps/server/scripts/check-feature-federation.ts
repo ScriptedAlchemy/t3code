@@ -9,10 +9,10 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2DomainEvent,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   FeatureInvocation,

@@ -1,11 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadId,
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { WorkspaceSourceLocation, WorkspaceSourceResult } from "@t3tools/plugin-api/ui";
 import { VirtualizedFile } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";

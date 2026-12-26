@@ -1,8 +1,6 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { ComposerIntent } from "@t3tools/plugin-api/ui";
 import type { ComposerUiRegistry, ComposerReleaseOwner } from "@t3tools/plugin-api/ui-registry";
 

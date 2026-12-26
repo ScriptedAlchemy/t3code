@@ -6,7 +6,7 @@ import {
   settingsFileNoticeText,
   visibleSettingsFileNotices,
 } from "@t3tools/client-runtime/settings-file-notice";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import {

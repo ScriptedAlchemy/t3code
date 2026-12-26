@@ -1,10 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
 import { createMemoryHistory } from "@tanstack/react-router";
-import {
-  AuthOrchestrationReadScope,
-  WS_METHODS,
-  type PluginOperationInput,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { PluginOperationInput } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { useFeatureClient } from "@t3tools/plugin-api/feature-client";

@@ -1,4 +1,5 @@
-import { PluginOperationJson, type ProjectId, type ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import {
   type FeatureContextCoverage,
   FeatureContextHandoffSummaries,

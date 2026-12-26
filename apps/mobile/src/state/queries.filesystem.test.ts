@@ -1,6 +1,7 @@
 import * as actualGtReactNative from "gt-react-native" with { rstest: "importActual" };
 import { sourceGT } from "../i18n/testing.ts";
-import { AuthFilesystemReadScope, EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, expect, it, rs } from "@rstest/core";
 
 const state = rs.hoisted(() => ({

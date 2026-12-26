@@ -3,7 +3,7 @@ import {
   type ExternalHistoryMatch,
   type ExternalHistoryRequest,
   type ExternalHistoryResponse,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/externalHistory";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";

@@ -2,11 +2,8 @@ import {
   heldMessageMissingFromDraft,
   type RestorableHeldMessage,
 } from "@t3tools/client-runtime/thread-policy-approval";
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { getMessages, msg } from "gt-react-native";
 
 import { importAttachment } from "../lib/composerContextClipboard";

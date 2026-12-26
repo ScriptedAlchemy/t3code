@@ -1,4 +1,4 @@
-import type { ExternalHistoryResponse } from "@t3tools/contracts";
+import type { ExternalHistoryResponse } from "@t3tools/contracts/externalHistory";
 import { expect, it } from "@rstest/core";
 import {
   externalHistoryPagingReducer as reduce,
