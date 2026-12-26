@@ -6,6 +6,8 @@ import { expect, it, rs } from "@rstest/core";
 
 import {
   addPastedTextAttachment,
+  clearDraftAttachments,
+  draftImportsPending,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -31,7 +33,12 @@ rs.mock("./preferences.ts", () => ({
 }));
 rs.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t3Platform: () => ({ writeCacheFile: async () => {}, uploadCacheFile, cancelUpload: () => {} }),
+  t3Platform: () => ({
+    writeCacheFile: async () => {},
+    uploadCacheFile,
+    cancelUpload: () => {},
+    removeCacheFiles: async () => {},
+  }),
 }));
 rs.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 rs.mock("../i18n/messages.ts", () => ({ m: String }));
@@ -147,13 +154,17 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
     expect.not.objectContaining({ source: expect.anything() }),
   ]);
 
-  // A queued message being edited keeps its attachments outside the draft.
-  await addPastedTextAttachment({
+  // Reopening the same queued edit reuses its key while the canceled paste is still writing.
+  const canceled = addPastedTextAttachment({ key: "queued-edit", environmentId, text: "old" });
+  clearDraftAttachments("queued-edit", environmentId);
+  expect(draftImportsPending("queued-edit")).toBe(false);
+  const reopened = addPastedTextAttachment({
     key: "queued-edit",
     environmentId,
     text: "a long paste",
     existingAttachmentNames: ["pasted-text.txt"],
   });
+  await Promise.all([canceled, reopened]);
   expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
     "pasted-text-2.txt",
   ]);

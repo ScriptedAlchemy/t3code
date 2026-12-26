@@ -274,6 +274,17 @@ it.effect(
       yield* refuse([...through157, ...through158]);
       // The captured builds stop here even after the host adds more migrations.
       yield* runMigrations({ toMigrationInclusive: 173 }).pipe(Effect.provide(layer));
+      // The reviewed builds used migration 163 before its two JSON expressions were removed.
+      yield* change("DROP INDEX orchestration_v2_projection_turn_items_fold_run_idx");
+      yield* change(`CREATE INDEX orchestration_v2_projection_turn_items_fold_run_idx
+    ON orchestration_v2_projection_turn_items(
+      run_id, ordinal, turn_item_id, thread_id, type, status, node_id, parent_item_id,
+      inline_work_output,
+      CASE WHEN type = 'dynamic_tool' AND json_valid(payload_json) THEN json_extract(payload_json, '$.toolName') END,
+      CASE WHEN type = 'command_execution' AND json_valid(payload_json) THEN json_extract(payload_json, '$.input') = 'Preparing workspace' END
+    )
+    WHERE inline_work_output >= 0
+  `);
       const [fresh] = yield* SqlClient.SqlClient.use(
         (sql) => sql<{ sql: string }>`SELECT sql FROM sqlite_schema WHERE name = ${index}`,
       ).pipe(Effect.provide(layer));

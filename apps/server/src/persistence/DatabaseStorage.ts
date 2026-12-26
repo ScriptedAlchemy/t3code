@@ -15,6 +15,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveHostCliCommand } from "../cli/invocation.ts";
+import { SupervisedRestart } from "../cloud/requestedRestart.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
@@ -37,12 +38,6 @@ export class DatabaseStorage extends Context.Service<
   }
 >()("t3/persistence/DatabaseStorage") {}
 
-/** Stops this server so its desktop app or background service starts it again; null when run by hand. */
-export const ServerRestart = Context.Reference<Effect.Effect<void> | null>(
-  "t3/persistence/DatabaseStorage/ServerRestart",
-  { defaultValue: () => null },
-);
-
 const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
 const make = Effect.gen(function* () {
@@ -52,7 +47,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
-  const restart = yield* ServerRestart;
+  const restart = yield* SupervisedRestart;
   const pending = yield* DatabaseMaintenance.ReclaimOnExit;
   const failure = DatabaseMaintenance.reclaimFailurePath(path, config.dbPath);
   let reclaimFailure = Option.getOrUndefined(yield* fs.readFileString(failure).pipe(Effect.option));

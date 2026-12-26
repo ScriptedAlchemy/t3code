@@ -11,6 +11,12 @@ export const RequestedRestart = Context.Reference<Deferred.Deferred<void> | null
   { defaultValue: () => null },
 );
 
+/** Stops this server so its desktop app or background service starts it again; null when run by hand. */
+export const SupervisedRestart = Context.Reference<Effect.Effect<void> | null>(
+  "t3/persistence/DatabaseStorage/ServerRestart",
+  { defaultValue: () => null },
+);
+
 class RestartRequested extends Schema.TaggedError<RestartRequested>()("RestartRequested", {}) {
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_RESTART_REQUESTED;
   override readonly [Runtime.errorReported] = false;

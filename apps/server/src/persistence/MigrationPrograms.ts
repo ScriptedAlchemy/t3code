@@ -171,6 +171,17 @@ import m170 from "./Migrations/170_EffectOutboxPruneIndex.ts";
 import m171 from "./Migrations/171_WorkflowStepThreadIndex.ts";
 import m172 from "./Migrations/172_HomeWidgets.ts";
 import m173 from "./Migrations/173_HomeWidgetInlineWorkOutput.ts";
+import m174 from "./Migrations/174_ActiveThreadGroupIndex.ts";
+import m175 from "./Migrations/175_WebhookTaskDueIndex.ts";
+import m176 from "./Migrations/176_GuestShareLookupIndex.ts";
+import m177 from "./Migrations/177_RunUpdatedEventIndex.ts";
+import m178 from "./Migrations/178_WorkflowRunsByWorkflowIndex.ts";
+import m179 from "./Migrations/179_WorkflowExpiryIndexes.ts";
+import m180 from "./Migrations/180_WorkflowRunningStepIndex.ts";
+import m181 from "./Migrations/181_FreshContextRunIndex.ts";
+import m182 from "./Migrations/182_WorkflowRunsParentWaitIndex.ts";
+import m183 from "./Migrations/183_LiveRunForkIndex.ts";
+import m184 from "./Migrations/184_ProjectSettledThreadsIndex.ts";
 import f134 from "./FederationMigrations/134_FeaturePluginState.ts";
 import f135 from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import f136 from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
@@ -371,6 +382,17 @@ export const core = new Map([
   [171, m171],
   [172, m172],
   [173, m173],
+  [174, m174],
+  [175, m175],
+  [176, m176],
+  [177, m177],
+  [178, m178],
+  [179, m179],
+  [180, m180],
+  [181, m181],
+  [182, m182],
+  [183, m183],
+  [184, m184],
 ]);
 
 export const federation = new Map([

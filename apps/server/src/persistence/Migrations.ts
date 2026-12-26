@@ -198,6 +198,17 @@ const migrationEntries = [
   [171, "WorkflowStepThreadIndex", migrationProgram("core", 171)],
   [172, "HomeWidgets", migrationProgram("core", 172)],
   [173, "HomeWidgetInlineWorkOutput", migrationProgram("core", 173)],
+  [174, "ActiveThreadGroupIndex", migrationProgram("core", 174)],
+  [175, "WebhookTaskDueIndex", migrationProgram("core", 175)],
+  [176, "GuestShareLookupIndex", migrationProgram("core", 176)],
+  [177, "RunUpdatedEventIndex", migrationProgram("core", 177)],
+  [178, "WorkflowRunsByWorkflowIndex", migrationProgram("core", 178)],
+  [179, "WorkflowExpiryIndexes", migrationProgram("core", 179)],
+  [180, "WorkflowRunningStepIndex", migrationProgram("core", 180)],
+  [181, "FreshContextRunIndex", migrationProgram("core", 181)],
+  [182, "WorkflowRunsParentWaitIndex", migrationProgram("core", 182)],
+  [183, "LiveRunForkIndex", migrationProgram("core", 183)],
+  [184, "ProjectSettledThreadsIndex", migrationProgram("core", 184)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -297,6 +308,17 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   171,
   172,
   173,
+  174,
+  175,
+  176,
+  177,
+  178,
+  179,
+  180,
+  181,
+  182,
+  183,
+  184,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(

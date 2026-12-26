@@ -227,6 +227,9 @@
         "src/preload.mjs",
       ],
     },
+    "infra/state-key": {
+      "entry": ["alchemy.run.ts!"],
+    },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
       "entry": [

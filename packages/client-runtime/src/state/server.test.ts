@@ -67,6 +67,7 @@ const emptyServers = Layer.succeed(EnvironmentServers, {
   config: () => Stream.make(null),
   lifecycle: () => Stream.empty,
   workspaceSnapshots: () => Stream.empty,
+  skillMentions: () => Stream.empty,
   registrationToken: () => Effect.succeed(0),
   recordProviderRefresh: () => Effect.void,
 });

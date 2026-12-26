@@ -8,18 +8,20 @@ import * as actual1Session from "./state/session" with { rstest: "importActual" 
 import * as actual2Remoteopen from "./remoteOpen" with { rstest: "importActual" };
 
 const state = rs.hoisted(() => ({
+  config: {
+    availableEditors: ["cursor", "file-manager"],
+    shellRevealInFileManager: true,
+    shellRevealInFileManagerKind: "files",
+    environment: { platform: { os: "linux" } },
+  },
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
   openInEditor: rs.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: rs.fn(async (_url: string) => true),
 }));
 
 rs.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    availableEditors: ["cursor", "file-manager"],
-    shellRevealInFileManager: true,
-    shellRevealInFileManagerKind: "xdg-open",
-    environment: { platform: { os: "linux" } },
-  }),
+  useAtomValue: (_atom: unknown, select: (config: typeof state.config) => unknown) =>
+    select(state.config),
 }));
 rs.mock("gt-react", () => {
   const gt = actualGtReact;

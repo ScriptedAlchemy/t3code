@@ -6,6 +6,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 export type OverlayAdopt =
   | { readonly _tag: "Move" }
   | { readonly _tag: "Conflict" }
@@ -22,6 +24,11 @@ interface OverlayEntry {
   readonly adopt: OverlayAdopt;
   /** Created in the shared root first so the link never dangles. */
   readonly ensureDirectory?: boolean;
+  /**
+   * Without Developer Mode, Windows refuses to symlink a file, and the CLI then creates its own
+   * copy. Leaves such an entry local instead of failing the whole account home.
+   */
+  readonly localOnWindows?: boolean;
 }
 
 export interface OverlayPolicy {
@@ -172,6 +179,7 @@ export const materializeHomeOverlay = Effect.fn("materializeHomeOverlay")(functi
   const { sharedRoot, accountDir, policy } = overlay;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const isWindows = yield* HostProcess.isWindows;
 
   const fileSystemError =
     (
@@ -344,7 +352,19 @@ export const materializeHomeOverlay = Effect.fn("materializeHomeOverlay")(functi
           if (cause.reason._tag === "AlreadyExists") {
             if (pointsAt(link, yield* readLinkState(entry.name, link), target)) return;
           }
-          return yield* symlinkError(cause);
+          // Windows refuses symlinks without Developer Mode, but a junction needs no privilege.
+          // Junctions only link directories on local volumes, so they are only a fallback.
+          const isDirectory =
+            isWindows &&
+            (yield* fileSystem.stat(target).pipe(
+              Effect.map((info) => info.type === "Directory"),
+              Effect.orElseSucceed(() => false),
+            ));
+          if (!isDirectory) return yield* symlinkError(cause);
+          return yield* Effect.tryPromise({
+            try: () => NodeFSP.symlink(target, link, "junction"),
+            catch: () => symlinkError(cause),
+          });
         }),
       }),
     );
@@ -424,5 +444,23 @@ export const materializeHomeOverlay = Effect.fn("materializeHomeOverlay")(functi
     { discard: true },
   );
 
-  yield* Effect.forEach(entries, ensureLink, { discard: true });
+  yield* Effect.forEach(
+    entries,
+    (entry) =>
+      isWindows && entry.localOnWindows
+        ? ensureLink(entry).pipe(
+            Effect.catchIf(
+              (error) =>
+                error._tag === "HomeOverlayEntryConflictError" ||
+                (error._tag === "HomeOverlayFileSystemError" && error.operation === "symlink"),
+              (error) =>
+                Effect.logDebug("Home overlay entry is not shared.", {
+                  entryName: entry.name,
+                  detail: error.message,
+                }),
+            ),
+          )
+        : ensureLink(entry),
+    { discard: true },
+  );
 });

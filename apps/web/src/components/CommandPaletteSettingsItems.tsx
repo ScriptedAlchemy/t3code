@@ -1,9 +1,14 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
+import { useAtomValue } from "@effect/atom-react";
 import { mSource, useMessages } from "gt-react";
 import { PuzzleIcon, SettingsIcon } from "lucide-react";
 
 import { getUiComposition, useUiComposition } from "../federation/uiComposition";
+import { composerRequiresModifier } from "../composer-logic";
+import { useClientSettings } from "../hooks/useSettings";
+import { shortcutContextForCommand } from "../keybindings";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
   settingsForThisPlatform,
@@ -47,6 +52,10 @@ export function useCommandPaletteSettingsItems(
     settingsMachine ?? scope?.environmentId,
   );
   const settingsPages = useSettingsPages();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const requiresModifier = useClientSettings((settings) =>
+    composerRequiresModifier(settings.sendShortcut, ""),
+  );
   if (!searching) return NO_SETTINGS_ITEMS;
   const pluginItems = settingsPages.map<CommandPaletteActionItem>((page) => ({
     kind: "action",
@@ -85,6 +94,14 @@ export function useCommandPaletteSettingsItems(
     // The group is already headed "Settings"; the row names only its section.
     description: messages(SETTINGS_SECTION_LABELS[item.to]),
     ...(item.secondary ? { secondary: true } : {}),
+    ...(item.keybindingCommand
+      ? {
+          shortcutCommand: item.keybindingCommand,
+          shortcutContext: shortcutContextForCommand(keybindings, item.keybindingCommand, {
+            context: { composerRequiresModifier: requiresModifier },
+          }),
+        }
+      : {}),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({

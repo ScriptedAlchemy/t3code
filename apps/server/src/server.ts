@@ -262,6 +262,7 @@ import * as CloudCliState from "./cloud/CliState.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import { holdOtherAddress, refuseAnsweredPort } from "./desktopPort.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
+import { SupervisedRestart } from "./cloud/requestedRestart.ts";
 import * as ServerRestart from "./cloud/serverRestart.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -850,7 +851,7 @@ const layerStorageCleanup = StorageCleanup.layer.pipe(
 
 // The desktop app and the background service start the server again after it exits.
 const layerServerRestart = Layer.effect(
-  DatabaseStorage.ServerRestart,
+  SupervisedRestart,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;

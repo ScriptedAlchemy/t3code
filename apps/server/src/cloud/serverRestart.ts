@@ -8,9 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { RequestedRestart } from "./requestedRestart.ts";
+import { RequestedRestart, SupervisedRestart } from "./requestedRestart.ts";
 import { SERVICE_UNIT_ENV } from "./serviceProtocol.ts";
 
 /**
@@ -36,7 +35,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
   const unit = (yield* HostProcess.Environment)[SERVICE_UNIT_ENV];
-  const supervised = yield* DatabaseStorage.ServerRestart;
+  const supervised = yield* SupervisedRestart;
   const requested = yield* RequestedRestart;
   const restart =
     supervised !== null && requested !== null

@@ -30,6 +30,7 @@ rs.mock("./threads", () => {
     environmentThreadShells: {
       threadShellAtom,
       quietThreadShellAtom: threadShellAtom,
+      threadWorkspaceAtom: threadShellAtom,
     },
     threadFamilies: {
       mount: (registry: AtomRegistry.AtomRegistry, _env: EnvironmentId, id: ThreadId) => {

@@ -1,10 +1,11 @@
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
+import { type DesktopUpdateState, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
 
 import { describe, expect, it } from "@rstest/core";
 import {
   hasExternallyManagedPrimary,
   isServerNetworkAccessible,
   resolveCurrentOriginPairingUrl,
+  resolveLocalVersionStatusLabel,
   selectQrEndpointOption,
   togglePairingScopeSelection,
   formatDesktopSshConnectionError,
@@ -55,6 +56,8 @@ describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
     ["t3code://app/settings/connections", null],
     ["http://127.0.0.1:3774/settings", null],
+    ["http://t3.localhost:3773/settings/connections", null],
+    ["http://t3.localhost.:3773/settings", null],
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
@@ -114,4 +117,41 @@ it("exposes desktop network controls only for the primary backend it started", (
   expect(hasExternallyManagedPrimary([{ ...wsl, externallyManaged: true }])).toBe(false);
   expect(hasExternallyManagedPrimary([primary, wsl])).toBe(false);
   expect(hasExternallyManagedPrimary([{ ...primary, externallyManaged: true }, wsl])).toBe(true);
+});
+
+describe("resolveLocalVersionStatusLabel", () => {
+  const baseState: DesktopUpdateState = {
+    enabled: true,
+    channel: "latest",
+    status: "up-to-date",
+    currentVersion: "0.1.16",
+    hostArch: "arm64",
+    appArch: "arm64",
+    runningUnderArm64Translation: false,
+    availableVersion: null,
+    downloadedVersion: null,
+    downloadPercent: null,
+    checkedAt: "2026-12-17T00:00:00.000Z",
+    message: null,
+    errorContext: null,
+    canRetry: false,
+    releaseNotes: [],
+    omittedReleaseCount: 0,
+  };
+
+  it.each([
+    { errorContext: "check", availableVersion: null, expected: "Could not check for updates" },
+    { errorContext: "download", availableVersion: null, expected: "Update failed" },
+    { errorContext: "download", availableVersion: "0.1.17", expected: "Update 0.1.17 available" },
+  ] as const)("labels a failed $errorContext with $availableVersion", (row) => {
+    expect(
+      resolveLocalVersionStatusLabel({
+        ...baseState,
+        status: "error",
+        errorContext: row.errorContext,
+        availableVersion: row.availableVersion,
+        canRetry: row.availableVersion !== null,
+      }),
+    ).toBe(row.expected);
+  });
 });

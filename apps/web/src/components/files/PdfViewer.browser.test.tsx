@@ -150,6 +150,38 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
   }
 });
 
+it("uses Shift+Enter to go backward through matching PDF pages", async () => {
+  const pdf = testPdf(
+    [1, 2, 3].map((page) => ({
+      box: "0 0 612 792",
+      rotate: 0,
+      text: `BT /F1 24 Tf 30 700 Td (Budget page ${page}) Tj ET`,
+    })),
+  );
+  const url = URL.createObjectURL(pdf);
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Budget PDF" />, { container });
+    await expect.element(screen.getByText("1 / 3 pages")).toBeVisible({ timeout: 10_000 });
+    await screen.getByRole("region", { name: "Budget PDF" }).focus();
+    await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
+    const find = screen.getByRole("searchbox", { name: "Find in PDF" });
+    await find.fill("budget");
+    const status = screen.getByRole("status");
+    await expect.element(status).toContainText("1/3");
+    await pressKeys("{Shift>}{Enter}{/Shift}");
+    await expect.element(status).toContainText("3/3");
+    await expect.element(screen.getByText("3 / 3 pages")).toBeVisible();
+    await pressKeys("{Enter}");
+    await expect.element(status).toContainText("1/3");
+    await pressKeys("{Enter}");
+    await expect.element(status).toContainText("2/3");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("offers to load a large remote PDF and reports an unavailable PDF separately", async () => {
   const url = "https://files.example.test/planning.pdf";
   const fetch = rs.fn<typeof globalThis.fetch>().mockImplementation(

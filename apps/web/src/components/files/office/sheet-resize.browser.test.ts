@@ -4,10 +4,10 @@ import JSZip from "jszip";
 import "~/index.css";
 import { act, render } from "../../../../test/render";
 import Spreadsheet from "./Spreadsheet";
-import { accessibleName } from "../../../../test/browserActions";
+import { accessibleName, pressKeys } from "../../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
-it("only a plain click inside the cells follows a hyperlink", async () => {
+it("only a plain click or Enter inside the cells follows a hyperlink", async () => {
   const archive = new JSZip();
   archive.file(
     "xl/workbook.xml",
@@ -71,4 +71,10 @@ it("only a plain click inside the cells follows a hyperlink", async () => {
   await click(rect.left + root.clientWidth + 3, rect.top + 30);
   await click(rect.left + 76, rect.top + root.clientHeight + 3);
   expect(open).toHaveBeenCalledTimes(1);
+
+  root.focus();
+  await pressKeys("{Shift>}{Enter}{/Shift}");
+  expect(open).toHaveBeenCalledTimes(1);
+  await pressKeys("{Enter}");
+  expect(open).toHaveBeenCalledTimes(2);
 });

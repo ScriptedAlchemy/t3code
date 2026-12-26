@@ -8,7 +8,7 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { isDeliveredProviderTurn } from "@t3tools/contracts";
+import { isCompactionCommandMessage, isDeliveredProviderTurn } from "@t3tools/contracts";
 
 import * as Config from "effect/Config";
 import {
@@ -297,6 +297,10 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   return { ...item, output: `[truncated]\n${tail}` };
 }
 
+/** A bare /compact only asks the old provider to compact; it carries no user instruction. */
+const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean =>
+  message.compactionCommand ?? isCompactionCommandMessage(message);
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -347,6 +351,11 @@ export function historicalMessage(
     providerThreadId: item.providerThreadId ?? null,
     status: item.status,
     kind: item.type,
+    // History drops attachments, so classify now; a /compact with files is an ordinary prompt.
+    ...(item.type === "user_message" &&
+    isCompactionCommandMessage({ role: "user", text: item.text })
+      ? { compactionCommand: item.attachments.length === 0 }
+      : {}),
   };
 }
 
@@ -480,9 +489,9 @@ export function selectHistory(input: {
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
-  // A usage-limit resume is still history, but it carries no new user instruction.
+  // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
-    message.kind === "user_message" && !message.usageLimitResume;
+    message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));

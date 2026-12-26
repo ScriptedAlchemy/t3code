@@ -10,7 +10,7 @@ import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { expect, it } from "@rstest/core";
+import { expect, it, rs } from "@rstest/core";
 import { isMacPlatform } from "~/lib/utils";
 
 import {
@@ -104,6 +104,7 @@ function Chat(props: {
       ctrl("u", "usage.cost"),
       ctrl("c", "thread.copyReference", true),
       ...compileResolvedKeybindingsConfig([
+        { key: "mod+e", command: "chat.find", when: "composerFocus" },
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
       ]),
@@ -116,11 +117,13 @@ function Chat(props: {
         (target.tagName === "TEXTAREA" || target.classList.contains("ProseMirror"));
       return {
         ...shortcutContext,
+        editableFocus: isEditableFocused(target),
         composerFocus: composer,
         composerEmpty: composer && ("value" in target ? !target.value : !target.textContent),
       };
     },
     threadFindActive: props.findCloses !== undefined,
+    threadFindKey: "env-1:thread-1",
     // The stand-in composer implements only the methods these shortcut tests invoke.
     composerRef: {
       current: {
@@ -570,36 +573,8 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
 
 const findModifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
 
-it("steps find matches with Mod+G and Mod+Shift+G from the find input", async () => {
-  const steps: number[] = [];
-  await using screen = await render(
-    <ThreadFindBar
-      open
-      query="clamp"
-      matchCount={4}
-      status={null}
-      onRetry={() => {}}
-      activeIndex={0}
-      navigationId={1}
-      settled
-      focusRequestId={0}
-      onQueryChange={() => {}}
-      onNext={() => steps.push(1)}
-      onPrevious={() => steps.push(-1)}
-      onClose={() => {}}
-    />,
-    options,
-  );
-  await screen.getByRole("searchbox", { name: "Find in thread" }).click();
-
-  await pressKeys(`{${findModifier}>}g{/${findModifier}}`);
-  await pressKeys(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
-
-  expect(steps).toEqual([1, -1]);
-});
-
-function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
-  useChatShortcuts({
+function ChatWithFindBar(props: { branchOpens: string[]; steps: number[]; closed?: boolean }) {
+  const stepRef = useChatShortcuts({
     enabled: true,
     keybindings: [
       {
@@ -616,7 +591,7 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
     ],
     scriptKeybindings: [],
     getShortcutContext: () => shortcutContext,
-    threadFindActive: true,
+    threadFindActive: !props.closed,
     composerRef: { current: null },
     branchToolbarRef: {
       // The stand-in branch toolbar implements only the method this test invokes.
@@ -632,7 +607,8 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
     <>
       <textarea aria-label="Composer" />
       <ThreadFindBar
-        open
+        open={!props.closed}
+        stepRef={stepRef}
         query="clamp"
         matchCount={4}
         status={null}
@@ -642,15 +618,31 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
         settled
         focusRequestId={0}
         onQueryChange={() => {}}
-        onNext={() => props.steps.push(1)}
-        onPrevious={() => props.steps.push(-1)}
+        onStep={(step) => props.steps.push(step)}
         onClose={() => {}}
       />
     </>
   );
 }
 
-it("lets the find input take Mod+Shift+G before the branch picker binding", async () => {
+it("runs a custom Cmd+E binding in the composer when Find is closed", async () => {
+  using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const finds: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} finds={finds} />
+      <textarea aria-label="Composer" />
+    </>,
+    options,
+  );
+  await screen.getByLabel("Composer").click();
+  await pressKeys("{Meta>}e{/Meta}");
+  expect(finds).toEqual(["main"]);
+});
+
+it("steps an open find before the branch picker even after focus leaves the input", async () => {
+  const next = `{${findModifier}>}g{/${findModifier}}`;
+  const previous = `{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`;
   const branchOpens: string[] = [];
   const steps: number[] = [];
   await using screen = await render(
@@ -658,19 +650,27 @@ it("lets the find input take Mod+Shift+G before the branch picker binding", asyn
     options,
   );
   await screen.getByRole("searchbox", { name: "Find in thread" }).click();
-  await pressKeys(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
-  expect(steps).toEqual([-1]);
+  await pressKeys(next);
+  await pressKeys(previous);
+  expect(steps).toEqual([1, -1]);
   expect(branchOpens).toEqual([]);
 
   await screen.getByRole("button", { name: "Previous match" }).click();
   steps.length = 0;
-  await pressKeys(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
-  expect(branchOpens).toEqual(["open"]);
+  await pressKeys(previous);
+  expect(steps).toEqual([-1]);
 
-  await screen.getByRole("textbox", { name: "Composer" }).click();
-  await pressKeys(`{${findModifier}>}{Shift>}G{/Shift}{/${findModifier}}`);
-  expect(steps).toEqual([]);
-  expect(branchOpens).toEqual(["open", "open"]);
+  const composer = screen.getByRole("textbox", { name: "Composer" });
+  await composer.click();
+  await pressKeys(next);
+  await pressKeys(previous);
+  expect(steps).toEqual([-1, 1, -1]);
+  await expect.element(composer).toBeFocused();
+  expect(branchOpens).toEqual([]);
+
+  await screen.rerender(<ChatWithFindBar closed branchOpens={branchOpens} steps={steps} />);
+  await pressKeys(previous);
+  expect(branchOpens).toEqual(["open"]);
 });
 
 // The real composer is a ProseMirror editor that leaves an Escape it does not handle unclaimed.
@@ -712,4 +712,19 @@ it("stops the run on bare Escape from an empty ProseMirror composer", async () =
   expect(stops).toEqual([]);
   await pressKeys("{Escape}");
   expect(stops).toEqual(["main"]);
+});
+
+it("does not type an IME processing key into the composer before composition starts", async () => {
+  const composerKeys: string[] = [];
+  await using _screen = await render(<Chat composerKeys={composerKeys} />, options);
+  const key = new KeyboardEvent("keydown", {
+    key: "a",
+    code: "KeyA",
+    keyCode: 229,
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(key);
+  expect(key.defaultPrevented).toBe(false);
+  expect(composerKeys).toEqual([]);
 });

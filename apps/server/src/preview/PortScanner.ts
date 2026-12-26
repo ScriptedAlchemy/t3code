@@ -1649,7 +1649,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 export const layer = Layer.effect(PortDiscovery, make);
 
 /** A scanner that tracks nothing, for tests that build provider runners without a host. */
-const layerTestWith = (
+export const layerTestWith = (
   overrides?: Partial<Pick<PortDiscovery["Service"], "hasAgentServerForThreads">>,
 ) =>
   Layer.mock(PortDiscovery)({
