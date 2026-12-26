@@ -410,7 +410,13 @@ const handoffProof = Effect.fn("ContextProof.handoff")(function* (
         }),
       persist: ({ summaryText }) => Effect.sync(() => void receipts.push(summaryText)),
     });
-    return { context: delivered.context, receipt: receipts.at(-1) ?? "" };
+    yield* delivered.revalidate;
+    yield* delivered.checkPluginSummaries;
+    yield* delivered.offered;
+    const receipt = receipts.at(-1) ?? "";
+    yield* delivered.delivered;
+    NodeAssert.equal(receipts.at(-1), receipt);
+    return { context: delivered.context, receipt };
   });
   const summary = /\[Summary from the plugin t3\/project-memory-fixture of 4 earlier items,/;
   yield* seedHistory.pipe(

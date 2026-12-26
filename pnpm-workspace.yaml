@@ -60,7 +60,7 @@ catalog:
   "@effect/openapi-generator": 4.2.0
   "@effect/platform-bun": 4.2.0
   "@effect/platform-node": 4.2.0
-  "@effect/platform-node-shared": 4.2.2
+  "@effect/platform-node-shared": 4.2.0
   "@effect/sql-pg": 4.2.0
   "@effect/sql-sqlite-do": 4.2.0
   "@rstest/core": 1.0.0-rc.1
@@ -88,7 +88,7 @@ catalog:
   "@types/ws": 8.18.2
   alchemy: 2.0.0-beta.88
   culori: ^4.0.2
-  effect: 4.2.2
+  effect: 4.2.0
   effect-rstest: 1.0.0
   electron-webauthn: 1.3.1
   jose: 6.2.2
@@ -327,9 +327,10 @@ patchedDependencies:
   # Observe the owned host exit independently of descendants retaining its stdio.
   "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
+  # Released plugins require Effect 4.2.0 exactly. Backport 4.2.2 child output cleanup until the registry moves.
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
-  "@effect/platform-node-shared@4.2.2": patches/@effect__platform-node-shared@4.2.2.patch
+  "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
@@ -341,7 +342,7 @@ patchedDependencies:
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
-  effect@4.2.2: patches/effect@4.2.2.patch
+  effect@4.2.0: patches/effect@4.2.0.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
@@ -431,11 +432,11 @@ minimumReleaseAgeExclude:
   - "@effect/graphql-generator@4.2.0"
   - "@effect/openapi-generator@4.2.0"
   - "@effect/platform-bun@4.2.0"
-  - "@effect/platform-node-shared@4.2.2"
+  - "@effect/platform-node-shared@4.2.0"
   - "@effect/platform-node@4.2.0"
   - "@effect/sql-pg@4.2.0"
   - "@effect/sql-sqlite-do@4.2.0"
-  - effect@4.2.2
+  - effect@4.2.0
   - "@voidzero-dev/vite-plus-core@8.4.0"
   - "@voidzero-dev/vite-plus-darwin-arm64@1.9.0"
   - "@voidzero-dev/vite-plus-darwin-x64@1.9.0"
