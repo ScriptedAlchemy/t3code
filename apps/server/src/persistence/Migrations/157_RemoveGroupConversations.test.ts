@@ -237,12 +237,17 @@ layer("157_RemoveGroupConversations", (it) => {
       yield* runMigrations({ toMigrationInclusive: 156 });
       yield* runFederationMigrations;
 
+      // The current projection writer needs migration 187's column only while seeding the fixture.
+      yield* sql`ALTER TABLE orchestration_v2_projection_messages ADD COLUMN cjk_bigrams TEXT`;
+
       yield* Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const eventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
         yield* eventStore.appendAgentEvents({ events });
         yield* Effect.forEach(events, projections.apply, { discard: true });
       }).pipe(Effect.provide(stores));
+
+      yield* sql`ALTER TABLE orchestration_v2_projection_messages DROP COLUMN cjk_bigrams`;
 
       // What the removed feature stored on top of those rows.
       const group = JSON.stringify(conversation);
