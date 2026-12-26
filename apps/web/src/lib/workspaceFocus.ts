@@ -319,7 +319,8 @@ export function createWorkspaceFocusController(doc: Document) {
     // A side chat reuses the main chat's area names and control labels, so focus stays in its chat.
     const pane = lost.closest("[data-side-chat-pane]");
     const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
-    const label = lost.getAttribute("aria-label");
+    // Different requests in the timeline can have the same action label.
+    const label = areaName === "conversation" ? null : lost.getAttribute("aria-label");
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
@@ -334,16 +335,18 @@ export function createWorkspaceFocusController(doc: Document) {
         (!wasDisabled && isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
       )
         return;
-      const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-        (element) =>
-          element !== lost &&
-          inSameChat(element) &&
-          element.tagName === lost.tagName &&
-          ((lost.id && element.id === lost.id) ||
-            (label && element.getAttribute("aria-label") === label)) &&
-          isWorkspaceElementVisible(element) &&
-          !element.matches(":disabled"),
-      );
+      const remounted =
+        !lost.isConnected &&
+        (lost.id || label) &&
+        Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+          (element) =>
+            inSameChat(element) &&
+            element.tagName === lost.tagName &&
+            ((lost.id && element.id === lost.id) ||
+              (label && element.getAttribute("aria-label") === label)) &&
+            isWorkspaceElementVisible(element) &&
+            !element.matches(":disabled"),
+        );
       const distance = (element: HTMLElement) =>
         Math.abs(element.getBoundingClientRect().top - lostTop);
       const neighbour =
