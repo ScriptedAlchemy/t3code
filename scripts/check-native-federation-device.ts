@@ -333,8 +333,12 @@ const waitForNativePages = Effect.fn("nativeDevice.waitForNativePages")(function
 });
 const waitText = (device: Device, text: string) =>
   device.run(["wait", "text", text, "60000"], 90_000);
-const press = (device: Device, label: string) =>
-  device.runOnce(["press", `label=${JSON.stringify(label)}`]);
+const press = (device: Device, label: string, options?: { settle: boolean }) =>
+  device.runOnce([
+    "press",
+    `label=${JSON.stringify(label)}`,
+    ...(options?.settle ? ["--settle"] : []),
+  ]);
 const waitButton = (device: Device, label: string, enabled: boolean) =>
   device.run(["wait", `label=${JSON.stringify(label)} enabled=${enabled}`, "60000"], 90_000);
 const isPage = (state: ProbeState, name: string, pageId: string, pluginId: string = PLUGIN) =>
@@ -641,7 +645,8 @@ const main = Command.make(
         pageId: string,
         route: string,
       ) {
-        yield* press(device, "Extensions");
+        // UIKit exposes menu items before the opening animation leaves their hit targets at rest.
+        yield* press(device, "Extensions", { settle: flags.platform === "ios" });
         yield* waitText(device, label);
         yield* flags.platform === "ios"
           ? pressIosMenuItem(nativeInteraction, label)
