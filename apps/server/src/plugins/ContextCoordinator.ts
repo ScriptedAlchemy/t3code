@@ -997,7 +997,18 @@ export const layer = Layer.effect(
     });
 
     return ContextCoordinator.of({
-      hasHandoffSummaries: Effect.sync(() => summarizers().length > 0),
+      hasHandoffSummaries: ready.pipe(
+        Effect.map(() =>
+          summarizers().some(({ pluginId, releaseId, declaration }) => {
+            const registration = registry.get(pluginId, declaration.localId);
+            return (
+              registration?.releaseId === releaseId &&
+              registration.implementation.summarizeHandoff !== undefined
+            );
+          }),
+        ),
+        Effect.orElseSucceed(() => false),
+      ),
       summarizeHandoff: Effect.fn("ContextCoordinator.summarizeHandoff")((input) =>
         Effect.forEach(summarizers(), (entry) =>
           summarizeWith(entry, input).pipe(

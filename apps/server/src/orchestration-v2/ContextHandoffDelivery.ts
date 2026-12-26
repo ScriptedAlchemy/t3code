@@ -214,6 +214,9 @@ const RECEIPT_PREFIXES = [
   PLUGIN_SUMMARY_PREFIX,
   MISSING_SUMMARY_PREFIX,
   UNFIT_SUMMARY_PREFIX,
+  // Stored by servers with built-in summaries. These lines name tools that no longer exist.
+  "Replaced earlier spans with ",
+  "Some omitted items have conversation summaries; read one with ",
 ] as const;
 
 const renderPluginSummary = (summary: PluginHandoffSummary): PluginHandoffSummary => {
