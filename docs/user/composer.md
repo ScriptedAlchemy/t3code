@@ -232,8 +232,9 @@ Homes still used by another account stay shared. Turning the library off copies 
 Claude's and Antigravity's folders and removes the links, including previously used homes. Codex keeps reading `~/.agents/skills` directly. Each environment has
 its own library, so turn it on for every machine you want it on.
 
-Provider commands must start the message to run. T3 Code commands such as
-`/model` and skill mentions work on any line.
+Provider commands must start the message to run. `/model` and skill mentions
+work on any line. `/fork` opens a new thread with the conversation through the
+last completed agent reply.
 
 Type `@` followed by part of a model or provider name, such as `@opus` or `@gpt`,
 to insert a reference naming that model for the agent. This is useful for

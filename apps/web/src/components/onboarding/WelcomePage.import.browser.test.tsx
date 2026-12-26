@@ -102,15 +102,14 @@ rs.mock(import("../../onboarding/firstRun"), () => ({
 }));
 rs.mock(import("../../state/environments"), () => ({
   ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
-  useEnvironments: (() => ({
-    environments: [{ environmentId: "primary", label: "primary" }],
-  })) as never,
+  useEnvironmentIdentities: (() => [{ environmentId: "primary", label: "primary" }]) as never,
   usePrimaryEnvironmentId: (() => "primary") as never,
 }));
 rs.mock(import("../../state/server"), () => {
   const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
+    environmentProvidersIgnoringCheckedAtAtom: (() => state.providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => state.providers) as never,

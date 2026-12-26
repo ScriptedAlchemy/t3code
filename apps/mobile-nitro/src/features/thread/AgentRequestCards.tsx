@@ -43,6 +43,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -136,6 +137,7 @@ function Chip(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
 function SecretRequestCard(props: {
@@ -179,14 +181,23 @@ function PendingSecretRequest(props: {
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const supportsReferences = useAtomValue(
+    configAtom,
+    (config) => config?.secretRequestReferences === true,
+  );
+  const secretProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
+  );
+  const catalog = useAtomValue(configAtom, (config) => config?.secretProviderCatalog);
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
-      : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
+      : secretRequestSources(catalog, secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");

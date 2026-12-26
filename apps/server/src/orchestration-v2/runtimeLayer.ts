@@ -76,6 +76,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ApprovedSecretUse from "../secrets/ApprovedSecretUse.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -89,6 +90,7 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
 
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(layerWorkspaceFoldersProvided),
+  Layer.provide(AgentSourceControlEnvironment.layer),
   Layer.provide(ProjectStore.layer),
 );
 

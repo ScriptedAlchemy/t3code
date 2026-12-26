@@ -115,6 +115,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -191,6 +192,7 @@ import {
   MAX_WAIT_TIMEOUT_MS,
   assertTargetWithinLimits,
   isLiveCallerShell,
+  launchCommandId,
   readableDelegatedTaskId,
   threadNotFound,
   validateThreadWaitTimeoutMs,
@@ -1613,6 +1615,7 @@ function threadListRowsWithinBudget(
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -3984,11 +3987,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(delegationDenied));
       }
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-      if (
-        input.isolation === "worktree" &&
-        !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
-      ) {
+      const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
             projectId: parent.thread.projectId,
@@ -4002,12 +4001,25 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        if (repositories === undefined) return {};
+        // At the project root these are every repository, picked because the agent cannot name
+        // them; a parent's task folder holds ones someone chose.
+        return parent.thread.worktreePath === null
+          ? { repositories, discoveredOptional: true }
+          : { repositories };
+      });
+      if (
+        input.isolation === "worktree" &&
+        !isRetryOfAcceptedDelegation &&
+        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+      ) {
+        const repositories = yield* childRepositories();
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
         workspaceStrategy = {
           type: "worktree",
           baseRef: parent.thread.branch ?? "HEAD",
-          ...(repositories === undefined ? {} : { repositories }),
+          ...repositories,
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
@@ -4051,6 +4063,9 @@ const make = Effect.gen(function* () {
           type: "worktree",
           baseRef: branchAtBase ? branch : base.commitSha,
           startFromOrigin: false,
+          // Past its cap the launch's default selection takes no nested repository. A parent in a
+          // worktree keeps the launch default: its saved selection may name untracked folders.
+          ...(parent.thread.worktreePath === null ? yield* childRepositories() : {}),
         };
       }
       const parentNodeId = parentRun.rootNodeId;
@@ -4631,8 +4646,17 @@ const make = Effect.gen(function* () {
         input.statuses === undefined || input.statuses.length === 0
           ? null
           : new Set(input.statuses);
+      const threadId =
+        input.clientRequestId === undefined
+          ? undefined
+          : ThreadId.make(
+              yield* launchCommandId(scope, input.clientRequestId).pipe(
+                Effect.provideService(Digest.Digest, digest),
+              ),
+            );
       const projectThreads = yield* threadManagement
         .listProjectThreads({
+          threadId,
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
           // The index can rule out inactive threads. Shells still determine the exact status.
@@ -5198,6 +5222,7 @@ export const layer: Layer.Layer<
   OrchestratorMcpService,
   never,
   | SecureRandom.SecureRandom
+  | Digest.Digest
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
   | GitVcsDriver.GitVcsDriver

@@ -228,7 +228,7 @@ const hostLayer = (layout: Layout) => {
     ProjectionStore.layer,
   ).pipe(Layer.provideMerge(Sqlite.layerFromPath(layout.database)));
   const services = Layer.mergeAll(
-    Layer.mock(PullRequestService)({}),
+    Layer.mock(PullRequestService)({ pollsChecks: () => false }),
     Layer.mock(IssueService)({}),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(environmentId),

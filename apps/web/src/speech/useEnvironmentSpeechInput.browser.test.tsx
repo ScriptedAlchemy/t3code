@@ -85,21 +85,30 @@ rs.mock("../state/session", () => ({
 rs.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
 rs.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
-  useEnvironment: (environmentId: string | null) =>
-    environmentId && mocks.connected.has(environmentId)
-      ? {
-          environmentId,
-          serverConfig: {
-            environment: {
-              capabilities: {
-                voiceTranscription: mocks.voiceCapable.has(environmentId),
-                cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
-              },
-            },
-          },
-        }
-      : null,
 }));
+rs.mock("../state/presentation", () => {
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  return {
+    environmentPresentations: {
+      presentationAtom: (environmentId: string) =>
+        Atom.make(
+          mocks.connected.has(environmentId)
+            ? {
+                entry: { target: { label: environmentId } },
+                serverConfig: {
+                  environment: {
+                    capabilities: {
+                      voiceTranscription: mocks.voiceCapable.has(environmentId),
+                      cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
+                    },
+                  },
+                },
+              }
+            : null,
+        ),
+    },
+  };
+});
 rs.mock("../hooks/useSettings", () => ({
   updateClientSettings: rs.fn(),
   getClientSettings: () => ({ ...DEFAULT_CLIENT_SETTINGS, ...mocks.settings }),
@@ -109,6 +118,16 @@ rs.mock("../hooks/useSettings", () => ({
     const settings = { ...DEFAULT_CLIENT_SETTINGS, ...mocks.settings };
     return selector ? selector(settings) : settings;
   },
+  readEnvironmentSettings: (environmentId: string) => ({
+    ...DEFAULT_CLIENT_SETTINGS,
+    ...mocks.settings,
+    ...DEFAULT_SERVER_SETTINGS,
+    projectSettingsOverrides: Object.fromEntries(
+      Object.entries(environmentId === THREAD_ENV ? mocks.projectWords : {}).map(
+        ([projectId, words]) => [projectId, { speechProjectCustomWords: words }],
+      ),
+    ),
+  }),
   useEnvironmentSettings: (
     environmentId: string,
     selector: (settings: Record<string, unknown>) => unknown,

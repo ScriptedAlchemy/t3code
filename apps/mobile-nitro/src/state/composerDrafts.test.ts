@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -8,7 +8,17 @@ import { expect, it, rs } from "@rstest/core";
 
 import { heldMessageDraftContent } from "../features/thread/heldMessageDraft.ts";
 
-const saved = rs.hoisted(() => ({ document: "" }));
+const { writeCacheFile, removeCacheFiles, environmentClears } = rs.hoisted(() => ({
+  removeCacheFiles: rs.fn(async (_path: string) => {}),
+  writeCacheFile: rs.fn(async (_name: string, _contents: string) => {}),
+  environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+}));
+
+rs.mock("../connection/environmentOwnedData.ts", () => ({
+  clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
+    environmentClears.push(clear),
+}));
+
 rs.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
@@ -25,9 +35,8 @@ rs.mock("../platform/native.ts", () => ({
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
-    writeCacheFile: async (_path: string, text: string) => {
-      saved.document = text;
-    },
+    writeCacheFile,
+    removeCacheFiles,
   }),
 }));
 rs.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
@@ -37,9 +46,11 @@ const {
   addHeldMessageToComposerDraft,
   clearComposerDraft,
   composerDraftContext,
+  flushComposerDrafts,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 
@@ -123,8 +134,47 @@ it("recognises a held message after an edit is undone, and never saves its delet
     expect(missing()).toBeNull();
   }
 
-  await rs.waitFor(() => expect(saved.document).toContain("Rotate the key"));
+  await rs.waitFor(() => expect(writeCacheFile.mock.lastCall?.[1]).toContain("Rotate the key"));
   setComposerDraftText("undo", "Never mind");
-  await rs.waitFor(() => expect(saved.document).toContain("Never mind"));
-  expect(saved.document).not.toContain("Rotate the key");
+  await rs.waitFor(() => expect(writeCacheFile.mock.lastCall?.[1]).toContain("Never mind"));
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("Rotate the key");
+});
+
+it("writes an edit at once when the app leaves the foreground", async () => {
+  setComposerDraftText("env:backgrounded", "Pasted just now");
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+});
+
+it("drops a removed environment's unsent new chat, picks and files included", async () => {
+  const target = {
+    environmentId: EnvironmentId.make("removed"),
+    threadId: ThreadId.make("unsent"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  const photo = {
+    id: "photo",
+    path: "composer-attachments/photo.png",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+    kind: "image" as const,
+    width: 1,
+    height: 1,
+    thumbnailPath: "composer-attachments/thumbnail.png",
+  };
+  setNewChatTarget(target, { attachments: [photo] });
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
+
+  for (const clear of environmentClears) await clear("removed");
+  await flushComposerDrafts();
+  expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
+  expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
+  expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
 });

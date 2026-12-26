@@ -25,6 +25,7 @@ type Capture = {
   timer?: ReturnType<typeof setTimeout>;
   elapsedTimer?: ReturnType<typeof setInterval>;
   startedAt?: number;
+  disconnected?: boolean;
 };
 
 /**
@@ -120,7 +121,9 @@ export function MicrophoneTest({
         releaseCapture();
         setLevel(0);
         if (!blob.size) {
-          setError(gt`No audio was recorded. Try again.`);
+          if (!current.disconnected) {
+            setError(gt`No audio was recorded. Try again.`);
+          }
           setPhase("idle");
           return;
         }
@@ -141,6 +144,7 @@ export function MicrophoneTest({
           "ended",
           () => {
             if (capture.current !== current) return;
+            current.disconnected = true;
             setError(gt`The microphone disconnected.`);
             if (recorder.state !== "inactive") recorder.stop();
           },

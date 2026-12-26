@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- enables Node's module compile cache at process start, before any Effect runtime exists
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { enableRuntimeCompileCache } from "../../../scripts/lib/compile-cache.ts";
 import { enablePreparedServerCache } from "../../../scripts/lib/server-compile-cache.ts";
 
 // Linux /tmp is shared; macOS and Windows temp dirs are per user.
@@ -19,7 +19,7 @@ try {
       enablePreparedServerCache(process.argv[1] ?? "", directory);
     } else {
       // Where a T3 AppImage's clean-up does not reach; see the server's cliCompileCache.ts.
-      NodeModule.enableCompileCache(NodePath.join(directory, "installs"));
+      enableRuntimeCompileCache(NodePath.join(directory, "installs"));
     }
   }
 } catch {}

@@ -32,6 +32,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
+import { requestIdentity } from "./requestIdentity.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
@@ -431,6 +432,17 @@ export const validateThreadWaitTimeoutMs = (
   }
   return Effect.succeed(timeoutMs);
 };
+
+/**
+ * The command a launch with this key runs, which is also its thread's id. Of fixed length, so a
+ * long key fits in the scratch folder name derived from it.
+ */
+export const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
+  scope: McpInvocationContext.McpInvocationScope,
+  key: string,
+) {
+  return CommandId.make(`mcp:launch:${yield* requestIdentity(scope, "launch", key)}`);
+});
 
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {
   const random = yield* SecureRandom.SecureRandom;

@@ -28,10 +28,21 @@ const state = rs.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
 }));
 
-rs.mock(import("~/state/environments"), () => ({
-  useEnvironments: (() => ({ environments: state.environments })) as never,
-  useEnvironmentProviders: () => state.providers,
-}));
+rs.mock(import("~/state/environments"), () => {
+  const { reuseProviderUpdateCandidates } = rs.requireActual<
+    typeof import("./ProviderUpdateLaunchNotification.logic")
+  >("./ProviderUpdateLaunchNotification.logic");
+  return {
+    useEnvironments: (() => ({ environments: state.environments })) as never,
+    useProviderUpdateCandidates: () =>
+      new Map(
+        [...state.providers].map(([environmentId, providers]) => [
+          environmentId,
+          reuseProviderUpdateCandidates(null, providers),
+        ]),
+      ),
+  };
+});
 rs.mock(import("@t3tools/client-runtime/state/session"), () => {
   const actual = rs.requireActual<typeof import("@t3tools/client-runtime/state/session")>(
     "@t3tools/client-runtime/state/session",

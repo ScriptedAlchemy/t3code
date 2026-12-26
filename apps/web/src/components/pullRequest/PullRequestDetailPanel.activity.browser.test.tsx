@@ -64,6 +64,19 @@ rs.mock(import("~/state/pullRequests"), () => {
     rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const idle = At.make(AR.initial<never, never>(false));
   const allowed = At.make(true);
+  const reports = At.make(
+    AR.success({
+      items: [
+        { number: 7, name: "Visual diff", markdown: null, htmlUpdatedAt: "2026-12-15T00:00:00Z" },
+      ],
+      hasNextPage: false,
+    }),
+  );
+  const source = At.make(
+    AR.success({
+      html: `<script>fetch("data:,chart").catch(() => parent.parent.postMessage("chart ready", "*"))</script>`,
+    }),
+  );
   const getDetailAtom = (number: number) => {
     let atom = harness.detailAtoms.get(number);
     if (atom === undefined) {
@@ -91,6 +104,8 @@ rs.mock(import("~/state/pullRequests"), () => {
         return getActivityAtom(target.input.number);
       }) as never,
       checks: (() => idle) as never,
+      artifacts: (({ input }: { input: { html?: { number: number } } }) =>
+        input.html?.number === 7 ? source : reports) as never,
       changeBreakdown: (() => idle) as never,
       linkedThreads: (() => idle) as never,
       update: {
@@ -138,6 +153,7 @@ const makeDetail = (number: number): PullRequestDetail => ({
   checks: [],
   mergeCapabilities: { merge: false, squash: false, rebase: false },
   capabilities: {
+    artifacts: true,
     diff: true,
     comment: true,
     search: true,
@@ -199,6 +215,34 @@ const renderPanel = (number: number, background: boolean) => (
     />
   </BackgroundThreadContext>
 );
+
+it("requires a preview click to run an HTML report in an isolated frame with connections blocked", async () => {
+  harness.detailAtoms.set(
+    7,
+    Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(makeDetail(7)),
+    ),
+  );
+  await using screen = await render(renderPanel(7, false));
+  await screen.getByRole("button", { name: "Artifacts" }).click();
+  await screen.getByRole("button", { name: "Visual diff" }).click();
+  await expect.element(screen.getByText(/<script>fetch/)).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Open on GitHub" })).toBeVisible();
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  const ready = Promise.withResolvers<string>();
+  const receive = (event: MessageEvent) => {
+    if (event.data === "chart ready") ready.resolve(event.origin);
+  };
+  window.addEventListener("message", receive);
+  try {
+    await screen.getByRole("button", { name: "Preview", exact: true }).click();
+    expect(await ready.promise).toBe("null");
+    await screen.getByRole("button", { name: "Source", exact: true }).click();
+    expect(screen.container.querySelector("iframe")).toBeNull();
+  } finally {
+    window.removeEventListener("message", receive);
+  }
+});
 
 it("keeps an open comment editor mounted with its unsaved draft when backgrounding and returning, and clears retained activity on PR change", async () => {
   harness.activityCalls = [];

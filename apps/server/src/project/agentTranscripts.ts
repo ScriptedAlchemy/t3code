@@ -45,6 +45,7 @@ export const TranscriptRecord = Schema.Struct({
       type: Schema.optional(Schema.String),
       prompt: TranscriptMessage.fields.content,
       commandMode: Schema.optional(Schema.String),
+      isMeta: Schema.optional(Schema.Boolean),
     }),
   ),
   payload: Schema.optional(
@@ -82,7 +83,13 @@ export function extractText(
 }
 
 export function isHiddenClaudeRecord(record: DecodedTranscriptRecord): boolean {
-  return record.isSidechain === true || record.isMeta === true || record.isCompactSummary === true;
+  return (
+    record.isSidechain === true ||
+    record.isMeta === true ||
+    record.isCompactSummary === true ||
+    // Claude flags a message another agent sent mid-turn on the attachment, not the record.
+    record.attachment?.isMeta === true
+  );
 }
 
 function leadingBlocksEnd(text: string, block: RegExp): number {

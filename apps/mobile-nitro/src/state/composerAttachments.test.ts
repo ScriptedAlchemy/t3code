@@ -1,4 +1,9 @@
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -13,6 +18,7 @@ import {
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
+import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import * as actualT3toolsClientRuntimeStateAttachments from "@t3tools/client-runtime/state/attachments" with {
   rstest: "importActual",
 };
@@ -34,6 +40,7 @@ rs.mock("./preferences.ts", () => ({
 rs.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
+    readCacheFile: async () => undefined,
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
@@ -237,4 +244,33 @@ it("keeps a refused send's finished upload when its attachments go back in the d
 
   expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a late paste saved with the draft while the outbox takes it", async () => {
+  const { environmentId } = environment("new-chat", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const target = {
+    environmentId,
+    threadId: ThreadId.make("draft"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  setNewChatTarget(target, { runtimeMode: "approval-required", attachments: [] });
+  const key = `${environmentId}:draft`;
+
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+
+  const attachments = readDraftAttachments(key);
+  expect(attachments).toHaveLength(1);
+  const release = takeDraftAttachments(key, environmentId, attachments);
+  expect(readDraftAttachments(key)).toHaveLength(0);
+  release();
+  expect(readComposerDraft(key).newChatPicks).toEqual({
+    runtimeMode: "approval-required",
+    attachments,
+  });
 });

@@ -3,7 +3,7 @@ import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
-import { outputRequestProblem, checkOutput } from "./runOutput.ts";
+import { checkOutput, isProviderCommand, outputRequestProblem } from "./runOutput.ts";
 
 const open = { type: "object", properties: { verdict: { type: "string" } }, required: ["verdict"] };
 const closed = { ...open, additionalProperties: false };
@@ -32,4 +32,12 @@ it("a command its provider runs itself cannot be asked for a result", () => {
     );
   }
   assert.isNull(outputRequestProblem(open, { ...provenance, text: "Review the changes" }));
+});
+
+it("treats only bare slash commands as provider commands", () => {
+  const provenance = { createdBy: "user", creationSource: "web" } as const;
+  assert.isTrue(isProviderCommand({ ...provenance, text: "  /COMPACT " }));
+  assert.isTrue(isProviderCommand({ ...provenance, text: "\n/goal ship it" }));
+  assert.isFalse(isProviderCommand({ ...provenance, text: "/compact", attachments: [{}] }));
+  assert.isFalse(isProviderCommand({ ...provenance, text: "please /compact" }));
 });

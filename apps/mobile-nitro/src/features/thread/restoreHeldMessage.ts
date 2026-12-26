@@ -9,11 +9,11 @@ import { m } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import {
   copySentAttachments,
-  discardAttachmentFiles,
   readDraftAttachments,
   restoreDraftAttachments,
   trackDraftImport,
 } from "../../state/composerAttachments.ts";
+import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   addHeldMessageToComposerDraft,
   readComposerDraft,

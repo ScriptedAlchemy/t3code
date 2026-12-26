@@ -1,5 +1,5 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { formatInlineContextReference } from "~/lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { fileContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform } from "~/lib/utils";
 import { toFeatureUiRelease } from "@t3tools/plugin-api/feature-release";

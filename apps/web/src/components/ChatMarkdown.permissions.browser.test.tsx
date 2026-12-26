@@ -123,14 +123,24 @@ rs.mock(import("../state/portForwards"), () => ({
     localPort: 45000,
   })) as never,
 }));
-rs.mock(import("../state/environments"), () => ({
-  ...rs.requireActual<typeof import("../state/environments")>("../state/environments"),
-  useEnvironment: (() => ({
+rs.mock(import("../state/presentation"), () => {
+  const actual = rs.requireActual<typeof import("../state/presentation")>("../state/presentation");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const environment = {
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
     serverConfig: null,
-  })) as never,
-}));
+  };
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationsAtom: Atom.make(
+        () => new Map([[threadRef.environmentId, environment]]),
+      ) as never,
+    },
+  };
+});
 rs.mock(import("@t3tools/client-runtime/change-request-links"), () => ({
   ...rs.requireActual<typeof import("@t3tools/client-runtime/change-request-links")>(
     "@t3tools/client-runtime/change-request-links",

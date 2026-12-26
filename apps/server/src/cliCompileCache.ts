@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 
+import { enableRuntimeCompileCache } from "../../../scripts/lib/compile-cache.ts";
 import packageJson from "../package.json" with { type: "json" };
 
 /** What a finished warm-up should have written. The cache is used only while all of it exists. */
@@ -64,7 +65,7 @@ function openCompileCacheDirectory(): string | undefined {
 export function enableCliCompileCache(): void {
   try {
     const directory = openCompileCacheDirectory();
-    if (directory !== undefined) NodeModule.enableCompileCache(directory);
+    if (directory !== undefined) enableRuntimeCompileCache(directory);
   } catch {}
 }
 
@@ -111,7 +112,15 @@ export function enableServerCompileCache(cliUrl: string): void {
       previous !== undefined &&
       hasEntries(NodePath.join(cache.directory, previous.folder), previous.entries)
     ) {
-      NodeModule.enableCompileCache(cache);
+      if (typeof desktopDirectory === "string") {
+        // The desktop's folder is `<cache root>/server/<install>`.
+        enableRuntimeCompileCache(
+          NodePath.dirname(NodePath.dirname(desktopDirectory)),
+          desktopDirectory,
+        );
+      } else {
+        enableRuntimeCompileCache(cache.directory);
+      }
     } else if (previous === undefined || previous.unconfirmed < MAX_UNCONFIRMED_WARM_UPS) {
       pendingWarmUp = { cache, marker, build };
     }

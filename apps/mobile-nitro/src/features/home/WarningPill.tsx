@@ -7,8 +7,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
-/** Collapsed pill height (42pt minHeight + 2pt border) + 12pt bottom offset + 8pt breathing room. */
-const COLLAPSED_CLEARANCE = 64;
+// Android's new chat button sits 16dp above the tabs and is 56dp tall.
+const BOTTOM_OFFSET = Platform.OS === "android" ? 16 + 56 + 12 : 12;
+/** The offset, the collapsed pill's height (42pt minHeight + 2pt border) and 8pt breathing room. */
+const COLLAPSED_CLEARANCE = BOTTOM_OFFSET + 42 + 2 + 8;
 
 /** Reports how much room a list must leave at its end while a pill shows. */
 export function useWarningPillClearance(
@@ -39,7 +41,7 @@ export function WarningPill(props: {
         position: "absolute",
         left: insets.left + 16,
         right: insets.right + 16,
-        bottom: insets.bottom + 12,
+        bottom: insets.bottom + BOTTOM_OFFSET,
       }}
     >
       <View
