@@ -764,7 +764,7 @@ const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-const pinnedRouteOverrideEnvNames = new Set([
+export const CLAUDE_PINNED_ROUTE_ENV = [
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_API_KEY",
@@ -773,7 +773,8 @@ const pinnedRouteOverrideEnvNames = new Set([
   "CLAUDE_CODE_USE_BEDROCK",
   "CLAUDE_CODE_USE_VERTEX",
   "CLAUDE_CODE_USE_FOUNDRY",
-]);
+] as const;
+const pinnedRouteOverrideEnvNames = new Set<string>(CLAUDE_PINNED_ROUTE_ENV);
 
 export const claudeRouteConflict = Effect.fn("ClaudeSettings.routeConflict")(function* (
   config: Pick<ClaudeSettings, "homePath">,

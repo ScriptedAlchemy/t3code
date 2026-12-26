@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -238,10 +239,14 @@ export const layerTransport = ({
   http = Effect.die("Unexpected HTTP request"),
   account = Effect.succeed("fixture@example.invalid"),
   replaced = () => false,
+  route,
   kind = "openaiCompatible",
   featureInstructions,
   onHttpBody = () => {},
   projection,
+  secretStore = Layer.mock(ServerSecretStore.ServerSecretStore)({
+    getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),
+  }),
   settings = ENABLED,
   source = {},
   sql,
@@ -251,10 +256,12 @@ export const layerTransport = ({
   readonly account?: Effect.Effect<string | undefined>;
   /** Swaps in a new live instance with the same ID, as a restart or account switch does. */
   readonly replaced?: () => boolean;
+  readonly route?: { readonly endpoint: string; readonly credential: string };
   readonly kind?: "openaiCompatible" | "anthropic";
   readonly featureInstructions?: string;
   readonly onHttpBody?: (body: string) => void;
   readonly projection?: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly secretStore?: Layer.Layer<ServerSecretStore.ServerSecretStore>;
   readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
   readonly source?: SourceOptions;
   readonly sql?: SqlClient.SqlClient;
@@ -294,6 +301,7 @@ export const layerTransport = ({
     textGeneration: {
       ...TextGenerationOperations.fromRunner("fixture", () => Effect.die("Unexpected fallback")),
       generateFeature: native,
+      ...(route && { featureGenerationRoute: Redacted.make(JSON.stringify(route)) }),
     },
   };
   const replacement = { ...instance };
@@ -310,9 +318,7 @@ export const layerTransport = ({
         sql ? Layer.succeed(SqlClient.SqlClient, sql) : sqliteLayer,
         layerSource(source, projection),
         Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
-        Layer.mock(ServerSecretStore.ServerSecretStore)({
-          getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),
-        }),
+        secretStore,
         ProviderInstallationGate.layer,
         Layer.mock(Registry.ProviderInstanceRegistry)({
           listInstances: Effect.map(live, (instance) => [instance]),

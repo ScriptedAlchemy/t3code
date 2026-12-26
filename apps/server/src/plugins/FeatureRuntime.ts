@@ -1656,6 +1656,16 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       );
       const invocation = FeatureServiceInvocation.of({
         scope,
+        ...(activation.hasGenerationTasks &&
+          peer?.mode !== "incoming" &&
+          !descendant &&
+          providers && {
+            generationModels: readGenerationModels(
+              project.projectId,
+              providers,
+              Effect.isSuccess(verifyAdmittedProject(project, projects, invocationCurrent)),
+            ).pipe(Effect.mapError(serviceUnavailable)),
+          }),
         ...(activation.openIssues &&
           peer?.mode !== "incoming" &&
           issues && {
