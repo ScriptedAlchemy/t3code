@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { discoverAntigravitySkills } from "../provider/Drivers/AntigravitySkills.ts";
@@ -17,6 +18,12 @@ import { prepareAntigravityProfile } from "../provider/antigravityAuthSupport.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import * as SkillsLibrary from "./SkillsLibrary.ts";
+
+const decodeProfileSkills = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ entries: Schema.Array(Schema.Struct({ path: Schema.String })) }),
+  ),
+);
 
 const setup = Effect.fn("SkillsLibrary.test.setup")(function* (
   drivers: ReadonlyArray<ProviderDriverKind> = [],
@@ -219,7 +226,15 @@ it.layer(NodeServices.layer)("SkillsLibrary", (it) => {
           const profileDirectory = path.join(home, "private-profile");
           yield* prepareAntigravityProfile({ profileDirectory, userHome: home });
 
-          const profileSkills = path.join(profileDirectory, "config", "skills");
+          // The profile names its skill folders in skills.json; `config/skills` comes first.
+          const referencedSkills = fs
+            .readFileString(path.join(profileDirectory, "config", "skills.json"))
+            .pipe(
+              Effect.flatMap(decodeProfileSkills),
+              Effect.map((config) => config.entries[0]!.path),
+            );
+          const profileSkills = yield* referencedSkills;
+          expect(profileSkills).toBe(path.join(profileDirectory, "t3-skill-snapshots", "config"));
           expect(yield* read(profileSkills, "review")).toContain("shared review instructions");
           const nativeRoot = yield* Effect.promise(() => NodeFSP.realpath(profileSkills));
           for (const name of ["SKILL.md", "inside.md"]) {
@@ -265,13 +280,14 @@ it.layer(NodeServices.layer)("SkillsLibrary", (it) => {
           yield* service.apply;
           yield* service.detach;
           yield* prepareAntigravityProfile({ profileDirectory, userHome: home });
-          expect(yield* read(profileSkills, "review")).toContain("restored instructions");
-          yield* skill(
-            path.join(home, ".gemini", "config", "skills"),
-            "review",
+          // Detached folders hold no links, so the profile names the global folder itself.
+          const globalSkills = path.join(home, ".gemini", "config", "skills");
+          expect(yield* referencedSkills).toBe(globalSkills);
+          expect(yield* read(globalSkills, "review")).toContain("restored instructions");
+          yield* skill(globalSkills, "review", "edited after detaching");
+          expect(yield* read(yield* referencedSkills, "review")).toContain(
             "edited after detaching",
           );
-          expect(yield* read(profileSkills, "review")).toContain("edited after detaching");
           expect(
             yield* fs.exists(path.join(profileDirectory, "t3-skill-snapshots", "config")),
           ).toBe(false);
