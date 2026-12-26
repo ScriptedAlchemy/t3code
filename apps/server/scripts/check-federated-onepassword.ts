@@ -40,7 +40,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Command from "effect/cli/Command";
@@ -282,7 +282,7 @@ const assertLiveCommand = Effect.fn("OnePasswordProof.liveCommand")(function* (
 });
 
 const assertApprovalBinding = Effect.fn("OnePasswordProof.approval")(function* (
-  calls: Effect.Effect<string, PlatformError>,
+  calls: Effect.Effect<string, PlatformError.PlatformError>,
 ) {
   const threadId = ThreadId.make("approval-thread");
   const projectId = ProjectId.make("approval-project");

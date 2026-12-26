@@ -19,7 +19,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useMemo } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -220,6 +220,17 @@ export function ThreadHandoffRow(props: {
       endpoints={endpoints}
       label={m(msg("Context handoff"))}
       failed={item.status === "failed"}
+    />
+  );
+}
+
+/** Ends a thread that a fork was merged into, until the next message takes the context along. */
+export function PendingMergeBackRow() {
+  const m = useMessages();
+  return (
+    <ThreadContextDivider
+      icon="arrow.triangle.merge"
+      label={m(msg("Context merged back. Your next message will include it."))}
     />
   );
 }

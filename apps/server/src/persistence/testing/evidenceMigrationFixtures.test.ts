@@ -42,7 +42,8 @@ const makeLayer = (mode: "core" | "full") => {
       ? runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD })
       : runMigrations(),
   );
-  return Layer.mergeAll(OrchestrationEventStore.layer, migrate).pipe(
+  return OrchestrationEventStore.layer.pipe(
+    Layer.provide(migrate),
     Layer.provideMerge(databaseLayer),
   );
 };

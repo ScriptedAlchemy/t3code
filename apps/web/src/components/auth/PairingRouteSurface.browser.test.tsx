@@ -1,4 +1,4 @@
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";

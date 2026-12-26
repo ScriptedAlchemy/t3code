@@ -26,7 +26,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -2378,6 +2380,43 @@ describe("environment query lifecycle", () => {
       yield* Effect.addFinalizer(() => Effect.sync(coldRemount));
       expect(yield* read).toBe(4);
       expect(executions).toBe(4);
+    }),
+  );
+
+  it.effect("stops interval polling while only an idle reader above it keeps the query built", () =>
+    Effect.gen(function* () {
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.useRealTimers()));
+      let executions = 0;
+      const trigger = Atom.make(0).pipe(Atom.keepAlive);
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.sync(() => (executions += 1)),
+        { refreshTrigger: trigger, refreshIntervalMs: 1_000 },
+      );
+      // Pull request readers wrap their query like this to keep local patches across a remount.
+      const reader = Atom.make((get) => get(harness.atom)).pipe(Atom.setIdleTTL(5 * 60_000));
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const read = readEnvironmentQuery(registry, reader);
+
+      const first = registry.mount(reader);
+      const second = registry.mount(reader);
+      expect(yield* read).toBe(1);
+
+      first();
+      rs.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(2);
+
+      second();
+      rs.advanceTimersByTime(4_000);
+      registry.set(trigger, 1);
+      expect(executions).toBe(2);
+
+      const remount = registry.mount(reader);
+      yield* Effect.addFinalizer(() => Effect.sync(remount));
+      expect(yield* read).toBe(3);
+      rs.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(4);
     }),
   );
 

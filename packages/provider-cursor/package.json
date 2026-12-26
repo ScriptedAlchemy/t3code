@@ -24,7 +24,7 @@
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {
-    "@cursor/sdk": "1.5.5",
+    "@cursor/sdk": "1.7.0",
     "@effect/platform-node": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/plugin-api": "workspace:*",

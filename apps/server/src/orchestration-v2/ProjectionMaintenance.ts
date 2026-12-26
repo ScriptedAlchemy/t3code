@@ -16,6 +16,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import { purgeDeletedProjects } from "../plugins/ProjectPluginData.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { compactProviderHandoffSummary } from "./providerHandoffSummary.ts";
+import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 
 const { EVENT_LOG_PRUNE_MARK, EVENT_LOG_PRUNED_THROUGH, LEGACY_THREAD_PROJECT_PRUNED_THROUGH } =
   OrchestrationEventStore;
@@ -57,6 +58,18 @@ export interface ProjectionMaintenanceV2Shape {
   readonly purgeProjectPluginData: (
     projectId: ProjectId,
   ) => Effect.Effect<number, ProjectionMaintenanceError>;
+  /**
+   * Deletes the steps of idle threads, the tool output from before a compaction, and the nodes of
+   * finished steps, which repeat their items.
+   */
+  readonly pruneSteps: (options?: { readonly betweenPages?: Effect.Effect<void> }) => Effect.Effect<
+    {
+      readonly deletedStepCount: number;
+      readonly expiredOutputCount: number;
+      readonly deletedNodeCount: number;
+    },
+    ProjectionMaintenanceError
+  >;
 }
 
 export class ProjectionMaintenanceV2 extends Context.Service<
@@ -674,27 +687,7 @@ export const layerFromEventStore = Layer.effect(
       sql<{
         readonly thread_id: ThreadId;
       }>`
-      WITH RECURSIVE shown(thread_id) AS (
-        -- Only deleted threads are candidates, so seed from what live run forks show.
-        SELECT CASE WHEN json_valid(payload_json)
-          THEN json_extract(payload_json, '$.forkedFrom.threadId') END
-        FROM orchestration_v2_projection_threads
-        WHERE deleted_at IS NULL
-          AND (CASE WHEN json_valid(payload_json)
-            THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
-        UNION
-        SELECT transfer.source_thread_id
-        FROM orchestration_v2_projection_context_transfers AS transfer
-        JOIN orchestration_v2_projection_threads AS target
-          ON target.thread_id = transfer.target_thread_id
-        WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
-          AND target.deleted_at IS NULL
-        UNION
-        SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
-        FROM shown
-        JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-        WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-      ),
+      WITH RECURSIVE ${shownThreads(sql)},
       candidate(thread_id) AS (${
         deletedThreadId === undefined
           ? sql`SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL`
@@ -936,6 +929,10 @@ export const layerFromEventStore = Layer.effect(
             last_error = NULL
           WHERE thread_id = ${threadId} AND status = 'failed' AND ${stillDeleted}
         `;
+        yield* sql`
+          DELETE FROM orchestration_v2_projection_metadata
+          WHERE projection_name = ${expiredOutputMark(threadId)} AND ${stillDeleted}
+        `;
         // Its v1 events then go with the imported-history prune, and no import refills it.
         yield* sql`
           UPDATE orchestration_v2_legacy_imports
@@ -1037,6 +1034,10 @@ export const layerFromEventStore = Layer.effect(
               END,
                 last_error = NULL
               WHERE thread_id = ${threadId} AND status = 'failed'
+            `;
+            yield* sql`
+              DELETE FROM orchestration_v2_projection_metadata
+              WHERE projection_name = ${expiredOutputMark(threadId)}
             `;
             yield* sql`
               UPDATE orchestration_v2_legacy_imports
@@ -1270,10 +1271,30 @@ export const layerFromEventStore = Layer.effect(
       ),
     );
 
+    const steps = makeStepRetention(sql);
+    const pruneSteps = Effect.fn("ProjectionMaintenance.pruneSteps")(
+      function* ({
+        betweenPages = Effect.void,
+      }: {
+        readonly betweenPages?: Effect.Effect<void>;
+      } = {}) {
+        const now = yield* DateTime.now;
+        return {
+          deletedStepCount: yield* steps.deleteIdleSteps(now, betweenPages),
+          expiredOutputCount: yield* steps.expireCompactedOutput(now, betweenPages),
+          deletedNodeCount: yield* steps.deleteStepNodes(betweenPages),
+        };
+      },
+      Effect.mapError(
+        (cause) => new ProjectionMaintenanceError({ operation: "prune steps", cause }),
+      ),
+    );
+
     return ProjectionMaintenanceV2.of({
       pruneEventStore,
       purgeDeletedThread,
       purgeProjectPluginData,
+      pruneSteps,
     });
   }),
 );

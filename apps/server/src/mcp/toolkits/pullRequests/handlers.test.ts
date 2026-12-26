@@ -34,7 +34,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { McpSchema, type Tool } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import type * as Tool from "effect/ai/Tool";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import {
@@ -1054,8 +1055,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                 ...activity,
                 comments: [
                   { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
+                  {
+                    ...edited,
+                    id: "reset",
+                    kind: "review" as const,
+                    path: null,
+                    reviewState: "APPROVED",
+                    approvalConfirmed: false,
+                  },
                 ],
-                commentCount: 1,
+                commentCount: 2,
+                currentApprovers: [{ login: "julius", name: null, avatarUrl: null }],
                 reviewThreads: activity.reviewThreads.map((thread) => ({
                   ...thread,
                   comments: [edited],
@@ -1104,8 +1114,12 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         const commentsOnly = yield* harness.call("pull_request_read", { include: ["comments"] });
         expect(commentsOnly.conversation?.truncated).toBe(false);
+        expect(commentsOnly.conversation?.currentApprovers).toEqual(["julius"]);
         const timestamps = { createdAt: edited.createdAt, editedAt: edited.editedAt };
         expect(commentsOnly.conversation?.comments?.[0]).toMatchObject(timestamps);
+        expect(
+          commentsOnly.conversation?.comments?.find((comment) => comment.id === "reset"),
+        ).toMatchObject({ reviewState: "APPROVED", approvalConfirmed: false });
         expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
         const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
         expect(threadsOnly.conversation?.truncated).toBe(true);
@@ -1467,11 +1481,19 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                       layer(43, "open", "ddd"),
                     ],
                   }),
-            runAction: (input) => Effect.sync(() => void actions.push(input)),
-            summary: () => Effect.succeed(makeSummary({ state: "merged" })),
+            runAction: (input) =>
+              Effect.sync(() => {
+                actions.push(input);
+                return input.replyWithSummary ? makeSummary({ state: "merged" }) : undefined;
+              }),
+            summary: () => Effect.die("the merge was already confirmed"),
           },
         });
-        yield* harness.call("pull_request_merge", { expectedHeadSha: "ccc", stack: true });
+        const result = yield* harness.call("pull_request_merge", {
+          expectedHeadSha: "ccc",
+          stack: true,
+        });
+        expect(result).toMatchObject({ number: 42, state: "merged" });
         expect(actions).toMatchObject([
           {
             number: 42,

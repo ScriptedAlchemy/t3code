@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope, AuthSettingsWriteScope } from "@t3tools/contracts";
@@ -10,12 +9,11 @@ import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
-import { mcpFailuresByEnvironmentAtom } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
 import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
-import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
+import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
@@ -33,8 +31,7 @@ export function useHasSecretProvidersEnvironment() {
 export function useToolsSettingsEnvironments() {
   const { environments } = useEnvironments();
   const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
-  const failures = useAtomValue(mcpFailuresByEnvironmentAtom);
-  return getToolsSettingsEnvironments(environments, writable, failures);
+  return getToolsSettingsEnvironments(environments, writable);
 }
 
 export function useAvailableSettingsSearchItems() {
@@ -55,6 +52,12 @@ export function useAvailableSettingsSearchItems() {
       (environment) =>
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.fastWorktreeCheckout === true,
+    ) === true;
+  const hasDeleteOldToolCallsEnvironment =
+    environments.some(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.deleteOldToolCalls === true,
     ) === true;
   const hasAgentFeedbackEnvironment =
     environments.some(
@@ -107,6 +110,7 @@ export function useAvailableSettingsSearchItems() {
     managedTunnelActive,
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
+    hasDeleteOldToolCallsEnvironment,
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,

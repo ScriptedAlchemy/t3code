@@ -4,7 +4,7 @@ import type { PluginActivityLabels } from "@t3tools/client-runtime/state/plugin-
 import { EnvironmentId, NodeId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type { ActivityScope, ActivitySnapshot } from "@t3tools/plugin-api/ui";
 import * as DateTime from "effect/DateTime";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { workspaceActivityAtom } from "./workspaceActivity";

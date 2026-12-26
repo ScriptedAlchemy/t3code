@@ -7,21 +7,21 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import migrateDispatchLedger from "../../persistence/FederationMigrations/153_FeatureProviderDispatches.ts";
 
 export interface ScratchLedgerDatabase {
-  readonly open: Effect.Effect<SqlClient.SqlClient, SqlError, Scope.Scope>;
+  readonly open: Effect.Effect<SqlClient.SqlClient, SqlError.SqlError, Scope.Scope>;
 }
 
 export const makeScratchLedgerDatabase: Effect.Effect<
   ScratchLedgerDatabase,
-  SqlError | PlatformError,
+  SqlError.SqlError | PlatformError.PlatformError,
   Scope.Scope
 > = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;

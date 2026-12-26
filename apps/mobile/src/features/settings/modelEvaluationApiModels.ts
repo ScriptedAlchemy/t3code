@@ -2,7 +2,7 @@ import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { serverEnvironment } from "../../state/server";
 

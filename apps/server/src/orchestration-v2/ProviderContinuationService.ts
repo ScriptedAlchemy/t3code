@@ -1,17 +1,20 @@
 import {
   CommandId,
   type MessageId,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
@@ -58,6 +61,7 @@ export const layer = Layer.effectDiscard(
     const ids = yield* IdAllocator.IdAllocatorV2;
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
     // The attempts of a delivery are shared by every request for it.
     const retryAttempts = new Map<string, number>();
     const delayedRetryKeys = new Set<string>();
@@ -75,68 +79,83 @@ export const layer = Layer.effectDiscard(
         request.clearIfCurrent?.() ?? request.dispatchIfCurrent?.(Effect.void) ?? Effect.void,
       );
 
-    // Only the request can release the adapter's wake latch when no run will drain the wake.
-    const releaseIfUndrained = Effect.fn("ProviderContinuationService.releaseIfUndrained")(
-      function* (
-        request: ProviderContinuationRequests.ProviderContinuationRequest,
-        messageId: MessageId,
-        delivery: WakeDelivery,
-        dispatched: Orchestrator.OrchestratorV2DispatchResult,
-      ) {
-        const { providerThreadId: source, dropWake, onRunEndedWithoutStarting } = request;
-        const run = dispatched.storedEvents.flatMap(({ event }) =>
-          event.type === "run.created" && event.payload.userMessageId === messageId
-            ? [event.payload]
-            : [],
-        )[0];
-        const created =
-          run === undefined ? null : { session: run.providerThreadId, endedUnstarted: false };
-        if (dropWake !== undefined && isWakeStranded(source, delivery, created)) {
-          return yield* dropWake();
-        }
-        if (run === undefined || (dropWake ?? onRunEndedWithoutStarting) === undefined) return;
-        yield* threads
-          .streamStoredEventsFrom({
-            threadId: request.threadId,
-            afterSequence: dispatched.sequence,
-            eventType: "run.updated",
-          })
-          .pipe(
-            Stream.filter(
-              ({ event }) =>
-                event.type === "run.updated" &&
-                event.payload.id === run.id &&
-                ThreadManagementService.isTerminalRunStatus(event.payload.status),
-            ),
-            Stream.runHead,
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.void,
-                onSome: ({ event }) => {
-                  if (event.type !== "run.updated") return Effect.void;
-                  const endedUnstarted = event.payload.startedAt === null;
-                  if (dropWake === undefined) {
-                    return endedUnstarted
-                      ? (onRunEndedWithoutStarting?.() ?? Effect.void)
-                      : Effect.void;
-                  }
-                  // A queued run can move to another session before it starts.
-                  const ended = { session: event.payload.providerThreadId, endedUnstarted };
-                  return isWakeStranded(source, delivery, ended) ? dropWake() : Effect.void;
-                },
-              }),
-            ),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("orchestration-v2.provider-continuation.run-watch-failed", {
-                threadId: request.threadId,
-                providerThreadId: request.providerThreadId,
-                cause,
-              }),
-            ),
-            Effect.forkScoped,
-          );
-      },
-    );
+    const followRun = Effect.fn("ProviderContinuationService.followRun")(function* (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+      messageId: MessageId,
+      delivery: WakeDelivery,
+      dispatched: Orchestrator.OrchestratorV2DispatchResult,
+    ) {
+      const created = dispatched.storedEvents.flatMap(({ event }) =>
+        event.type === "run.created" && event.payload.userMessageId === messageId
+          ? [event.payload]
+          : [],
+      )[0];
+      // Only the request can release the adapter's wake latch when no run will drain the wake.
+      const { providerThreadId: source, dropWake, onRunEndedWithoutStarting } = request;
+      const stranded =
+        dropWake !== undefined &&
+        isWakeStranded(
+          source,
+          delivery,
+          created === undefined
+            ? null
+            : { session: created.providerThreadId, endedUnstarted: false },
+        );
+      if (stranded) yield* dropWake();
+      if (created === undefined) return;
+      const releasesAtEnd = !stranded && (dropWake ?? onRunEndedWithoutStarting) !== undefined;
+      // It queues when the run before it has not closed yet. A held run waits for the user.
+      const isOnItsWay = (run: OrchestrationV2Run) =>
+        run.status === "queued" && run.queueHeld !== true;
+      let latest = created;
+      const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
+      let settle = track();
+      if (settle === undefined && !releasesAtEnd) return;
+      yield* threads
+        .streamStoredEventsFrom({
+          threadId: request.threadId,
+          afterSequence: dispatched.sequence,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filterMap(({ event }) =>
+            event.type === "run.updated" ? Result.succeed(event.payload) : Result.failVoid,
+          ),
+          Stream.map((run) => {
+            if (run.id === created.id) latest = run;
+            // A run queued before it can start first, and a waiting tool can go on in that one.
+            const changed = settle;
+            settle = track();
+            changed?.();
+            return latest;
+          }),
+          Stream.filter((run) =>
+            releasesAtEnd
+              ? ThreadManagementService.isTerminalRunStatus(run.status)
+              : !isOnItsWay(run),
+          ),
+          Stream.runHead,
+          Effect.flatMap((ended) => {
+            if (!releasesAtEnd || Option.isNone(ended)) return Effect.void;
+            const endedUnstarted = ended.value.startedAt === null;
+            if (dropWake === undefined) {
+              return endedUnstarted ? (onRunEndedWithoutStarting?.() ?? Effect.void) : Effect.void;
+            }
+            // A queued run can move to another session before it starts.
+            const end = { session: ended.value.providerThreadId, endedUnstarted };
+            return isWakeStranded(source, delivery, end) ? dropWake() : Effect.void;
+          }),
+          Effect.ensuring(Effect.sync(() => settle?.())),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.provider-continuation.run-watch-failed", {
+              threadId: request.threadId,
+              providerThreadId: request.providerThreadId,
+              cause,
+            }),
+          ),
+          Effect.forkScoped,
+        );
+    });
 
     const readContinuation = Effect.fn("ProviderContinuationService.readContinuation")(function* (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
@@ -156,6 +175,10 @@ export const layer = Layer.effectDiscard(
 
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
+        // The interrupted turn is already cancelled, so a result sent now would start in its place.
+        if (request.delegatedCompletion !== undefined) {
+          yield* outbox.awaitRestartContinuations(request.threadId);
+        }
         const projection = yield* readContinuation(request);
         if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {
@@ -285,11 +308,7 @@ export const layer = Layer.effectDiscard(
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: delivery === "text" ? "server" : "provider",
           })
-          .pipe(
-            Effect.tap((dispatched) =>
-              releaseIfUndrained(request, messageId, delivery, dispatched),
-            ),
-          );
+          .pipe(Effect.tap((dispatched) => followRun(request, messageId, delivery, dispatched)));
         yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({
@@ -306,7 +325,7 @@ export const layer = Layer.effectDiscard(
     );
 
     yield* requests.take.pipe(
-      Effect.flatMap(({ request, release }) =>
+      Effect.flatMap(({ request, release, settle }) =>
         dispatchContinuation(request).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
@@ -345,7 +364,8 @@ export const layer = Layer.effectDiscard(
           // A dispatch can wait on its parent's lock, so only its own thread's later requests queue behind it.
           (handled) =>
             continuations
-              .run(request.threadId, handled)
+              // It only starts here; the run exists once this effect ends.
+              .run(request.threadId, handled.pipe(Effect.ensuring(Effect.sync(settle))))
               .pipe(Effect.ensuring(Effect.sync(release))),
         ),
       ),

@@ -9,7 +9,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ExternalHistory from "../../../project/externalHistory/ExternalHistory.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";

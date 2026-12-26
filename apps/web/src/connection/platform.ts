@@ -45,7 +45,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { APP_VERSION } from "../branding";
 import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";

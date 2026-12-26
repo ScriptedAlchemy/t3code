@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,7 +12,8 @@ import {
   type ThreadId,
   type ThreadPolicySummary,
 } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { ShieldAlertIcon } from "lucide-react";
 import { useState } from "react";
@@ -36,18 +36,14 @@ export function useThreadPolicyRecoveryBanner(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly threadId: ThreadId | null;
-  readonly projection:
-    | {
-        readonly thread: { readonly policy?: ThreadPolicySummary | undefined };
-        readonly turnItems: Parameters<typeof hasPendingPolicyApproval>[0];
-      }
-    | null
-    | undefined;
+  readonly policy: ThreadPolicySummary | undefined;
+  /** Whether a message is waiting for this policy's approval. */
+  readonly approvalPending: boolean;
 }): ComposerBannerStackItem | null {
   const { environmentId, projectId, threadId } = input;
   const gt = useGT();
   const messages = useMessages();
-  const policy = threadPolicyOf({ policy: input.projection?.thread.policy });
+  const policy = threadPolicyOf({ policy: input.policy });
   // Built-in chat always loads, so only a plugin policy needs its availability read.
   const policyState = useAtomValue(
     threadId === null || projectId === null || isBuiltinChatPolicy(policy)
@@ -109,7 +105,7 @@ export function useThreadPolicyRecoveryBanner(input: {
             </T>
           ),
           // The description is cut to one line, and this must be read before resetting.
-          ...(hasPendingPolicyApproval(input.projection?.turnItems)
+          ...(input.approvalPending
             ? {
                 children: (
                   <p className="ps-7 pe-2 pb-1 text-muted-foreground">

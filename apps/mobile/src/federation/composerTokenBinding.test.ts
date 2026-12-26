@@ -6,7 +6,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type { NativePluginScope } from "@t3tools/plugin-api/native-release";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import { expect, it, rs } from "@rstest/core";
 
 rs.mock("../lib/uuid", () => ({ uuidv4: () => "native-token" }));

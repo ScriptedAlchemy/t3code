@@ -118,14 +118,23 @@ const ev = (
   ...(label === undefined ? {} : { label }),
 });
 
-const mcpRules = [
+const externalMcpRules = [
   rule("t3-code-*", "*", "deny"),
   rule("t3-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
   rule("t3u-*", "*", "deny"),
 ];
+const automationRules = [
+  rule("automation_create", "*", "deny"),
+  rule("automation_update", "*", "deny"),
+  rule("automation_pause", "*", "deny"),
+  rule("automation_resume", "*", "deny"),
+  rule("automation_delete", "*", "deny"),
+];
+const mcpRules = [...externalMcpRules, ...automationRules];
 const browserDenies = [rule("browser", "*", "deny"), rule("skill", "browser", "deny")];
 const browserAllows = [rule("browser", "*", "allow"), rule("skill", "browser", "allow")];
-const t3Rules = [rule("*", "*", "allow"), ...browserDenies, ...mcpRules];
+const externalT3Rules = [rule("*", "*", "allow"), ...browserDenies, ...externalMcpRules];
+const t3Rules = [...externalT3Rules, ...automationRules];
 const withBrowserRules = (rules: ReadonlyArray<unknown>, browser: ReadonlyArray<unknown>) => [
   ...rules.slice(0, 3),
   ...browser,
@@ -134,13 +143,14 @@ const withBrowserRules = (rules: ReadonlyArray<unknown>, browser: ReadonlyArray<
 const buildPaths = [
   rule("external_directory", "/home/.local/share/opencode/tool-output/*", "allow"),
 ];
-const supervisedRules = [
+const externalSupervisedRules = [
   rule("shell", "*", "ask"),
   rule("edit", "*", "ask"),
   rule("external_directory", "*", "ask"),
   ...buildPaths,
-  ...mcpRules,
+  ...externalMcpRules,
 ];
+const supervisedRules = [...externalSupervisedRules, ...automationRules];
 const sessionInfo = (ov: Record<string, unknown> = {}) => ({
   id: SESSION,
   agent: "build",
@@ -238,6 +248,18 @@ const execInt = (sid = SESSION, extra: Record<string, unknown> = {}) =>
   ev("session.execution.interrupted", { sessionID: sid, ...extra });
 const textEnded = (msg: string, text: string, sid = SESSION) =>
   ev("session.text.ended", { sessionID: sid, assistantMessageID: msg, ordinal: 0, text });
+const reasoningEv = (
+  step: "delta" | "ended",
+  ordinal: number,
+  data: Record<string, unknown> = {},
+  sid = SESSION,
+) =>
+  ev(`session.reasoning.${step}`, {
+    sessionID: sid,
+    assistantMessageID: "msg_assistant_gap",
+    ordinal,
+    ...data,
+  });
 const delivered = (inboxID: string) =>
   ev("session.inbox.delivered", { sessionID: SESSION, inboxID });
 const stepStarted = (msg = ASSISTANT, label?: string) =>
@@ -505,7 +527,10 @@ const openResumed = Effect.fn("openResumed")(function* (
       ...reqData(
         "session.get",
         { sessionID: SESSION },
-        sessionInfo(opts?.missingAgent ? { agent: undefined } : {}),
+        sessionInfo({
+          permissions: opts?.external ? externalT3Rules : t3Rules,
+          ...(opts?.missingAgent ? { agent: undefined } : {}),
+        }),
       ),
       ...openRequests(),
       ...(opts?.version === "2.2.5" || opts?.version === "2.2.6"
@@ -524,7 +549,7 @@ const openResumed = Effect.fn("openResumed")(function* (
               ...req("session.update", {
                 sessionID: SESSION,
                 permissions: opts.external
-                  ? withBrowserRules(supervisedRules, browserDenies)
+                  ? withBrowserRules(externalSupervisedRules, browserDenies)
                   : supervisedRules,
               }),
             ]
@@ -976,21 +1001,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       external: true,
       runtimePolicy: policy(),
       browser: [],
-      expected: t3Rules,
+      expected: externalT3Rules,
     },
     {
       name: "omitted external permissions",
       external: true,
       runtimePolicy: policy(),
       browser: undefined,
-      expected: t3Rules,
+      expected: externalT3Rules,
     },
     {
       name: "attached external full access",
       external: true,
       runtimePolicy: policy(),
       browser: browserAllows,
-      expected: withBrowserRules(t3Rules, browserAllows),
+      expected: withBrowserRules(externalT3Rules, browserAllows),
     },
     {
       name: "managed supervised",
@@ -1004,14 +1029,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       external: true,
       runtimePolicy: policy("approval-required"),
       browser: browserAllows,
-      expected: withBrowserRules(supervisedRules, browserAllows),
+      expected: withBrowserRules(externalSupervisedRules, browserAllows),
     },
     {
       name: "explicit external supervised denial",
       external: true,
       runtimePolicy: policy("approval-required"),
       browser: browserDenies,
-      expected: withBrowserRules(supervisedRules, browserDenies),
+      expected: withBrowserRules(externalSupervisedRules, browserDenies),
     },
     {
       name: "attached external plan",
@@ -1019,10 +1044,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       runtimePolicy: { ...policy("approval-required"), interactionMode: "plan" as const },
       browser: browserAllows,
       expected: [
-        ...supervisedRules.slice(0, 3),
+        ...externalSupervisedRules.slice(0, 3),
         ...browserAllows,
         rule("edit", "*", "deny"),
-        ...supervisedRules.slice(3),
+        ...externalSupervisedRules.slice(3),
       ],
     },
     {
@@ -1030,14 +1055,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       external: true,
       runtimePolicy: policy(),
       browser: [...browserAllows, ...browserAllows],
-      expected: withBrowserRules(t3Rules, [...browserAllows, ...browserAllows]),
+      expected: withBrowserRules(externalT3Rules, [...browserAllows, ...browserAllows]),
     },
     {
       name: "external grant followed by denial",
       external: true,
       runtimePolicy: policy(),
       browser: [...browserAllows, rule("browser", "*", "deny")],
-      expected: withBrowserRules(t3Rules, [...browserAllows, rule("browser", "*", "deny")]),
+      expected: withBrowserRules(externalT3Rules, [...browserAllows, rule("browser", "*", "deny")]),
     },
   ])("sets resumed browser rules ($name)", ({ external, runtimePolicy, browser, expected }) =>
     Effect.gen(function* () {
@@ -1075,7 +1100,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     "refreshes external browser permissions after %s",
     (change) =>
       Effect.gen(function* () {
-        const attached = [...t3Rules, ...browserAllows];
+        const attached = [...externalT3Rules, ...browserAllows];
         const harness = yield* openHarness(
           withInstructions([
             ...opening,
@@ -1087,7 +1112,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...openRequests(),
             ...req("session.update", {
               sessionID: SESSION,
-              permissions: withBrowserRules(t3Rules, browserAllows),
+              permissions: withBrowserRules(externalT3Rules, browserAllows),
             }),
             ...promptSeq(),
             ...(change === "stream gap"
@@ -1100,19 +1125,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                     }),
                     ev("session.permissions", { sessionID: SESSION, permissions: attached }),
                   ]
-                : [ev("session.permissions", { sessionID: SESSION, permissions: t3Rules })]),
+                : [
+                    ev("session.permissions", { sessionID: SESSION, permissions: externalT3Rules }),
+                  ]),
             execOk(),
             ...(change === "stream gap"
               ? reqData(
                   "session.get",
                   { sessionID: SESSION },
-                  sessionInfo({ permissions: t3Rules }),
+                  sessionInfo({ permissions: externalT3Rules }),
                 )
               : []),
             ...req("agent.list", "<any>", agentList),
             ...req("session.update", {
               sessionID: SESSION,
-              permissions: withBrowserRules(supervisedRules, [
+              permissions: withBrowserRules(externalSupervisedRules, [
                 ...browserDenies,
                 ...(change === "replacement" ? browserAllows : []),
               ]),
@@ -1138,7 +1165,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("rewrites browser rules when the desktop changes them during the update", () =>
     Effect.gen(function* () {
-      const attached = [...t3Rules, ...browserAllows];
+      const attached = [...externalT3Rules, ...browserAllows];
       const harness = yield* openHarness(
         withInstructions([
           ...opening,
@@ -1146,18 +1173,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...openRequests(),
           ...req("session.update", {
             sessionID: SESSION,
-            permissions: withBrowserRules(t3Rules, browserAllows),
+            permissions: withBrowserRules(externalT3Rules, browserAllows),
           }),
           ...req("agent.list", "<any>", agentList),
           out("session.update", {
             sessionID: SESSION,
-            permissions: withBrowserRules(supervisedRules, [...browserDenies, ...browserAllows]),
+            permissions: withBrowserRules(externalSupervisedRules, [
+              ...browserDenies,
+              ...browserAllows,
+            ]),
           }),
-          ev("session.permissions", { sessionID: SESSION, permissions: t3Rules }),
+          ev("session.permissions", { sessionID: SESSION, permissions: externalT3Rules }),
           reply("session.update", null),
           ...req("session.update", {
             sessionID: SESSION,
-            permissions: withBrowserRules(supervisedRules, browserDenies),
+            permissions: withBrowserRules(externalSupervisedRules, browserDenies),
           }),
           ...promptSeq(),
           execOk(),
@@ -1186,7 +1216,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...promptSeq(),
             ev("session.permissions", {
               sessionID: SESSION,
-              permissions: withBrowserRules(supervisedRules, [...browserDenies, browserAsk]),
+              permissions: withBrowserRules(externalSupervisedRules, [
+                ...browserDenies,
+                browserAsk,
+              ]),
             }),
             ev("permission.asked", {
               ...shellAsk,
@@ -1197,17 +1230,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...req("session.update", {
               sessionID: SESSION,
               permissions: [
-                ...supervisedRules.slice(0, 3),
+                ...externalSupervisedRules.slice(0, 3),
                 ...browserDenies,
                 browserAsk,
                 rule("browser", "*", "allow"),
-                ...supervisedRules.slice(3),
+                ...externalSupervisedRules.slice(3),
               ],
             }),
             ...permReply(shellAsk.id),
             ev("session.permissions", {
               sessionID: SESSION,
-              permissions: withBrowserRules(supervisedRules, browserDenies),
+              permissions: withBrowserRules(externalSupervisedRules, browserDenies),
             }),
             execOk(),
             ...promptSeq(),
@@ -1976,21 +2009,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     "gives a background subagent the rules of a mode changed while it runs on an attached desktop",
     () =>
       Effect.gen(function* () {
-        const launch = launchWithChildRules([...t3Rules, ...browserAllows]);
+        const launch = launchWithChildRules([...externalT3Rules, ...browserAllows]);
         const { thread } = yield* openResumed(
           [
             ...launch.slice(0, -1),
-            ...req("session.update", { sessionID: CHILD, permissions: t3Rules }),
+            ...req("session.update", { sessionID: CHILD, permissions: externalT3Rules }),
             ...launch.slice(-1),
             execOk(),
             ...req("agent.list", "<any>", agentList),
             ...req("session.update", {
               sessionID: SESSION,
-              permissions: withBrowserRules(supervisedRules, browserDenies),
+              permissions: withBrowserRules(externalSupervisedRules, browserDenies),
             }),
             ...req("session.update", {
               sessionID: CHILD,
-              permissions: [...supervisedRules.slice(0, 3), ...browserDenies, ...mcpRules],
+              permissions: [
+                ...externalSupervisedRules.slice(0, 3),
+                ...browserDenies,
+                ...externalMcpRules,
+              ],
             }),
             ...promptSeq(),
             execOk(),
@@ -2474,6 +2511,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         "turn_item.updated",
         (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Working",
       );
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+    }),
+  );
+
+  it.effect("moves a command to the background when it starts with a steer still unread", () =>
+    Effect.gen(function* () {
+      const shell = toolOk("call-shell", "shell", { command: "sleep 90" }, [
+        { type: "text", text: "Done" },
+      ]);
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...steerSeq(STEER_ID, "follow up"),
+        ...shell.slice(0, 2),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-shell"),
+          metadata: { shellID: "sh_1" },
+        }),
+        ...req("session.background", { sessionID: SESSION }),
+        ...shell.slice(2),
+        delivered(STEER_ID),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
       yield* turn.steer("follow up");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.deepEqual(
@@ -3170,6 +3236,70 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("publishes one running node per reasoning block and every text update", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        ...["Is ", "391 ", "prime?"].map((delta) => reasoningEv("delta", 0, { delta })),
+        reasoningEv("ended", 0, { text: "Is 391 prime?" }),
+        ...["No: ", "17 × 23."].map((delta) => reasoningEv("delta", 1, { delta })),
+        reasoningEv("ended", 1, { text: "No: 17 × 23." }),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      assert.deepEqual(
+        harness
+          .eventsOf("node.updated")
+          .flatMap((e) => (e.node.kind === "reasoning" ? [e.node.status] : [])),
+        ["running", "completed", "running", "completed"],
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "reasoning" ? [e.turnItem.text] : [])),
+        [
+          "Is ",
+          "Is 391 ",
+          "Is 391 prime?",
+          "Is 391 prime?",
+          "No: ",
+          "No: 17 × 23.",
+          "No: 17 × 23.",
+        ],
+      );
+    }),
+  );
+
+  it.effect("republishes a running child's reasoning node for the call that takes it over", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        reasoningEv("delta", 0, { delta: "One" }, CHILD),
+        ...callAgain(),
+        reasoningEv("delta", 0, { delta: " two" }, CHILD),
+        reasoningEv("ended", 0, { text: "One two" }, CHILD),
+        execOk(CHILD),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      const events = harness.events();
+      const takenOver = events.findIndex(
+        (e) => e.type === "subagent.updated" && e.subagent.title === "Again",
+      );
+      assert.isAtLeast(takenOver, 0);
+      assert.isTrue(
+        events
+          .slice(takenOver)
+          .some(
+            (e) =>
+              e.type === "node.updated" &&
+              e.node.kind === "reasoning" &&
+              e.node.status === "running",
+          ),
+      );
+    }),
+  );
+
   it.effect.each(["html_preview", "mcp__acme__edit_document", "t3u-1a2b3c4d-github_search_issues"])(
     "keeps MCP %s as a dynamic tool through its lifecycle",
     (toolName) =>
@@ -3719,6 +3849,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 rule("t3-code-*", "*", "deny"),
                 rule(`${server}_*`, "*", "allow"),
                 rule("t3u-*", "*", "deny"),
+                ...automationRules,
               ],
             }),
           ),
@@ -3829,7 +3960,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         disabled: ReadonlyArray<string>,
         stale: ReadonlyArray<string> = [],
       ) => [
-        ...t3Rules,
+        ...externalT3Rules,
         ...[
           ...servers.map((s) => rule(`${uMcp(s)}_*`, "*", "allow")),
           ...stale.map((s) => rule(`${uMcp(s)}_*`, "*", "deny")),
@@ -3854,7 +3985,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const harness = yield* openHarness(
         [
           ...opening,
-          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: externalT3Rules }),
+          ),
           ...openRequests(),
           ...rulesOut(["docs", "docs_wiki"], ["grill-me"]),
           ...addMcp("docs"),
@@ -3937,12 +4072,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const harness = yield* openHarness(
           [
             ...opening,
-            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...reqData(
+              "session.get",
+              { sessionID: SESSION },
+              sessionInfo({ permissions: externalT3Rules }),
+            ),
             ...openRequests(),
             ...req("session.update", {
               sessionID: SESSION,
               permissions: [
-                ...t3Rules,
+                ...externalT3Rules,
                 ...servers
                   .map((s) => rule(`${uMcp(s)}_*`, "*", "allow"))
                   .toSorted((x, y) => x.action.length - y.action.length),
@@ -4695,7 +4834,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               sessionInfo({
                 id: FORK,
                 // An attached desktop's browser grant must not carry into the fork.
-                ...(external ? { permissions: [...t3Rules, ...browserAllows] } : {}),
+                ...(external ? { permissions: [...externalT3Rules, ...browserAllows] } : {}),
               }),
             ),
             ...req("session.update", {
@@ -4706,6 +4845,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 rule("t3-code-*", "*", "deny"),
                 rule("t3-code-7c81f4ba96860743_*", "*", "allow"),
                 rule("t3u-*", "*", "deny"),
+                ...(external ? [] : automationRules),
               ],
             }),
             ...req("session.move", { sessionID: FORK, directory: target }),

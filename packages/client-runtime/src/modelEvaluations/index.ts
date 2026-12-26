@@ -7,7 +7,7 @@ import {
   type ModelEvaluationClearInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";

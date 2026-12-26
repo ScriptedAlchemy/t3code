@@ -20,7 +20,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect } from "react";
 
 import {

@@ -1,7 +1,9 @@
 import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -398,6 +400,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setGroup: rowAction(sent.setGroup),
   };
   const policyStateQuery = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
     label: "environment-data:queries:thread:policy-state",

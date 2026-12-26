@@ -42,7 +42,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1108,6 +1110,9 @@ describe("UsageService", () => {
           },
         };
         const auxiliary = [
+          // Skipped, while the unattributed entries after them still count.
+          { ...parent, id: "faux", message: { ...parent.message, provider: "faux" } },
+          { type: "usage", id: "faux-usage", provider: "faux", model: "faux-1", usage },
           {
             type: "message",
             id: "tool",

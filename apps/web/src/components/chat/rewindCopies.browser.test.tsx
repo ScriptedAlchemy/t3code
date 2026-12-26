@@ -13,8 +13,9 @@ import { it as effectIt } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { RpcClientError } from "effect/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { fakeTimers, render } from "../../../test/render";

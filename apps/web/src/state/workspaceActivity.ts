@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/plugin-activity";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ActivityEntry, ActivityScope, ActivitySnapshot } from "@t3tools/plugin-api/ui";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadDetails } from "./threads";
 import {

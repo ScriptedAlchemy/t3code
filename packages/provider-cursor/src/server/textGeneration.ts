@@ -56,20 +56,6 @@ function cursorSdkResultDetail(result: RunResult): string {
   }
 }
 
-// Sandboxing fails without cursorsandbox or after a process-wide unsupported result.
-function cursorSandboxUnsupported(cause: unknown): boolean {
-  const seen = new Set<object>();
-  let current = cause;
-  while (typeof current === "object" && current !== null && !seen.has(current)) {
-    seen.add(current);
-    if (current instanceof Error && current.message.includes("sandboxing is not supported")) {
-      return true;
-    }
-    current = Reflect.get(current, "cause");
-  }
-  return false;
-}
-
 const runCursorTextGenerationWithStore = <E>(input: {
   readonly Agent: ReturnType<CursorSdk.CursorSdk["Service"]["load"]>["Agent"];
   readonly store: NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
@@ -139,11 +125,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
     );
     if (input.beforeSend !== undefined) yield* input.beforeSend;
     const run = yield* Effect.tryPromise({
-      try: (signal) =>
-        agent.send(input.prompt).then((started) => {
-          if (signal.aborted) void started.cancel().catch(() => undefined);
-          return started;
-        }),
+      try: (signal) => agent.send(input.prompt, { signal }),
       catch: (cause) => input.mapError("send", cause),
     });
     yield* Effect.addFinalizer(() =>
@@ -190,7 +172,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
   // sources isolate the unsandboxed retry from user projects.
   return runPrompt(true).pipe(
     Effect.catchIf(
-      (cause) => !input.evaluating && cursorSandboxUnsupported(cause),
+      (cause) => !input.evaluating && CursorAgentSdk.cursorSandboxUnsupported(cause),
       () => runPrompt(false),
     ),
   );

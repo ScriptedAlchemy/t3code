@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import * as previewRuntime from "./browser/previewRuntime";

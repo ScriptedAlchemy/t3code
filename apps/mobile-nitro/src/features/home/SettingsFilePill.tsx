@@ -7,7 +7,7 @@ import {
   settingsFileNoticeText,
   visibleSettingsFileNotices,
 } from "@t3tools/client-runtime/settings-file-notice";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";

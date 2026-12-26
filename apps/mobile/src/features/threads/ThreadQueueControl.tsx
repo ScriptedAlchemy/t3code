@@ -23,7 +23,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -459,10 +459,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       ) : null}
                     </View>
                     {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
+                      <Text className="shrink-0 text-2xs tracking-wide text-primary">
                         {gt({
                           context: "status badge on the queued message being edited",
-                        })`Editing`}
+                        })`Editing`.toUpperCase()}
                       </Text>
                     ) : null}
                   </Pressable>

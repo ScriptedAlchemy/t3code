@@ -21,6 +21,7 @@ rs.mock("expo-image-manipulator", () => ({
     manipulate: (source: string | { width: number; height: number }) => {
       let size = typeof source === "string" ? { width: 3000, height: 1500 } : source;
       const context = {
+        release: rs.fn(),
         resize: (next: { width: number; height: number }) => {
           nativeImage.resize(next);
           size = next;

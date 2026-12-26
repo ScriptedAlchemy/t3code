@@ -1,7 +1,8 @@
 import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 import { describe, expect, it, rs } from "@rstest/core";
 

@@ -30,7 +30,7 @@ import {
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
@@ -336,7 +336,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                         msg({
                           context: "status badge on the queued message being edited",
                         })`Editing`,
-                      ).toLocaleUpperCase()}
+                      ).toUpperCase()}
                     </Text>
                   ) : null}
                   <MenuOverlay

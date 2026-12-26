@@ -5,7 +5,8 @@ import {
   type AuthSessionState,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 
 const harness = rs.hoisted(() => ({ lastAtom: null as Atom.Atom<unknown> | null }));

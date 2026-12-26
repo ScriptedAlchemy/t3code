@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { createPendingThreadOrder } from "../features/threads/threadOrder";

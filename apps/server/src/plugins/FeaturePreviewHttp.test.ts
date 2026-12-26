@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { layerBrowserApiCors } from "../http.ts";
@@ -150,7 +150,7 @@ describe("authenticated plugin preview image route", () => {
     expect(response.headers.get("access-control-allow-origin")).toBe(desktopOrigin);
     expect(response.headers.get("access-control-allow-credentials")).toBe("true");
     expect(new Set(response.headers.get("access-control-expose-headers")?.split(/,\s*/))).toEqual(
-      new Set(["etag", "content-range", PLUGIN_PREVIEW_OBSERVATION_HEADER]),
+      new Set(["etag", "content-range", "content-encoding", PLUGIN_PREVIEW_OBSERVATION_HEADER]),
     );
     expect(response.headers.get("content-type")).toBe("image/png");
     expect(response.headers.get("cache-control")).toContain("no-store");

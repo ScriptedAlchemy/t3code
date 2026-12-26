@@ -27,9 +27,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { rs } from "@rstest/core";
+import * as TestClock from "effect/testing/TestClock";
 
 import { errorDisplayMessage, errorI18nMessage } from "../../src/errors/translatable.ts";
 import { EnvironmentRpcSubscriptionObserver } from "../../src/rpc/client.ts";
@@ -805,6 +809,35 @@ export const Server = {
             );
           }
         }),
+    );
+  },
+
+  expectSettingsSaveSent(host: HostRef): StoryStep {
+    return expectStep(`settings save reaches ${host.environmentId}`, (state) =>
+      Effect.gen(function* () {
+        const { atoms, registry } = booted(state);
+        const h = state.host(host);
+        const received = yield* Deferred.make<void>();
+        h.setRpcHandler(WS_METHODS.serverUpdateSettings, () =>
+          Deferred.succeed(received, undefined),
+        );
+        yield* Effect.promise((signal) =>
+          runAtomCommand(
+            registry,
+            atoms.updateSettings,
+            {
+              environmentId: host.environmentId,
+              input: { patch: { threadGroupsEnabled: true } },
+            },
+            { reportFailure: false, reportDefect: false, signal },
+          ),
+        ).pipe(Effect.forkChild);
+        const sent = yield* Deferred.await(received).pipe(
+          Effect.timeoutOption("1 second"),
+          TestClock.withLive,
+        );
+        expect(Option.isSome(sent)).toBe(true);
+      }),
     );
   },
 

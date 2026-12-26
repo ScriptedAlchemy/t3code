@@ -8,7 +8,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { Socket } from "effect/socket";
+import * as Socket from "effect/socket/Socket";
 
 import {
   APP_ID,

@@ -26,7 +26,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -465,13 +465,13 @@ const readNativeThreadState = Effect.fn("ProjectCliTest.readNativeThreadState")(
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "project deletion with native V2 threads",
   (it) => {
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-      "does not remove a project from a sibling whose name ends in a space",
+    it.effect(
+      "does not delete a project's threads from a sibling folder whose name ends in whitespace",
       () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-          const sibling = `${workspaceRoot} `;
+          const sibling = workspaceRoot + ((yield* HostProcess.isWindows) ? "\u00a0" : " ");
           yield* fs.makeDirectory(sibling);
           const threadId = ThreadId.make("sibling-thread");
           yield* seedNativeThreads(baseDir, [

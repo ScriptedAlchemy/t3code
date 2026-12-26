@@ -2,7 +2,8 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, PeerLinkError, type PeerLinkSummary } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { MessageId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   codexFeedbackNotice,

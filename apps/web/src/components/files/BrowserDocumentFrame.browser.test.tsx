@@ -92,10 +92,10 @@ describe("HtmlRenderDocument", () => {
     await rs.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
-  it("reports a fractional page height rounded up and ignores messages from other windows", async () => {
+  it("reports the rounded-up height at each frame width and ignores other windows", async () => {
     using pageUrl = (() => {
       const page = injectHtmlRenderBootstrap(
-        '<!doctype html><html style="height:600.4px"><body></body></html>',
+        '<!doctype html><html style="width:250px;height:600.4px"><body></body></html>',
       );
       const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
       return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
@@ -105,7 +105,16 @@ describe("HtmlRenderDocument", () => {
       <HtmlRenderDocument src={pageUrl.url} title="Report" onContentHeight={onContentHeight} />,
     );
 
-    await rs.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(601));
+    const frame = within(document.body).getByTitle<HTMLIFrameElement>("Report");
+    await rs.waitFor(() =>
+      expect(onContentHeight).toHaveBeenCalledWith(601, { width: frame.clientWidth, height: 601 }),
+    );
+
+    const nextWidth = frame.clientWidth + 100;
+    frame.style.width = `${nextWidth}px`;
+    await rs.waitFor(() =>
+      expect(onContentHeight).toHaveBeenCalledWith(601, { width: nextWidth, height: 601 }),
+    );
 
     // Listeners run in registration order, so once this one sees the message the frame's has too.
     const delivered = new Promise<void>((resolve) =>
@@ -113,7 +122,7 @@ describe("HtmlRenderDocument", () => {
     );
     window.postMessage(sizeChanged(999), "*");
     await delivered;
-    expect(onContentHeight).toHaveBeenCalledTimes(1);
+    expect(onContentHeight).toHaveBeenCalledTimes(2);
   });
 
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {
@@ -138,6 +147,35 @@ describe("HtmlRenderDocument", () => {
       issueUrl,
       threadRef.environmentId,
     );
+  });
+
+  it("cancels a clicked thread link so the frame does not navigate away from the report", async () => {
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>
+      <a href="t3-thread://v2/environment/thread">Open owner</a>
+      <script>
+        document.addEventListener("click", (event) => {
+          parent.postMessage({ linkClick: true, cancelled: event.defaultPrevented }, "*");
+        });
+      </script>
+    </body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const reported = rs.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (event.data?.linkClick) reported(event.data.cancelled);
+      },
+      { signal: listener.signal },
+    );
+    await using _screen = await render(<HtmlRenderDocument src={src} title="Report" />);
+
+    await page.frameLocator('iframe[title="Report"]').getByRole("link").click();
+
+    await rs.waitFor(() => expect(reported).toHaveBeenCalled());
+    expect(reported).toHaveBeenCalledWith(true);
   });
 
   it("forwards Ctrl+Shift+] typed as } on a Japanese keyboard", async () => {

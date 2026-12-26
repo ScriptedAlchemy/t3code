@@ -30,14 +30,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { MinimumLogLevel } from "effect/References";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as RpcTest from "effect/rpc/RpcTest";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import { makeThread, threadCreatedEvent } from "../testkit/PersistenceFixtures.ts";
@@ -622,7 +623,7 @@ const phaseProgram = Effect.fn("InstalledIntelligence.phaseProgram")(
       Effect.flatMap(Console.log),
       Effect.provide(Layer.unwrap(Effect.map(layoutOf(root), platformLayer))),
       Effect.provideServiceEffect(HostProcess.Environment, isolatedEnvironment(root)),
-      Effect.provideService(MinimumLogLevel, "Warn"),
+      Effect.provideService(References.MinimumLogLevel, "Warn"),
       Effect.scoped,
     ),
 );

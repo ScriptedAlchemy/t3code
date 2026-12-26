@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type { Digest } from "effect/crypto/Digest";
+import type * as Digest from "effect/crypto/Digest";
 
 import {
   ProviderInstallationError,
@@ -92,7 +92,7 @@ export function companionInventoryTarget(
 }
 
 export const runArtifactOperation = <A, E>(
-  operation: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Digest>,
+  operation: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Digest.Digest>,
 ) => Effect.runPromise(operation.pipe(Effect.provide([NodeServices.layer, PlatformCrypto.layer])));
 
 const exists = Effect.fn("ArtifactFiles.exists")(function* (filename: string) {

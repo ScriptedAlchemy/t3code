@@ -1,5 +1,5 @@
 import { RunId, type OrchestrationV2Run } from "@t3tools/contracts";
-import { DateTime } from "effect";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "@rstest/core";
 
 import {

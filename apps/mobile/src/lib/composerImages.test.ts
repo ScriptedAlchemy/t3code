@@ -11,6 +11,7 @@ const manipulator = rs.hoisted(() => {
   const manipulate = rs.fn((source: string | { width: number; height: number }) => {
     let size = typeof source === "string" ? state.sourceSize : source;
     const context = {
+      release: rs.fn(),
       resize: rs.fn((next: { width: number; height: number }) => {
         size = next;
         return context;
@@ -239,6 +240,7 @@ describe("native pasted image cleanup", () => {
 
     expect(attachments).toHaveLength(1);
     expect(manipulator.manipulate).toHaveBeenCalledTimes(1);
+    expect(manipulator.manipulate).toHaveBeenCalledWith(uri, undefined);
     const context = manipulator.manipulate.mock.results[0]?.value as {
       resize: ReturnType<typeof rs.fn>;
     };

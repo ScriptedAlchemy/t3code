@@ -6,7 +6,8 @@ import {
   ProjectFileHistoryInput,
   ProjectFileHistoryResult,
 } from "@t3tools/contracts";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Schema from "effect/Schema";
 import * as CodeIntelligence from "../../../project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../../../project/knowledge/FileHistory.ts";

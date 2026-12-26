@@ -53,7 +53,7 @@ import {
   CodexAppServerProcessExitedError,
   CodexAppServerRequestError,
 } from "effect-codex-app-server/errors";
-import { SqlError, classifySqliteError } from "effect/sql/SqlError";
+import * as SqlError from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2905,8 +2905,8 @@ it.effect.each(["failure", "defect", "interrupt-failure", "ownership-lost"] as c
             providerSessionId: ProviderSessionId.make(`session:${failureMode}`),
             eventCount: 1,
             cause: toPersistenceSqlError("OrchestrationEventStore.appendAgentEvents:insert")(
-              new SqlError({
-                reason: classifySqliteError(
+              new SqlError.SqlError({
+                reason: SqlError.classifySqliteError(
                   Object.assign(new Error("unable to open database file"), { errcode: 14 }),
                 ),
               }),

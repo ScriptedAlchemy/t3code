@@ -10,7 +10,8 @@ import {
 import type { FeatureThreadPolicyResult } from "@t3tools/plugin-api/feature-client";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {

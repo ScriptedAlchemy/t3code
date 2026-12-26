@@ -1,5 +1,5 @@
 import { DEFAULT_SERVER_SETTINGS, type SkillsLibraryStatus } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import type { ReactNode } from "react";
 import { act } from "react";

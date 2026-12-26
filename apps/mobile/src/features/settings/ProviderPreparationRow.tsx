@@ -28,11 +28,9 @@ import type { SettingsTarget } from "./settings-environment-filter";
 export function ProviderPreparationRow({
   provider,
   environment,
-  showAccountName = false,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
-  readonly showAccountName?: boolean;
 }) {
   const { instanceId } = provider;
   const { environmentId, serverConfig } = environment;
@@ -84,7 +82,6 @@ export function ProviderPreparationRow({
       );
     }
   }
-  if (selected === undefined && choices.length === 0) return null;
   const label = gt({ context: "how a provider account connects" })`Connection`;
   const direct = gt({ context: "provider preparation" })`Direct`;
   const selectedChoice = choices.find(({ value }) => value === selected);
@@ -103,7 +100,7 @@ export function ProviderPreparationRow({
       <View className="flex-row items-center justify-between gap-3 px-4 py-3">
         <View className="min-w-0 flex-1">
           <Text className="text-foreground" numberOfLines={1}>
-            {showAccountName ? (provider.displayName ?? provider.driver) : label}
+            {label}
           </Text>
           <Text className="text-sm text-foreground-muted">{selectedLabel}</Text>
           {unavailable ? (

@@ -33,7 +33,7 @@ import {
 import type { RegisteredWorkspacePanel } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 

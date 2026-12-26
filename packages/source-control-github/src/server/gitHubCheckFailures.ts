@@ -10,7 +10,7 @@ import type { ProviderRepositoryRef } from "@t3tools/source-control-core/server/
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type { HttpClientResponse } from "effect/http";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as GitHubRest from "./GitHubRest.ts";
 import { GitHubApiResponseError, gitHubApiUrls } from "./GitHubRequestPolicy.ts";
 

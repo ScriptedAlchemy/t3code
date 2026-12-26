@@ -6,7 +6,8 @@ import {
   threadPolicyApprovalDisplay,
 } from "@t3tools/client-runtime/thread-policy-approval";
 import { CommandId, type ScopedThreadRef, type ThreadPolicyApproval } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

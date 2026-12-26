@@ -39,7 +39,7 @@ import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { installUiComposition } from "../federation/uiComposition";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 import { useState } from "react";

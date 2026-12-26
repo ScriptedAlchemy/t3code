@@ -52,5 +52,7 @@ A file without conflicts can still be wrong. Look at these every time:
 - Code upstream moves out of a file the fork changed. The move merges cleanly and leaves the fork's part behind. In the fourth step this was the thread id that `closeRightPanel` passes, and the popup origin policy that ran before a preview page opens.
 - A deletion upstream calls dead code. The fork can still use it: in the fifth step, `createThread` and a replay transcript had to come back, and the environment the fork builds for provider processes was no longer passed to the ACP spawn.
 - A stored value upstream stops writing because its own code never changes it. The fifth step's handoff events leave out the summary text, but the fork adds plugin receipts to it, so the text is left out only when it is unchanged.
+- A stored value upstream moves to another place. In the sixth step a thread's `updatedAt` stopped being written to its payload and lives only in the column. The fork's raw readers, such as plugin evidence, then see an old date unless they overlay the column.
+- A service that starts writing when it is built. The sixth step's event store records its run at startup, so a fork test or command that builds it before the migrations run now fails.
 
 To find such losses, list the lines the fork added since the merge base that are in neither the base nor the merged file. Explain each one, in clean and conflicted files alike.

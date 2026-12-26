@@ -1,10 +1,12 @@
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Predicate from "effect/Predicate";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 /** Provider accounts in the shape `settings.json` saves them. */
 export type SavedAccounts = ReadonlyArray<readonly [id: string, instance: unknown]>;
@@ -69,6 +71,7 @@ export const PolicyAccounts = Context.Reference<
           Effect.flatMap(Effect.fromOption),
         ),
       ),
+      Effect.provide([NodePath.layer, NodeCrypto.layerSignature]),
       Effect.catch((cause) =>
         Effect.logWarning("Cannot read which accounts the policy adds.", { cause }).pipe(
           Effect.as(undefined),

@@ -47,7 +47,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { FeatureStartupSection } from "./FeatureStartupRows";
-import { readCodexSetupMode } from "./CodexSetupSection.logic";
+import { readCodexSetupMode } from "@t3tools/client-runtime/provider-instance-settings";
 import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
 import { PluginModelUse } from "./PluginGenerationSettings";
 import { PluginModelRoles } from "./PluginModelRoles";

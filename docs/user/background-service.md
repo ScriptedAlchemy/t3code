@@ -50,7 +50,9 @@ A new service answers only on this machine until T3 Connect is on. Your signed-i
 desktop and mobile apps then connect directly over your local network or
 Tailscale when they can reach the machine there, and through T3 Connect
 otherwise. There is nothing to turn on, and it does not answer on public
-addresses. Direct connections use plain HTTP. On a network you don't trust, add
+addresses. A Linux virtual machine opens only Tailscale by itself, because its
+other network can belong to a hosting provider. If it is on your own network, run
+`t3 up --lan`. Direct connections use plain HTTP. On a network you don't trust, add
 `T3CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside T3
 Connect. The upstream hosted web app at app.t3.codes stays on T3 Connect, because
 browsers block plain HTTP from an HTTPS page.
@@ -129,7 +131,17 @@ For T3 Connect issues, see [T3 Connect troubleshooting](./t3-connect-troubleshoo
 
 ## Reclaim database space
 
-T3 Code automatically prunes old internal history while keeping conversations. Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
+T3 Code automatically prunes old internal history while keeping conversations. To keep large databases small, turn on **Settings → Labs → Delete old tool calls** on each machine. Once its database passes 1 GiB, T3 Code then permanently deletes tool calls, their output and reasoning that nobody has needed for a while:
+
+- **Subagents:** after 2 days without activity. The parent thread keeps the prompt and the answer.
+- **Other threads:** after 30 days without activity.
+- **Compacted threads:** 2 days after a compaction, long tool input and output from before it goes. The calls stay with the start and end of a long input, and commands keep the last 2,000 characters of their output.
+
+Messages, answers, plans, failed steps, checkpoints, rendered pages, side chats and anything a live fork still shows stay. Turning it off stops the deletion but does not bring anything back. The provider's own session files are separate and are not changed.
+
+With or without it, very long tool input and output is shortened when it is saved.
+
+Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
 
 For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 

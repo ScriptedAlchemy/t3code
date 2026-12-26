@@ -1,5 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import {
   ChatAttachmentId,
   ComposerContextId,

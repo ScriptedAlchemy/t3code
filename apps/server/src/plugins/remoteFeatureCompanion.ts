@@ -6,7 +6,8 @@ import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import { validateManifestUrl } from "@t3tools/plugin-api/release";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Stream from "effect/Stream";
 
 import { unpackCompanionArchive } from "./companionArchive.ts";

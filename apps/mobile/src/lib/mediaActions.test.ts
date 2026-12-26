@@ -6,7 +6,7 @@ import {
   ThreadId,
   type AuthSessionState,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, expect, it, rs } from "@rstest/core";
 
 const state = rs.hoisted(() => ({

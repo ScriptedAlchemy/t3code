@@ -7,7 +7,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { parse, stringify, type TomlTable } from "smol-toml";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   type CodexSettings,

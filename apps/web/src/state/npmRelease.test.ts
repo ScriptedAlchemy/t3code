@@ -3,7 +3,9 @@ import * as NodeAssert from "node:assert/strict";
 
 import { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import { expect, it } from "effect-rstest";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { rs } from "@rstest/core";

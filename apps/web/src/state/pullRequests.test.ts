@@ -14,7 +14,8 @@ import {
 import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, rs } from "@rstest/core";
 
 const listAnswers = rs.hoisted(() => new Map<string, unknown>());

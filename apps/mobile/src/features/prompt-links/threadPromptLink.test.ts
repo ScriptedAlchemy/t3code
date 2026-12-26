@@ -1,6 +1,7 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, rs } from "@rstest/core";
 import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 import * as effectOption from "effect/Option" with { rstest: "importActual" };

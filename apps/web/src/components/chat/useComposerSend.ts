@@ -1,5 +1,5 @@
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { captureComposerPreparation, type ComposerPreparation } from "./composerPreparation";
 import { getComposerSubmissionValidationMessage } from "./composerSubmission";
 import { prepareComposerContext, prepareInlineComposerContexts } from "./composerContextAction";

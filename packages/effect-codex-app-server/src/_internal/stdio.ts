@@ -3,14 +3,14 @@ import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as CodexError from "../errors.ts";
 
@@ -132,7 +132,7 @@ type ChildProcessTerminationHandle = Pick<
   "exitCode" | "isRunning" | "pid"
 >;
 
-const exitSignal = ({ reason }: PlatformError): string | undefined =>
+const exitSignal = ({ reason }: PlatformError.PlatformError): string | undefined =>
   reason.module === "ChildProcess" && reason.method === "exitCode" && reason.cause instanceof Error
     ? /^Process interrupted due to receipt of signal: '(SIG[A-Z0-9]+)'$/.exec(
         reason.cause.message,

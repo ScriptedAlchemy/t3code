@@ -8,7 +8,6 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import { assert, it } from "effect-rstest";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -455,7 +454,6 @@ it.effect("inlines prompts borrowed across threads when 152 fills its ledger gap
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-    yield* runMigrations();
     // A build that shipped 153 and later ids recorded no 152.
     yield* sql`DELETE FROM federation_sql_migrations WHERE migration_id = 152`;
     const now = yield* DateTime.now;
@@ -501,9 +499,7 @@ it.effect("inlines prompts borrowed across threads when 152 fills its ledger gap
     }
   }).pipe(
     Effect.provide(
-      OrchestrationEventStore.layer.pipe(
-        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-      ),
+      OrchestrationEventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
     ),
   ),
 );
