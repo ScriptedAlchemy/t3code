@@ -99,7 +99,7 @@ export const OPENCODE_PROVIDER = ProviderDriverKind.make("opencode");
 export const OPENCODE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(OPENCODE_PROVIDER);
 export const OPENCODE_SDK_PROTOCOL = "opencode-sdk.sse" as const;
 export const OPENCODE_NATIVE_CHILD_INSTRUCTIONS =
-  "Use `delegate_task` for child work using project memory, conversation summaries, or code graph; native OpenCode subagents do not inherit T3's session instructions.";
+  "Use `delegate_task` for child work using project memory or code graph; native OpenCode subagents do not inherit T3's session instructions.";
 const OPENCODE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 
 const retryAfterResetAt = (

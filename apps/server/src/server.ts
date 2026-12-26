@@ -5,7 +5,6 @@ import * as HolographicMemory from "./project/knowledge/HolographicMemory.ts";
 import * as ProjectKnowledge from "./project/knowledge/ProjectKnowledge.ts";
 import * as AssistedLearning from "./project/knowledge/AssistedLearning.ts";
 import * as MemoryCuration from "./project/knowledge/MemoryCuration.ts";
-import * as ConversationSummaries from "./project/conversationSummaries/ConversationSummaries.ts";
 import * as ModelEvaluationSubagentRefresh from "./modelEvaluations/ModelEvaluationSubagentRefresh.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
@@ -802,7 +801,6 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
     ),
   ),
   Layer.provide(MemoryCuration.layerWorker.pipe(Layer.provide(TextGeneration.layer))),
-  Layer.provide(ConversationSummaries.layerRuntime),
   Layer.provide(ProjectKnowledge.layerDeliveryScrubber),
 );
 
@@ -978,7 +976,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
     Layer.provideMerge(Layer.merge(SkillsLibrary.layer, PstackPack.layer)),
     Layer.provideMerge(
-      Layer.merge(ConversationSummaries.layer, ModelEvaluations.layer).pipe(
+      ModelEvaluations.layer.pipe(
         Layer.provide(
           Layer.mergeAll(ProjectionStoreV2.layer, TextGeneration.layer, EffectOutboxV2.layer),
         ),

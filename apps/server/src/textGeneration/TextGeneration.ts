@@ -33,8 +33,6 @@ export type {
   ProjectMemoryCurationDecision,
   ProjectMemoryCurationInput,
   ProjectMemoryCurationResult,
-  ConversationSummaryGenerationInput,
-  ConversationSummaryGenerationResult,
   KnowledgeCandidatesGenerationInput,
   KnowledgeCandidatesGenerationResult,
   BranchNameGenerationInput,
@@ -81,10 +79,7 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
   if (!supports(instance, operation)) {
     return yield* new TextGenerationError({
       operation,
-      detail:
-        operation === "generateConversationSummary"
-          ? `Provider '${instanceId}' does not support isolated conversation summaries. Choose another model in Settings → Threads → Text generation.`
-          : `Provider '${instanceId}' does not support this text generation operation. Choose a model from a provider that supports it.`,
+      detail: `Provider '${instanceId}' does not support this text generation operation. Choose a model from a provider that supports it.`,
     });
   }
   if (
@@ -337,17 +332,6 @@ export const make = Effect.gen(function* () {
             });
       return yield* curator.curateProjectMemory(input);
     }),
-    generateConversationSummary: Effect.fn("TextGeneration.generateConversationSummary")(
-      function (input) {
-        return resolveInstance(
-          registry,
-          "generateConversationSummary",
-          input.modelSelection.instanceId,
-        ).pipe(
-          Effect.flatMap((textGeneration) => textGeneration.generateConversationSummary(input)),
-        );
-      },
-    ),
     generateTranscriptionPostProcessing: Effect.fn(
       "TextGeneration.generateTranscriptionPostProcessing",
     )(function (input) {

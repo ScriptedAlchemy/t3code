@@ -792,7 +792,7 @@ it.layer(
 
   describe("ProviderRegistry.layer", () => {
     it.effect.each([
-      ["replaces stale snapshot operations", true, ["generateConversationSummary"]],
+      ["replaces stale snapshot operations", true, ["generateThreadTitle"]],
       ["keeps a runtime unavailable flag", false, []],
     ] as const)(
       "publishes operation capabilities from the runtime: %s",
@@ -835,7 +835,7 @@ it.layer(
             orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
             textGeneration: {
               ...fromRunner("Fixture", () => Effect.die("Unexpected generation operation")),
-              supportedOperations: ["generateConversationSummary"],
+              supportedOperations: ["generateThreadTitle"],
             },
           };
           yield* Effect.gen(function* () {

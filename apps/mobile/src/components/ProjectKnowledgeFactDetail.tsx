@@ -16,7 +16,7 @@ import type {
   ProjectKnowledgeStatus,
   ThreadId,
 } from "@t3tools/contracts";
-import { messageAuthorLabel } from "@t3tools/client-runtime/conversationSummaries";
+import { messageAuthorLabel } from "@t3tools/client-runtime/projectKnowledge";
 import {
   KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL,
   KNOWLEDGE_FACT_KIND_LABEL,

@@ -10,14 +10,14 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 const id = Schema.optionalKey(PluginOperationInput.fields.pluginId);
-const Choices = Schema.Struct({ code: id, memory: id, summaries: id });
+const Choices = Schema.Struct({ code: id, memory: id });
 type Choices = typeof Choices.Type;
 const file = Schema.fromJsonString(Schema.Struct({ format: Schema.Literal(1), choices: Choices }));
 const decode = Schema.decodeUnknownEffect(file);
 const encode = Schema.encodeEffect(file);
 
 export const unreadable = "(unreadable)";
-export const unavailableChoices = { code: unreadable, memory: unreadable, summaries: unreadable };
+export const unavailableChoices = { code: unreadable, memory: unreadable };
 
 export class AtStartup extends Context.Reference<Choices | undefined>(
   "t3/plugins/IntelligencePlugins.AtStartup",
@@ -27,16 +27,14 @@ export class AtStartup extends Context.Reference<Choices | undefined>(
 export const read = Effect.fn("IntelligencePlugins.read")(function* (root: string) {
   const path = (yield* Path.Path).join(root, "intelligence.json");
   return yield* readPluginFile(path, 4096).pipe(
-    Effect.flatMap((bytes) =>
-      decode(new TextDecoder().decode(bytes), { onExcessProperty: "error" }),
-    ),
+    Effect.flatMap((bytes) => decode(new TextDecoder().decode(bytes))),
     Effect.map(({ choices }) => choices),
     Effect.catch((cause) =>
       cause._tag === "PlatformError" && cause.reason._tag === "NotFound"
         ? Effect.succeed<Choices>({})
         : Effect.fail(
             new ProviderInstallationError({
-              problem: `Cannot read ${path}. Restore the file or remove it to reset the code, memory and summary choices.`,
+              problem: `Cannot read ${path}. Restore the file or remove it to reset the code and memory choices.`,
               cause,
             }),
           ),
@@ -101,7 +99,6 @@ export const forget = Effect.fn("IntelligencePlugins.forget")(function* (
 export function resolve(environment: NodeJS.ProcessEnv, saved: Choices = {}) {
   const project = environment.T3CODE_PROJECT_CODE_PLUGIN?.trim();
   const memory = environment.T3CODE_PROJECT_MEMORY_PLUGIN?.trim();
-  const summaries = environment.T3CODE_CONVERSATION_SUMMARY_PLUGIN?.trim();
   const legacyMemory =
     environment.T3CODE_PROJECT_MEMORY_PLAN !== undefined ||
     environment.T3CODE_PROJECT_MEMORY_CURATION_PLAN !== undefined;
@@ -115,7 +112,6 @@ export function resolve(environment: NodeJS.ProcessEnv, saved: Choices = {}) {
       pluginId: memory || (legacyMemory ? undefined : installed.memory),
       overridden: Boolean(memory || legacyMemory),
     },
-    summaries: { pluginId: summaries || installed.summaries, overridden: Boolean(summaries) },
   };
 }
 
@@ -141,11 +137,6 @@ export function supports(
   switch (capability) {
     case "memory":
       return provides("t3/project-memory-plan", "project");
-    case "summaries":
-      return (
-        provides("t3/conversation-summary-plan", "thread") &&
-        provides("t3/conversation-summary-retrieval", "project")
-      );
     case "code":
       return Boolean(
         release.tools?.some(

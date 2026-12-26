@@ -4,14 +4,12 @@ import type {
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
-  ProjectFactId,
   RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import { withMessageSenderNote } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { HandoffSummary } from "../project/conversationSummaries/conversationSummarySchedule.ts";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import { conversationEvidenceText } from "@t3tools/provider-core/server/conversationEvidence";
 import { historicalMessageProvenance } from "@t3tools/provider-core/server/messageProvenance";
@@ -39,11 +37,6 @@ export interface MissingHandoffSummary {
   readonly pluginId: string;
   readonly unavailable: true;
 }
-type UsableSummary = HandoffSummary | PluginHandoffSummary;
-
-const fromPlugin = (summary: UsableSummary): summary is PluginHandoffSummary =>
-  "pluginId" in summary;
-
 // A first word with a second slash is a path, not a command.
 const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 // agy runs a known command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
@@ -214,16 +207,10 @@ export function freshTailMessages<Message extends { readonly kind?: string }>(
     .slice(-FRESH_TAIL_MESSAGES);
 }
 
-const SUMMARY_TOOLS = "t3_conversation_summary_list and t3_conversation_summary_expand";
-
-const REPLACED_SPANS_PREFIX = "Replaced earlier spans with ";
-const OMITTED_SUMMARY_PREFIX = "Some omitted items have conversation summaries; read one with ";
 const PLUGIN_SUMMARY_PREFIX = "Replaced earlier items with a summary from the plugin ";
 const MISSING_SUMMARY_PREFIX = "Continued without a summary from the plugin ";
 const UNFIT_SUMMARY_PREFIX = "Left out a summary from the plugin ";
 const RECEIPT_PREFIXES = [
-  REPLACED_SPANS_PREFIX,
-  OMITTED_SUMMARY_PREFIX,
   PLUGIN_SUMMARY_PREFIX,
   MISSING_SUMMARY_PREFIX,
   UNFIT_SUMMARY_PREFIX,
@@ -239,81 +226,6 @@ const renderPluginSummary = (summary: PluginHandoffSummary): PluginHandoffSummar
     ].join("\n"),
   };
 };
-
-function handoffReceiptLine(input: {
-  readonly summaryIds: ReadonlyArray<string>;
-  readonly omittedHaveSummaries: boolean;
-}): string {
-  if (input.summaryIds.length > 0) {
-    return `${REPLACED_SPANS_PREFIX}${input.summaryIds.join(", ")}; read one with ${SUMMARY_TOOLS}.`;
-  }
-  if (input.omittedHaveSummaries) {
-    return `${OMITTED_SUMMARY_PREFIX}${SUMMARY_TOOLS}.`;
-  }
-  return "";
-}
-
-const STUBBED_ITEMS = 5;
-const NOT_SHOWN_LINES = 3;
-
-const summaryCount = (count: number, adjective: string) =>
-  `${count} ${adjective} ${count === 1 ? "summary holds" : "summaries hold"} omitted items`;
-const listCall = (offer: HandoffSummary) =>
-  `t3_conversation_summary_list({projectId:"${offer.projectId}",threadId:"${offer.threadId}"})`;
-
-/**
- * Where to read omitted items held by summaries that did not fit, nearest the present first. A
- * delivered summary needs no line: its header already names its expand call. Agents are not told
- * their project id. Lines give way from the far end; when none fits, one line names the list call.
- */
-function notShownBlock(input: {
-  readonly offers: ReadonlyArray<HandoffSummary>;
-  readonly omitted: ReadonlySet<string>;
-  readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
-  readonly fits: (block: string) => boolean;
-}) {
-  const lines = notShownLines(input);
-  if (lines.length === 0) return { text: "", fallback: "" };
-  const fallback = `Not shown here: ${summaryCount(lines.length, "conversation")}; list them with ${listCall(lines[0]!.offer)}.`;
-  for (let shown = Math.min(lines.length, NOT_SHOWN_LINES); shown > 0; shown--) {
-    const rest = lines.slice(shown);
-    const block = [
-      ...lines.slice(0, shown).map(({ line }) => line),
-      ...(rest.length === 0
-        ? []
-        : [`${summaryCount(rest.length, "more")}; list them with ${listCall(rest[0]!.offer)}.`]),
-    ].join("\n");
-    if (input.fits(block)) return { text: block, fallback };
-  }
-  return { text: input.fits(fallback) ? fallback : "", fallback };
-}
-
-function notShownLines(input: {
-  readonly offers: ReadonlyArray<HandoffSummary>;
-  readonly omitted: ReadonlySet<string>;
-  readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
-}): ReadonlyArray<{ readonly offer: HandoffSummary; readonly line: string }> {
-  const byId = new Map(input.messages.map((message) => [message.itemId, message]));
-  return input.offers.flatMap((offer) => {
-    const covered = offer.coveredItemIds.filter((id) => input.omitted.has(id));
-    if (covered.length === 0) return [];
-    const stubs = covered
-      .flatMap((id) => {
-        const message = byId.get(id);
-        return message?.kind === undefined || MESSAGE_KINDS.has(message.kind) ? [] : [message];
-      })
-      .slice(-STUBBED_ITEMS)
-      .map((tool) => `${tool.itemId} (${tool.kind}: ${tool.text.split("\n", 1)[0]!.slice(0, 80)})`);
-    const more = covered.length - stubs.length;
-    const ids = offer.summaryIds ?? [offer.id];
-    return [
-      {
-        offer,
-        line: `Not shown here: ${[...stubs, ...(more > 0 ? [`${more} ${stubs.length > 0 ? "more " : ""}omitted item${more === 1 ? "" : "s"}`] : [])].join(", ")}. ${ids.join(", ")} ${ids.length === 1 ? "holds" : "hold"} the original text; read it with t3_conversation_summary_expand({projectId:"${offer.projectId}",threadId:"${offer.threadId}",summaryId:"${ids[0]}"})${ids.length === 1 ? "" : " and the other ids"}.`,
-      },
-    ];
-  });
-}
 
 function withoutHandoffReceipt(summaryText: string): string {
   return summaryText
@@ -389,17 +301,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     ) => Effect.Effect<ReadonlyMap<string, string>, EvidenceError>;
     readonly onDelivered?: (
       messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
-      summaryFactIds: ReadonlyArray<ProjectFactId>,
     ) => Effect.Effect<void, EvidenceError>;
     /**
-     * Current conversation summaries that cover some of `itemIds`, nearest the present first,
-     * none overlapping another. One may take the place of the history items it covers when the
-     * budget omits history.
+     * Summaries that cover some of `itemIds`. One may take the place of the history items it
+     * covers when the budget omits history. Asked once per delivery: a plugin may word the same
+     * summary differently each time.
      */
-    readonly summaries?: (
-      itemIds: ReadonlySet<string>,
-    ) => Effect.Effect<ReadonlyArray<HandoffSummary>>;
-    /** Asked once per delivery: a plugin may word the same summary differently each time. */
     readonly pluginSummaries?: (
       itemIds: ReadonlySet<string>,
     ) => Effect.Effect<ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary>>;
@@ -407,7 +314,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const empty = {
       context: "",
       messages: [] as ReadonlyArray<OrchestrationV2HistoricalMessage>,
-      summaryFactIds: [] as ReadonlyArray<ProjectFactId>,
       revalidate: Effect.void,
       checkPluginSummaries: Effect.void,
       delivered: Effect.void,
@@ -495,25 +401,23 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       0,
     );
     const freshTail = new Set<string>(freshTailMessages(messages).map((message) => message.itemId));
-    let selection: Parameters<typeof selectHistory>[0] = {
+    let selected = selectHistory({
       messages,
       coverage: fullCoverage,
       omittedItems: priorOmittedCount,
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,
       first: freshTail,
-    };
-    let selected = selectHistory(selection);
+    });
     const summarized = new Set<TurnItemId>();
-    const chosen: Array<UsableSummary> = [];
-    let offered: ReadonlyArray<UsableSummary> = [];
+    const chosen: Array<PluginHandoffSummary> = [];
+    let offered: ReadonlyArray<PluginHandoffSummary> = [];
     let missing: ReadonlyArray<string> = [];
-    let summaryItems: ReadonlySet<string> = new Set();
     const priorOmitted = new Set<TurnItemId>(
       pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
     );
     if (
-      (input.summaries !== undefined || input.pluginSummaries !== undefined) &&
+      input.pluginSummaries !== undefined &&
       (priorOmitted.size > 0 || selected.omittedItemIds.length > 0)
     ) {
       // The newest messages stay verbatim when they fit. Tool results around them may give way
@@ -528,20 +432,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           (id) => !pinned.has(id) && !input.alreadyDeliveredItemIds.has(id),
         ),
       );
-      summaryItems = eligible;
       // Most covered items per byte first, so coarse summaries of old history come before the
       // finer ones next to the tail. Ties keep the offered order, nearest the present first.
-      const [builtIn, plugins] = yield* Effect.all([
-        input.summaries?.(eligible) ?? Effect.succeed([]),
-        input.pluginSummaries?.(eligible) ?? Effect.succeed([]),
-      ]);
+      const plugins = yield* input.pluginSummaries(eligible);
       missing = plugins.flatMap((answer) => ("unavailable" in answer ? [answer.pluginId] : []));
-      offered = [
-        ...builtIn,
-        ...plugins.flatMap((answer) =>
-          "unavailable" in answer ? [] : [renderPluginSummary(answer)],
-        ),
-      ];
+      offered = plugins.flatMap((answer) =>
+        "unavailable" in answer ? [] : [renderPluginSummary(answer)],
+      );
       const offers = offered.toSorted(
         (a, b) =>
           b.coveredItemIds.length / Buffer.byteLength(b.text) -
@@ -553,7 +450,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         const proposed = new Set([...summarized, ...candidate.coveredItemIds]);
         const summaryBlock = [...chosen, candidate].map((summary) => summary.text).join("\n\n");
         const proposedIds = new Set<string>(proposed);
-        const proposedSelection = {
+        const reduced = selectHistory({
           messages: messages.filter((message) => !proposed.has(message.itemId)),
           coverage: `${fullCoverage}\n${proposed.size} older items are represented by the generated conversation summaries below instead of verbatim.\n${summaryBlock}`,
           omittedItems:
@@ -563,8 +460,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           // Otherwise a newer tool result takes the room an older pinned message needs, and
           // the summary is refused for a loss it did not have to cause.
           first: pinned,
-        };
-        const reduced = selectHistory(proposedSelection);
+        });
         // A summary earns its space only when more history arrives with it than without it.
         const kept = new Set<string>(reduced.messages.map((message) => message.itemId));
         if (
@@ -575,47 +471,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           continue;
         chosen.push(candidate);
         for (const id of candidate.coveredItemIds) summarized.add(id);
-        selection = proposedSelection;
         selected = reduced;
       }
     }
-    const notShown = () =>
-      notShownBlock({
-        // These lines name T3's own summary tools, which cannot read a plugin's summary.
-        offers: offered.flatMap((offer) =>
-          fromPlugin(offer) || chosen.includes(offer) ? [] : [offer],
-        ),
-        omitted: new Set(
-          [...priorOmitted, ...selected.omittedItemIds].filter((id) => !summarized.has(id)),
-        ),
-        messages,
-        fits: (block) => historyCost(selected.messages, `${selected.context}\n${block}`) <= budget,
-      });
-    let pointer = notShown();
-    let reserved = 0;
-    while (pointer.text === "" && pointer.fallback !== "") {
-      const reserve =
-        historyCost(selected.messages, `${selected.context}\n${pointer.fallback}`) -
-        historyCost(selected.messages, selected.context);
-      if (reserve <= reserved) break;
-      const reduced = selectHistory({ ...selection, budget: budget - reserve });
-      const kept = new Set<string>(reduced.messages.map((message) => message.itemId));
-      // Older optional history yields to recovery instructions; the fresh tail stays pinned.
-      if (
-        selected.messages.some(
-          (message) => freshTail.has(message.itemId) && !kept.has(message.itemId),
-        )
-      )
-        break;
-      reserved = reserve;
-      selected = reduced;
-      pointer = notShown();
-    }
-    const summaryFactIds = [
-      ...new Set(
-        chosen.flatMap((summary) => (fromPlugin(summary) ? [] : (summary.knowledgeFactIds ?? []))),
-      ),
-    ];
     const omittedItemIds = new Set(selected.omittedItemIds);
     // Items that arrive neither verbatim nor beneath a delivered summary. An older record may
     // count omitted items without naming them, or carry only text that did not fit: both count,
@@ -642,12 +500,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const own = itemsOf(handoff);
       const summarizedItemIds = [...summarized].filter((id) => own.has(id));
       if (summarizedItemIds.length === 0) return {};
-      return {
-        summaryIds: chosen
-          .filter((summary) => summary.coveredItemIds.some((id) => own.has(id)))
-          .flatMap((summary) => (fromPlugin(summary) ? [] : (summary.summaryIds ?? [summary.id]))),
-        summarizedItemIds,
-      };
+      return { summarizedItemIds };
     };
     const stillOmitted = (handoff: OrchestrationV2ContextHandoff) =>
       new Set<TurnItemId>([
@@ -656,23 +509,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           .filter((message) => omittedItemIds.has(message.itemId))
           .map((message) => message.itemId),
       ]);
-    const omittedHaveSummaries = (ids: ReadonlySet<string>) =>
-      offered.some((offer) => !fromPlugin(offer) && offer.coveredItemIds.some((id) => ids.has(id)));
     const receiptFor = (handoff: OrchestrationV2ContextHandoff) => {
       const own = itemsOf(handoff);
       const plugins = new Set(
         chosen.flatMap((summary) =>
-          fromPlugin(summary) && summary.coveredItemIds.some((id) => own.has(id))
-            ? [summary.pluginId]
-            : [],
+          summary.coveredItemIds.some((id) => own.has(id)) ? [summary.pluginId] : [],
         ),
       );
       const omitted = stillOmitted(handoff);
       const leftOut = new Set(
         offered.flatMap((offer) =>
-          fromPlugin(offer) &&
-          !chosen.includes(offer) &&
-          offer.coveredItemIds.some((id) => omitted.has(id))
+          !chosen.includes(offer) && offer.coveredItemIds.some((id) => omitted.has(id))
             ? [offer.pluginId]
             : [],
         ),
@@ -680,19 +527,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       return withHandoffReceipt(
         handoff.summaryText,
         [
-          handoffReceiptLine({
-            summaryIds: summaryDelivery(handoff).summaryIds ?? [],
-            omittedHaveSummaries: omittedHaveSummaries(omitted),
-          }),
           ...[...plugins].map((id) => `${PLUGIN_SUMMARY_PREFIX}${id}.`),
           ...missing.map((id) => `${MISSING_SUMMARY_PREFIX}${id}, which could not supply one.`),
           ...[...leftOut].map((id) => `${UNFIT_SUMMARY_PREFIX}${id}, which did not fit.`),
-        ]
-          .filter((line) => line !== "")
-          .join("\n"),
+        ].join("\n"),
       );
     };
-    const context = pointer.text === "" ? selected.context : `${selected.context}\n${pointer.text}`;
+    const { context } = selected;
     const estimatedTokens = historyCost(selected.messages, context);
     if (estimatedTokens > budget) {
       if (input.deferInline) return empty;
@@ -738,31 +579,16 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       );
     const checkPluginSummaries = Effect.gen(function* () {
       // Summaries from one answer share one check.
-      const checks = new Map(
-        chosen.filter(fromPlugin).map(({ isCurrent, pluginId }) => [isCurrent, pluginId]),
-      );
+      const checks = new Map(chosen.map(({ isCurrent, pluginId }) => [isCurrent, pluginId]));
       const stalePluginIds: string[] = [];
       for (const [isCurrent, pluginId] of checks)
         if (!(yield* isCurrent)) stalePluginIds.push(pluginId);
       if (stalePluginIds.length > 0)
         return yield* new ContextHandoffEvidenceChangedError({ stalePluginIds });
     });
-    // Summary lookup and persistence may outlive a forget; check again before consumption.
+    // Persistence may outlive a forget; check again before consumption.
     const revalidate = Effect.fn("orchestrationV2.revalidateHandoffEvidence")(
       function* () {
-        if (input.summaries !== undefined && summaryFactIds.length > 0) {
-          const current = yield* input.summaries(summaryItems);
-          // A summary's header names it, so equal text is the same summary. Plugin summaries go by
-          // their sources, below.
-          if (
-            chosen.some(
-              (summary) =>
-                !fromPlugin(summary) &&
-                !current.some((candidate) => candidate.text === summary.text),
-            )
-          )
-            return yield* new ContextHandoffEvidenceChangedError();
-        }
         const selectedIds = new Set(selected.messages.map((message) => message.itemId));
         const carried = attributedMessages.filter(
           (message) => selectedIds.has(message.itemId) && evidence.has(message.itemId),
@@ -801,11 +627,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       });
       if (injected) {
         yield* persist("injected");
-        yield* input.onDelivered?.(selected.messages, summaryFactIds) ?? Effect.void;
+        yield* input.onDelivered?.(selected.messages) ?? Effect.void;
         return {
           context: "",
           messages: selected.messages,
-          summaryFactIds,
           revalidate: Effect.void,
           checkPluginSummaries: Effect.void,
           delivered: Effect.void,
@@ -826,12 +651,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       uncoveredItems,
       context: renderHistory(selected.messages, context),
       messages: selected.messages,
-      summaryFactIds,
       revalidate: revalidate(),
       /** Run last, in the transaction that admits the prompt: plugin work follows `revalidate`. */
       checkPluginSummaries,
       delivered: persist("inline").pipe(
-        Effect.andThen(input.onDelivered?.(selected.messages, summaryFactIds) ?? Effect.void),
+        Effect.andThen(input.onDelivered?.(selected.messages) ?? Effect.void),
       ),
       unsent: Effect.forEach(durable, input.persist, { discard: true }),
       inlineHandoffs: durable,

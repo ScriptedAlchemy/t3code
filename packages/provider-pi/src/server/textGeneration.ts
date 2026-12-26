@@ -44,10 +44,6 @@ const ISOLATED_SYSTEM_PROMPTS: Partial<
     system: "You evaluate anonymous task outcomes using the supplied rubric and evidence.",
     append: "Use only the supplied evidence. Do not identify the candidate or use tools.",
   },
-  generateConversationSummary: {
-    system: "You summarize the supplied conversation sources.",
-    append: "Use only the supplied sources. Do not use tools.",
-  },
   curateProjectMemory: {
     system: "You review the supplied project memories.",
     append: "Use only the supplied facts and evidence. Do not use tools.",
@@ -249,6 +245,5 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
   return TextGenerationOperations.fromRunner("PiTextGeneration", runPiJson, {
     supportsInvestigation: false,
     supportsBlindEvaluation: supportsSourceOnlyGeneration,
-    supportsConversationSummary: supportsSourceOnlyGeneration,
   });
 });

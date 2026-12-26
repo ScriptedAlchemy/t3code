@@ -236,7 +236,6 @@ export const MuseDriver: ProviderDriver<
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       supportsInvestigation: false,
-      supportsConversationSummary: false,
       driver: DRIVER_KIND,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(
         Effect.flatMap(({ makeMuseTextGeneration }) =>

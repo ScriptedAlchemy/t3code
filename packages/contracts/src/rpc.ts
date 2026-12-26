@@ -11,15 +11,6 @@ import {
   PluginSettingsReadInput,
 } from "./pluginCatalog.ts";
 import {
-  ConversationSummaryDescribeInput,
-  ConversationSummaryError,
-  ConversationSummaryExpandInput,
-  ConversationSummaryExpansion,
-  ConversationSummaryList,
-  ConversationSummaryListInput,
-  ConversationSummaryRead,
-} from "./conversationSummaries.ts";
-import {
   ModelEvaluationClearInput,
   ModelEvaluationError,
   ModelEvaluationListInput,
@@ -639,9 +630,6 @@ export const WS_METHODS = {
   projectKnowledgeReadDeliveries: "projectKnowledge.readDeliveries",
   projectKnowledgeReadFact: "projectKnowledge.readFact",
   projectKnowledgeStatus: "projectKnowledge.status",
-  conversationSummariesList: "conversationSummaries.list",
-  conversationSummariesDescribe: "conversationSummaries.describe",
-  conversationSummariesExpand: "conversationSummaries.expand",
   modelEvaluationsList: "modelEvaluations.list",
   modelEvaluationsClear: "modelEvaluations.clear",
   projectsList: "projects.list",
@@ -3072,45 +3060,11 @@ export const WsProjectKnowledgeRpcGroup = RpcGroup.make(
   WsProjectKnowledgeStatusRpc,
 ).middleware(RpcScopeAuthorization);
 
-// Transport opt-in: older clients cannot decode tool/range sources or follow intra-source text
-// cursors (before 2), or summary sources (before 3). MCP and the domain service always use the
-// current format.
-const ConversationSummaryRpcSourceFormat = {
-  sourceFormat: Schema.optionalKey(Schema.Literals([2, 3])),
-};
-
 export const WsExternalHistoryRpcGroup = RpcGroup.make(
   Rpc.make(WS_METHODS.externalHistoryQuery, {
     payload: ExternalHistoryRequest,
     success: ExternalHistoryResponse,
     error: Schema.Union([ExternalHistoryError, EnvironmentAuthorizationError]),
-  }),
-).middleware(RpcScopeAuthorization);
-
-export const WsConversationSummariesRpcGroup = RpcGroup.make(
-  Rpc.make(WS_METHODS.conversationSummariesList, {
-    payload: Schema.Struct({
-      ...ConversationSummaryListInput.fields,
-      ...ConversationSummaryRpcSourceFormat,
-    }),
-    success: ConversationSummaryList,
-    error: Schema.Union([ConversationSummaryError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.conversationSummariesDescribe, {
-    payload: Schema.Struct({
-      ...ConversationSummaryDescribeInput.fields,
-      ...ConversationSummaryRpcSourceFormat,
-    }),
-    success: ConversationSummaryRead,
-    error: Schema.Union([ConversationSummaryError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.conversationSummariesExpand, {
-    payload: Schema.Struct({
-      ...ConversationSummaryExpandInput.fields,
-      ...ConversationSummaryRpcSourceFormat,
-    }),
-    success: ConversationSummaryExpansion,
-    error: Schema.Union([ConversationSummaryError, EnvironmentAuthorizationError]),
   }),
 ).middleware(RpcScopeAuthorization);
 
@@ -3470,7 +3424,6 @@ export const WsRpcGroup = RpcGroup.make(
 )
   .middleware(RpcScopeAuthorization)
   .merge(WsProjectKnowledgeRpcGroup)
-  .merge(WsConversationSummariesRpcGroup)
   .merge(WsModelEvaluationsRpcGroup)
   .merge(WsExternalHistoryRpcGroup)
   .merge(WsProjectCodeRpcGroup);

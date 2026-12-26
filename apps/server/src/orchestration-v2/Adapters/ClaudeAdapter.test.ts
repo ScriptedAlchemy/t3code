@@ -83,7 +83,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
-import { ConversationSummariesToolkit } from "../../mcp/toolkits/conversationSummaries/tools.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { KnowledgeToolkit } from "../../mcp/toolkits/knowledge/tools.ts";
@@ -764,7 +763,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(WorktreeToolkit.tools),
       ...Object.values(ProjectToolkit.tools),
       ...Object.values(KnowledgeToolkit.tools),
-      ...Object.values(ConversationSummariesToolkit.tools),
       ...Object.values(ProjectCodeToolkit.tools),
       ...Object.values(EnvironmentToolkit.tools),
       ...Object.values(ThemeToolkit.tools),

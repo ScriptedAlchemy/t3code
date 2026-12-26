@@ -233,10 +233,6 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
         Effect.flatMap(resolve("generateKnowledgeCandidates"), (service) =>
           service.generateKnowledgeCandidates(input),
         ),
-      generateConversationSummary: (input) =>
-        Effect.flatMap(resolve("generateConversationSummary"), (service) =>
-          service.generateConversationSummary(input),
-        ),
       curateProjectMemory: (input) =>
         Effect.flatMap(resolve("curateProjectMemory"), (service) =>
           service.curateProjectMemory(input),

@@ -9,7 +9,7 @@ export { conversationEvidenceText } from "./conversationPayload.ts";
 export const canReplayPrompt = (item: { readonly restartCut?: true | undefined }) =>
   !item.restartCut;
 
-export const finalizedToolStatuses = ["completed", "failed", "cancelled", "interrupted"] as const;
+const finalizedToolStatuses = ["completed", "failed", "cancelled", "interrupted"] as const;
 export const summaryToolTypes = [
   "command_execution",
   "dynamic_tool",

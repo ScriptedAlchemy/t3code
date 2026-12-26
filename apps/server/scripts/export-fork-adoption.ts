@@ -2,12 +2,7 @@
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  ConversationSummary,
-  KnowledgeFactSource,
-  ProjectKnowledgeDeliveryItem,
-  conversationSummarySourceKey,
-} from "@t3tools/contracts";
+import { KnowledgeFactSource, ProjectKnowledgeDeliveryItem } from "@t3tools/contracts";
 import { Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Digest from "effect/crypto/Digest";
@@ -18,6 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as NodeSqlite from "node:sqlite";
+
+import { ConversationSummary, conversationSummarySourceKey } from "./storedConversationSummary.ts";
 
 const fork = "9f2b4fa64bfb7222973145fb1f636056766c34d0";
 const rehearsal = "f43faaadad01125a4b1466add2f7025c2d688ef9";

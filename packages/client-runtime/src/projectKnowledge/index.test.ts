@@ -15,6 +15,7 @@ import {
   deliveredKnowledgeNotes,
   deliveredKnowledgeSnapshot,
   KNOWLEDGE_DELIVERY_OMISSION_LABEL,
+  messageAuthorLabel,
   projectFactHistoryLabel,
   projectFactTrustPoints,
 } from "./index.ts";
@@ -151,5 +152,31 @@ it("labels memory actions carried by legacy-compatible history events", () => {
   ).toBe("Removed automatically");
   expect(projectFactHistoryLabel({ ...edited, memoryAction: "restored" })).toBe(
     "Restored to recall",
+  );
+});
+
+it("uses recorded authorship instead of the provider transport role", () => {
+  expect(messageAuthorLabel("user")).toBe("User");
+  expect(messageAuthorLabel("assistant")).toBe("Assistant");
+  expect(
+    messageAuthorLabel("user", {
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: ThreadId.make("coordinator"),
+    }),
+  ).toBe("Agent (coordinator)");
+  expect(
+    messageAuthorLabel("user", {
+      createdBy: "agent",
+      creationSource: "mcp",
+      linkedSender: {
+        threadId: ThreadId.make("coordinator"),
+        environmentId: EnvironmentId.make("lab"),
+        title: "Study coordinator",
+      },
+    }),
+  ).toBe("Agent: Study coordinator (lab)");
+  expect(messageAuthorLabel("user", { createdBy: "system", creationSource: "server" })).toBe(
+    "System",
   );
 });

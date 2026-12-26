@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import {
   FeatureServiceError,
   FeatureServiceInvocation,
@@ -12,15 +12,10 @@ import type * as Scope from "effect/Scope";
 
 import { bindFeatureServices, type ServiceProvider } from "./FeatureServiceBindings.ts";
 
-type Target = { readonly projectId: ProjectId } & (
-  | {
-      readonly id:
-        | "t3/project-memory-plan"
-        | "t3/project-memory-search"
-        | "t3/conversation-summary-retrieval";
-    }
-  | { readonly id: "t3/conversation-summary-plan"; readonly threadId: ThreadId }
-);
+type Target = {
+  readonly projectId: ProjectId;
+  readonly id: "t3/project-memory-plan" | "t3/project-memory-search";
+};
 type Plan = Target & { readonly input: unknown };
 type Selected = { readonly pluginId: string };
 type Invoke = (input: unknown) => Effect.Effect<unknown, FeatureServiceError>;
@@ -67,10 +62,7 @@ export const layer = Layer.sync(FeaturePlanners, () => {
     const { pluginId, id, projectId } = request;
     const provider = activations.get(pluginId);
     if (!provider) return yield* unavailable();
-    const scope =
-      "threadId" in request
-        ? { type: "thread" as const, environmentId, projectId, threadId: request.threadId }
-        : { type: "project" as const, environmentId, projectId };
+    const scope = { type: "project" as const, environmentId, projectId };
     const token = { id, version: "1", scope: scope.type, target: "node" as const };
     if (![...provider.services.values()].some(({ definition }) => definition.id === id))
       return undefined;

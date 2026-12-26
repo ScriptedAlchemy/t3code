@@ -19,18 +19,18 @@ it.effect("keeps structured intelligence available without allowing checkout inv
           "Fixture",
           request.operation === "generateTranscriptionPostProcessing"
             ? '{"transcription":"Keep the API."}'
-            : '{"statements":[{"text":"Keep the API.","citations":["M1"]}]}',
+            : '{"branch":"keep-api"}',
         );
       },
       { supportsInvestigation: false },
     );
     expect(
-      yield* runtime.generateConversationSummary({
+      yield* runtime.generateBranchName({
         cwd: "/project",
         modelSelection,
-        messages: [{ ref: "M1", role: "user", text: "Keep the API." }],
+        message: "Keep the API.",
       }),
-    ).toEqual({ statements: [{ text: "Keep the API.", citations: ["M1"] }] });
+    ).toEqual({ branch: "keep-api" });
     expect(
       yield* runtime.generateTranscriptionPostProcessing({
         cwd: "/project",
@@ -52,8 +52,8 @@ it.effect("keeps structured intelligence available without allowing checkout inv
       })
       .pipe(Effect.flip);
     expect(error.operation).toBe("generateReviewGuide");
-    expect(calls).toEqual(["generateConversationSummary", "generateTranscriptionPostProcessing"]);
-    expect(runtime.supportedOperations).toContain("generateConversationSummary");
+    expect(calls).toEqual(["generateBranchName", "generateTranscriptionPostProcessing"]);
+    expect(runtime.supportedOperations).toContain("generateBranchName");
     expect(runtime.supportedOperations).toContain("generateKnowledgeCandidates");
     expect(runtime.supportedOperations).toContain("generateTranscriptionPostProcessing");
     expect(runtime.supportedOperations).not.toContain("generateReviewGuide");
@@ -75,7 +75,7 @@ it.effect("keeps structured intelligence available without allowing checkout inv
       })
       .pipe(Effect.flip);
     expect(evaluationError.operation).toBe("generateModelEvaluation");
-    expect(calls).toEqual(["generateConversationSummary", "generateTranscriptionPostProcessing"]);
+    expect(calls).toEqual(["generateBranchName", "generateTranscriptionPostProcessing"]);
   }),
 );
 

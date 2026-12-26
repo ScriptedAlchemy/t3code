@@ -12,7 +12,6 @@ const due = {
 const unrefused = {
   controlMessage: false,
   restartContinuation: false,
-  summaryPassPending: false,
   pendingBackgroundWork: false,
   uncoveredItems: 0,
 } as const;
@@ -47,11 +46,6 @@ describe("context restart rule", () => {
     ["nothing refuses", unrefused, null],
     ["a control message", { ...unrefused, controlMessage: true }, "control_message"],
     ["a restart continuation", { ...unrefused, restartContinuation: true }, "restart_continuation"],
-    [
-      "a summary pass with work left",
-      { ...unrefused, summaryPassPending: true },
-      "summary_pass_pending",
-    ],
     ["pending background work", { ...unrefused, pendingBackgroundWork: true }, "background_work"],
     ["one older item without cover", { ...unrefused, uncoveredItems: 1 }, "history_gap"],
   ] as const)("%s", (_name, input, expected) => {

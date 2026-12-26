@@ -14,15 +14,12 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
-import * as ConversationSummaries from "../../project/conversationSummaries/ConversationSummaries.ts";
 import * as CodeIntelligence from "../../project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../../project/knowledge/FileHistory.ts";
 import * as ProjectKnowledge from "../../project/knowledge/ProjectKnowledge.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import { liveThreadShell } from "../McpToolAccess.testkit.ts";
-import * as ConversationSummaryHandlers from "./conversationSummaries/handlers.ts";
-import { ConversationSummariesToolkit } from "./conversationSummaries/tools.ts";
 import * as KnowledgeHandlers from "./knowledge/handlers.ts";
 import { KnowledgeToolkit } from "./knowledge/tools.ts";
 import * as ProjectCodeHandlers from "./projectCode/handlers.ts";
@@ -60,10 +57,6 @@ interface Forwarded {
 }
 const registration = Layer.mergeAll(
   McpHttpServer.toolkitRegistration(KnowledgeToolkit, KnowledgeHandlers.layer),
-  McpHttpServer.toolkitRegistration(
-    ConversationSummariesToolkit,
-    ConversationSummaryHandlers.layer,
-  ),
   McpHttpServer.toolkitRegistration(ProjectCodeToolkit, ProjectCodeHandlers.layer),
 ).pipe(Layer.provideMerge(McpHttpServer.layerInProcessMcpServer));
 
@@ -76,7 +69,6 @@ const server = (
     Layer.provideMerge(
       Layer.mergeAll(
         knowledge,
-        Layer.mock(ConversationSummaries.ConversationSummaries)({}),
         code,
         Layer.mock(FileHistory.FileHistory)({}),
         Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -129,16 +121,6 @@ it.effect.each([
   ["t3_knowledge_read_source", { projectId: "project", threadId: "thread", messageId: "message" }],
   ["t3_knowledge_prepare_context", preparation],
   ["t3_knowledge_mutate", { mutation }],
-  ["t3_conversation_summary_search", { projectId: "project", query: "cache" }],
-  ["t3_conversation_summary_list", { projectId: "project", threadId: "thread" }],
-  [
-    "t3_conversation_summary_describe",
-    { projectId: "project", threadId: "thread", summaryId: `summary:${"a".repeat(64)}` },
-  ],
-  [
-    "t3_conversation_summary_expand",
-    { projectId: "project", threadId: "thread", summaryId: `summary:${"a".repeat(64)}` },
-  ],
   [
     "t3_project_code_query",
     { projectId: "project", threadId: "thread", query: { operation: "status" } },

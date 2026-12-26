@@ -309,7 +309,6 @@ export const TextGenerationOperation = Schema.Literals([
   "generateReviewGuide",
   "generateTranscriptionPostProcessing",
   "generateKnowledgeCandidates",
-  "generateConversationSummary",
   "generateModelEvaluation",
   "checkFactStanding",
   "curateProjectMemory",

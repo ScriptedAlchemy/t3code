@@ -249,8 +249,6 @@ export const make = Effect.gen(function* () {
       projectKnowledgeAssistedLearning: true,
       projectKnowledgeStandingCheck: true,
       projectKnowledgeCuration: true,
-      conversationSummaries: true,
-      conversationSummarySourceFormat: 2,
       externalHistory: 1,
       projectCode: true,
       projectCodeFreshness: true,

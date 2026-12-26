@@ -10,10 +10,6 @@ import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
-  boundedTextEnd,
-  isTextBoundary,
-} from "../conversationSummaries/conversationSummarySources.ts";
-import {
   makeThreadCache,
   type LocalHistoryStore,
   type LocalThreadRef,
@@ -54,6 +50,22 @@ const SKIPPED_THREAD_REASONS: ReadonlySet<string> = new Set([
   "missing",
   "changed",
 ]);
+const isTextBoundary = (text: string, offset: number): boolean =>
+  offset === 0 ||
+  offset === text.length ||
+  !(
+    text.charCodeAt(offset - 1) >= 0xd800 &&
+    text.charCodeAt(offset - 1) <= 0xdbff &&
+    text.charCodeAt(offset) >= 0xdc00 &&
+    text.charCodeAt(offset) <= 0xdfff
+  );
+
+/** Never split a surrogate pair. A caller with fewer than two units left may make no progress. */
+const boundedTextEnd = (text: string, start: number, maxChars: number): number => {
+  const end = Math.min(text.length, start + maxChars);
+  return isTextBoundary(text, end) ? end : end - 1;
+};
+
 const invalidCursor = () => new ExternalHistoryError({ reason: "invalid_cursor" });
 const evidence = (item: { readonly role: string; readonly text: string }) =>
   `external-history-v2\n${item.role}\n${item.text}`;

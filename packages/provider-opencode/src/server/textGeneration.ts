@@ -27,7 +27,6 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateThreadTitle",
   "generateReviewGuide",
   "generateKnowledgeCandidates",
-  "generateConversationSummary",
   "generateModelEvaluation",
   "generateTranscriptionPostProcessing",
   "checkFactStanding",
@@ -205,12 +204,8 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   ) {
     const blindEvaluation = input.operation === "generateModelEvaluation";
     // The standing check gets the evaluator's isolation, without its exact-model checks.
-    const blind =
-      blindEvaluation ||
-      input.operation === "checkFactStanding" ||
-      input.operation === "curateProjectMemory";
-    const isolated = BlindEvaluation.runsIsolated(input.operation);
-    if (isolated && input.operation !== "checkFactStanding") {
+    const blind = BlindEvaluation.runsIsolated(input.operation);
+    if (blind && input.operation !== "checkFactStanding") {
       yield* BlindEvaluation.validateBlindEvaluationSelection(
         input.modelSelection,
         input.operation,
@@ -259,7 +254,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
                 title: `T3 Code ${input.operation}`,
                 permission: [
                   { permission: "*", pattern: "*", action: "deny" },
-                  ...(!isolated
+                  ...(!blind
                     ? [{ permission: "read", pattern: "*", action: "allow" as const }]
                     : []),
                 ],
@@ -442,7 +437,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       });
       return yield* runAgainstServer(server, directory);
     }).pipe(Effect.scoped);
-    const serverOutput = isolated
+    const serverOutput = blind
       ? isolatedOutput
       : openCodeSettings.serverUrl.length > 0
         ? openCodeRuntime
@@ -486,6 +481,5 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   return TextGenerationOperations.fromRunner("OpenCodeTextGeneration", runOpenCodeJson, {
     supportsInvestigation: false,
     supportsBlindEvaluation: ownsServer,
-    supportsConversationSummary: ownsServer,
   });
 });

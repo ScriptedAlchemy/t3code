@@ -312,14 +312,8 @@ describe("RPC authorization scopes", () => {
     );
   });
 
-  it("treats conversation summaries and their expanded sources as thread reads", () => {
-    for (const method of [
-      WS_METHODS.conversationSummariesList,
-      WS_METHODS.conversationSummariesDescribe,
-      WS_METHODS.conversationSummariesExpand,
-      WS_METHODS.modelEvaluationsList,
-      WS_METHODS.externalHistoryQuery,
-    ]) {
+  it("treats model evaluations and external history as thread reads", () => {
+    for (const method of [WS_METHODS.modelEvaluationsList, WS_METHODS.externalHistoryQuery]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
   });

@@ -73,7 +73,7 @@ const baseProviderSnapshot = {
 describe("ServerProvider", () => {
   it("honors operation capabilities without breaking older server snapshots", () => {
     const legacy = decodeServerProvider(baseProviderSnapshot);
-    expect(isProviderTextGenerationCapable(legacy, "generateConversationSummary")).toBe(true);
+    expect(isProviderTextGenerationCapable(legacy, "generateBranchName")).toBe(true);
     const limited = decodeServerProvider({
       ...baseProviderSnapshot,
       textGenerationOperations: ["generateThreadTitle", "futureOperation"],
@@ -81,7 +81,7 @@ describe("ServerProvider", () => {
     expect(limited.textGenerationOperations).toEqual(["generateThreadTitle"]);
     expect(isProviderTextGenerationCapable(limited)).toBe(true);
     expect(isProviderTextGenerationCapable(limited, "generateThreadTitle")).toBe(true);
-    expect(isProviderTextGenerationCapable(limited, "generateConversationSummary")).toBe(false);
+    expect(isProviderTextGenerationCapable(limited, "generateBranchName")).toBe(false);
     expect(
       isProviderTextGenerationCapable(
         decodeServerProvider({ ...baseProviderSnapshot, textGenerationOperations: [] }),

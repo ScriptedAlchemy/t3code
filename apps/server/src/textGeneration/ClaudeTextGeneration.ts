@@ -96,7 +96,6 @@ const ISOLATED_OPERATIONS: ReadonlySet<TextGenerationOperations.Operation> = new
   "generateKnowledgeCandidates",
   "checkFactStanding",
   "curateProjectMemory",
-  "generateConversationSummary",
   "generateFeature",
 ]);
 // Claude Code before 2.0.63 exits with this on stderr; those runs retry without the flag.

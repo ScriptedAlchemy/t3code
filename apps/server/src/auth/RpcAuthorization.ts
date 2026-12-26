@@ -49,9 +49,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pluginsGenerationUsage]: AuthOrchestrationReadScope,
   [WS_METHODS.projectKnowledgeSearch]: AuthOrchestrationReadScope,
   // Summaries and their expanded sources are thread content.
-  [WS_METHODS.conversationSummariesList]: AuthOrchestrationReadScope,
-  [WS_METHODS.conversationSummariesDescribe]: AuthOrchestrationReadScope,
-  [WS_METHODS.conversationSummariesExpand]: AuthOrchestrationReadScope,
   [WS_METHODS.modelEvaluationsList]: AuthOrchestrationReadScope,
   [WS_METHODS.externalHistoryQuery]: AuthOrchestrationReadScope,
   [WS_METHODS.projectKnowledgeList]: AuthOrchestrationReadScope,

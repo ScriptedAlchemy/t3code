@@ -54,10 +54,6 @@ import {
   deliveryScrubEffect,
 } from "../project/knowledge/deliveryScrubSchedule.ts";
 import { AssistedLearningRunner } from "../project/knowledge/assistedLearningSchedule.ts";
-import {
-  ConversationSummaryRuntime,
-  conversationSummaryEffect,
-} from "../project/conversationSummaries/conversationSummarySchedule.ts";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
@@ -173,7 +169,6 @@ export const layerExecutor: Layer.Layer<
     const settings = yield* ServerSettings.ServerSettingsService;
     const assistedLearning = yield* AssistedLearningRunner;
     const deliveryScrubber = yield* DeliveryScrubRunner;
-    const conversationSummaries = yield* ConversationSummaryRuntime;
     const modelEvaluations = yield* ModelEvaluations.ModelEvaluations;
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
@@ -940,23 +935,7 @@ export const layerExecutor: Layer.Layer<
               ),
             );
         case "conversation-summary.generate":
-          return conversationSummaries
-            .summarizeThread({
-              threadId: effect.threadId,
-              runId: effect.request.runId,
-              retry: effect.request.retry,
-            })
-            .pipe(
-              Effect.asVoid,
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-            );
+          return Effect.void;
         case "delegated-tasks.stop":
           // A legacy Stop without a snapshot has no safe targets after a delayed delivery.
           if (effect.request.scope === undefined) return Effect.void;
@@ -1025,7 +1004,6 @@ const isOrchestrationEffectWorkerError = Schema.is(OrchestrationEffectWorkerErro
 const isLockTimeout = (error: EffectOutbox.EffectOutboxError) =>
   SqlError.isSqlError(error.cause) && error.cause.reason._tag === "LockTimeoutError";
 const lockRetrySchedule = Schedule.spaced(Duration.millis(100));
-const STALLED_SUMMARY_RETRIES_PER_SUCCESS = 2;
 
 const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOutboxError>) =>
   Effect.interruptible(
@@ -1076,7 +1054,6 @@ const layerWorkerWithOptions = (
       const executor = yield* OrchestrationEffectExecutorV2;
       const pluginTasks = yield* PluginTaskExecution;
       const deliveryScrubber = yield* DeliveryScrubRunner;
-      const conversationSummaries = yield* ConversationSummaryRuntime;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
@@ -1265,59 +1242,11 @@ const layerWorkerWithOptions = (
                       }),
                   ),
                 )
-              : effect.request.type === "conversation-summary.generate"
-                ? Effect.gen(function* () {
-                    const request = effect.request;
-                    if (request.type !== "conversation-summary.generate") return;
-                    const result = yield* conversationSummaries.summarizeThread({
-                      threadId: effect.threadId,
-                      runId: request.runId,
-                      retry: request.retry,
-                    });
-                    const stalled =
-                      result.summarizedWithModelKey === undefined
-                        ? []
-                        : yield* conversationSummaries.stalledThreads({
-                            modelKey: result.summarizedWithModelKey,
-                            limit: STALLED_SUMMARY_RETRIES_PER_SUCCESS,
-                          });
-                    const next = [
-                      ...(result.hasMore
-                        ? [
-                            conversationSummaryEffect({
-                              threadId: effect.threadId,
-                              runId: request.runId,
-                              pass: (request.pass ?? 0) + 1,
-                              ...(request.retry === undefined ? {} : { retry: request.retry }),
-                              ...(request.retryAt === undefined
-                                ? {}
-                                : { retryAt: request.retryAt }),
-                            }),
-                          ]
-                        : []),
-                      ...stalled
-                        .filter((thread) => thread.threadId !== effect.threadId)
-                        .map((thread) => conversationSummaryEffect(thread)),
-                    ];
-                    if (next.length > 0) {
-                      yield* outbox.enqueue(next);
-                      yield* outbox.notifyAvailable();
-                    }
-                  }).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new OrchestrationEffectExecutionError({
-                          effectId: effect.id,
-                          effectType: effect.request.type,
-                          cause,
-                        }),
-                    ),
-                  )
-                : executor.execute(effect, {
-                    willRetry: effect.attemptCount < maxAttempts,
-                    awaitSettled: outbox.awaitSettled,
-                    ...(slot && { launchSlot: slot }),
-                  })
+              : executor.execute(effect, {
+                  willRetry: effect.attemptCount < maxAttempts,
+                  awaitSettled: outbox.awaitSettled,
+                  ...(slot && { launchSlot: slot }),
+                })
           ).pipe(boundExecution(effect), Effect.as("executed" as const));
           const execute = isPluginTask ? pluginTasks.execute(effect, workerId) : execution;
           const raced = Effect.exit(Effect.raceFirst(execute, cancellation));

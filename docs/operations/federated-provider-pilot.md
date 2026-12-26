@@ -502,7 +502,7 @@ Open the installed release in **Settings → Plugins**, turn on **Code search in
 
 Queries without a thread ID, such as those from drafts, go to the `project` worker's `engine` resource as `{ projectCode: query }` at the registered project root. T3 checks the physical checkout and project before and after the read. Checkpoint file history stays in T3.
 
-Run `t3_project_code_query` with a project ID and a symbols query for a known function. Repeat with a saved thread ID and check the returned symbol and checkout. A thread may have its own worktree. Repeat after restart. The same settings apply to WebSocket queries. [Memory and summary planning](federated-memory-recall.md) can be selected independently.
+Run `t3_project_code_query` with a project ID and a symbols query for a known function. Repeat with a saved thread ID and check the returned symbol and checkout. A thread may have its own worktree. Repeat after restart. The same settings apply to WebSocket queries. [Memory planning](federated-memory-recall.md) can be selected independently.
 
 The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use the plugin. A provider session can query its own thread or the root of its own active project. An archived project or thread, a missing plugin, a timeout after 18 seconds, or a reply over 64 KB fails the query. T3 rejects a mismatched checkout or operation. T3 does not read or delete the `code-index` folder an earlier version left in its data directory.
 
@@ -514,7 +514,7 @@ To exercise a local TraceDecay distribution before deployment, run the following
 node apps/server/scripts/check-installed-intelligence.ts --distribution "$COMPANION" --pin "$MANIFEST_SHA256"
 ```
 
-The check installs the pinned companion in a temporary profile, saves all three choices, and starts fresh processes for each phase. It checks the server RPC handlers against a project and its separate worktree, memory and summary planning, unreadable settings, disabling individual capabilities, and rollback. The RPC client runs in process. Keep the actual client and network checks above separate.
+The check installs the pinned companion in a temporary profile, saves both choices, and starts fresh processes for each phase. It checks the server RPC handlers against a project and its separate worktree, memory planning, unreadable settings, disabling individual capabilities, and rollback. The RPC client runs in process. Keep the actual client and network checks above separate.
 
 ### Open a request from a project page
 

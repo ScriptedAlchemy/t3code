@@ -1,13 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 import * as Path from "effect/Path";
 import { rs } from "@rstest/core";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { assert, describe, it } from "effect-rstest";
 import {
   CommandId,
-  ConversationSummaryId,
   type ChatAttachment,
   EventId,
   MessageId,
@@ -45,10 +45,6 @@ import * as Schema from "effect/Schema";
 
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import {
-  ConversationSummaryRuntime,
-  type ConversationSummaryRuntimeShape,
-} from "../project/conversationSummaries/conversationSummarySchedule.ts";
 
 import {
   ClaudeAgentSdkQueryRunnerError,
@@ -8286,32 +8282,10 @@ describe("orchestration v2 provider switching", () => {
 describe("orchestration v2 context restart", () => {
   const restartThreadId = ThreadId.make("thread:context-restart");
   const words = (label: string) => `${label} ${"w".repeat(8_000)}`;
-  const summaryText = "[Generated summary] The earliest runs settled the plan.";
-  const summaries = (gap: boolean): ConversationSummaryRuntimeShape => ({
-    summarizeThread: () => Effect.succeed({ hasMore: false }),
-    stalledThreads: () => Effect.succeed([]),
-    hasPendingPass: () => Effect.succeed(false),
-    forHandoff: ({ itemIds }) =>
-      Effect.succeed(
-        itemIds.size === 0
-          ? []
-          : [
-              {
-                id: ConversationSummaryId.make(`summary:${"a".repeat(64)}`),
-                projectId: ProjectId.make("project:summary"),
-                threadId: ThreadId.make("thread:summary"),
-                text: summaryText,
-                // The first offered item is the oldest one that does not arrive verbatim.
-                coveredItemIds: [...itemIds].slice(gap ? 1 : 0).map((id) => TurnItemId.make(id)),
-              },
-            ],
-      ),
-  });
-
   const plugin = "example/memory";
   const pluginSummary = "The plugin remembers how the earliest runs settled the plan.";
   /** A coordinator whose one plugin offers a summary of the older items, or is not running. */
-  const coordinator = (running: boolean) =>
+  const coordinator = (running: boolean, gap: boolean) =>
     ContextCoordinator.ContextCoordinator.of({
       hasSessionTransitions: Effect.succeed(false),
       prepareSessionTransition: () => Effect.succeedNone,
@@ -8326,7 +8300,8 @@ describe("orchestration v2 context restart", () => {
             ? {
                 pluginId: plugin,
                 text: pluginSummary,
-                coveredItemIds: [...itemIds].map((id) => TurnItemId.make(id)),
+                // The first offered item is the oldest one that does not arrive verbatim.
+                coveredItemIds: [...itemIds].slice(gap ? 1 : 0).map((id) => TurnItemId.make(id)),
                 isCurrent: Effect.succeed(true),
               }
             : { pluginId: plugin, unavailable: true as const },
@@ -8339,7 +8314,7 @@ describe("orchestration v2 context restart", () => {
     "plugin-missing",
     "claude",
     "setting-empty",
-    "summaries-off",
+    "no-plugin",
     "background-work",
     "gap",
   ] as const)("a thread above the mark: %s", (scenario) =>
@@ -8351,7 +8326,10 @@ describe("orchestration v2 context restart", () => {
         const generation = yield* Ref.make(0);
         const pendingBackgroundWork = yield* Ref.make(false);
         const claude = scenario === "claude";
-        const viaPlugin = scenario === "plugin-summaries" || scenario === "plugin-missing";
+        const switches =
+          scenario === "plugin-summaries" ||
+          scenario === "plugin-missing" ||
+          scenario === "no-plugin";
         const restarts = scenario === "restarts" || scenario === "plugin-summaries";
         const selection = claude ? CLAUDE_MODEL_SELECTION : CODEX_MODEL_SELECTION;
         const usage = (usedTokens: number) => ({ usedTokens, maxTokens: 1_000_000 });
@@ -8380,7 +8358,7 @@ describe("orchestration v2 context restart", () => {
               7: usage(215_000),
             },
           }),
-          ...(viaPlugin
+          ...(switches
             ? [
                 makeTestAdapter({
                   instanceId: CLAUDE_MODEL_SELECTION.instanceId,
@@ -8451,7 +8429,7 @@ describe("orchestration v2 context restart", () => {
           const receipts = projection.turnItems.filter(
             (item) => item.type === "handoff" && item.contextRestart !== undefined,
           );
-          if (viaPlugin) {
+          if (switches) {
             // A provider that is new to the thread has no native thread to restart.
             yield* run(7, "Next step", CLAUDE_MODEL_SELECTION);
             const switched = yield* orchestrator.getThreadProjection(restartThreadId);
@@ -8464,7 +8442,12 @@ describe("orchestration v2 context restart", () => {
               assert.include(receipt, `with a summary from the plugin ${plugin}`);
             } else {
               assert.notInclude(prompt, pluginSummary);
-              assert.include(receipt, `without a summary from the plugin ${plugin}`);
+              // What fits arrives word for word, and the prompt says how to read the rest.
+              assert.include(prompt, words("Request 5"));
+              assert.include(prompt, words("Answer 5"));
+              assert.include(prompt, "t3_thread_read");
+              if (scenario === "no-plugin") assert.notInclude(receipt, "summary from the plugin");
+              else assert.include(receipt, `without a summary from the plugin ${plugin}`);
             }
           }
           if (!restarts) {
@@ -8482,13 +8465,13 @@ describe("orchestration v2 context restart", () => {
             assert.include(history, words(`Answer ${ordinal}`));
           }
           assert.notInclude(history, words(`Request 2`));
-          assert.include(history, viaPlugin ? pluginSummary : summaryText);
+          assert.include(history, pluginSummary);
           assert.deepEqual(
             receipts.map((item) => (item.type === "handoff" ? item.contextRestart : null)),
             [{ usedTokens: 250_000, aboveTokens: 200_000 }],
           );
 
-          if (viaPlugin) return;
+          if (switches) return;
           yield* run(7, "Next step");
           assert.equal(yield* Ref.get(generation), 2);
           assert.equal(
@@ -8509,18 +8492,17 @@ describe("orchestration v2 context restart", () => {
               layerRegistry,
               {
                 settings: {
-                  enableConversationSummaries: scenario !== "summaries-off" && !viaPlugin,
                   contextRestartAboveTokens: scenario === "setting-empty" ? null : 200_000,
                 },
               },
             ),
           ),
-          viaPlugin
-            ? Effect.provideService(
+          scenario === "no-plugin"
+            ? identity
+            : Effect.provideService(
                 ContextCoordinator.ContextCoordinator,
-                coordinator(scenario === "plugin-summaries"),
-              )
-            : Effect.provideService(ConversationSummaryRuntime, summaries(scenario === "gap")),
+                coordinator(scenario !== "plugin-missing", scenario === "gap"),
+              ),
         );
       }),
     ),
