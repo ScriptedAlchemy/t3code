@@ -16,6 +16,10 @@ export function pluginQueryImports(): RsbuildPlugin {
     setup(api) {
       api.modifyBundlerChain((chain, { CHAIN_ID }) => {
         chain.module
+          .rule("raw-source")
+          .resourceQuery(/[?&]raw(?:&|=|$)/)
+          .type("asset/source");
+        chain.module
           .rule(CHAIN_ID.RULE.JS)
           .oneOf("js-url")
           .before(CHAIN_ID.ONE_OF.JS_MAIN)
