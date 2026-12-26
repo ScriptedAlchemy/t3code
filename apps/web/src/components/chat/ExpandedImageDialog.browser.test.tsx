@@ -139,7 +139,7 @@ describe("ExpandedImageDialog", () => {
     const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
     const save = rs.fn(async (saved: File) => ({ src, file: saved }));
     const edit = { file, name: "shot.png", mimeType: "image/png", save };
-    await using screen = await render(
+    await using _screen = await render(
       <ExpandedImageDialog
         preview={{ images: [{ src, name: "shot.png", mimeType: "image/png", edit }], index: 0 }}
         onClose={rs.fn()}
@@ -147,8 +147,8 @@ describe("ExpandedImageDialog", () => {
       { router: false },
     );
 
-    await screen.getByRole("button", { name: "Draw on image" }).click();
-    const overlay = screen.getByRole("img", { name: "Draw on shot.png" });
+    await page.getByRole("button", { name: "Draw on image" }).click();
+    const overlay = page.getByRole("img", { name: "Draw on shot.png" });
     await expect.element(overlay).toBeVisible();
     const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
@@ -208,7 +208,7 @@ describe("ExpandedImageDialog", () => {
     // Tool letters follow the layout the same way: Russian types "у" on physical KeyE.
     await press("у", "KeyE", 69, 0);
     await expect
-      .element(screen.getByRole("button", { name: "Erase a stroke (E)" }))
+      .element(page.getByRole("button", { name: "Erase a stroke (E)" }))
       .toHaveAttribute("aria-pressed", "true");
   });
 

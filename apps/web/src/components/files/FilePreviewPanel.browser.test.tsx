@@ -416,6 +416,10 @@ describe("source file focus", () => {
       });
     }
     await rs.waitFor(() => expect(content.matches(":focus")).toBe(true));
+    // The editor applies the click on selectionchange, after the browser focuses the content.
+    await rs.waitFor(() =>
+      expect((content.getRootNode() as ShadowRoot).querySelector("[data-caret]")).not.toBeNull(),
+    );
     await pressKeys("xy");
     await rs.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xy"));
   });
