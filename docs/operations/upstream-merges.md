@@ -1,0 +1,48 @@
+# Merging upstream
+
+This fork takes changes from `pingdotgg/t3code` in steps. Each step merges a prefix of upstream's history, so Git's record of what is merged always matches what was reconciled. Never merge the tip and leave files for later, and never use `-s ours` or `-X theirs`.
+
+## Pick a step
+
+Upstream's history is linear. Conflicts grow with the length of the prefix, so measure before choosing:
+
+```sh
+git fetch origin main && git fetch upstream main
+base=$(git merge-base origin/main upstream/main)
+git rev-list --first-parent --reverse "$base..upstream/main" > "$TMPDIR/upstream.txt"
+commit=$(sed -n 400p "$TMPDIR/upstream.txt")
+git merge-tree --write-tree --name-only --no-messages origin/main "$commit" | tail -n +2 | sort -u
+```
+
+About 80 conflicts is a reviewable step. Merge one step before starting the next: a later step needs the merge base the earlier one sets.
+
+## Merge
+
+1. Branch from `origin/main`, then run `git merge --no-commit --no-ff <commit>`.
+2. Run `node scripts/merge-upstream-tests.ts --apply`. It converts upstream's Vitest changes to Rstest and lists what needs a person.
+3. Run `node scripts/merge-upstream-translations.ts`, then `vp run i18n:generate` in each app that had conflicts. The script keeps keys from both sides and `generate` removes the unused ones.
+4. Resolve the rest with `git checkout --conflict=diff3 -- <file>`. Compare each side with the base and keep both intents. When the fork moved the code, port upstream's change to its new home.
+5. Renumber migrations as described below.
+6. Install dependencies, then type check. Cleanly merged tests that use old Vitest APIs only show up here.
+
+Land the pull request with a merge commit. Squashing or rebasing drops upstream's commits from the history, and the next step then repeats every conflict.
+
+## Migrations
+
+The two ledgers differ from migration 68. Released ids never change, so an upstream migration gets the next free fork id.
+
+1. Rename each new file under `Migrations/` to the next id, and add it to `MigrationPrograms.ts` and `migrationEntries`.
+2. Append the same ids, in upstream's order, to `upstreamMigrationTargets`. This is how a database written by an upstream build keeps its receipts. Upstream sometimes skips an id, and the mapping assumes there are no gaps, so handle a skipped id explicitly.
+3. Copy upstream's additions to `LONG_MIGRATION_IDS` using the fork ids.
+4. Extend `upstreamHistory` and the upgrade cases in `reconcileV2PreviewMigration.test.ts`. They build a database under upstream's ids, upgrade it, and require the schema of a new database, unchanged rows and the original receipt dates.
+5. Search upstream's diff for bare numbers. Tests and comments that name a migration by id merge cleanly and then point at a different migration.
+
+A database from an upstream build newer than the last merged step is refused without being changed.
+
+## Check what merged cleanly
+
+A file without conflicts can still be wrong. Look at these every time:
+
+- `.github/`: this fork publishes nightly only, so take no stable release triggers.
+- Code both sides fixed separately, such as the service launcher's backup checks. Keep one check for each failure.
+- Callers of functions the fork gave extra parameters, such as the pstack skills argument.

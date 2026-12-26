@@ -630,8 +630,6 @@
     ["free"],
     " left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
-  "79c1175191d93fb9": "Work waits for a free CPU most of the time, so agents and builds run slowly.",
-  "a6932d527b6e3772": "Work waits on disk reads and writes most of the time, so agents run slowly.",
   "8331636ba4228be0": [["agent"], " (shared)"],
   "c1063e828b48acfd": "Could not force stop the agent",
   "64fc680292b5ee66": "Force stop the agent?",
@@ -3685,8 +3683,6 @@
   "82da957e7e4f0b27": "Could not stop workflow",
   "00dc6c25d399e444": "Could not stop agent",
   "c0ba1ec68e4e3faf": "Command",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Background task",
   "d5fc26bc0e251a53": "Nothing running in the background.",
   "52dc93a40982a2a0": "Could not update thread",
   "2ac326714c36ea39": "Stop",
@@ -7142,7 +7138,6 @@
   "fa8574804caba656": ["Sleeping at ", ["step"]],
   "2f83677044ff3a39": ["Queued for ", ["pool"]],
   "9857884318f5d36c": ["Runs ", ["run"]],
-  "b587ba15d20394a8": [["count"], " runs under way"],
   "6826ad7049c1da32": "Waiting",
   "3f4c4394275ba960": ["Waiting for ", ["step"]],
   "96e261ec462ae465": "Finished",
@@ -8455,7 +8450,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " and ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], ", and ", ["last"]],
   "645318050ff9cf71": "Thought",
   "fa44b4c161a9e427": ["Thought (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -14728,5 +14722,25 @@
     ]
   ],
   "d4c04d023c4ba0cf": "Preview sessions",
-  "b6952d8be39e8550": "When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs a plugin that supplies summaries."
+  "b6952d8be39e8550": "When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs a plugin that supplies summaries.",
+  "5941295d99a5750d": [["count"], " machines have disk I/O waits"],
+  "761dcc4ab9495a43": "Disk I/O waits",
+  "7a223883fd320bba": ["Disk I/O waits on ", ["name"]],
+  "a2ef71d438eccb33": "Some tasks are waiting for a free CPU.",
+  "17fa2f20e4ca5c3f": "Some tasks are waiting for disk reads or writes.",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " run under way"],
+        "other": [["count"], " runs under way"]
+      }
+    ]
+  ],
+  "0a0aefcbfebac904": [["hop"], " · Failed"],
+  "1200e62a6d540c14": [["hop"], " · Not checked"],
+  "35191466396e93e0": ["+", ["percent"], "% now"],
+  "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
 }

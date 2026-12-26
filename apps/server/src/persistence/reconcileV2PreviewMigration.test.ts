@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 
 import { DEFERRED_COMMAND_MESSAGE_CONDITION } from "../orchestration-v2/deferredCommandMessage.ts";
 
@@ -99,8 +100,90 @@ const upstreamHistory = [
     "WorkflowStepThreadIndex",
     "HomeWidgets",
     "HomeWidgetInlineWorkOutput",
+    "ActiveThreadGroupIndex",
+    "WebhookTaskDueIndex",
+    "GuestShareLookupIndex",
+    "RunUpdatedEventIndex",
+    "WorkflowRunsByWorkflowIndex",
+    "WorkflowExpiryIndexes",
+    "WorkflowRunningStepIndex",
+    "FreshContextRunIndex",
+    "WorkflowRunsParentWaitIndex",
+    "LiveRunForkIndex",
+    "ProjectSettledThreadsIndex",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
+
+const databaseSchema = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly name: string; readonly sql: string | null }>`
+    SELECT name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name
+  `;
+  return Object.fromEntries(
+    rows.map((row) => [
+      row.name,
+      row.sql
+        ?.replace(/\s+/g, " ")
+        .replace(/ ?([(),]) ?/g, "$1")
+        .trim() ?? null,
+    ]),
+  );
+});
+
+/** Builds the database an upstream release leaves behind, under upstream's own migration ids. */
+const upstreamDatabase = Effect.fn("test.upstreamDatabase")(function* (through: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const { core } = yield* Effect.promise(() => import("./MigrationPrograms.ts"));
+  const forkIds = new Map<string, number>(migrationManifest.map(([id, name]) => [name, id]));
+  // The fork folded these three into its migration 80, so they have no program of their own.
+  const folded: Record<string, Effect.Effect<unknown, SqlError.SqlError>> = {
+    PeerLinks: sql`
+      CREATE TABLE peer_environment_links (
+        environment_id TEXT PRIMARY KEY, secret_name TEXT NOT NULL, label TEXT NOT NULL,
+        urls_json TEXT NOT NULL, access TEXT NOT NULL, linked_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL, last_reached_at TEXT, last_error TEXT
+      )`,
+    PeerLinkFence: sql`
+      ALTER TABLE peer_environment_links ADD COLUMN fenced INTEGER NOT NULL DEFAULT 0`,
+    WaitingLinkRequestIndex: sql`
+      CREATE INDEX orchestration_v2_projection_turn_items_waiting_link_idx
+      ON orchestration_v2_projection_turn_items(thread_id, updated_at DESC, turn_item_id DESC)
+      WHERE type = 'link_request' AND status = 'waiting'`,
+  };
+  yield* runMigrations({ toMigrationInclusive: 67 });
+  for (const { id, name } of upstreamHistory) {
+    if (id < 68 || id > through) continue;
+    const program = folded[name] ?? core.get(forkIds.get(name)!);
+    assert.isDefined(program, name);
+    yield* program!;
+    yield* sql`INSERT INTO effect_sql_migrations (migration_id, name, created_at)
+      VALUES (${id}, ${name}, ${`2026-12-01 00:00:${String(id % 60).padStart(2, "0")}`})`;
+  }
+});
+
+const userRows = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return {
+    messages: yield* sql`SELECT * FROM orchestration_v2_projection_messages ORDER BY message_id`,
+    links: yield* sql`SELECT * FROM peer_environment_links ORDER BY environment_id`,
+    knowledge:
+      yield* sql`SELECT name FROM sqlite_schema WHERE name = 'project_knowledge_facts'`.pipe(
+        Effect.flatMap((rows) =>
+          rows.length === 0 ? Effect.succeed([]) : sql`SELECT * FROM project_knowledge_facts`,
+        ),
+      ),
+  };
+});
+
+const seedUserRows = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO orchestration_v2_projection_messages
+    (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+    VALUES ('kept', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01', '{"text":"keep me"}')`;
+  yield* sql`INSERT INTO peer_environment_links
+    (environment_id, secret_name, label, urls_json, access, linked_at, expires_at, fenced)
+    VALUES ('peer', 'secret', 'Box', '["https://box.example"]', 'auto', '2026-12-01', '2027-01-01', 1)`;
+});
 
 const seedPreview = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -245,6 +328,17 @@ describe("V2 preview upgrade", () => {
         [171, "WorkflowStepThreadIndex"],
         [172, "HomeWidgets"],
         [173, "HomeWidgetInlineWorkOutput"],
+        [174, "ActiveThreadGroupIndex"],
+        [175, "WebhookTaskDueIndex"],
+        [176, "GuestShareLookupIndex"],
+        [177, "RunUpdatedEventIndex"],
+        [178, "WorkflowRunsByWorkflowIndex"],
+        [179, "WorkflowExpiryIndexes"],
+        [180, "WorkflowRunningStepIndex"],
+        [181, "FreshContextRunIndex"],
+        [182, "WorkflowRunsParentWaitIndex"],
+        [183, "LiveRunForkIndex"],
+        [184, "ProjectSettledThreadsIndex"],
         ...federationManifest,
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -442,6 +536,17 @@ describe("V2 preview upgrade", () => {
         [171, "WorkflowStepThreadIndex"],
         [172, "HomeWidgets"],
         [173, "HomeWidgetInlineWorkOutput"],
+        [174, "ActiveThreadGroupIndex"],
+        [175, "WebhookTaskDueIndex"],
+        [176, "GuestShareLookupIndex"],
+        [177, "RunUpdatedEventIndex"],
+        [178, "WorkflowRunsByWorkflowIndex"],
+        [179, "WorkflowExpiryIndexes"],
+        [180, "WorkflowRunningStepIndex"],
+        [181, "FreshContextRunIndex"],
+        [182, "WorkflowRunsParentWaitIndex"],
+        [183, "LiveRunForkIndex"],
+        [184, "ProjectSettledThreadsIndex"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -453,7 +558,7 @@ describe("V2 preview upgrade", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         for (const through of [
-          102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149,
+          102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -498,7 +603,62 @@ describe("V2 preview upgrade", () => {
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect.each([121, 128, 143, 159])(
+  it.effect.each([
+    { source: "upstream", through: 149 },
+    { source: "upstream", through: 150 },
+    { source: "upstream", through: 155 },
+    { source: "upstream", through: 160 },
+    { source: "fork", through: 173 },
+  ] as const)(
+    "gives a $source database at $through the schema of a new one and keeps its rows",
+    ({ source, through }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const fresh = yield* runMigrations().pipe(
+          Effect.andThen(databaseSchema),
+          Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+        );
+        if (source === "upstream") yield* upstreamDatabase(through);
+        else {
+          yield* runMigrations({ toMigrationInclusive: through });
+          yield* sql`INSERT INTO project_knowledge_facts
+            (id, project_id, status, revision, content, entities_json, tags_json, kind, trust,
+             retrieval_count, created_at, updated_at, forgotten_at, sources_json, origin_json)
+            VALUES ('fact', 'project', 'saved', 1, 'keep this fact', '[]', '[]', 'note', 0.6, 0,
+              '2026-12-01', '2026-12-01', NULL, '[]', '{"kind":"user"}')`;
+        }
+        yield* seedUserRows;
+        const before = yield* userRows;
+        const receipts = yield* sql<{ readonly name: string; readonly created_at: string }>`
+          SELECT name, created_at FROM effect_sql_migrations WHERE migration_id >= 68`;
+
+        yield* runMigrations();
+
+        assert.deepStrictEqual(yield* databaseSchema, fresh);
+        assert.deepStrictEqual(yield* userRows, before);
+        const history = yield* sql<{
+          readonly id: number;
+          readonly name: string;
+          readonly created_at: string;
+        }>`SELECT migration_id AS id, name, created_at FROM effect_sql_migrations ORDER BY id`;
+        assert.deepStrictEqual(
+          history.map(({ id, name }) => [id, name] as const),
+          migrationManifest,
+        );
+        const appliedAt = new Map(history.map((row) => [row.name, row.created_at]));
+        for (const { name, created_at } of receipts) {
+          if (appliedAt.has(name)) assert.strictEqual(appliedAt.get(name), created_at, name);
+        }
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it("refuses an upstream database newer than the last reconciled migration", () => {
+    const next = [...upstreamHistory, { id: 161, name: "TimelineHistoryReadIndexes" }];
+    assert.isDefined(checkMigrationHistory(next).reason);
+  });
+
+  it.effect.each([121, 128, 143, 159, 173])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {

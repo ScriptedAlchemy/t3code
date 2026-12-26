@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -54,9 +54,10 @@ const threadSkillsAtom = Atom.family((key: string) => {
     const cwd =
       get(environmentThreadDetails.worktreePathAtom(ref)) ??
       get(projectAtomOrNone(environmentId, shell?.projectId))?.workspaceRoot;
-    const skills = resolveProviderSkillsForCwd(
+    const skills = resolveProviderMentionSkillsForCwd(
       provider,
       cwd,
+      get(serverEnvironment.skillMentionsAtom(environmentId)),
       get(serverEnvironment.configValueAtom(environmentId))?.pstackSkills,
     ).map(({ name, displayName, path }): MentionSkill => ({ name, displayName, path }));
     const previous = Option.getOrUndefined(get.self<ReadonlyArray<MentionSkill>>());

@@ -185,7 +185,7 @@ function ThreadFindView(props: { readonly threadId: ThreadId }) {
   });
   return (
     <div data-thread={props.threadId}>
-      <ThreadFindBar {...find.barProps} />
+      <ThreadFindBar {...find.barProps} stepRef={null} />
       <output aria-label="Active match">{find.timelineProps.activeFindMatch?.entryId}</output>
     </div>
   );

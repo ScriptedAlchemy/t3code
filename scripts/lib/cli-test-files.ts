@@ -36,9 +36,13 @@ export async function cliTestFiles(argv = process.argv, cwd = process.cwd()) {
   for (const filter of filters) {
     const file = NodePath.resolve(cwd, filter.replace(/^"(.*)"$/, "$1").replace(/:\d+$/, ""));
     if (!TEST_FILE.test(file)) return undefined;
-    const info = await NodeFSP.stat(file).catch(() => undefined);
-    if (!info?.isFile()) return undefined;
-    files.push(NodePath.relative(repoRoot, file).replaceAll("\\", "/"));
+    files.push(file);
   }
-  return files;
+  // Bound outstanding filesystem requests even when the entire suite is passed by name.
+  for (let index = 0; index < files.length; index += 16) {
+    const batch = files.slice(index, index + 16);
+    const stats = await Promise.all(batch.map((file) => NodeFSP.stat(file).catch(() => undefined)));
+    if (stats.some((info) => !info?.isFile())) return undefined;
+  }
+  return files.map((file) => NodePath.relative(repoRoot, file).replaceAll("\\", "/"));
 }

@@ -43,7 +43,7 @@ import { createRuntimeRequestFocusPort } from "../plugins/workspaceFocusPort";
 import { observeResize } from "~/lib/observeResize";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { TimelineMinimap } from "./TimelineMinimap";
+import { TimelineMinimap, type TimelineMinimapHandle } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ScrollToEndButton } from "./TimelineOverlays";
@@ -501,7 +501,9 @@ describe("MessagesTimeline work rows", () => {
         message(`Earlier context ${index}`, {}, `context-${index}`),
       ),
       message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+      // Two tools keep the long progress message folded so the heading is visible at the bottom.
       work("work-step", { runId, label: "Ran check", tone: "tool" }),
+      work("work-test", { runId, label: "Ran tests", tone: "tool" }),
       message("Done", { role: "assistant", runId }, "final"),
     ];
     await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
@@ -2879,6 +2881,47 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("git status");
   });
+});
+
+it("keeps the selected minimap turn on assistive activation without pointer coordinates", async () => {
+  const onSelect = rs.fn();
+  const items = Array.from({ length: 4 }, (_, index) => ({
+    id: `turn-${index}`,
+    rowIndex: index,
+    userText: `Prompt ${index + 1}`,
+    assistantText: null,
+  }));
+  const ref = createRef<TimelineMinimapHandle>();
+  await using screen = await render(
+    <div style={{ position: "relative", height: "240px", width: "200px" }}>
+      <TimelineMinimap
+        ref={ref}
+        hasPersistentGutter
+        hitStrip={{ left: 0, width: 24 }}
+        items={items}
+        stripMap={new Map()}
+        onWheel={() => {}}
+        onSelect={onSelect}
+      />
+    </div>,
+    { router: false },
+  );
+  const button = screen.container.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Jump to message"]',
+  )!;
+  await act(() => ref.current?.updatePosition({ currentIndex: 2, atEnd: false }));
+  await act(() => button.focus());
+  // The accessibility API dispatches activation with no pointer coordinates.
+  await act(() => button.click());
+  expect(onSelect).toHaveBeenLastCalledWith(items[2]);
+  expect(document.activeElement).toBe(button);
+  // Escape clears the preview but leaves focus here, so Enter and Space still pick a turn.
+  for (const key of ["{Enter}", " "]) {
+    onSelect.mockClear();
+    await pressKeys("{Escape}");
+    await pressKeys(key);
+    expect(onSelect).toHaveBeenLastCalledWith(items[2]);
+  }
 });
 
 it("restores timeline minimap interactivity after mouse release in a thread pop-out", async () => {

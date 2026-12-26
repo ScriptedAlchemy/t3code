@@ -208,9 +208,9 @@ rs.mock("../state/session", () => ({
 }));
 rs.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 rs.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
+rs.mock("../features/threads/useThreadChipIcons", () => ({ useThreadChipIcons: () => new Map() }));
 rs.mock("../state/entities", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
-  useThreadChipIcons: () => new Map(),
   useEnvironmentPreviewTunnelOff: () => false,
 }));
 rs.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));

@@ -91,6 +91,33 @@ describe("FileSaveCoordinator", () => {
     expect(persist).toHaveBeenLastCalledWith("latest");
   });
 
+  it("debounces edits made after a flush instead of writing each one immediately", async () => {
+    rs.useFakeTimers();
+    const inFlight = deferred();
+    const persist = rs
+      .fn<(contents: string) => Promise<AtomCommandResult<void, never>>>()
+      .mockReturnValueOnce(inFlight.promise)
+      .mockResolvedValue(AsyncResult.success(undefined));
+    const coordinator = new FileSaveCoordinator({
+      debounceMs: 500,
+      persist,
+      onPendingChange: rs.fn(),
+      onConfirmed: rs.fn(),
+    });
+
+    coordinator.change("first");
+    await rs.advanceTimersByTimeAsync(500);
+    coordinator.flush();
+    coordinator.change("typed after flush");
+    inFlight.resolve(AsyncResult.success(undefined));
+    await rs.advanceTimersByTimeAsync(0);
+    expect(persist).toHaveBeenCalledTimes(1);
+
+    await rs.advanceTimersByTimeAsync(500);
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenLastCalledWith("typed after flush");
+  });
+
   it("leaves the file pending when the latest write fails", async () => {
     rs.useFakeTimers();
     const onPendingChange = rs.fn();

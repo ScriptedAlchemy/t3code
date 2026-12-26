@@ -639,8 +639,6 @@
     ["free"],
     " onde o T3 Code guarda seus dados e worktrees. Os agentes falham quando ele enche. Remova os worktrees de que você não precisa mais."
   ],
-  "79c1175191d93fb9": "O trabalho espera por uma CPU livre a maior parte do tempo, então agentes e builds ficam lentos.",
-  "a6932d527b6e3772": "O trabalho espera por leituras e gravações no disco a maior parte do tempo, então os agentes ficam lentos.",
   "8331636ba4228be0": [["agent"], " (compartilhado)"],
   "c1063e828b48acfd": "Não foi possível forçar a parada do agente",
   "64fc680292b5ee66": "Forçar a parada do agente?",
@@ -3745,8 +3743,6 @@
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "00dc6c25d399e444": "Não foi possível parar o agente",
   "c0ba1ec68e4e3faf": "Comando",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Tarefa em segundo plano",
   "d5fc26bc0e251a53": "Nada em execução em segundo plano.",
   "52dc93a40982a2a0": "Não foi possível atualizar a thread",
   "2ac326714c36ea39": "Parar",
@@ -7232,7 +7228,6 @@
   "fa8574804caba656": ["Dormindo em ", ["step"]],
   "2f83677044ff3a39": ["Na fila de ", ["pool"]],
   "9857884318f5d36c": ["Executa ", ["run"]],
-  "b587ba15d20394a8": [["count"], " execuções em andamento"],
   "6826ad7049c1da32": "Aguardando",
   "3f4c4394275ba960": ["Aguardando ", ["step"]],
   "96e261ec462ae465": "Concluída",
@@ -8624,7 +8619,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " e ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " e ", ["last"]],
   "645318050ff9cf71": "Raciocínio",
   "fa44b4c161a9e427": ["Raciocínio (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -14949,5 +14943,25 @@
   ],
   "d4c04d023c4ba0cf": "Sessões de prévia",
   "00ea67059da272e6": "Enviado ao site, mas pode não ter sido aceito",
-  "b6952d8be39e8550": "Quando o contexto de uma thread do Codex atinge o limite, continua em uma nova conversa criada a partir de resumos e das mensagens mais recentes. Requer um plugin que forneça resumos."
+  "b6952d8be39e8550": "Quando o contexto de uma thread do Codex atinge o limite, continua em uma nova conversa criada a partir de resumos e das mensagens mais recentes. Requer um plugin que forneça resumos.",
+  "5941295d99a5750d": ["Espera por E/S de disco em ", ["count"], " máquinas"],
+  "761dcc4ab9495a43": "Espera por E/S de disco",
+  "7a223883fd320bba": ["Espera por E/S de disco em ", ["name"]],
+  "a2ef71d438eccb33": "Algumas tarefas aguardam uma CPU livre.",
+  "17fa2f20e4ca5c3f": "Algumas tarefas aguardam a conclusão de leituras ou gravações em disco.",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução em andamento"],
+        "other": [["count"], " execuções em andamento"]
+      }
+    ]
+  ],
+  "0a0aefcbfebac904": [["hop"], " · Falhou"],
+  "1200e62a6d540c14": [["hop"], " · Não verificado"],
+  "35191466396e93e0": ["+", ["percent"], "% agora"],
+  "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
 }

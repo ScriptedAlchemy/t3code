@@ -83,12 +83,13 @@ const makeCloudSpeech = (overrides: Partial<CloudSpeech.CloudSpeech["Service"]> 
     CloudSpeech.CloudSpeech.of({
       synthesisModels: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
       stream: () => Stream.empty,
-      configured: Effect.succeed({
-        openai: false,
-        xai: false,
-        openrouter: false,
-        elevenlabs: false,
-      }),
+      configured: () =>
+        Effect.succeed({
+          openai: false,
+          xai: false,
+          openrouter: false,
+          elevenlabs: false,
+        }),
       models: Effect.succeed([]),
       setKey: () => Effect.void,
       transcribe: () => Effect.succeed(""),
@@ -374,6 +375,7 @@ effectIt.effect(
         AuthOrchestrationOperateScope,
         AuthSettingsWriteScope,
       ]);
+      const configured = rs.fn();
       const save = rs.fn();
       const transcribe = rs.fn();
       const linkSynthesis = rs.fn();
@@ -397,7 +399,11 @@ effectIt.effect(
         makeVoiceRoutes({
           auth: principalWith(scopes),
           cloud: {
-            configured: Effect.sync(() => ({ openai: stored, xai: false })),
+            configured: (warm) =>
+              Effect.sync(() => {
+                configured(warm);
+                return { openai: stored, xai: false };
+              }),
             models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
             setKey: (provider, key) =>
               Effect.sync(() => {
@@ -464,6 +470,10 @@ effectIt.effect(
         openai: true,
         xai: false,
       });
+      expect(configured).toHaveBeenLastCalledWith(undefined);
+      const warmKeys = yield* call("keys?warm=openrouter");
+      expect(warmKeys.status).toBe(200);
+      expect(configured).toHaveBeenLastCalledWith("openrouter");
       const setReference = (key: unknown) =>
         call("xai/key", {
           method: "POST",

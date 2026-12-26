@@ -7,11 +7,6 @@ import { createRoot } from "react-dom/client";
 import { expect, it, rs } from "@rstest/core";
 
 rs.mock("react-native", () => ({ Alert: { alert: rs.fn() } }));
-rs.mock("../../native/ProjectChipIconImages", () => ({
-  projectGlyphImageAtom: rs.fn(),
-  projectGlyphKey: rs.fn(),
-}));
-rs.mock("../../state/assets", () => ({ projectFaviconUrlAtom: rs.fn() }));
 rs.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 rs.mock("../../state/projects", () => ({ environmentProjects: {} }));
 rs.mock("../../state/threads", () => {

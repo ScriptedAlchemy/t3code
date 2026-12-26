@@ -1,3 +1,4 @@
+import { isCompactionCommandMessage } from "@t3tools/contracts";
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ConversationMessage,
@@ -379,8 +380,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       input.refreshSources === undefined || uniqueMessages.length === 0
         ? uniqueMessages
         : yield* input.refreshSources(uniqueMessages);
+    // Quoting breaks the command match, so classify first. A record stored without the flag may
+    // have lost its attachments, so it keeps its place as an instruction.
     const messages = attributedMessages.map((message) => ({
       ...message,
+      ...(isCompactionCommandMessage(message)
+        ? { compactionCommand: message.compactionCommand === true }
+        : {}),
       text: quoteSlashCommands(conversationEvidenceText(message.text)),
     }));
     const oldContext = pending

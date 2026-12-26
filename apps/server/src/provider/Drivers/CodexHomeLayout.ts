@@ -72,6 +72,7 @@ const CODEX_OVERLAY_POLICY: OverlayPolicy = {
       name,
       adopt: REPLACEABLE_SHARED_RUNTIME_ENTRIES.get(name) ?? { _tag: "Conflict" },
       ensureDirectory: KNOWN_SHARED_DIRECTORIES.has(name),
+      localOnWindows: !KNOWN_SHARED_DIRECTORIES.has(name),
     })),
   mustBeReal: ["auth.json"],
   // auth.lock guards the shadow home's private auth.json.
