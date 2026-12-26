@@ -1621,7 +1621,11 @@ describe("handoff delivery", () => {
         let durable: OrchestrationV2ContextHandoff = {
           ...handoff,
           id: ContextHandoffId.make("handoff:redeliver"),
-          summaryText: "Coverage.",
+          summaryText: [
+            "Coverage.",
+            "Replaced earlier spans with summary:1; read one with t3_conversation_summary_expand.",
+            "Some omitted items have conversation summaries; read one with t3_conversation_summary_expand.",
+          ].join("\n"),
           history: { messages: history, coverage: "Coverage.", omittedItems: 0 },
         };
         const deliver = (pluginId: string, covered: ReadonlyArray<TurnItemId>, nativeId: string) =>

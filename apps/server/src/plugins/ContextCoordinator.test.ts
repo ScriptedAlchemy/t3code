@@ -1443,7 +1443,7 @@ describe("handoff summaries", () => {
     isolated(
       Effect.gen(function* () {
         yield* seedTransitionHistory;
-        const { coordinator } = yield* boot([
+        const { coordinator, close } = yield* boot([
           { pluginId: "example/memory", summarizeHandoff: cite },
         ]);
         const [offer] = yield* coordinator.summarizeHandoff(summaryInput);
@@ -1453,6 +1453,10 @@ describe("handoff summaries", () => {
         yield* appendThreadEvent(threadId, "message.updated");
         yield* appendThreadEvent(threadId, "context-handoff.updated");
         expect(yield* offer.isCurrent).toBe(false);
+        // A context restart needs a plugin that is running, not one that is only enabled.
+        expect(yield* coordinator.hasHandoffSummaries).toBe(true);
+        yield* close("example/memory");
+        expect(yield* coordinator.hasHandoffSummaries).toBe(false);
       }),
     ),
   );
