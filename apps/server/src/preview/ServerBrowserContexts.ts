@@ -5,7 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Browser, BrowserContext, BrowserType, CDPSession, Page } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType, CDPSession } from "playwright-core";
 
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 
@@ -135,37 +135,48 @@ export const presentAsChrome = async (
   if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
 };
 
+const DENIED_ORIGIN_PERMISSIONS = [
+  "clipboard-read",
+  "clipboard-write",
+  "geolocation",
+  "notifications",
+  "camera",
+  "microphone",
+  "loopback-network",
+];
+
 const previewPermissions = new WeakMap<BrowserContext, Promise<void>>();
 
 /**
- * Chromium drops a context's overrides when the session that set them detaches, and a later grant
- * replaces the whole set, so one context-long session grants both at once. Loopback only, as on
- * desktop: Playwright's `local-network-access` would also grant LAN, which the desktop denies.
+ * Chromium clears all overrides when a session that set one detaches. Keep grants and denials
+ * on the same session until the context closes. Grant first because it replaces the whole set.
+ * Playwright's `local-network-access` would also grant LAN access, which the desktop denies.
  */
-export const grantPreviewPermissions = (context: BrowserContext, page: Page) => {
+export const grantPreviewPermissions = (
+  context: BrowserContext,
+  pageSession: CDPSession,
+  deniedOrigins: ReadonlyArray<string>,
+) => {
   let granted = previewPermissions.get(context);
   if (!granted) {
-    granted = setPreviewPermissions(context, page);
+    granted = setPreviewPermissions(context, pageSession, deniedOrigins);
     previewPermissions.set(context, granted);
     void granted.catch(() => previewPermissions.delete(context));
   }
   return granted;
 };
 
-const pageBrowserContextId = async (context: BrowserContext, page: Page) => {
-  const pageSession = await context.newCDPSession(page);
-  try {
-    const { targetInfo } = await pageSession.send("Target.getTargetInfo");
-    return targetInfo.browserContextId;
-  } finally {
-    await pageSession.detach().catch(constVoid);
-  }
-};
-
-const setPreviewPermissions = async (context: BrowserContext, page: Page) => {
+const setPreviewPermissions = async (
+  context: BrowserContext,
+  pageSession: CDPSession,
+  deniedOrigins: ReadonlyArray<string>,
+) => {
   const browser = context.browser();
   if (!browser) throw new Error("The preview context has no browser.");
-  const browserContextId = await pageBrowserContextId(context, page);
+  const { targetInfo } = await pageSession.send("Target.getTargetInfo");
+  const scope = targetInfo.browserContextId
+    ? { browserContextId: targetInfo.browserContextId }
+    : {};
   // Registered before the session exists, so a close during its creation still detaches it.
   let session: CDPSession | undefined;
   let closed = false;
@@ -178,9 +189,21 @@ const setPreviewPermissions = async (context: BrowserContext, page: Page) => {
   try {
     if (closed) throw new Error("The preview context closed.");
     await created.send("Browser.grantPermissions", {
-      ...(browserContextId ? { browserContextId } : {}),
+      ...scope,
       permissions: ["clipboardSanitizedWrite", "loopbackNetwork"],
     });
+    await Promise.all(
+      deniedOrigins.flatMap((origin) =>
+        DENIED_ORIGIN_PERMISSIONS.map((name) =>
+          created.send("Browser.setPermission", {
+            ...scope,
+            permission: { name },
+            setting: "denied",
+            origin,
+          }),
+        ),
+      ),
+    );
   } catch (cause) {
     await created.detach().catch(constVoid);
     throw cause;

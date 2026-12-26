@@ -124,7 +124,6 @@ interface ServerBrowserContextsFactory {
   readonly create: (
     options: ConstructorParameters<typeof ServerBrowserContexts>[0],
   ) => ServerBrowserContextsLike;
-  readonly grantPreviewPermissions: typeof grantPreviewPermissions;
   readonly presentAsChrome: typeof presentAsChrome;
 }
 
@@ -133,7 +132,6 @@ export const ServerBrowserContextsProvider = Context.Reference<ServerBrowserCont
   {
     defaultValue: () => ({
       create: (options) => new ServerBrowserContexts(options),
-      grantPreviewPermissions,
       presentAsChrome,
     }),
   },
@@ -627,16 +625,6 @@ const titleChange = (reported: string) =>
 const CLIPBOARD_WORLD = "t3-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
 const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
-
-const DENIED_ORIGIN_PERMISSIONS = [
-  "clipboard-read",
-  "clipboard-write",
-  "geolocation",
-  "notifications",
-  "camera",
-  "microphone",
-  "loopback-network",
-];
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -1336,9 +1324,9 @@ const make = Effect.gen(function* () {
     if (!desktop) await prepareContext(context);
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
-    if (!desktop && !originPolicy.unavailable)
-      await contextsProvider.grantPreviewPermissions(context, page);
     const cdp = await context.newCDPSession(page);
+    if (!desktop && !originPolicy.unavailable)
+      await grantPreviewPermissions(context, cdp, originPolicy.origins);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
     const control = new SessionControl(snapshot.automationOwner ?? null, () =>
@@ -1423,7 +1411,11 @@ const make = Effect.gen(function* () {
       handleAuthRequests: !desktop,
       ...(!desktop && originPolicy.active ? { blocks: originPolicy.denies } : {}),
     });
-    if (!desktop && originPolicy.active) await enforceOriginPolicy(context, cdp);
+    if (!desktop && originPolicy.active) {
+      // A service worker could otherwise answer a blocked navigation before interception.
+      await cdp.send("Network.enable");
+      await cdp.send("Network.setBypassServiceWorker", { bypass: true });
+    }
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -1920,38 +1912,6 @@ const make = Effect.gen(function* () {
     });
     contextPreparation.set(context, preparation);
     return preparation;
-  };
-
-  const permissionDenials = new WeakMap<BrowserContext, Promise<void>>();
-  /** Fetch blocks the navigations; this keeps service workers from answering them and denied origins from permissions. */
-  const enforceOriginPolicy = async (context: BrowserContext, cdp: CDPSession) => {
-    // Bypassing needs the session's Network domain; it holds for every later document in the tab.
-    await cdp.send("Network.enable");
-    await cdp.send("Network.setBypassServiceWorker", { bypass: true });
-    const existing = permissionDenials.get(context);
-    if (existing) return existing;
-    const denials = (async () => {
-      const { targetInfo } = await cdp.send("Target.getTargetInfo");
-      await Promise.all(
-        originPolicy.origins.flatMap((origin) =>
-          DENIED_ORIGIN_PERMISSIONS.map((name) =>
-            cdp.send("Browser.setPermission", {
-              permission: { name },
-              setting: "denied",
-              origin,
-              ...(targetInfo.browserContextId === undefined
-                ? {}
-                : { browserContextId: targetInfo.browserContextId }),
-            }),
-          ),
-        ),
-      );
-    })().catch((error: unknown) => {
-      permissionDenials.delete(context);
-      throw error;
-    });
-    permissionDenials.set(context, denials);
-    return denials;
   };
 
   const recordCopies = async (cdp: CDPSession) => {
