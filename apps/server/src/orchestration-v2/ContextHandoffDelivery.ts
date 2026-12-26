@@ -230,6 +230,21 @@ const renderPluginSummary = (summary: PluginHandoffSummary): PluginHandoffSummar
   };
 };
 
+/** The plugins whose summaries rest on sources that changed since they answered. */
+export const changedSummaryPlugins = Effect.fnUntraced(function* (
+  summaries: ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary>,
+) {
+  // Summaries from one answer share one check.
+  const checks = new Map(
+    summaries.flatMap((summary) =>
+      "unavailable" in summary ? [] : [[summary.isCurrent, summary.pluginId] as const],
+    ),
+  );
+  const changed: string[] = [];
+  for (const [isCurrent, pluginId] of checks) if (!(yield* isCurrent)) changed.push(pluginId);
+  return changed;
+});
+
 function withoutHandoffReceipt(summaryText: string): string {
   return summaryText
     .split("\n")
@@ -560,11 +575,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         { discard: true },
       );
     const checkPluginSummaries = Effect.gen(function* () {
-      // Summaries from one answer share one check.
-      const checks = new Map(chosen.map(({ isCurrent, pluginId }) => [isCurrent, pluginId]));
-      const stalePluginIds: string[] = [];
-      for (const [isCurrent, pluginId] of checks)
-        if (!(yield* isCurrent)) stalePluginIds.push(pluginId);
+      const stalePluginIds = yield* changedSummaryPlugins(chosen);
       if (stalePluginIds.length > 0)
         return yield* new ContextHandoffEvidenceChangedError({ stalePluginIds });
     });

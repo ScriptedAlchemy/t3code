@@ -17,8 +17,10 @@ names a plugin whose summary was left out because it did not fit.
 Plugins answer one after another, and `collect` runs after them, so a source can change after its
 plugin answered. The transaction that admits the prompt checks the sources of every plugin summary
 again and leaves a changed one out. It compares sources, not text, because a plugin may word the
-same summary differently on each call. It also ignores the handoff records the host writes on the
-turn's own thread in between; counting them would make every summary drawn from that thread stale.
+same summary differently on each call. It also ignores what the host writes on the turn's own thread
+to start the turn: provider session, provider thread, handoff and transfer records, and the lifecycle
+of the run that starts. Counting them would make every summary drawn from that thread stale. Messages
+and any other run's state still count, so an edit or a rollback leaves the summary out.
 Only reads made through the host can be checked, so a plugin that keeps erased text in its own
 memory can still offer it.
 
@@ -45,6 +47,11 @@ also makes the turn right after a restart ineligible. Restarts are refused, neve
 continues natively on any gap (an older item delivered neither verbatim nor beneath a summary),
 background work, a control message, a restart continuation, or a group discussion. It needs an
 installed plugin that supplies summaries; without one the thread keeps its native conversation.
+The fresh conversation gets the same answer that approved the restart, because a second answer could
+be worse once the old conversation is gone. The write that gives up the old conversation checks the
+sources of that answer, and a change calls the restart off. After that write only a plugin whose
+sources changed is asked again. The answer is held in memory, so a start retried after a server
+restart asks again.
 Native forks and threads held by another client never reach the check, because the fork path returns
 first and the resume that precedes it fails. Codex is the only driver for now. A replacement
 conversation, from a restart or a recovery, gets the 64,000-byte ceiling at preparation and

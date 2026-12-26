@@ -105,10 +105,13 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { transitionCoverage } from "./ContextSessionTransition.ts";
 import { contextRestartDue, contextRestartRefusal } from "./ContextRestart.ts";
 import {
+  changedSummaryPlugins,
   ContextHandoffEvidenceChangedError,
   deliverContextHandoffs,
   formatHistoricalSummary,
   isSlashCommandMessage,
+  type MissingHandoffSummary,
+  type PluginHandoffSummary,
   refreshHistoricalMessageSources,
   sameContextMessage,
   scheduledResponseContext,
@@ -2291,30 +2294,40 @@ export const layer: Layer.Layer<
         };
       };
       const stalePluginIds = new Set<string>();
+      // The answers a replacement session was approved with. Asking again could get a worse one
+      // after the old session is gone, so only a plugin whose sources changed is asked again.
+      let approvedSummaries: ReadonlyArray<PluginHandoffSummary | MissingHandoffSummary> = [];
       const summariesFor = (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>) => ({
-        pluginSummaries: (itemIds: ReadonlySet<string>) =>
-          Option.isNone(featureContext)
-            ? Effect.succeed([])
-            : featureContext.value.summarizeHandoff({
-                turn: {
-                  threadId,
-                  projectId: projection.thread.projectId,
-                  runId,
-                  attemptId: attempt.id,
-                  messageId: message.id,
-                  providerThreadId: providerThread.id,
-                  phase: "start",
-                  text: message.text,
-                },
-                itemIds,
-                stalePluginIds,
-                threadIds: new Set(
-                  handoffs.flatMap((handoff) => [
-                    handoff.threadId,
-                    ...(handoff.history?.messages ?? []).map((item) => item.threadId),
-                  ]),
-                ),
-              }),
+        pluginSummaries: Effect.fn("ProviderTurnStartService.pluginSummaries")(function* (
+          itemIds: ReadonlySet<string>,
+        ) {
+          if (Option.isNone(featureContext)) return [];
+          const approved = approvedSummaries;
+          const changed = new Set(yield* changedSummaryPlugins(approved));
+          if (approved.length > 0 && changed.size === 0) return approved;
+          const answers = yield* featureContext.value.summarizeHandoff({
+            turn: {
+              threadId,
+              projectId: projection.thread.projectId,
+              runId,
+              attemptId: attempt.id,
+              messageId: message.id,
+              providerThreadId: providerThread.id,
+              phase: "start",
+              text: message.text,
+            },
+            itemIds,
+            stalePluginIds,
+            ...(approved.length > 0 && { pluginIds: changed }),
+            threadIds: new Set(
+              handoffs.flatMap((handoff) => [
+                handoff.threadId,
+                ...(handoff.history?.messages ?? []).map((item) => item.threadId),
+              ]),
+            ),
+          });
+          return [...approved.filter(({ pluginId }) => !changed.has(pluginId)), ...answers];
+        }),
       });
       /** The context restart this turn is large enough for, or undefined. */
       const dueContextRestart = Effect.gen(function* () {
@@ -3223,6 +3236,8 @@ export const layer: Layer.Layer<
               handoff.coveredRunOrdinals.to !== transition.coverage.throughRunOrdinal)
           )
             return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          let answers: typeof approvedSummaries = [];
+          const { pluginSummaries } = summariesFor(withRecoveryHandoff(handoff));
           const freshDelivery = yield* deliverContextHandoffs({
             ...(transition === undefined ? {} : { transitionSummary: transition.summary }),
             refreshSources,
@@ -3230,7 +3245,14 @@ export const layer: Layer.Layer<
             providerThread: freshThread,
             budget: freshContext.budget,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
-            ...summariesFor(withRecoveryHandoff(handoff)),
+            pluginSummaries: (itemIds) =>
+              pluginSummaries(itemIds).pipe(
+                Effect.tap((offers) =>
+                  Effect.sync(() => {
+                    answers = offers;
+                  }),
+                ),
+              ),
             persist: () => Effect.void,
           }).pipe(
             Effect.asSome,
@@ -3264,6 +3286,7 @@ export const layer: Layer.Layer<
           } else if (pendingBackgroundWork) {
             return yield* failForPendingWork;
           }
+          approvedSummaries = answers;
         }
         resumedHandoffContext = undefined;
         resumedRetryHandoff = undefined;
@@ -3311,11 +3334,21 @@ export const layer: Layer.Layer<
         if (
           providerThread.nativeHistory?.replacing !== nativeHistory?.replacing ||
           providerThread.status !== "error" ||
-          transitionRecords !== undefined
+          transitionRecords !== undefined ||
+          contextRestart !== undefined
         ) {
           const abandonedAt = yield* DateTime.now;
           const abandoned = yield* eventSink.writeIfRunCurrent({
             ...transitionGuard(),
+            ...(contextRestart !== undefined && {
+              contextTransition: {
+                isCurrent: Effect.map(
+                  changedSummaryPlugins(approvedSummaries),
+                  (changed) => changed.length === 0,
+                ),
+                isGenerationCurrent: () => true,
+              },
+            }),
             threadId: projection.thread.id,
             runId: run.id,
             activeAttemptId: attempt.id,
@@ -3341,6 +3374,21 @@ export const layer: Layer.Layer<
           if (!abandoned.committed) {
             if (transition && (yield* isCurrentAttemptInStatus("starting")))
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            // The old session is still intact, so a restart whose summaries changed is called off.
+            if (
+              contextRestart !== undefined &&
+              resumed._tag === "Success" &&
+              (yield* isCurrentAttemptInStatus("starting"))
+            ) {
+              yield* Effect.logDebug("Continuing a large provider conversation", {
+                providerThreadId: providerThread.id,
+                runId,
+                refusal: "summaries_changed",
+              });
+              contextRestart = undefined;
+              approvedSummaries = [];
+              return resumed.success;
+            }
             return undefined;
           }
           transitionSequence = abandoned.storedEvents.at(-1)?.sequence;
