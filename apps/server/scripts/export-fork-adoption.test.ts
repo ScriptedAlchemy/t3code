@@ -62,6 +62,22 @@ const fixture = Effect.fn("forkAdoptionFixture")(function* () {
   yield* Effect.gen(function* () {
     yield* runMigrations({ toMigrationInclusive: 159 });
     const sql = yield* SqlClient.SqlClient;
+    // Migration 153 calls today's trigger builder. The reviewed forks predate migration 204,
+    // when the thread search triggers still ran on every update.
+    for (const action of ["exclude", "include"]) {
+      const name = `orchestration_v2_message_search_thread_${action}`;
+      const [trigger] = yield* sql<{ sql: string }>`
+        SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ${name}
+      `;
+      assert.isDefined(trigger);
+      yield* sql`DROP TRIGGER ${sql(name)}`;
+      yield* sql.unsafe(
+        trigger.sql.replace(
+          "AFTER UPDATE OF deleted_at, archived_at, payload_json ON",
+          "AFTER UPDATE ON",
+        ),
+      );
+    }
     yield* sql`INSERT INTO projection_projects
       (project_id, title, workspace_root, scripts_json, created_at, updated_at)
       VALUES ('project', 'Same', '/first', '[]', 'now', 'now'),
