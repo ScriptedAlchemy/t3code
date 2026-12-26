@@ -67,10 +67,12 @@ class ScanWorkflowsTests(unittest.TestCase):
         """), [])
 
     def test_macbook_requires_the_owner_and_same_repository_code(self):
-        selector = "${{ " + labels.OWNER_MAC + " }}"
-        self.assertEqual(self.scan("build.yml", f"runs-on: {selector}\n"), [])
+        for selector in labels.OWNER_MACS:
+            self.assertEqual(self.scan("build.yml", f"runs-on: ${{{{ {selector} }}}}\n"), [])
+        selector = "${{ " + labels.OWNER_MACS[0] + " }}"
         for runner in (
             "macbook-pro",
+            "macbook-pro-small",
             "[MacBook-Pro]",
             selector.replace("github.repository == 'ScriptedAlchemy/t3code'", "true"),
             selector.replace("github.actor_id == github.repository_owner_id", "true"),

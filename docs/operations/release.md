@@ -64,7 +64,8 @@ the version.
 `fork-release.yml` packages macOS, Windows, and Linux for x64 and arm64.
 In `ScriptedAlchemy/t3code`, owner-triggered Apple silicon builds use the
 `macbook-pro` runner. PR validation also requires the owner's PR from this
-repository. Intel builds run on `macos-26-intel`. Other forks use GitHub-hosted
+repository. It uses `macbook-pro-small`, a virtual machine on the same Mac that
+runs two short jobs at a time and holds no signing keys. Intel builds run on `macos-26-intel`. Other forks use GitHub-hosted
 runners. A push to `main` requests a `v<version>-nightly.<date>.<run>`
 prerelease in the fork. The running release finishes while newer pushes replace
 the pending run. The bundled updater follows that repository's Nightly feed.
