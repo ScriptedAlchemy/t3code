@@ -2526,6 +2526,28 @@ describe("deleted thread worktrees", () => {
     ),
   );
 
+  it.live("says a worktree was kept because its recorded branch ref is missing", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree, command, setThreads, setDeletedThreads } =
+          yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeAfterDays: null,
+            worktreeOnDelete: true,
+          });
+        const branch = (yield* command(worktree, ["symbolic-ref", "HEAD"])).stdout.trim();
+        setThreads([]);
+        setDeletedThreads([parent(worktree)]);
+        yield* command(worktree, ["update-ref", "-d", branch]);
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Branch ref is missing",
+        });
+        expect(yield* fs.exists(worktree)).toBe(true);
+      }),
+    ),
+  );
+
   it.live("keeps a deleted owner's worktree while only its reflog holds a commit", () =>
     runCleanupTest(
       Effect.gen(function* () {
