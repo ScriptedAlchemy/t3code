@@ -674,11 +674,17 @@ export const layer = Layer.effect(
             yield* sql`INSERT OR IGNORE INTO plugin_context_erased_threads VALUES (${event.threadId})`;
             const rows =
               yield* sql<DeliveryRow>`SELECT * FROM plugin_context_deliveries WHERE thread_id = ${event.threadId}`;
+            // One call erases a source from every delivery in its scope, and turns repeat sources.
+            const erased = new Set<string>();
             for (const row of rows) {
               const request = decodeRequest(row.request_json);
               for (const entry of decodePlan(row.plan_json)) {
-                for (const item of entry.items)
+                for (const item of entry.items) {
+                  const key = canonicalJson([request.scope, entry.pluginId, item.sourceId]);
+                  if (erased.has(key)) continue;
+                  erased.add(key);
                   yield* eraseSource(request.scope, entry.pluginId, item.sourceId);
+                }
               }
               yield* sql`UPDATE plugin_context_deliveries SET request_json = ${canonicalJson({ ...request, text: "" })}
                 WHERE delivery_id = ${row.delivery_id}`;
