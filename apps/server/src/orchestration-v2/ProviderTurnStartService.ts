@@ -2029,7 +2029,16 @@ export const layer: Layer.Layer<
       const initialNativeThreadId = brokenNativeThread
         ? undefined
         : providerThread.nativeThreadRef?.nativeId;
-      const fullTurnRecords = yield* Effect.cached(withFullTurnRecords(projection));
+      // Cached for the whole turn, so it must not hold the handoffs.
+      const fullTurnRecords = yield* Effect.cached(
+        withFullTurnRecords({
+          thread: projection.thread,
+          runs: projection.runs,
+          attempts: projection.attempts,
+          providerTurns: projection.providerTurns,
+          omittedCompletedRuns: projection.omittedCompletedRuns,
+        }),
+      );
       const deliveredHere = (turn: OrchestrationV2ThreadProjection["providerTurns"][number]) =>
         turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn);
       const hasDeliveredTurn = projection.providerTurns.some(deliveredHere);
@@ -2581,10 +2590,13 @@ export const layer: Layer.Layer<
         );
         const nativeContextEstimate = Effect.gen(function* () {
           if (!sameNativeThread) return 0;
-          const { estimate } = nativeContextHistory(yield* fullTurnRecords, {
-            ...loadedProviderThread,
-            id: providerThread.id,
-          });
+          const { estimate } = nativeContextHistory(
+            { ...projection, ...(yield* fullTurnRecords) },
+            {
+              ...loadedProviderThread,
+              id: providerThread.id,
+            },
+          );
           const delivered = estimate([]);
           return (
             delivered +
@@ -3610,7 +3622,7 @@ export const layer: Layer.Layer<
               text: message.text,
             };
             if (
-              !transitionCoverage(yield* fullTurnRecords, turn) ||
+              !transitionCoverage({ ...projection, ...(yield* fullTurnRecords) }, turn) ||
               (yield* hasPendingWork(resumed.success))
             )
               return resumed.success;
@@ -4965,6 +4977,8 @@ export const layer: Layer.Layer<
             // Provider startup and its one native-session retry are done. Event consumers
             // can outlive the turn and only need the handoffs that were actually offered.
             projection = { ...projection, contextHandoffs: [] };
+            storedHandoffBodies.clear();
+            resumedHandoffContext = undefined;
           }),
         ),
       );

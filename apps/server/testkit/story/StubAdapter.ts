@@ -34,6 +34,8 @@ export interface StoryProviderConfig {
   };
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
+  /** Offers a prompt before its scripted start, so an unanswered start may already have it. */
+  readonly offersPromptFirst?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
@@ -241,6 +243,8 @@ export const make = (input: {
           : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
+          const offer = turn.onPromptOffer ?? Effect.void;
+          if (input.config.offersPromptFirst) yield* offer;
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
@@ -256,7 +260,7 @@ export const make = (input: {
             ),
             raw: turn,
           });
-          yield* turn.onPromptOffer ?? Effect.void;
+          if (!input.config.offersPromptFirst) yield* offer;
           rememberTurn(turn, startedAt);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {

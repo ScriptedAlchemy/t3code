@@ -401,6 +401,7 @@ describe("Regressions: Restart Continuation", () => {
         codex: {
           driver: "codex",
           scriptEnsureThread: true,
+          offersPromptFirst: true,
           get continuationKey() {
             return home;
           },

@@ -2523,9 +2523,12 @@ export const layer: Layer.Layer<
           .consumeProviderEvents(
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
-              Stream.tap(() => Queue.offer(eventArrivals, undefined)),
               // Preserve provider chunks so an idle tick cannot split a final message from its turn item.
-              Stream.mapArrayEffect((events) => Effect.forEach(events, withMessageMediaSizes)),
+              Stream.mapArrayEffect((events) =>
+                Queue.offer(eventArrivals, undefined).pipe(
+                  Effect.andThen(Effect.forEach(events, withMessageMediaSizes)),
+                ),
+              ),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
