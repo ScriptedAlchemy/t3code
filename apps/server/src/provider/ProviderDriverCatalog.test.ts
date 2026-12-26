@@ -20,13 +20,23 @@ const driverKinds = [
   "cursor",
   "fx",
   "opencode",
+  "githubCopilot",
   "antigravity",
   "kiro",
   "pi",
   "muse",
   "acpRegistry",
 ];
-const usageKinds = ["claudeAgent", "codex", "pi", "opencode", "muse", "antigravity", "cursor"];
+const usageKinds = [
+  "claudeAgent",
+  "codex",
+  "pi",
+  "githubCopilot",
+  "opencode",
+  "muse",
+  "antigravity",
+  "cursor",
+];
 
 describe("ProviderDriverCatalog", () => {
   it.effect.each([

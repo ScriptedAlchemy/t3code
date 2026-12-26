@@ -232,9 +232,6 @@ const codexInstallation: ProviderInstallState = {
 };
 
 describe("Codex runtime path", () => {
-  const binaryPathInput = (screen: Screen) =>
-    screen.container.querySelector<HTMLInputElement>('[aria-label="Codex binary path"]');
-
   function prepareRuntimePath() {
     resetSetup();
     setup.installation = {
@@ -256,6 +253,8 @@ describe("Codex runtime path", () => {
         provider={codexProvider}
       />,
     );
-    expect(binaryPathInput(screen)?.value).toBe("/managed/codex/bin/codex");
+    await expect
+      .element(screen.getByText("/managed/codex/bin/codex", { exact: true }))
+      .toBeVisible();
   });
 });

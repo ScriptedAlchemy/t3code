@@ -336,7 +336,10 @@ describe("provider plugin loading", () => {
       expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(driverKinds);
       expect(catalog.usageDrivers.map(({ driverKind }) => driverKind)).toEqual(usageKinds);
       expect(catalog.drivers[2]?.metadata.displayName).toBe("Federated Grok");
-      expect(catalog.usageDrivers[6]?.metadata.displayName).toBe("Federated Grok");
+      expect(
+        catalog.usageDrivers.find((driver) => driver.driverKind === CursorDriver.driverKind)
+          ?.metadata.displayName,
+      ).toBe("Federated Grok");
     }),
   );
 
