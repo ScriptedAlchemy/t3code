@@ -6,6 +6,10 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import type { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
+import {
+  DEFERRED_COMMAND_MESSAGE_CONDITION,
+  JAVASCRIPT_TRIM_WHITESPACE,
+} from "./deferredCommandMessage.ts";
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./ProjectionStore.ts";
 import { DEFERRED_WORK_ITEM_TYPES } from "./threadHistoryPaging.ts";
 import { expireToolItemOutput } from "./toolItemStorage.ts";
@@ -92,9 +96,15 @@ export const makeStepRetention = (
           WHERE finished.thread_id = target.thread_id AND finished.ordinal >= target.ordinal
             AND finished.status = 'completed'
             AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_messages AS prompt
-              WHERE prompt.message_id = json_extract(finished.payload_json, '$.userMessageId')
-                AND ltrim(json_extract(prompt.payload_json, '$.text')) LIKE '/%'
+              -- Match isSlashCommandMessage. Only a slash in the first word denotes a path.
+              SELECT 1 FROM (
+                SELECT substr(trim(json_extract(prompt.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}), 2) AS tail
+                FROM orchestration_v2_projection_messages AS prompt
+                WHERE prompt.message_id = json_extract(finished.payload_json, '$.userMessageId')
+                  AND ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
+              )
+              WHERE tail GLOB ${`[^${JAVASCRIPT_TRIM_WHITESPACE}/]*`}
+                AND (instr(tail, '/') = 0 OR substr(tail, 1, instr(tail, '/')) GLOB ${`*[${JAVASCRIPT_TRIM_WHITESPACE}]*`})
             )
         )
         AND json_type(handoff.payload_json, '$.history') = 'object'

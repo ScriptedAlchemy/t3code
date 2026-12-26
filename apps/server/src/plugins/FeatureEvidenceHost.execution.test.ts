@@ -45,6 +45,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { findReplayFixture, runReplayFixture } from "../../testkit/ProviderReplayFixtures.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as DomainStore from "./DomainStore.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 
 const scope = {
@@ -57,6 +58,7 @@ const providerInstanceId = ProviderInstanceId.make("execution-evidence-provider"
 const runId = RunId.make("execution-evidence-run");
 const rootNodeId = NodeId.make("execution-evidence-root");
 const stores = Layer.mergeAll(
+  DomainStore.layer,
   ProjectStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
@@ -257,6 +259,10 @@ describe("execution evidence", () => {
       const query = { kind: "turn-item", turnItemFilter: "finished-tools", limit: 1 } as const;
       const page = yield* evidence.query(query);
       expect(page.nextCursor).toBeTruthy();
+      const legacy = host.bind({ scope, version: "2", isCurrent });
+      const domains = yield* DomainStore.DomainStore;
+      const revision = domains.coreRevisions([threadId]);
+      const before = yield* revision;
       const baseline = yield* evidence.readWorkspace;
       expect(yield* retention.deleteIdleSteps(DateTime.add(now, { days: 31 }), Effect.void)).toBe(
         2,
@@ -275,6 +281,10 @@ describe("execution evidence", () => {
           })
           .pipe(Effect.flip)).reason,
       ).toBe("stale");
+      expect(
+        (yield* legacy.readChanges({ afterSequence: baseline.watermark, limit: 10 })).items,
+      ).toMatchObject([{ eventType: "thread.invalidated" }]);
+      expect((yield* revision)[0]!.revision).toBeGreaterThan(before[0]!.revision);
       const changes = yield* evidence.readChanges({ afterSequence: baseline.watermark, limit: 10 });
       expect(changes.items).toMatchObject([{ eventType: "execution-evidence.invalidated" }]);
       expect((yield* worker.readChanges({ cursor, limit: 10 })).items).toMatchObject([

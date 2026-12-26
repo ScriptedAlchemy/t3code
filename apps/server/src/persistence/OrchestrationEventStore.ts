@@ -39,6 +39,7 @@ import * as Stream from "effect/Stream";
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
 import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
 
+import { bumpDomainCoreRevision } from "./DomainCoreRevision.ts";
 import {
   toPersistenceDecodeError,
   toPersistenceSqlError,
@@ -1480,6 +1481,7 @@ const makeEventStore = Effect.gen(function* () {
         ON CONFLICT(thread_id) DO UPDATE SET sequence = excluded.sequence,
           metadata_sequence = excluded.metadata_sequence
       `;
+      yield* bumpDomainCoreRevision(sql, threadId);
       if (owner) yield* sql.afterCommit(publishPrune(row.seq, owner.project_id));
     },
     Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.invalidateRetainedSteps")),

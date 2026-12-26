@@ -137,7 +137,7 @@ it.effect("tool calls an unsent handoff points to stay until it is sent or passe
     yield* writeHandoff("failed", "failed", 0);
     yield* addRun("uncertain", 1, "interrupted");
     yield* writeHandoff("uncertain", "uncertain", 0, delivery("uncertain", "pending"));
-    yield* addRun("slash", 1, "completed", "/compact");
+    yield* addRun("slash", 1, "completed", "\n\t/compact /Users/example");
     yield* writeHandoff("slash", "slash", 0);
 
     yield* addRun("sent", 1, "failed");
@@ -148,7 +148,7 @@ it.effect("tool calls an unsent handoff points to stay until it is sent or passe
     yield* writeHandoff("passed-over", "passed-over", 0);
     yield* addRun("passed-over", 2, "completed");
     // A provider without a native thread never records a delivery.
-    yield* addRun("finished", 1, "completed");
+    yield* addRun("finished", 1, "completed", "/Users/example/file.ts");
     yield* writeHandoff("finished", "finished", 0);
 
     yield* addRun("merge-target", 1, "failed");
