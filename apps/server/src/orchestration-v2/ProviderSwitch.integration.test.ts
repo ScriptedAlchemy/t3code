@@ -8517,15 +8517,31 @@ describe("orchestration v2 context restart", () => {
 
   // The plugin's first answer approves the restart. Only its evidence and answers are faked here:
   // the coordinator checks real thread revisions, which the restart's own records advance.
+  const approvedRestarts = (
+    [
+      ["the second answer would be worse", { restarts: true, answers: 1, sent: 1 }],
+      ["a message changes before the old session is given up", { restarts: false, answers: 1 }],
+      ["the plugin stops before the old session is given up", { restarts: false, answers: 1 }],
+      ["a message changes during the restart", { restarts: true, answers: 2, sent: 2 }],
+      ["the plugin stops during the restart", { restarts: true, answers: 1 }],
+    ] as const
+  ).flatMap(
+    ([scenario, expected]) =>
+      [
+        [scenario, "2", expected],
+        [scenario, "3", expected],
+      ] as const,
+  );
+  // Only v3 evidence covers execution records, so only its plugin has to answer again.
+  const foreignChange = "another thread adds a provider thread during the restart";
   it.live.each([
-    ["the second answer would be worse", { restarts: true, answers: 1, sent: 1 }],
-    ["a message changes before the old session is given up", { restarts: false, answers: 1 }],
-    ["the plugin stops before the old session is given up", { restarts: false, answers: 1 }],
-    ["a message changes during the restart", { restarts: true, answers: 2, sent: 2 }],
-    ["the plugin stops during the restart", { restarts: true, answers: 1 }],
-  ] as const)("a restart approved by one plugin answer: %s", ([scenario, expected]) =>
+    ...approvedRestarts,
+    [foreignChange, "2", { restarts: true, answers: 1, sent: 1 }],
+    [foreignChange, "3", { restarts: true, answers: 2, sent: 2 }],
+  ] as const)("a restart approved by one plugin answer: %s, v%s", (testCase) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const [scenario, evidenceVersion, expected] = testCase;
         const name = `approved-restart-${scenario.replaceAll(" ", "-")}`;
         const cwd = yield* checkpointWorkspace(name);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
@@ -8553,7 +8569,7 @@ describe("orchestration v2 context restart", () => {
               pluginId: plugin,
               releaseId: "v1",
               generation: "1",
-              evidenceVersion: "2",
+              evidenceVersion,
               declaration,
               implementation: {
                 declaration,
@@ -8589,16 +8605,25 @@ describe("orchestration v2 context restart", () => {
                 FeatureEvidence.of({
                   ...unavailableEvidence("undeclared"),
                   query: () =>
-                    eventStore.scopeRevision(scope).pipe(
-                      Effect.map((sequence) => ({
-                        revision: OrchestrationEventStore.evidenceRevision(sequence, "thread"),
-                        watermark: sequence,
-                        items: [],
-                        nextCursor: null,
-                        completeness: "complete" as const,
-                      })),
-                      Effect.orDie,
-                    ),
+                    eventStore
+                      .scopeRevision(
+                        evidenceVersion === "3"
+                          ? { ...scope, includeExecutionInvalidations: true }
+                          : scope,
+                      )
+                      .pipe(
+                        Effect.map((sequence) => ({
+                          revision: OrchestrationEventStore.evidenceRevision(
+                            sequence,
+                            evidenceVersion === "3" ? "execution" : "thread",
+                          ),
+                          watermark: sequence,
+                          items: [],
+                          nextCursor: null,
+                          completeness: "complete" as const,
+                        })),
+                        Effect.orDie,
+                      ),
                 }),
               isCurrent: () => running,
               closed: yield* Deferred.make<void>(),
@@ -8686,7 +8711,8 @@ describe("orchestration v2 context restart", () => {
             yield* worker.drain();
           });
           for (const ordinal of [1, 2, 3, 4, 5]) yield* run(ordinal, words(`Request ${ordinal}`));
-          const { messages } = yield* orchestrator.getThreadProjection(restartThreadId);
+          const { messages, providerThreads } =
+            yield* orchestrator.getThreadProjection(restartThreadId);
           interfere = scenario.startsWith("a message changes")
             ? Effect.gen(function* () {
                 const payload = { ...messages[0]!, text: "Edited request" };
@@ -8706,7 +8732,32 @@ describe("orchestration v2 context restart", () => {
               ? Effect.sync(() => {
                   running = false;
                 })
-              : Effect.void;
+              : scenario === foreignChange
+                ? Effect.gen(function* () {
+                    const payload = {
+                      ...providerThreads[0]!,
+                      id: ProviderThreadId.make(`${name}:foreign`),
+                      providerSessionId: null,
+                      nativeThreadRef: null,
+                      status: "not_loaded" as const,
+                      firstRunOrdinal: null,
+                      lastRunOrdinal: null,
+                    };
+                    yield* eventSink.write({
+                      events: [
+                        {
+                          id: EventId.make(`${name}:foreign:${answers}`),
+                          type: "provider-thread.updated",
+                          threadId,
+                          driver: payload.driver,
+                          providerInstanceId: payload.providerInstanceId,
+                          occurredAt: yield* DateTime.now,
+                          payload,
+                        },
+                      ],
+                    });
+                  }).pipe(Effect.orDie)
+                : Effect.void;
           yield* run(6, "Continue work");
 
           const projection = yield* orchestrator.getThreadProjection(restartThreadId);
