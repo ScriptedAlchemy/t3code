@@ -107,7 +107,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.emit(Provider.turnCompleted(t)),
         // The conversation never saw the session's reply, so a bare "yes" needs it quoted.
         Story.when(Thread.send(t, "yes")),
-        Story.turnStarts(t, /Deleted A\. Delete B too\?[\s\S]*User message:\nyes$/),
+        Story.turnStarts(t, /Deleted A\. Delete B too\?[\s\S]*Current message:\nyes$/),
         Story.projection(t, ({ runs }) => {
           assert.equal(runs[3]?.providerThreadId, runs[1]?.providerThreadId);
           assert.equal(runs[4]?.providerThreadId, runs[0]?.providerThreadId);
