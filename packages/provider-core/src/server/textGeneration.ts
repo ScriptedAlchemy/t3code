@@ -13,6 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type * as Schema from "effect/Schema";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
@@ -261,6 +262,9 @@ export interface ProviderTextGenerationRuntime extends ProviderTextGeneration {
   readonly supportedOperations: ReadonlyArray<TextGenerationOperation>;
   /** Filter the choices shown for consent and recheck the same restriction before dispatch. */
   readonly supportsFeatureGeneration?: (model: string, auth: ServerProviderAuth) => boolean;
+  /** Effective route and credential material, only when the driver can pin both at dispatch.
+   * The host signs this server-only value before including it in a consent revision. */
+  readonly featureGenerationRoute?: Redacted.Redacted<string>;
   /** Opt in only when one fresh, noninteractive, tool-less invocation runs the exact selected
    * model on this instance's own login, without model fallback or transport retries. Feature
    * providers call it directly; the application text generation facade never routes to it. */
