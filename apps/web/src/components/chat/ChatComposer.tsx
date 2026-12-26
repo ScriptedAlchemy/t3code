@@ -2765,7 +2765,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const { snapshot: extensionSnapshot, hasEditor: hasComposerEditorExtension } =
     useComposerExtension({
       environmentId,
-      projectId: activeProjectId,
+      projectId: props.activeThreadShell?.projectId ?? activeProjectId,
       threadId: props.activeThreadShell?.id ?? null,
       draftKey: attachmentTargetKey,
       text: activePendingProgress?.customAnswer ?? prompt,

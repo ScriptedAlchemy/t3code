@@ -61,15 +61,11 @@ export interface ProjectionMaintenanceV2Shape {
   readonly purgeProjectPluginData: (
     projectId: ProjectId,
   ) => Effect.Effect<number, ProjectionMaintenanceError>;
-  /**
-   * Deletes the steps of idle threads, the tool output from before a compaction, and the nodes of
-   * finished steps, which repeat their items.
-   */
+  /** Deletes the steps of idle threads and the tool output from before a compaction. */
   readonly pruneSteps: (options?: { readonly betweenPages?: Effect.Effect<void> }) => Effect.Effect<
     {
       readonly deletedStepCount: number;
       readonly expiredOutputCount: number;
-      readonly deletedNodeCount: number;
     },
     ProjectionMaintenanceError
   >;
@@ -1274,7 +1270,7 @@ export const layerFromEventStore = Layer.effect(
       ),
     );
 
-    const steps = makeStepRetention(sql);
+    const steps = makeStepRetention(sql, events.invalidateRetainedSteps);
     const pruneSteps = Effect.fn("ProjectionMaintenance.pruneSteps")(
       function* ({
         betweenPages = Effect.void,
@@ -1285,7 +1281,6 @@ export const layerFromEventStore = Layer.effect(
         return {
           deletedStepCount: yield* steps.deleteIdleSteps(now, betweenPages),
           expiredOutputCount: yield* steps.expireCompactedOutput(now, betweenPages),
-          deletedNodeCount: yield* steps.deleteStepNodes(betweenPages),
         };
       },
       Effect.mapError(

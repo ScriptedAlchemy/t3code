@@ -9,6 +9,7 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2ExecutionNodeJson,
@@ -35,6 +36,8 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeDynamicToolItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import { makeStepRetention } from "../orchestration-v2/StepRetention.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -221,6 +224,75 @@ const readJson = Effect.fn("ExecutionEvidenceTest.readJson")(function* (
 });
 
 describe("execution evidence", () => {
+  it.effect("invalidates paged evidence and project workers when idle tools expire", () =>
+    Effect.gen(function* () {
+      yield* createProject(scope.projectId);
+      const { threadId, projectId } = scope;
+      const created = thread(threadId);
+      yield* commit([
+        {
+          id: EventId.make("created"),
+          threadId,
+          occurredAt: now,
+          type: "thread.created",
+          payload: created,
+        },
+        ...[0, 1].map((ordinal) =>
+          turnItemUpdatedEvent(
+            `event:tool:${ordinal}`,
+            makeDynamicToolItem(threadId, TurnItemId.make(`tool:${ordinal}`), now, { ordinal }),
+          ),
+        ),
+      ]);
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const retention = makeStepRetention(
+        yield* SqlClient.SqlClient,
+        events.invalidateRetainedSteps,
+      );
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const isCurrent = Effect.succeed(true);
+      const evidence = host.bind({ scope, version: "3", isCurrent });
+      const worker = host.bindProject({ projectId, workerId: "tools", version: "2", isCurrent });
+      const cursor = (yield* worker.readChanges({ limit: 20 })).cursor;
+      const query = { kind: "turn-item", turnItemFilter: "finished-tools", limit: 1 } as const;
+      const page = yield* evidence.query(query);
+      expect(page.nextCursor).toBeTruthy();
+      const baseline = yield* evidence.readWorkspace;
+      expect(yield* retention.deleteIdleSteps(DateTime.add(now, { days: 31 }), Effect.void)).toBe(
+        2,
+      );
+      expect(
+        (yield* evidence.query({ ...query, cursor: page.nextCursor! }).pipe(Effect.flip)).reason,
+      ).toBe("stale");
+      expect(
+        (yield* evidence
+          .readRecord({
+            kind: "turn-item",
+            id: page.items[0]!.id,
+            offset: 0,
+            limit: 32,
+            revision: page.revision,
+          })
+          .pipe(Effect.flip)).reason,
+      ).toBe("stale");
+      const changes = yield* evidence.readChanges({ afterSequence: baseline.watermark, limit: 10 });
+      expect(changes.items).toMatchObject([{ eventType: "execution-evidence.invalidated" }]);
+      expect((yield* worker.readChanges({ cursor, limit: 10 })).items).toMatchObject([
+        { threadId },
+      ]);
+      yield* commit([
+        {
+          id: EventId.make("renamed"),
+          threadId,
+          occurredAt: now,
+          type: "thread.metadata-updated",
+          payload: { ...created, title: "After retention" },
+        },
+      ]);
+      expect(yield* events.latestApplicationSequence).toBeGreaterThan(changes.items[0]!.sequence);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps recorded nested approvals with their canonical owner through resolution", () =>
     Effect.gen(function* () {
       const fixture = findReplayFixture("subagent_v2_nested_approval")!;

@@ -28,7 +28,7 @@ const RECLAIM_BATCH_SIZE = 4;
 const COMPACTION_INTERVAL = Duration.hours(6);
 // Below this, old steps cost too little to delete.
 const MIN_BYTES_TO_PRUNE_STEPS = 1024 ** 3;
-const NO_STEPS_PRUNED = { deletedStepCount: 0, expiredOutputCount: 0, deletedNodeCount: 0 };
+const NO_STEPS_PRUNED = { deletedStepCount: 0, expiredOutputCount: 0 };
 
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
@@ -200,8 +200,7 @@ const make = Effect.gen(function* () {
       result.deletedReceiptCount > 0 ||
       result.purgedRowCount > 0 ||
       result.deletedStepCount > 0 ||
-      result.expiredOutputCount > 0 ||
-      result.deletedNodeCount > 0
+      result.expiredOutputCount > 0
     ) {
       yield* Effect.logInfo("Compacted orchestration history", result);
     }

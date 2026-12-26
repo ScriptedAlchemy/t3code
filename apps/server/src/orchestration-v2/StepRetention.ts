@@ -5,8 +5,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import type { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./ProjectionStore.ts";
-import { DEFERRED_WORK_ITEM_TYPES, STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
+import { DEFERRED_WORK_ITEM_TYPES } from "./threadHistoryPaging.ts";
 import { expireToolItemOutput } from "./toolItemStorage.ts";
 
 // A subagent's answer is stored in its parent, so its own steps age out first.
@@ -18,7 +19,6 @@ const COMPACTED_OUTPUT_DAYS = 2;
 const THREAD_PAGE_SIZE = 500;
 // Bounds how long one statement holds the writer; see PURGE_BATCH_SIZE in ProjectionMaintenance.
 const STEP_BATCH_SIZE = 50;
-const NODE_PAGE_SIZE = 200;
 // Each of these rows can hold megabytes, and a page is parsed in one go.
 const OUTPUT_PAGE_SIZE = 10;
 // Smaller rows save less than the write costs.
@@ -56,7 +56,10 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
  * Deletes tool calls, their output and reasoning that nobody reads anymore. Messages, answers,
  * failed steps, checkpoints and anything the timeline shows inline stay.
  */
-export const makeStepRetention = (sql: SqlClient.SqlClient) => {
+export const makeStepRetention = (
+  sql: SqlClient.SqlClient,
+  invalidate: OrchestrationEventStore["Service"]["invalidateRetainedSteps"],
+) => {
   const stepTypes = sql.in(DEFERRED_WORK_ITEM_TYPES);
   // Both rules check this again in their write, since a pass runs for hours beside new forks.
   const protectedThread = sql`(
@@ -65,6 +68,37 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
     OR thread.thread_id IN (
       WITH RECURSIVE ${shownThreads(sql)}
       SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
+    )
+    -- The next prompt sends an unsent handoff, which names tool calls the agent can look up here.
+    -- A merge-back names those of its source. A finished turn ends the wait, sent or not, unless
+    -- it was a slash command, which leaves the handoff for the turn after it.
+    OR EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_context_handoffs AS handoff
+      CROSS JOIN orchestration_v2_projection_runs AS target
+        ON target.run_id = handoff.target_run_id
+      JOIN orchestration_v2_projection_threads AS receiver
+        ON receiver.thread_id = handoff.thread_id AND receiver.deleted_at IS NULL
+      WHERE (
+          (handoff.thread_id = thread.thread_id AND handoff.strategy <> 'fork_delta_summary')
+          OR handoff.context_handoff_id IN (
+            SELECT json_extract(transfer.payload_json, '$.resolution.contextHandoffId')
+            FROM orchestration_v2_projection_context_transfers AS transfer
+            WHERE transfer.source_thread_id = thread.thread_id AND transfer.type = 'merge_back'
+          )
+        )
+        AND handoff.status = 'ready'
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS finished
+          WHERE finished.thread_id = target.thread_id AND finished.ordinal >= target.ordinal
+            AND finished.status = 'completed'
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_messages AS prompt
+              WHERE prompt.message_id = json_extract(finished.payload_json, '$.userMessageId')
+                AND ltrim(json_extract(prompt.payload_json, '$.text')) LIKE '/%'
+            )
+        )
+        AND json_type(handoff.payload_json, '$.history') = 'object'
+        AND COALESCE(json_extract(handoff.payload_json, '$.delivery.status'), 'pending') = 'pending'
     )
   )`;
   // A provider's own subagent works in turns without a run.
@@ -147,6 +181,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                 WHERE node_id IN ${sql.in(rows.flatMap((row) => row.node_id ?? []))}
                   AND kind IN ('tool_call', 'reasoning')
               `;
+              yield* invalidate(thread.thread_id);
               return rows.length;
             }),
           );
@@ -239,6 +274,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
           if (item.value.type !== "command_execution" && item.value.type !== "dynamic_tool")
             return [];
           const payload = encodeItem(expireToolItemOutput(item.value));
+          if (payload === row.payload_json) return [];
           return [
             sql`
             UPDATE orchestration_v2_projection_turn_items AS item SET payload_json = ${payload}
@@ -248,13 +284,20 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                 SELECT 1 FROM orchestration_v2_projection_threads AS thread
                 WHERE thread.thread_id = item.thread_id AND NOT ${protectedThread}
               )
+            RETURNING 1
           `,
           ];
         });
         const done = rows.length < OUTPUT_PAGE_SIZE;
         cursor = rows.at(-1)?.ordinal ?? cursor;
-        yield* sql.batch([...updates, mark(done ? before : cursor)]).pipe(sql.withTransaction);
-        expired += updates.length;
+        expired += yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const results = yield* sql.batch([...updates, mark(done ? before : cursor)]);
+            const count = results.slice(0, updates.length).filter((rows) => rows.length > 0).length;
+            if (count > 0) yield* invalidate(threadId);
+            return count;
+          }),
+        );
         yield* Effect.yieldNow;
         yield* betweenPages;
         if (done) break;
@@ -263,64 +306,5 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
     return expired;
   });
 
-  /**
-   * A finished step's node repeats its item, so `withStepNodes` in ProjectionStore rebuilds it for
-   * clients. A run's node goes only under its last attempt, where the rebuild puts it, and only
-   * once the run is over: a steer can still start another attempt of a running one.
-   */
-  const deleteStepNodes = Effect.fnUntraced(function* (betweenPages: Effect.Effect<void>) {
-    const rebuilt = sql`
-      node.kind IN ('tool_call', 'assistant_message', 'reasoning')
-      AND node.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-      AND EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_turn_items AS item
-          INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
-        WHERE item.node_id = node.node_id AND item.run_id IS node.run_id
-          AND item.status = node.status
-          AND item.type IN ${sql.in(STEP_NODE_ITEM_TYPES)}
-      )
-      AND (node.run_id IS NULL OR (
-        EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runs AS run
-          WHERE run.run_id = node.run_id
-            AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-        )
-        AND node.root_node_id = (
-          SELECT root_node_id FROM orchestration_v2_projection_run_attempts AS attempt
-          WHERE attempt.run_id = node.run_id
-          ORDER BY attempt.attempt_ordinal DESC LIMIT 1
-        )
-      ))`;
-    let deleted = 0;
-    for (let cursor = Number.MAX_SAFE_INTEGER; ;) {
-      const nodes = yield* sql<{
-        readonly row_id: number;
-        readonly node_id: string;
-        readonly rebuilt: number;
-      }>`
-        SELECT node.rowid AS row_id, node.node_id, ${rebuilt} AS rebuilt
-        FROM orchestration_v2_projection_nodes AS node
-        WHERE node.rowid < ${cursor}
-        ORDER BY node.rowid DESC LIMIT ${NODE_PAGE_SIZE}
-      `.pipe(NodeSqliteClient.readOnly);
-      const nodeIds = nodes.filter((node) => node.rebuilt === 1).map((node) => node.node_id);
-      yield* Effect.yieldNow;
-      if (nodeIds.length > 0) {
-        // Other writes ran since the read, and a new node can hold a deleted one's rowid.
-        const rows = yield* sql`
-          DELETE FROM orchestration_v2_projection_nodes AS node
-          WHERE node.node_id IN ${sql.in(nodeIds)} AND ${rebuilt}
-          RETURNING 1
-        `;
-        deleted += rows.length;
-        yield* Effect.yieldNow;
-      }
-      yield* betweenPages;
-      const last = nodes.at(-1);
-      if (last === undefined || nodes.length < NODE_PAGE_SIZE) return deleted;
-      cursor = last.row_id;
-    }
-  });
-
-  return { deleteIdleSteps, expireCompactedOutput, deleteStepNodes };
+  return { deleteIdleSteps, expireCompactedOutput };
 };
