@@ -49,7 +49,7 @@ vp run --filter @t3tools/task-cache test
 vp run check
 ```
 
-The smoke check uploads a unique fixture, restores its output into a cold second directory, changes its input, and confirms recomputation. It also checks that anonymous reads and uploads are rejected. Cacheable commands must run through `vp run`; direct `vp exec rs test` or `vp check` invocations do not use this cache.
+The smoke check uploads a unique fixture, restores its output into a cold second directory, changes its input, and confirms recomputation. It also checks that anonymous reads and uploads are rejected. Cacheable commands must run through `vp run`; direct `pnpm exec rs test` or `vp check` invocations do not use this cache.
 
 ## Native clients
 

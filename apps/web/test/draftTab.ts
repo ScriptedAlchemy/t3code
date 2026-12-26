@@ -40,6 +40,23 @@ function draftTab(name: string, ref: ScopedThreadRef) {
     type: (text: string) => run("store.setPrompt(ref, arg);", text),
     save: () => run("app.saveComposerDrafts();"),
     send: () => run("store.clearComposerContent(ref);"),
+    /**
+     * Resolves once this page has what the tab wrote until now. Each tab reads its own copy of the
+     * storage, which gets another tab's changes later but in their order, so a last one marks them.
+     */
+    writesArrived: async () => {
+      const mark = newName();
+      const arrived = new Promise<void>((resolve) => {
+        const onStorage = ({ key }: StorageEvent) => {
+          if (key !== mark) return;
+          window.removeEventListener("storage", onStorage);
+          resolve();
+        };
+        window.addEventListener("storage", onStorage);
+      });
+      await run("localStorage.setItem(arg, ''); localStorage.removeItem(arg);", mark);
+      await arrived;
+    },
     /** Nothing may change in the composer until this closes. */
     openMenu: () =>
       run("document.body.append(Object.assign(document.createElement('p'), { role: 'menu' }));"),
