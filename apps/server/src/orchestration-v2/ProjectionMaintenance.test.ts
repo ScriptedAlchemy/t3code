@@ -757,6 +757,19 @@ const writeThread = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
       yield* sink.write({
         events: [itemEvent(thread.id, now, itemSpecs[0], 0, `event:purge:${thread.id}:item`)],
       });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO conversation_summaries (
+          summary_id, project_id, thread_id, position, created_at, payload_json
+        ) VALUES (
+          ${`summary:${thread.id}`}, ${thread.projectId}, ${thread.id}, '1',
+          '2026-11-01T00:00:00.000Z', '{"statements":[{"text":"secret summary","citations":[]}]}'
+        )
+      `;
+      yield* sql`
+        INSERT INTO conversation_summary_passes (thread_id, project_id, payload_json)
+        VALUES (${thread.id}, ${thread.projectId}, '{}')
+      `;
     }),
   );
 
@@ -778,8 +791,13 @@ const deleteThread = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
 
 const contentRowCount = (threadId: ThreadId) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.forEach(ProjectionMaintenance.DELETED_THREAD_CONTENT_TABLES, (table) =>
-      sql<{ readonly count: number }>`
+    Effect.forEach(
+      [
+        ...ProjectionMaintenance.DELETED_THREAD_CONTENT_TABLES,
+        ...ProjectionMaintenance.DELETED_THREAD_SUMMARY_TABLES,
+      ],
+      (table) =>
+        sql<{ readonly count: number }>`
           SELECT COUNT(*) AS count FROM ${sql(table)} WHERE thread_id = ${threadId}
         `.pipe(Effect.map((rows) => rows[0]?.count ?? 0)),
     ),

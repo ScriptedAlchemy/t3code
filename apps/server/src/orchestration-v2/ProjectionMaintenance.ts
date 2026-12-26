@@ -98,6 +98,13 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "projection_thread_messages",
 ] as const;
 
+// Left by servers that wrote conversation summaries. These tables have no rowid to batch by.
+export const DELETED_THREAD_SUMMARY_TABLES = [
+  "conversation_summaries",
+  "conversation_summary_passes",
+] as const;
+const DELETED_THREAD_TABLES = [...DELETED_THREAD_CONTENT_TABLES, ...DELETED_THREAD_SUMMARY_TABLES];
+
 type MetadataRow = {
   readonly projection_name: string;
   readonly last_sequence: number;
@@ -610,7 +617,7 @@ export const layerFromEventStore = Layer.effect(
     // every live thread that shows it is deleted too.
     const purgeableThreads = (
       deletedThreadId: ThreadId | undefined,
-      contentTables: ReadonlyArray<string> = DELETED_THREAD_CONTENT_TABLES,
+      contentTables: ReadonlyArray<string> = DELETED_THREAD_TABLES,
     ) =>
       sql<{
         readonly thread_id: ThreadId;
@@ -820,6 +827,13 @@ export const layerFromEventStore = Layer.effect(
             RETURNING 1 AS purged
           `);
         }
+        for (const table of DELETED_THREAD_SUMMARY_TABLES) {
+          const rows = yield* sql`
+            DELETE FROM ${sql(table)} WHERE thread_id = ${threadId} AND ${stillDeleted}
+            RETURNING 1 AS purged
+          `;
+          purged += rows.length;
+        }
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
         yield* drain(sql`
           DELETE FROM orchestration_events
@@ -891,8 +905,8 @@ export const layerFromEventStore = Layer.effect(
       `;
       const contentTables =
         deliveries.length > 0
-          ? DELETED_THREAD_CONTENT_TABLES
-          : DELETED_THREAD_CONTENT_TABLES.filter((table) => table !== "plugin_context_deliveries");
+          ? DELETED_THREAD_TABLES
+          : DELETED_THREAD_TABLES.filter((table) => table !== "plugin_context_deliveries");
       const threads = yield* purgeableThreads(undefined, contentTables);
       if (threads.length === 0) return 0;
       const now = DateTime.formatIso(yield* DateTime.now);
