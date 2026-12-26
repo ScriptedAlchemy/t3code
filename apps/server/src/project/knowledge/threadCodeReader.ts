@@ -25,6 +25,14 @@ const CODE_QUERY_DEADLINE_MS = 18_000;
 
 const TRACEDECAY_PLUGIN = "tracedecay/workspace";
 
+// The project worker answers with this when it gives up, for example when Git is too slow.
+const decodeUnavailable = Schema.decodeUnknownOption(
+  Schema.Struct({
+    state: Schema.Literal("unavailable"),
+    cause: Schema.optionalKey(Schema.String),
+  }),
+);
+
 export const installCodePlugin = (pluginId = TRACEDECAY_PLUGIN) =>
   `Code queries need the '${pluginId}' plugin. Install it on this server, turn on Code search in drafts and threads for it in Settings → Plugins, then restart the server. Until then, search the files directly.`;
 
@@ -36,7 +44,7 @@ const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailu
   const setting = "Check Settings → Plugins or T3CODE_PROJECT_CODE_PLUGIN on this server.";
   switch (failure) {
     case "timed-out":
-      return `${plugin} did not answer within ${CODE_QUERY_DEADLINE_MS / 1000} seconds. Retry with a narrower query.`;
+      return `${plugin} did not answer in time. Retry, or use a narrower query.`;
     case "too-large":
       return `${plugin} found more than fits in one answer (at most ${PLUGIN_OPERATION_MAX_BYTES / 1024} KB). Retry with a lower limit.`;
     case "not-installed":
@@ -178,6 +186,9 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
         yield* authorize;
         if (!tool.isCurrent()) return yield* fail("not-running");
         if (!fitsPluginOperation(result)) return yield* fail("too-large");
+        const unavailable = decodeUnavailable(result);
+        if (Option.isSome(unavailable))
+          return yield* fail(unavailable.value.cause === "timeout" ? "timed-out" : "plugin-error");
         return result;
       }
       const result = yield* runtime
