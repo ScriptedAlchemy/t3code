@@ -135,6 +135,81 @@ export const presentAsChrome = async (
   if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
 };
 
+const DENIED_ORIGIN_PERMISSIONS = [
+  "clipboard-read",
+  "clipboard-write",
+  "geolocation",
+  "notifications",
+  "camera",
+  "microphone",
+  "loopback-network",
+];
+
+const previewPermissions = new WeakMap<BrowserContext, Promise<void>>();
+
+/**
+ * Chromium clears all overrides when a session that set one detaches. Keep grants and denials
+ * on the same session until the context closes. Grant first because it replaces the whole set.
+ * Playwright's `local-network-access` would also grant LAN access, which the desktop denies.
+ */
+export const grantPreviewPermissions = (
+  context: BrowserContext,
+  pageSession: CDPSession,
+  deniedOrigins: ReadonlyArray<string>,
+) => {
+  let granted = previewPermissions.get(context);
+  if (!granted) {
+    granted = setPreviewPermissions(context, pageSession, deniedOrigins);
+    previewPermissions.set(context, granted);
+    void granted.catch(() => previewPermissions.delete(context));
+  }
+  return granted;
+};
+
+const setPreviewPermissions = async (
+  context: BrowserContext,
+  pageSession: CDPSession,
+  deniedOrigins: ReadonlyArray<string>,
+) => {
+  const browser = context.browser();
+  if (!browser) throw new Error("The preview context has no browser.");
+  const { targetInfo } = await pageSession.send("Target.getTargetInfo");
+  const scope = targetInfo.browserContextId
+    ? { browserContextId: targetInfo.browserContextId }
+    : {};
+  // Registered before the session exists, so a close during its creation still detaches it.
+  let session: CDPSession | undefined;
+  let closed = false;
+  context.once("close", () => {
+    closed = true;
+    void session?.detach().catch(constVoid);
+  });
+  const created = await browser.newBrowserCDPSession();
+  session = created;
+  try {
+    if (closed) throw new Error("The preview context closed.");
+    await created.send("Browser.grantPermissions", {
+      ...scope,
+      permissions: ["clipboardSanitizedWrite", "loopbackNetwork"],
+    });
+    await Promise.all(
+      deniedOrigins.flatMap((origin) =>
+        DENIED_ORIGIN_PERMISSIONS.map((name) =>
+          created.send("Browser.setPermission", {
+            ...scope,
+            permission: { name },
+            setting: "denied",
+            origin,
+          }),
+        ),
+      ),
+    );
+  } catch (cause) {
+    await created.detach().catch(constVoid);
+    throw cause;
+  }
+};
+
 export class ServerBrowserContexts {
   private readonly options: Options;
   private readonly contexts = new Map<string, Promise<BrowserContext>>();

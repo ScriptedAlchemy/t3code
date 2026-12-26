@@ -191,6 +191,10 @@ import m190 from "./Migrations/190_PendingMergeBackTransferIndex.ts";
 import m191 from "./Migrations/191_RemoteDelegatedTaskIndex.ts";
 import m192 from "./Migrations/192_TurnPlanningIndexes.ts";
 import m193 from "./Migrations/193_LiveWindowReadIndexes.ts";
+import m194 from "./Migrations/194_TaskFolderBaseBranch.ts";
+import m195 from "./Migrations/195_DeletedThreadWorktreeIndex.ts";
+import m196 from "./Migrations/196_PullRequestWatchCandidateIndex.ts";
+import m197 from "./Migrations/197_RemoteResultIndex.ts";
 import f134 from "./FederationMigrations/134_FeaturePluginState.ts";
 import f135 from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import f136 from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
@@ -411,6 +415,10 @@ export const core = new Map([
   [191, m191],
   [192, m192],
   [193, m193],
+  [194, m194],
+  [195, m195],
+  [196, m196],
+  [197, m197],
 ]);
 
 export const federation = new Map([

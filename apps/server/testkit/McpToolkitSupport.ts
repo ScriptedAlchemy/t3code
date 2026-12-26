@@ -175,6 +175,7 @@ const layerSecretRequests = SecretRequests.layer.pipe(
       Layer.provide(SessionStore.layer.pipe(Layer.provide(ServerEnvironment.layerIdentity))),
     ),
   ),
+  Layer.provide(SecretResolver.layer),
 );
 
 /**

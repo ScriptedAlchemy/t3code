@@ -1,13 +1,24 @@
+import type { RstestConfig } from "@rstest/core";
 import { define } from "rstack";
 import { defineInlineProject } from "rstack/test";
-import { sharedConfig } from "../../rstack.shared.ts";
+import { sharedConfig, sharedTest } from "../../rstack.shared.ts";
 
 const domTests = ["src/preview/PickPreload.test.ts"];
 const shared = {
   // The Windows lane runs workspace suites concurrently; filesystem-heavy
   // desktop integration tests can exceed the default timeout there.
   testTimeout: 15_000,
-};
+  tools: {
+    ...sharedTest.tools,
+    // The app's Vite build embeds `?raw` files; Rsbuild's rule covers only its known asset types.
+    bundlerChain: (chain) => {
+      chain.module
+        .rule("test-raw")
+        .resourceQuery(/^\?raw$/)
+        .type("asset/source");
+    },
+  },
+} satisfies RstestConfig;
 
 define.extends([sharedConfig]);
 define.test({

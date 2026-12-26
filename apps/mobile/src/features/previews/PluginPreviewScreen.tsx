@@ -1,7 +1,7 @@
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId, type PluginPreviewSession } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -12,7 +12,7 @@ import { Button } from "../../components/ui/Button";
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useAppForeground } from "../../lib/appState";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
   pluginPreviewEnvironment,
   usePluginPreviewImage,
@@ -108,6 +108,7 @@ function PluginPreviewCard(props: {
 }) {
   const { environmentId, session } = props;
   const gt = useGT();
+  const messages = useMessages();
   const canStop = useAtomValue(pluginPreviewEnvironment.stop.permissionAtom(environmentId));
   const stop = useAtomCommand(pluginPreviewEnvironment.stop);
   const [stopping, setStopping] = useState(false);
@@ -156,7 +157,9 @@ function PluginPreviewCard(props: {
           </AppText>
           <AppText className="text-xs text-foreground-muted" role="status">
             {status}
-            {preview.frame ? ` · ${relativeTime(preview.frame.observation.capturedAt)}` : ""}
+            {preview.frame
+              ? ` · ${formatCompactRelativeTime(preview.frame.observation.capturedAt, messages)}`
+              : ""}
           </AppText>
         </View>
         <Button

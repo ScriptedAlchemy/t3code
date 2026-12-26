@@ -16,6 +16,12 @@ import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEnt
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { cn } from "~/lib/utils";
+import {
+  lockSelectionDuringTimelineDrag,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+} from "~/lib/timelineSelectionDragLock";
 import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
 
@@ -58,6 +64,8 @@ export function ReadOnlyThreadTimeline(props: {
 }) {
   const { threadKey, projection } = props;
   const listRef = useRef<LegendListRef | null>(null);
+  const composerSlotRef = useRef<HTMLDivElement | null>(null);
+  const ownerWindow = useOwnerWindow();
   const { resolvedTheme } = useTheme();
   // The rest is what ChatView derives from the same projection.
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
@@ -96,7 +104,14 @@ export function ReadOnlyThreadTimeline(props: {
   return (
     <>
       {/* No local thread owns activity in a linked environment's thread. */}
-      <div data-operator-owner-thread-key="" className="relative min-h-0 flex-1">
+      <div
+        data-operator-owner-thread-key=""
+        className="relative min-h-0 flex-1"
+        onPointerDownCapture={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          lockSelectionDuringTimelineDrag(composerSlotRef.current, ownerWindow);
+        }}
+      >
         <SideThreadsOpenContext value={false}>
           <MessagesTimeline
             listRef={listRef}
@@ -139,7 +154,9 @@ export function ReadOnlyThreadTimeline(props: {
           <ScrollToEndButton summary={null} bottom={4} onScrollToEnd={scrollToEnd} />
         ) : null}
       </div>
-      {props.children({ scrollToEnd })}
+      <div ref={composerSlotRef} className={cn("contents", TIMELINE_SELECTION_DRAG_LOCK_CLASS)}>
+        {props.children({ scrollToEnd })}
+      </div>
     </>
   );
 }

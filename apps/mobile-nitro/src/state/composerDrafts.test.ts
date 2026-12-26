@@ -27,6 +27,7 @@ rs.mock("../connection/environmentOwnedData.ts", () => ({
 }));
 
 rs.mock("../platform/native.ts", () => ({
+  randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
     readCacheFile: async () =>
       JSON.stringify({
@@ -35,6 +36,11 @@ rs.mock("../platform/native.ts", () => ({
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
+          "env:stale": {
+            text: "",
+            context: { version: 1, records: [threadContextRecord(ref, "Build")] },
+          },
+          "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": {
             text: "Unsent draft",
             restoredMessages: [{ approvalId: "saved", text: "Unsent draft", attachmentIds: [] }],
@@ -48,6 +54,8 @@ rs.mock("../platform/native.ts", () => ({
 }));
 rs.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
+const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+
 const {
   addComposerDraftRecord,
   addHeldMessageToComposerDraft,
@@ -60,8 +68,6 @@ const {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
-
-const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -98,6 +104,7 @@ it("returns an edit left open at quit to its thread's composer only when that is
   // The queued message keeps its attachment, so its chip stays behind.
   expect(readComposerDraft("env:idle").text).toBe("Unsaved edit ");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
+  expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing").restoredMessages).toMatchObject([{ approvalId: "saved" }]);
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
@@ -189,13 +196,22 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 rs.mock("../features/notifications/pushRegistration.ts", () => ({}));
 rs.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: rs.fn() } }));
 rs.mock("../i18n/messages.ts", () => ({}));
-rs.mock("./environments.ts", () => ({}));
+rs.mock("./environments.ts", () => ({
+  environmentCatalog: {
+    catalogValueAtom: Atom.make({ entries: new Map([["destination", { enabled: true }]]) }),
+  },
+}));
 rs.mock("./composerAttachments.ts", () => ({
+  draftAttachmentKeysAtom: Atom.make([]),
   clearDraftAttachments: rs.fn(),
   moveDraftAttachments: rs.fn(),
   readDraftAttachments: () => [],
 }));
 rs.mock("./threads.ts", () => ({
+  environmentThreadShells: {
+    threadRefsAtom: Atom.make([ref]),
+    quietThreadShellAtom: () => shell,
+  },
   threadEnvironment: { snapshotAtom: () => Atom.make(null) },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
@@ -231,4 +247,56 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(composerDraftKey(target)).toBe(threadKey);
   expect(readComposerDraft(threadKey).text).toBe(revised);
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
+});
+
+const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
+  handoff: null,
+});
+
+it("moves the unsent review note with the draft to the other machine", async () => {
+  const { appAtomRegistry } = await import("./registry.ts");
+  const { installMovedThreadDrafts } = await import("./threadRun.ts");
+  const {
+    addReviewComment,
+    pendingReviewCommentsAtom,
+    takeReviewComments,
+    waitForReviewCommentsLoaded,
+  } = await import("./reviewComments.ts");
+  await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
+  const stop = installMovedThreadDrafts();
+  try {
+    setComposerDraftText("env:thread", "Please fix this");
+    const target = {
+      sectionId: "git:working-tree",
+      sectionTitle: "Working tree",
+      filePath: "src/main.ts",
+      startIndex: 0,
+      endIndex: 0,
+      lines: [
+        {
+          change: "add",
+          oldLineNumber: null,
+          newLineNumber: 7,
+          oldPosition: 7,
+          newPosition: 7,
+          content: "return 4;",
+        },
+      ],
+    } as const;
+    expect(addReviewComment(ref, target, "Use the retry limit")).toBe(true);
+    const [note] = appAtomRegistry.get(pendingReviewCommentsAtom(ref));
+    expect(note?.record.text).toBe("Use the retry limit");
+    expect(appAtomRegistry.get(pendingReviewCommentsAtom(to))).toEqual([]);
+
+    appAtomRegistry.set(shell, { handoff: { state: "departed", ...to } });
+    const text = readComposerDraft("destination:moved").text;
+    expect(text).toBe("Please fix this");
+    const message = takeReviewComments(to, text);
+    expect(message.context?.records).toEqual([note!.record]);
+    expect(message.text).toContain(note!.reference);
+    message.commit();
+  } finally {
+    stop();
+  }
 });

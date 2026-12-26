@@ -1,8 +1,9 @@
+import { useState } from "react";
 import { expect, it, rs } from "@rstest/core";
 import { commands, page } from "@rstest/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
 import { within } from "@testing-library/dom";
@@ -227,4 +228,42 @@ it("shows a disabled-reason tooltip on a disabled trigger that opts in", async (
 
   await screen.getByRole("option", { name: "Disabled item" }).hover();
   await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
+});
+
+function OpensSaveUnderPointer() {
+  const [open, setOpen] = useState(false);
+  return (
+    <SharedTooltipProvider>
+      {open ? (
+        <SharedTooltipTrigger
+          label="Save to composer"
+          render={<button type="button" className="h-10 w-40" />}
+        >
+          Save
+        </SharedTooltipTrigger>
+      ) : (
+        <button type="button" className="h-10 w-40" onClick={() => setOpen(true)}>
+          Cite
+        </button>
+      )}
+    </SharedTooltipProvider>
+  );
+}
+
+it("waits for the pointer to move before opening on a trigger that appears under it", async () => {
+  await using screen = await render(<OpensSaveUnderPointer />);
+  {
+    using _timers = fakeTimers();
+    await screen.getByRole("button", { name: "Cite" }).click();
+    const save = screen.container.querySelector("button")!;
+    expect(save.textContent).toBe("Save");
+    expect(save.matches(":hover")).toBe(true);
+    await act(() => rs.advanceTimersByTime(1_000));
+    expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
+  }
+
+  await screen.getByRole("button", { name: "Save" }).hover({
+    position: { x: 10, y: 10 },
+  });
+  await expect.element(page.getByText("Save to composer")).toBeVisible();
 });

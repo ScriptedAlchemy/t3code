@@ -1,4 +1,3 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
@@ -15,7 +14,8 @@ const keyOf = (thread: EnvironmentThreadShell) =>
 /** Runs plugin collection policies over loaded threads before the host partitions and pages them. */
 export function selectSidebarThreadCollection(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
+  /** Environments whose server leaves a chat thread without a policy kind, for the host to fill in. */
+  readonly policyKindEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly policies: ReadonlyArray<SidebarCollectionPolicy>;
   readonly protectedKeys: ReadonlyArray<string>;
   readonly hasUnloadedSettledThreads: boolean;
@@ -26,10 +26,9 @@ export function selectSidebarThreadCollection(input: {
         input.policies.length === 0
           ? []
           : input.threads.map((thread) => {
-              const config = input.serverConfigs.get(thread.environmentId);
               const kind =
                 thread.source.policyKind ??
-                (config?.environment.capabilities.threadShellPolicyKind
+                (input.policyKindEnvironmentIds.has(thread.environmentId)
                   ? BUILTIN_CHAT_POLICY_BINDING.kind
                   : null);
               return {

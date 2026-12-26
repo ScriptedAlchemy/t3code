@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
@@ -5,6 +6,7 @@ import {
   formatCpuTime,
   formatDurationMicros,
   formatDurationSeconds,
+  formatSamplingStatus,
 } from "./ResourceTelemetryDiagnostics.logic";
 import * as actualI18nRuntime from "../../i18n/runtime" with { rstest: "importActual" };
 
@@ -59,5 +61,12 @@ describe("duration formatters", () => {
   it("drops whole-number decimals", () => {
     expect(formatDurationMicros(2_000)).toBe("2 ms");
     expect(formatDurationMicros(1_999_999)).toBe("2 s");
+  });
+});
+
+describe("formatSamplingStatus", () => {
+  it("writes the interval in the app language", () => {
+    runtime.formattingLocale = "de";
+    expect(formatSamplingStatus(1_500, mSource)).toBe("Sampling every 1,5 seconds");
   });
 });

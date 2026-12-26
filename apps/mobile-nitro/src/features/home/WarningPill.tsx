@@ -1,26 +1,22 @@
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 import { type ReactNode, useEffect } from "react";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
-// Android's new chat button sits 16dp above the tabs and is 56dp tall.
-const BOTTOM_OFFSET = Platform.OS === "android" ? 16 + 56 + 12 : 12;
-/** The offset, the collapsed pill's height (42pt minHeight + 2pt border) and 8pt breathing room. */
-const COLLAPSED_CLEARANCE = BOTTOM_OFFSET + 42 + 2 + 8;
+/** The collapsed pill's height (42pt minHeight + 2pt border) and 8pt breathing room. */
+const COLLAPSED_HEIGHT = 42 + 2 + 8;
 
 /** Reports how much room a list must leave at its end while a pill shows. */
 export function useWarningPillClearance(
   visible: boolean,
   onClearanceChange: ((clearance: number) => void) | undefined,
 ) {
-  const insets = useSafeArea("bottom");
-  const clearance = visible
-    ? COLLAPSED_CLEARANCE + (Platform.OS === "android" ? insets.bottom : 0)
-    : 0;
+  const bottomOffset = useFloatingBottom(12);
+  const clearance = visible ? bottomOffset + COLLAPSED_HEIGHT : 0;
   useEffect(() => {
     onClearanceChange?.(clearance);
   }, [clearance, onClearanceChange]);
@@ -34,14 +30,15 @@ export function WarningPill(props: {
   readonly children: ReactNode;
 }) {
   const theme = useTheme();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const bottomOffset = useFloatingBottom(12);
   return (
     <View
       layout={{
         position: "absolute",
         left: insets.left + 16,
         right: insets.right + 16,
-        bottom: insets.bottom + BOTTOM_OFFSET,
+        bottom: bottomOffset,
       }}
     >
       <View

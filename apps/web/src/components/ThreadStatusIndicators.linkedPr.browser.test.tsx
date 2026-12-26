@@ -11,10 +11,7 @@ const environmentId = EnvironmentId.make("environment-test");
 rs.mock(import("../state/entities"), () => ({
   ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   useProject: () => null,
-  useServerConfigs: (() =>
-    new Map([
-      [environmentId, { environment: { capabilities: { threadPullRequests: true } } }],
-    ])) as never,
+  useServerConfigEnvironmentIds: () => new Set([environmentId]),
 }));
 
 it("updates palette PR status from linked snapshots without a legacy link or branch PR", async () => {

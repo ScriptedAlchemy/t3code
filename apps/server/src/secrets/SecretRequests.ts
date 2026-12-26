@@ -15,6 +15,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Mac from "effect/crypto/Mac";
@@ -147,16 +148,18 @@ export class SecretRequests extends Context.Service<
       SecretRequestError
     >;
     /**
-     * Writes a secret the user pasted in chat to an owner-only file and returns its path. None when
-     * the key's file already holds another value, which must not pass for this one.
+     * Writes a secret the user pasted in chat, or one read through `reference`, to an owner-only
+     * file and returns its path. None when the key's file already holds another value, which must
+     * not pass for this one.
      */
-    readonly savePasted: (input: {
-      readonly threadId: ThreadId;
-      /** The provider session's namespace, so two sessions' keys never share a file. */
-      readonly requestNamespace: string;
-      readonly requestKey: string;
-      readonly value: string;
-    }) => Effect.Effect<Option.Option<string>, SecretRequestError>;
+    readonly savePasted: (
+      input: {
+        readonly threadId: ThreadId;
+        /** The provider session's namespace, so two sessions' keys never share a file. */
+        readonly requestNamespace: string;
+        readonly requestKey: string;
+      } & ({ readonly value: string } | { readonly reference: SecretReference }),
+    ) => Effect.Effect<Option.Option<string>, SecretRequestError>;
   }
 >()("t3/secrets/SecretRequests") {}
 
@@ -166,6 +169,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const approvals = yield* ApprovedSecretUse.ApprovedSecretUse;
+  const resolver = yield* SecretResolver.SecretResolver;
   const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
@@ -725,6 +729,21 @@ const make = Effect.gen(function* () {
     return { files };
   });
 
+  // The user chose this reference in the composer, so no card or approval stands behind the read.
+  const readReference = Effect.fn("SecretRequests.readReference")(function* (
+    reference: SecretReference,
+  ) {
+    // The resolver keeps failed reads for the server's life; a retry after unlocking must re-read.
+    const [value] = yield* resolver.read([reference], { fresh: true });
+    if (value === undefined || value.trim() === "") {
+      return yield* new SecretRequestError({
+        reason: "reference_unreadable",
+        provider: yield* resolver.label(reference.provider),
+      });
+    }
+    return value;
+  });
+
   const savePasted: SecretRequests["Service"]["savePasted"] = Effect.fn(
     "SecretRequests.savePasted",
   )(function* (input) {
@@ -734,6 +753,8 @@ const make = Effect.gen(function* () {
       `pasted\u0000${input.requestNamespace}\u0000${input.requestKey}`,
     );
     const file = path.join(filesDir, ref.slice(SECRET_REF_PREFIX.length));
+    // Read outside the lock: a locked provider can wait on an unlock prompt.
+    const value = "reference" in input ? yield* readReference(input.reference) : input.value;
     // A retry with the same clientRequestId gets the file the first call wrote, unchanged, so a
     // command already holding that path never reads another value.
     return yield* Effect.gen(function* () {
@@ -744,11 +765,11 @@ const make = Effect.gen(function* () {
             Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
           );
         // As bytes: decoding drops a byte-order mark, and encoding replaces broken Unicode.
-        return Mac.timingSafeEqual(kept, new TextEncoder().encode(input.value))
+        return Mac.timingSafeEqual(kept, new TextEncoder().encode(value))
           ? Option.some(file)
           : Option.none();
       }
-      yield* writeSecretFile(filesDir, file, input.value);
+      yield* writeSecretFile(filesDir, file, value);
       return Option.some(file);
     }).pipe(consumeLock.withPermits(1));
   });

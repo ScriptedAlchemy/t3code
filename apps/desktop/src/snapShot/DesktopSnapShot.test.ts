@@ -242,6 +242,7 @@ rs.mock("node:child_process", () => ({
     };
     spawnedPollers.push(record);
     const child = {
+      stdin: { on: rs.fn(), end: rs.fn() },
       stderr: {
         on: (_event: "data", listener: (chunk: Buffer) => void) => {
           stderrListeners.push(listener);

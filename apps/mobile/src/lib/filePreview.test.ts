@@ -352,7 +352,7 @@ rs.mock("./openExternalUrl", () => ({}));
 rs.mock("./attachmentDownload", () => ({}));
 rs.mock("./uuid", () => ({}));
 rs.mock("../features/threads/thread-context-divider", () => ({}));
-rs.mock("../features/threads/thread-handoff-row", () => ({ ThreadModelSwitchDivider: () => null }));
+rs.mock("../features/threads/thread-handoff-row", () => ({ ThreadModelSwitchNote: () => null }));
 rs.mock("../features/threads/ThreadGuestShareBar", () => ({ useThreadGuestShare: () => null }));
 rs.mock("../features/threads/SecretRequestCard", () => ({}));
 rs.mock("../features/threads/LinkRequestCard", () => ({ LinkRequestCard: () => null }));

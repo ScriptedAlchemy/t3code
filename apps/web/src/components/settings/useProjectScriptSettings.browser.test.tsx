@@ -19,6 +19,13 @@ const commands = rs.hoisted(() => ({
   upsertKeybinding: rs.fn(),
   removeKeybinding: rs.fn(),
 }));
+const mocked = rs.hoisted(() => ({
+  projects: [] as readonly {
+    environmentId: EnvironmentId;
+    id: ProjectId;
+    scripts: readonly ProjectScript[];
+  }[],
+}));
 
 rs.mock(import("../../state/session"), () => ({
   ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
@@ -26,7 +33,7 @@ rs.mock(import("../../state/session"), () => ({
 }));
 rs.mock(import("../../state/entities"), () => ({
   ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
-  useProjects: () => [],
+  useProjects: () => mocked.projects as never,
 }));
 rs.mock(import("../../state/server"), () => {
   const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
@@ -133,6 +140,7 @@ async function submitInAct(
 }
 function setup() {
   rs.clearAllMocks();
+  mocked.projects = [];
   for (const command of Object.values(commands))
     command.mockResolvedValue(AsyncResult.success(undefined));
 }
@@ -207,6 +215,49 @@ describe("useProjectScriptSettings", () => {
         environmentId,
         input: expect.objectContaining({ command: "script.lint.run" }),
       });
+    },
+  );
+
+  it.each([
+    { name: "a folded project's stale scripts", folded: true, removesShortcut: true },
+    { name: "an unfolded legacy project's scripts", folded: false, removesShortcut: false },
+  ])(
+    "deleting a default action checks $name for its shortcut",
+    async ({ folded, removesShortcut }) => {
+      setup();
+      const otherProjectId = ProjectId.make("other");
+      mocked.projects = [{ environmentId, id: otherProjectId, scripts: [lint] }];
+      const settings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultProjectScripts: [lint],
+        projectSettingsFolded: folded,
+      };
+      let saved: ServerSettings = settings;
+      commands.updateSettings.mockImplementation(
+        async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
+          AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch))),
+      );
+      let hook: ProjectScriptSettings | undefined;
+      await using _screen = await render(
+        <Probe
+          targets={[{ environmentId, settings, keybindings: lintBinding }]}
+          onResult={(next) => (hook = next)}
+        />,
+      );
+
+      await act(async () => {
+        await hook!.persist((current) => current.filter(({ id }) => id !== lint.id), lint.id, null);
+      });
+
+      expect(commands.updateSettings).toHaveBeenCalledTimes(1);
+      if (removesShortcut) {
+        expect(commands.removeKeybinding).toHaveBeenCalledExactlyOnceWith({
+          environmentId,
+          input: expect.objectContaining({ command: "script.lint.run" }),
+        });
+      } else {
+        expect(commands.removeKeybinding).not.toHaveBeenCalled();
+      }
     },
   );
 });

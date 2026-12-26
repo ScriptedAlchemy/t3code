@@ -28,7 +28,7 @@ import { projectCode } from "~/state/projectCode";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useOpenCodeExplorer } from "../codeExplorer/openCodeExplorer";
 import { CodeIndexBadge } from "./CodeIndexBadge";
 import {
@@ -519,7 +519,7 @@ function PriorWorkTab(props: {
                       }} checkpoints`,
                     },
                   )} · ${{
-                    time: formatRelativeTimeLabel(entry.lastCheckpointAt, undefined, m),
+                    time: formatRelativeTimeLabel(entry.lastCheckpointAt, m),
                   }}`,
                 )}
                 detail={entry.archived ? m(msg("archived")) : null}

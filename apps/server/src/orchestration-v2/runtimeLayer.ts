@@ -73,6 +73,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as WorktreeBranches from "./WorktreeBranches.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as SecretResolver from "../secrets/SecretResolver.ts";
 import * as ApprovedSecretUse from "../secrets/ApprovedSecretUse.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -342,6 +343,7 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   ),
   Layer.provide(layerThreadManagementProvided),
   Layer.provide(ThreadCommandExecutor.layer),
+  Layer.provide(SecretResolver.layer),
 );
 // Cards are shown from /mcp and answered over WebSocket; one instance serializes both.
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(

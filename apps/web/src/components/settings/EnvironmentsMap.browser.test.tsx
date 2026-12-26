@@ -21,7 +21,6 @@ rs.mock(import("../../state/environments"), () => ({
   ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironments: () => ({
     isReady: true,
-    networkStatus: "online" as const,
     environments: [
       {
         environmentId: EnvironmentId.make("desk"),

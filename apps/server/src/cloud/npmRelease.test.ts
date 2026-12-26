@@ -193,6 +193,21 @@ it.effect("times out a stalled release response", () =>
   }),
 );
 
+it.effect("retries a failed lookup instead of caching the failure", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const service = yield* makeService((request) => {
+      calls += 1;
+      if (calls === 1) return new Response("", { status: 503 });
+      return request.url === metadataUrl(version)
+        ? json({ version, databaseMigration: 85 })
+        : json({ tag_name: `v${version}` });
+    });
+    expect(Result.isFailure(yield* service.get({ spec: version }).pipe(Effect.result))).toBe(true);
+    expect(yield* service.get({ spec: version })).toEqual({ version, databaseMigration: 85 });
+  }),
+);
+
 it.effect("runs at most two release lookups at once", () =>
   Effect.gen(function* () {
     const started = yield* Queue.unbounded<void>();

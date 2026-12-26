@@ -270,12 +270,16 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
       events.emit("dialog", dialog);
     }),
   };
+  const permissions = makeSession(cssViewport);
   const context = {
+    permissions,
     page,
     sessions,
     cssViewport,
     newPage: async () => page as unknown as Page,
-    grantPermissions: rs.fn(async () => {}),
+    browser: () => ({ newBrowserCDPSession: async () => permissions }),
+    once: (_event: "close", listener: () => void): Promise<void> =>
+      context.closing.promise.then(listener),
     route: rs.fn(async (_pattern: string, _handler: (route: Route) => Promise<void>) => {}),
     newCDPSession: async (_target: unknown) => {
       const session = makeSession(cssViewport);
@@ -648,12 +652,14 @@ it.effect(
         expect(session.send).toHaveBeenCalledWith("Network.setBypassServiceWorker", {
           bypass: true,
         });
-        expect(session.send).toHaveBeenCalledWith("Browser.setPermission", {
-          permission: { name: "clipboard-write" },
-          setting: "denied",
-          origin: "https://blocked.example",
-          browserContextId: "ctx-1",
-        });
+        for (const name of ["clipboard-write", "loopback-network"]) {
+          expect(ctx.permissions.send).toHaveBeenCalledWith("Browser.setPermission", {
+            permission: { name },
+            setting: "denied",
+            origin: "https://blocked.example",
+            browserContextId: "ctx-1",
+          });
+        }
         const close = rs.fn(async () => {});
         ctx.page.emit("popup", { url: () => "https://blocked.example/", close });
         expect(close).toHaveBeenCalledOnce();
@@ -722,7 +728,18 @@ it.live("enforces the server's origin rules on Chromium documents and redirects"
       realContextOverride = context;
 
       yield* Effect.gen(function* () {
-        yield* ready;
+        const server = yield* ServerBrowser.ServerBrowser;
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const reportProfiles = yield* server.profileReporter;
+        yield* reportProfiles({
+          profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+          defaultProfileId: "profile-work",
+        });
+        yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+        });
         const page = context.pages()[0]!;
         yield* Effect.promise(async () => {
           await page.goto(`${allowedOrigin}/direct`);
@@ -745,6 +762,16 @@ it.live("enforces the server's origin rules on Chromium documents and redirects"
             "/redirect-to-denied",
           ]),
         );
+        yield* Effect.promise(async () => {
+          const second = await context.newPage();
+          await second.goto(allowedOrigin);
+          await page.close();
+          expect(
+            await second.evaluate(
+              'navigator.permissions.query({name: "loopback-network"}).then(p => p.state)',
+            ),
+          ).toBe("granted");
+        });
         expect(deniedRequests).toEqual([]);
       }).pipe(
         Effect.provide(layer),
@@ -882,7 +909,7 @@ it.effect("blocks every server preview navigation when the configured selection 
         } as unknown as Route),
       );
       expect(abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
-      expect(ctx.grantPermissions).not.toHaveBeenCalled();
+      expect(ctx.permissions.send).not.toHaveBeenCalled();
       blockedNavigationFailure(ctx.page, "https://allowed.example/");
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -943,7 +970,10 @@ it.effect("leaves server previews unrestricted without a feature selection", () 
     Effect.gen(function* () {
       yield* ready;
       expect(contexts[0]!.route).not.toHaveBeenCalled();
-      expect(contexts[0]!.grantPermissions).toHaveBeenCalledWith(["clipboard-write"]);
+      expect(contexts[0]!.permissions.send).toHaveBeenCalledWith("Browser.grantPermissions", {
+        browserContextId: "ctx-1",
+        permissions: ["clipboardSanitizedWrite", "loopbackNetwork"],
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3329,6 +3359,35 @@ it.effect("a page download is saved, offered to the controller, and listed for t
         while (again._tag !== "download") again = yield* Queue.take(viewer.output);
         expect((yield* fs.stat(folder)).mode & 0o777).toBe(0o700);
       }
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a saved download keeps its file extension so clients can open its path", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      yield* Queue.clear(viewer.output);
+      page.emit("download", {
+        failure: async () => null,
+        delete: async () => {},
+        saveAs: (path: string) => NodeFSP.writeFile(path, "%PDF-1.4"),
+        suggestedFilename: () => "document.pdf",
+        url: () => "https://example.test/document.pdf",
+      });
+      let offered = yield* Queue.take(viewer.output);
+      while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const saved = status.downloads?.find((entry) => entry.fileName === "document.pdf");
+      expect(saved?.path).toMatch(/\.pdf$/);
     }),
   ).pipe(Effect.provide(layer)),
 );

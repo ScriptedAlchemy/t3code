@@ -48,3 +48,5 @@ A file without conflicts can still be wrong. Look at these every time:
 - Code both sides fixed separately, such as the service launcher's backup checks. Keep one check for each failure.
 - Callers of functions the fork gave extra parameters, such as the pstack skills argument.
 - Reads that upstream narrows. Its callers are updated to match, but the fork's are not. In the third step the turn start context began leaving out completed runs, and the fork's context restarts and plugin session transitions would have stopped without an error.
+- Cases and sections upstream adds beside a fork fallback. Git keeps both and the new one wins: in the fourth step, upstream's `dynamic_tool` and `web_search` cases replaced the tool evidence the fork hands to the next provider with bare references. The fork's evidence tests caught it.
+- Code upstream moves out of a file the fork changed. The move merges cleanly and leaves the fork's part behind. In the fourth step this was the thread id that `closeRightPanel` passes, and the popup origin policy that ran before a preview page opens.
