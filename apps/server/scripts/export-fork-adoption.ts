@@ -105,7 +105,6 @@ function check(condition: unknown, reason: ForkExportError["reason"]): asserts c
 }
 
 const exact = { onExcessProperty: "error" } as const;
-// The retired project memory tables' formats. Only this export still reads them.
 const factSource = Schema.Union([
   KnowledgeMessageRef,
   Schema.Struct({ kind: Schema.Literal("user") }),

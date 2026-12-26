@@ -55,7 +55,7 @@ export function evidenceRevision(sequence: number, kind: "thread" | "execution" 
 export const evidenceRevisionSequence = (revision: string) =>
   Number(revision.slice(revision.lastIndexOf(":") + 1));
 
-/** Session, handoff and lifecycle records. None carries conversation text or another run's state. */
+// Handoffs copy existing messages. Writing the copy must not invalidate the summary it carries.
 const isRunStartRecord = (sql: SqlClient.SqlClient, runId: RunId) => sql`(
   event_type IN ('context-handoff.updated', 'context-transfer.updated', 'provider-thread.updated',
     'provider-session.attached', 'provider-session.updated', 'provider-session.detached')
@@ -69,7 +69,7 @@ export function evidenceRevisionSql(
   sql: SqlClient.SqlClient,
   scope: { readonly projectId: ProjectId; readonly threadId: ThreadId },
   kind: "thread" | "execution" | "linked-pr",
-  /** Skips the records the host itself writes on the thread, after this sequence, to start this run. */
+  /** Ignore session and handoff writes on this thread and lifecycle events for this run. */
   runStart?: { readonly runId: RunId; readonly after: number },
 ) {
   const threadSequence =

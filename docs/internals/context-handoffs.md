@@ -63,11 +63,12 @@ Legacy v1 continuation uses a separate algorithm. It considers only user and ass
 walks backward from the newest message, and builds a transcript suffix within a 32,000-character
 budget. Do not describe that migration budget as the limit for portable handoffs.
 
-Servers that made their own summaries left rows in `conversation_summaries` and its search tables,
-and queued `conversation-summary.generate` effects. The rows stay untouched for an export to read.
-The effect type still decodes and settles without doing anything: an unknown pending effect would
-count as an active turn and block its thread. Nothing updates the rows any more, so a reader must
-check each summary's sources itself: a source may have changed, or its thread may be gone.
+Earlier servers stored summaries in `conversation_summaries` and its search tables. Purging a
+deleted thread removes its summaries. Edits and rollbacks can leave the remaining summaries out
+of date, so an export must check each summary's sources.
+
+The server still accepts queued `conversation-summary.generate` effects and marks them complete
+without calling a model. An unknown pending effect would count as an active turn and block its thread.
 
 Built-in project memory is gone too. Its tables, migrations and preview reconcilers stay because
 existing databases must still open and `export-fork-adoption.ts` reads the saved facts. Nothing

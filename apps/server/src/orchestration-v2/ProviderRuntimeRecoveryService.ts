@@ -654,7 +654,6 @@ export const make = Effect.gen(function* () {
           });
         }
       }
-      // History reads turn items, while summaries read messages independently.
       for (const message of queuedMessages) {
         if (
           message.runId === null ||

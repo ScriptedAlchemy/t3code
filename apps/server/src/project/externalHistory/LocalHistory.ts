@@ -60,7 +60,6 @@ const isTextBoundary = (text: string, offset: number): boolean =>
     text.charCodeAt(offset) <= 0xdfff
   );
 
-/** Never split a surrogate pair. A caller with fewer than two units left may make no progress. */
 const boundedTextEnd = (text: string, start: number, maxChars: number): number => {
   const end = Math.min(text.length, start + maxChars);
   return isTextBoundary(text, end) ? end : end - 1;
