@@ -234,6 +234,7 @@ const catalog = {
   } as object,
   connections: [{ type: "env", name: "GATEWAY_KEY" }] as ReadonlyArray<object>,
   configured: configured as object,
+  hostEnvironment: {} as NodeJS.ProcessEnv,
   environment: { GATEWAY_KEY: SECRET, OPENCODE_DB: ":memory:" } as NodeJS.ProcessEnv,
 };
 const readRoute = (changed: Partial<typeof catalog> = {}, coldReads = 0) => {
@@ -249,7 +250,7 @@ const readRoute = (changed: Partial<typeof catalog> = {}, coldReads = 0) => {
     ],
   };
   return readFeatureRoutes("/project", { environment: state.environment, external: false }).pipe(
-    Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(HostProcess.Environment, state.hostEnvironment),
     Effect.provide(NodeServices.layer),
     Effect.map((routes) => routes.get("gateway/configured")),
     Effect.provideService(
@@ -360,6 +361,11 @@ it.effect.each<{ readonly name: string } & Partial<typeof catalog>>([
     name: `an OpenCode-only certificate setting in ${name}`,
     environment: { ...catalog.environment, [name]: "/opencode/custom" },
   })),
+  {
+    name: "a host proxy cleared only for OpenCode",
+    hostEnvironment: { NODE_USE_ENV_PROXY: "1", HTTP_PROXY: "http://proxy.invalid" },
+    environment: { ...catalog.environment, HTTP_PROXY: "" },
+  },
   ...["HTTPS_PROXY", "http_proxy", "ALL_PROXY"].map((name) => ({
     name: `a required proxy in ${name}`,
     environment: { ...catalog.environment, [name]: "https://proxy.invalid" },

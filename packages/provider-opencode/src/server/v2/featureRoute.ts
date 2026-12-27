@@ -110,6 +110,11 @@ const isPlainHttpUrl = (value: string) => {
   );
 };
 
+const hasProxy = (environment: NodeJS.ProcessEnv) =>
+  Object.entries(environment).some(
+    ([name, value]) => value && /^(?:https?|all)_proxy$/i.test(name),
+  );
+
 export const readFeatureRoutes = Effect.fn("OpenCode2Client.featureRoutes")(function* (
   directory: string,
   connection: FeatureConnection,
@@ -121,12 +126,7 @@ export const readFeatureRoutes = Effect.fn("OpenCode2Client.featureRoutes")(func
   for (const name of ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
     if (connection.environment[name] !== hostEnvironment[name]) return routes;
   }
-  if (
-    Object.entries(connection.environment).some(
-      ([name, value]) => value && /^(?:https?|all)_proxy$/i.test(name),
-    )
-  )
-    return routes;
+  if (hasProxy(hostEnvironment) || hasProxy(connection.environment)) return routes;
   const read = <S extends Schema.Top>(path: string, schema: S) =>
     HttpClient.get(path, { urlParams: { "location[directory]": directory } }).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
