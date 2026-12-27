@@ -20,3 +20,12 @@ build and Chromium libraries used by Fork CI, and a stable Rust toolchain with
 rustfmt. Vite+ and the project's Node version are installed into the worker's
 tool directory. The event runs as the unprivileged xyOps worker with a clean
 environment. GitHub credentials stay with the bridge.
+
+## Native federation bundles
+
+`t3nativebundles` checks the iOS and Android Hermes bundles from
+native-federation-build.yml in one checkout. Configure it like `t3forklinux`,
+with `profile=native-bundles` exported before the `event.sh` body. The job reads
+the commands and path filter from main's copy of that workflow, and exits early
+when no matching path changed. Its status is informational. GitHub still runs
+the same bundles, and the iOS and Android interaction jobs, under `run-ci`.
