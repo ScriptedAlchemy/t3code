@@ -4,7 +4,7 @@ T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket Cloud and Data
 
 ## Connect an account
 
-Install Git and authenticate on the machine running your T3 Code server (for remote environments, do this on the remote machine), then click **Rescan** in **Settings → Plugins**.
+Install Git and authenticate on the machine running your T3 Code server (for remote environments, do this on the remote machine), then click **Rescan** in **Settings → Source control & issues**.
 
 | Host                      | Setup                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -252,8 +252,8 @@ reuse the app's cached data and watches. T3 redirects supported `gh` reads from 
 sessions, including Claude and Codex, to these tools. Writes and unsupported reads still use
 `gh`. For a read the tools cannot answer, prefix the command with `T3_GH_DIRECT=1`.
 
-To allow direct reads, turn off **Send agents' GitHub reads through T3** in **Settings → Source
-control & issues** on web or desktop. The change applies when an agent session next starts. The setting covers ordinary
+To allow direct reads, turn off **Send agents' GitHub reads through T3** in **Settings → Plugins** on
+web or desktop. The change applies when an agent session next starts. The setting covers ordinary
 `gh` commands found on the agent's PATH; shell overrides, absolute executable paths, and
 externally hosted providers can run outside it.
 

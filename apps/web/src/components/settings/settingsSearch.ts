@@ -2058,6 +2058,7 @@ const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
   ["text-generation", "/settings/threads"],
   ["about", "/settings/about"],
   ["zack", "/settings/plugins"],
+  ["model-evaluations", "/settings/plugins"],
 ]);
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */

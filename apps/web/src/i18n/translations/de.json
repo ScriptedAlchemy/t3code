@@ -13248,6 +13248,7 @@
   "4d6cbd429ae088e7": [["plugin"], " installieren"],
   "00046d6747744c6e": [["source"], " entfernen?"],
   "016da9b44d07dce0": [["source"], " verwenden"],
+  "e9b25f6d1910c43f": ["Hier siehst du die Plugins auf ", { "i": 1, "v": "v" }, ". Um die Plugins einer anderen Umgebung zu sehen, wähle sie oben aus."],
   "bd35feb8c5dd0c8a": ["Aktualisiere T3 Code auf ", { "i": 1, "v": "v" }, ", um die Plugins hier zu verwalten."],
   "cb7e37cc5c7f83de": "Nach Updates suchen",
   "bd2be494b5da8bae": "Änderung an Anbieter-Plugins rückgängig machen",

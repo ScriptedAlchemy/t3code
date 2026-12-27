@@ -230,7 +230,7 @@ function SettingsRouteLayout() {
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
         pathname === "/settings/tools" ||
-        pathname.startsWith("/settings/plugins")
+        pathname.startsWith("/settings/plugins/")
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

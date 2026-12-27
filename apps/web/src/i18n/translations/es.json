@@ -13001,6 +13001,7 @@
   "4d6cbd429ae088e7": ["Instalar ", ["plugin"]],
   "00046d6747744c6e": ["¿Quitar ", ["source"], "?"],
   "016da9b44d07dce0": ["Usar ", ["source"]],
+  "e9b25f6d1910c43f": ["Se muestran los plugins de ", { "i": 1, "v": "v" }, ". Para ver los de otro entorno, elígelo arriba."],
   "bd35feb8c5dd0c8a": ["Actualiza T3 Code en ", { "i": 1, "v": "v" }, " para gestionar sus plugins aquí."],
   "cb7e37cc5c7f83de": "Buscar actualizaciones",
   "bd2be494b5da8bae": "Revertir plugins de proveedor",

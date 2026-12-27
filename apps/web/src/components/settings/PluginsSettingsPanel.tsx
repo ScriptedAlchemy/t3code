@@ -41,11 +41,13 @@ import {
   pluginSource,
 } from "@t3tools/client-runtime/pluginCatalog";
 import { PluginSkillsSettings } from "./PluginSkillsSettings";
+import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { installKey, usePluginActions, waitWhile, type PluginActions } from "./usePluginActions";
 
 export function PluginsSettingsPanel() {
   const environment = usePluginEnvironment();
+  const { connectedEnvironments, search } = useSettingsScope();
   if (!environment) {
     return (
       <SettingsPageContainer>
@@ -58,9 +60,22 @@ export function PluginsSettingsPanel() {
   return (
     <SettingsPageContainer>
       {environment.serverConfig?.environment.capabilities.pluginCatalog === true ? (
-        <PluginList environmentId={environment.environmentId} environmentLabel={environment.label}>
-          <PluginFeatureSettings />
-        </PluginList>
+        <>
+          {connectedEnvironments.length > 1 && !search.machine ? (
+            <p className="px-3 text-sm text-muted-foreground sm:px-4">
+              <T>
+                Showing the plugins on <Var>{environment.label}</Var>. To see another environment's
+                plugins, pick it above.
+              </T>
+            </p>
+          ) : null}
+          <PluginList
+            environmentId={environment.environmentId}
+            environmentLabel={environment.label}
+          >
+            <PluginFeatureSettings />
+          </PluginList>
+        </>
       ) : (
         <>
           <UnmanagedPlugins environmentLabel={environment.label} />
