@@ -154,6 +154,13 @@ const legacyModules: Readonly<Record<string, string>> = {
 const isLegacyModule = (name: string) =>
   /^(?:vitest(?:\/|$)|@vitest\/|@effect\/vitest(?:\/|$)|vite-plus\/test(?:\/|$))/.test(name);
 
+const mockCall = new RegExp(`\\b(?:vi|vitest)\\.(?:${[...mockMethods].join("|")})\\s*[(<]`);
+const hasLegacyCode = (text: string) =>
+  mockCall.test(text) ||
+  [...text.matchAll(/\b(?:from|import|require)\s*\(?\s*["'`]([^"'`\s]+)["'`]/g)].some(([, name]) =>
+    isLegacyModule(name!),
+  );
+
 export const isTestPath = (file: string) =>
   /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(file) &&
   !/(?:^|\/)(?:\.repos|node_modules|\.git|\.t3)(?:\/|$)/.test(file);
@@ -586,8 +593,22 @@ export function convertUpstreamTest(file: string, source: string) {
     ) {
       report(node, "rewrite the test runner type import");
     }
+    if (
+      (ts.isStringLiteralLike(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddleOrTemplateTail(node)) &&
+      hasLegacyCode(node.text)
+    ) {
+      report(node, "review the Vitest code inside this string");
+    }
     if (ts.isCallExpression(node)) {
       const [first] = node.arguments;
+      if (
+        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        !(first && ts.isStringLiteralLike(first))
+      ) {
+        report(node, "review the computed import(); Rstest needs a module from the test bundle");
+      }
       const callee = bindingOf(node.expression)?.imported;
       if (
         callee &&
