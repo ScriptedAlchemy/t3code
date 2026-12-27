@@ -1215,7 +1215,6 @@ effectIt.effect("reads a macOS process's environment, never its arguments", () =
       PortScanner.parsePsEnvironments(withEnvironment, withoutEnvironment, ["COMMAND"]),
     ).toEqual(
       new Map([
-        [300, null],
         [301, new Map([["COMMAND", "a"]])],
         [302, new Map()],
       ]),
@@ -1223,16 +1222,17 @@ effectIt.effect("reads a macOS process's environment, never its arguments", () =
   }),
 );
 
-effectIt.effect(
-  "on macOS, a stop names the command in the leader's environment, not its parent's arguments",
-  () => {
+effectIt.effect.each(["direct", "pipeline"] as const)(
+  "on macOS, stopping a %s server names the command without reading argument assignments",
+  (mode) => {
     const port = 43_127;
     // macOS `ps -E` prints the environment after the arguments; plain `ps` prints only the arguments.
     const command = (row: { command: string; env: string }, withEnvironment: boolean) =>
       withEnvironment
         ? `${row.command} PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-a ${row.env}`.trim()
         : row.command;
-    const leader = { command: "node server.js", env: "COMMAND=cmd-a" };
+    const group = mode === "pipeline" ? 4250 : 4242;
+    const server = { command: "node server.js", env: "COMMAND=cmd-a" };
     const parent = {
       command: "/bin/bash -c set -m; COMMAND=cmd-a node server.js & wait",
       env: "",
@@ -1248,14 +1248,19 @@ effectIt.effect(
               }
               if (input.args[0] === "-A") {
                 return Effect.succeed(
-                  processOutput(`4242 4300 4242\n4300 4200 4300\n4200 ${process.pid} 4200\n`),
+                  processOutput(
+                    (mode === "pipeline"
+                      ? "4250 4300 4250\n4242 4250 4250\n"
+                      : "4242 4300 4242\n") + `4300 4200 4300\n4200 ${process.pid} 4200\n`,
+                  ),
                 );
               }
               const withEnvironment = input.args.includes("-E");
               const withParent = input.args.includes("pid=,ppid=,pgid=,command=");
               return Effect.succeed(
                 processOutput(
-                  `  4242${withParent ? " 4300 4242" : ""} ${command(leader, withEnvironment)}\n` +
+                  (mode === "pipeline" ? "  4250 /bin/zsh -c node server.js | cat\n" : "") +
+                    `  4242${withParent ? (mode === "pipeline" ? " 4250 4250" : " 4300 4242") : ""} ${command(server, withEnvironment)}\n` +
                     `  4300${withParent ? " 4200 4300" : ""} ${command(parent, withEnvironment)}\n`,
                 ),
               );
@@ -1279,7 +1284,7 @@ effectIt.effect(
       });
       expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, agent: { threadId: "thread-a" } }]);
       yield* scanner.stopServer({ pid: 4242, port });
-      expect(signal).toHaveBeenCalledExactlyOnceWith(4242, "SIGTERM");
+      expect(signal).toHaveBeenCalledExactlyOnceWith(group, "SIGTERM");
       expect(stops).toEqual(["cmd-a"]);
     }).pipe(
       Effect.scoped,
