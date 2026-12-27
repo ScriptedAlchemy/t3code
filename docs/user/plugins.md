@@ -26,6 +26,13 @@ A plugin runs with full access to that machine. Install plugins only from publis
 If the plugin connects provider accounts, select **Connect an account** on its page. T3 Code opens
 that account in **Settings → Providers**, at the setting to change.
 
+## Set up code search after an update
+
+[Code navigation](code-navigation.md) and agent code queries require TraceDecay. In **Settings → Plugins**,
+choose the environment that holds your project. Install and enable **TraceDecay**, open its page,
+and turn on **Code search in drafts and threads** under **Project intelligence**. Wait for running
+agents to finish before restarting that server. Repeat for each linked environment that hosts projects.
+
 ## Attach context from a plugin
 
 Some plugins add a search button to the composer on web and desktop. In an empty draft, your pick
