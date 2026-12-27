@@ -23,6 +23,7 @@ import {
 
 /** Fork-only feature preferences, grouped so they are easy to find. */
 export function ZackSettings() {
+  const { connectedEnvironments } = useSettingsScope();
   const gt = useGT();
   return (
     <SettingsSection id="zack" title={gt`Zack`} variant="plain">
@@ -39,7 +40,11 @@ export function ZackSettings() {
           <AgentGitHubReadGateRow />
         </SettingsSection>
         <PluginGenerationSettings />
-        <ModelEvaluationSettings />
+        {connectedEnvironments.some(
+          (target) => target.serverConfig?.environment.capabilities.modelEvaluations,
+        ) ? (
+          <ModelEvaluationSettings />
+        ) : null}
       </div>
     </SettingsSection>
   );

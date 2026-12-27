@@ -85,6 +85,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
+  readonly modelEvaluationsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly pluginsOnly?: boolean;
@@ -105,6 +106,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
+  readonly hasModelEvaluationsEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -615,6 +617,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "blind-model-evaluations",
+    modelEvaluationsOnly: true,
     title: msg("Blind model evaluations"),
     to: "/settings/labs",
     scope: "environment",
@@ -624,6 +627,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "model-evaluation-judge",
+    modelEvaluationsOnly: true,
     title: msg("Judge model"),
     to: "/settings/labs",
     scope: "environment",
@@ -2207,6 +2211,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
+      (!item.modelEvaluationsOnly || availability.hasModelEvaluationsEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.pluginsOnly || availability.hasPlugins === true) &&

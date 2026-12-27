@@ -1,5 +1,7 @@
 # Model evaluations
 
+Install **Blind model evaluations** under **Settings → Plugins** on the environment that runs your agents. Restart that server and reload your clients. If you used the built-in evaluator, the plugin uses your saved opt-in, judge choice, and project scores. Disable evaluations before uninstalling if you want them to stay off on reinstall. Removing the plugin stops new scores without deleting history.
+
 Open **Settings → Labs → Zack · Model evaluations** and enable **Blind model evaluations** for the
 environment where your agents run. It starts off because evaluating a task uses an additional
 model call. Use **Judge model** to select the provider and model that scores tasks, independently

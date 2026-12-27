@@ -147,6 +147,7 @@ it.effect("blind evaluation disables tools and context loading and rejects custo
       modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "demo/demo-model", [
         { id: "thinking", value: "high" },
       ]),
+      rubric: "Evaluate this anonymous outcome.",
       packet: {
         scope: "turn" as const,
         runOutcome: "completed" as const,

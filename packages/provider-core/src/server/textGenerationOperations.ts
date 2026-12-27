@@ -267,7 +267,7 @@ export function fromRunner(
       operation: "generateModelEvaluation",
       cwd: input.cwd,
       modelSelection: input.modelSelection,
-      ...buildModelEvaluationPrompt(input.packet),
+      ...buildModelEvaluationPrompt(input.packet, input.rubric),
     });
     if (!validateModelEvaluationVerdict(verdict, input.packet)) {
       return yield* new TextGenerationError({

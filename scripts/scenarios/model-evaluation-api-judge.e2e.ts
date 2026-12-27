@@ -2,12 +2,30 @@ import { expect } from "e2e";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture owns a disposable HTTP listener.
 import * as NodeHttp from "node:http";
 
-import { test, WEB } from "./t3.ts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
+import { T3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "A connected model API can be selected as the evaluation judge",
   WEB,
   async ({ t3, app, screen }) => {
+    const config = await runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          return yield* client[WS_METHODS.serverGetConfig]({});
+        }),
+      ),
+    );
+    if (!config.environment.capabilities.modelEvaluations) {
+      await t3.open("/settings/labs");
+      await expect(screen.getByText("Zack", { exact: true })).toBeVisible();
+      await expect(screen.getByRole("button", "Judge model", { exact: true })).toHaveCount(0);
+      await expect(screen.getByRole("switch", "Blind model evaluations")).toHaveCount(0);
+      return;
+    }
     const judged = Promise.withResolvers<string>();
     await using api = NodeHttp.createServer(async (request, response) => {
       response.setHeader("content-type", "application/json");
