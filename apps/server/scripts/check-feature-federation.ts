@@ -483,8 +483,6 @@ const verifyTla = Effect.fn("FeatureFederationCheck.verifyTla")(
 );
 
 const checkFeatureFederation = Effect.gen(function* () {
-  const paths = yield* Path.Path;
-  yield* verifyTla(yield* paths.fromFileUrl(new URL("../src/bin.ts", import.meta.url)));
   const providerArtifact = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => serveFixtureArtifacts(),
@@ -632,7 +630,10 @@ const command = Command.make(
     ),
   },
   ({ releaseCli }) =>
-    Option.isSome(releaseCli) ? verifyTla(releaseCli.value) : checkFeatureFederation,
+    Effect.gen(function* () {
+      if (Option.isSome(releaseCli)) return yield* verifyTla(releaseCli.value);
+      return yield* checkFeatureFederation;
+    }),
 ).pipe(
   Command.withDescription(
     "Verify emitted feature identity, project evidence, state migrations, and activation lifetime.",

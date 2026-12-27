@@ -679,6 +679,7 @@ const withLateConfigDiscovery = <E, R>(
                 capabilities: {
                   ...capabilities,
                   ...(event.externalHistory && { externalHistory: 1 as const }),
+                  skillsLibrary: SkillsLibrary.available(event.featurePlugins),
                 },
               },
               featurePlugins: event.featurePlugins,
@@ -2662,6 +2663,7 @@ export const layerServerConfigWsRpc = (options: {
             ...environment,
             capabilities: {
               ...environment.capabilities,
+              skillsLibrary: SkillsLibrary.available(featureRuntime.catalog),
               ...(canReadThreads &&
                 featureRuntime.historySearch?.() && { externalHistory: 1 as const }),
               ...(!canReadFiles && {

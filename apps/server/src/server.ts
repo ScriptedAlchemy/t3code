@@ -884,11 +884,13 @@ const layerFeatureRuntime = FeatureRuntime.layer.pipe(
     PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
   ),
 );
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ExternalHistory.layer.pipe(
     Layer.provide(ProjectionStoreV2.layer),
     Layer.provideMerge(layerFeatureRuntime),
   ),
+  SkillsLibrary.layer.pipe(Layer.provideMerge(layerFeatureRuntime)),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
@@ -978,7 +980,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(MilestoneHub.layer),
     Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
     Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
-    Layer.provideMerge(Layer.merge(SkillsLibrary.layer, PstackPack.layer)),
+    Layer.provideMerge(PstackPack.layer),
     Layer.provideMerge(
       ModelEvaluations.layer.pipe(
         Layer.provide(EvaluationPlugin.layer),
