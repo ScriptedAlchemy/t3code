@@ -1,5 +1,6 @@
 import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
+  FeatureProjectMemberQuery,
   FeatureProjectWorkerError,
   FeatureProjectWorktreeQuery,
 } from "@t3tools/plugin-api/feature-project-workers";
@@ -15,7 +16,9 @@ export interface WorktreeRow {
   readonly archived: boolean;
 }
 
-const decodeQuery = Schema.decodeUnknownEffect(FeatureProjectWorktreeQuery);
+const decodeQuery = Schema.decodeUnknownEffect(
+  Schema.Union([FeatureProjectWorktreeQuery, FeatureProjectMemberQuery]),
+);
 const decodeRows = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
@@ -30,7 +33,7 @@ const decodeRows = Schema.decodeUnknownEffect(
 /** Reads the current projection on every page, so a resumed worker sees edits and pruning it missed. */
 export const readProjectWorktrees = Effect.fn("readProjectWorktrees")(function* (
   projectId: ProjectId,
-  input: FeatureProjectWorktreeQuery,
+  input: FeatureProjectWorktreeQuery | FeatureProjectMemberQuery,
 ) {
   const query = yield* decodeQuery(input).pipe(
     Effect.tapError((error) => Effect.logDebug("Invalid project worktree query", { error })),

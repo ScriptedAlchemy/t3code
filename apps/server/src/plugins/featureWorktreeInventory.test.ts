@@ -172,6 +172,7 @@ it.effect("refuses an invalid query as invalid input", () =>
       { limit: "2" },
       { afterThreadId: "" },
       { afterThreadId: 3 },
+      { checkouts: 0 },
     ];
     for (const query of invalid) {
       const error = yield* readProjectWorktrees(

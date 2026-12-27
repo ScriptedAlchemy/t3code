@@ -926,6 +926,8 @@ it.live.each([
       assert.strictEqual(write.reason, "unavailable");
       const read = yield* ports.worktrees({}).pipe(Effect.flip);
       assert.strictEqual(read.reason, "unavailable");
+      const members = yield* ports.worktrees({ checkouts: false }).pipe(Effect.flip);
+      assert.strictEqual(members.reason, "unavailable");
       assert.deepEqual(yield* sql`SELECT record_key AS "key" FROM plugin_project_records`, [
         { key: "live" },
       ]);
@@ -1415,7 +1417,20 @@ it.live(
   "keeps scoped worker metadata live and redacts unavailable checkouts without losing history",
   () =>
     Effect.gen(function* () {
-      const { tmp, register } = yield* setup();
+      let checkoutReads = 0;
+      const { tmp, register } = yield* setup(undefined, (real) => ({
+        ...real,
+        projectInventory: (...args) =>
+          real.projectInventory(...args).pipe(
+            Effect.map((inventory) => ({
+              ...inventory,
+              checkouts: (paths) => {
+                checkoutReads++;
+                return inventory.checkouts(paths);
+              },
+            })),
+          ),
+      }));
       const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
       const worker = {
         declaration: { localId: "project", version: 1, includeArchived: true },
@@ -1445,6 +1460,11 @@ it.live(
       yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
         threadCreatedEvent("missing", thread),
       );
+      assert.deepEqual(yield* first.worktrees({ checkouts: false }), {
+        items: [{ threadId, archived: false }],
+        complete: true,
+      });
+      assert.strictEqual(checkoutReads, 0);
       assert.deepEqual(yield* first.worktrees({}), {
         items: [
           {
