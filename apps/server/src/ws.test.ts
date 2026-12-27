@@ -754,7 +754,7 @@ it.effect("advertises legacy code methods according to each connection's permiss
 );
 
 it.effect(
-  "tells a connected client when the distribution's default starts, fails or recovers",
+  "updates connected clients when the distribution default or external search changes",
   () =>
     Effect.gen(function* () {
       const plugin = {
@@ -775,6 +775,10 @@ it.effect(
         overrideService(FeatureRuntime.FeatureRuntime, {
           catalog: yield* SubscriptionRef.get(catalog),
           catalogChanges: SubscriptionRef.changes(catalog),
+          historySearch: () =>
+            SubscriptionRef.getUnsafe(catalog)[0]?.available
+              ? { local: () => Effect.die("unused"), native: () => Effect.die("unused") }
+              : undefined,
           // The snapshot reads an answer that goes stale before it reads the catalog.
           distributionThreadPolicyDefaultAvailable: Ref.getAndSet(stale, false).pipe(
             Effect.flatMap((first) =>
@@ -794,12 +798,21 @@ it.effect(
           ),
         ),
       );
-      const seen = yield* Queue.unbounded<{ readonly sent: boolean; readonly value?: boolean }>();
+      const seen = yield* Queue.unbounded<{
+        readonly sent: boolean;
+        readonly value?: boolean;
+        readonly externalHistory?: 1;
+      }>();
       yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
         Stream.runForEach((event) => {
           if (event.type !== "snapshot") return Effect.void;
           const value = event.config.distributionThreadPolicyDefaultAvailable;
-          return Queue.offer(seen, value === undefined ? { sent: false } : { sent: true, value });
+          const { externalHistory } = event.config.environment.capabilities;
+          return Queue.offer(seen, {
+            sent: value !== undefined,
+            ...(value !== undefined && { value }),
+            ...(externalHistory !== undefined && { externalHistory }),
+          });
         }),
         Effect.forkScoped,
       );
@@ -815,7 +828,9 @@ it.effect(
       yield* change(undefined);
       assert.deepEqual(yield* Queue.take(seen), { sent: false });
       yield* change(true);
-      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: true });
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: true, externalHistory: 1 });
+      yield* change(false);
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 

@@ -481,6 +481,7 @@ const withSettingsIssues = (
 ) => (next === undefined ? issues : replaceServerConfigIssues(issues, "settings", next));
 
 interface FeaturePluginsUpdated {
+  readonly externalHistory: boolean;
   readonly type: "featurePluginsUpdated";
   readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
   readonly distributionDefaultAvailable: boolean | undefined;
@@ -664,13 +665,22 @@ const withLateConfigDiscovery = <E, R>(
           case "featurePluginsUpdated": {
             // The first catalog is usually the one the snapshot already carries.
             const { distributionThreadPolicyDefaultAvailable: available, ...rest } = current;
+            const { externalHistory, ...capabilities } = current.environment.capabilities;
             if (
+              event.externalHistory === (externalHistory === 1) &&
               event.featurePlugins === (current.featurePlugins ?? event.featurePlugins) &&
               event.distributionDefaultAvailable === available
             )
               return [current, []];
             const next = {
               ...rest,
+              environment: {
+                ...current.environment,
+                capabilities: {
+                  ...capabilities,
+                  ...(event.externalHistory && { externalHistory: 1 as const }),
+                },
+              },
               featurePlugins: event.featurePlugins,
               ...(event.distributionDefaultAvailable !== undefined && {
                 distributionThreadPolicyDefaultAvailable: event.distributionDefaultAvailable,
@@ -3179,6 +3189,7 @@ export const layerServerConfigWsRpc = (options: {
                         featureRuntime.distributionThreadPolicyDefaultAvailable,
                         (distributionDefaultAvailable) => ({
                           type: "featurePluginsUpdated" as const,
+                          externalHistory: Boolean(featureRuntime.historySearch?.()),
                           featurePlugins,
                           distributionDefaultAvailable,
                         }),
