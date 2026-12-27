@@ -196,7 +196,20 @@ if gate test_web; then
 fi
 if gate test_server; then
   for shard in {1..8}; do
-    start "server-$shard" vp run --filter t3 test --shard "$shard/8" --pool.maxWorkers 1
+    # Server fixtures use absolute paths under /tmp and /home. The worker
+    # hides the host's /home, so give each shard an empty view of both paths.
+    shard_fs="$RUNNER_TEMP/server-$shard-fs"
+    mkdir -p "$shard_fs/tmp" "$shard_fs/home"
+    # shellcheck disable=SC2016
+    start "server-$shard" unshare --user --map-current-user --keep-caps --mount \
+      --propagation private --fork --kill-child \
+      bash -ec '
+        mount --bind "$1/tmp" /tmp
+        mount --bind "$1/home" /home
+        shift
+        export TMPDIR=/tmp
+        exec "$@"
+      ' bash "$shard_fs" vp run --filter t3 test --shard "$shard/8" --pool.maxWorkers 1
   done
 fi
 if gate rust; then start rust rust; fi
