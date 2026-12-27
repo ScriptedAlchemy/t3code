@@ -4295,11 +4295,11 @@ effectIt.effect.each([
       `${fixture.stateDir}/pstack/models.md`,
       "architect runners: claudeAgent/claude-opus-5-5 effort=xhigh fastMode=false",
     );
+    if (!enabled) fixture.plugin.disable();
     if (mode === "pack-failure") fixture.plugin.failing = true;
     yield* Effect.gen(function* () {
       const pstack = yield* PstackPack.PstackPack;
       const settings = yield* ServerSettings.ServerSettingsService;
-      yield* settings.updateSettings({ pstackEnabled: enabled });
       const record = {
         version: 1 as const,
         kind: "skill" as const,

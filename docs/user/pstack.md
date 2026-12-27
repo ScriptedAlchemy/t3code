@@ -19,9 +19,8 @@ the skills back. Your model choices are kept.
 
 ## Turn it off
 
-Open **Settings → Plugins** and turn off **pstack** under **Skills**. The setting applies to one environment, takes
-effect without a restart, and keeps your model choices. You can also disable or uninstall the plugin in
-**Settings → Plugins**.
+Open **Settings → Plugins → pstack** for the environment that runs your threads. Select **Disable**,
+then **Restart**. Your model choices are kept. To use pstack again, select **Enable**, then **Restart**.
 
 ## Choose models
 

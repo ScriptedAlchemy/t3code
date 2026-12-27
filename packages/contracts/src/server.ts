@@ -1389,7 +1389,7 @@ export const ServerConfig = Schema.Struct({
   environmentThemes: Schema.optional(Schema.Array(EnvironmentTheme)),
   /** Stream-only and opt-in; the source stream emits the current set on subscribe. */
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
-  /** Skills from the pstack plugin, offered by every provider; present only while it runs and `settings.pstackEnabled`. */
+  /** Skills from running skill-pack plugins, offered by every provider. */
   pstackSkills: Schema.optionalKey(Schema.Array(ServerProviderSkill)),
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),

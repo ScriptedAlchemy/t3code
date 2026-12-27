@@ -198,11 +198,7 @@ const makeProvider = Effect.fn("makeProvider")(function* (
 const makeLayers = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pstack-provider-" });
-  const providers = dependencies(
-    root,
-    [claudeProvider],
-    ServerSettings.layerTest({ pstackEnabled: true }),
-  );
+  const providers = dependencies(root, [claudeProvider], ServerSettings.layerTest());
 
   const { stateDir } = yield* ServerConfig.deriveServerPaths(root, undefined);
   return {

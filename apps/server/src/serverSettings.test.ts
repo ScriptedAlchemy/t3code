@@ -761,7 +761,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       projectSettingsOverrides: { [id]: entry },
     });
     const unrelated = { enableProviderUpdateChecks: "yes" };
-    const truncated = '{ "pstackEnabled": true';
+    const truncated = '{ "defaultAutoPull": true';
     /** `fault` names what the refusal blames; otherwise `policy` applies. */
     const rows: ReadonlyArray<{
       readonly name: string;
@@ -856,7 +856,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const fs = yield* FileSystem.FileSystem;
         const contents = typeof file === "string" ? file : JSON.stringify(file);
         yield* fs.writeFileString(settingsPath, contents);
-        const rejected = yield* service.updateSettings({ pstackEnabled: true }).pipe(Effect.flip);
+        const rejected = yield* service.updateSettings({ defaultAutoPull: true }).pipe(Effect.flip);
         assert.equal(rejected.operation, "read-file");
         const read = service.getThreadPolicyDefault(project);
         if (fault === undefined) assert.deepEqual(yield* read, expected);

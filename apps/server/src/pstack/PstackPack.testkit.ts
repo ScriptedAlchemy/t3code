@@ -100,6 +100,9 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
     additional,
     calls: [] as PluginOperationInput[],
     entry: pluginEntry("pstack-0.16.0-t3code.1") as ServerFeaturePlugin | undefined,
+    disable: () => {
+      if (plugin.entry) plugin.entry = { ...plugin.entry, available: false };
+    },
     failing: false,
     parse: (_text: string): unknown => undefined,
     release: (releaseId: string) => {
@@ -159,9 +162,7 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
 
 export const makeFixture = Effect.fn("PstackPackTest.makeFixture")(function* (
   providers: ReadonlyArray<ServerProvider> = [],
-  settingsLayer: ReturnType<typeof ServerSettings.layerTest> = ServerSettings.layerTest({
-    pstackEnabled: true,
-  }),
+  settingsLayer: ReturnType<typeof ServerSettings.layerTest> = ServerSettings.layerTest(),
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

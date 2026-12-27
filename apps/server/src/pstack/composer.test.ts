@@ -64,7 +64,7 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
       }),
   );
   it.effect.each(["$pstack:architect", "/pstack:architect", "pstack:architect"])(
-    "consumes leading %s and preserves disabled identity",
+    "consumes leading %s and explains how to enable a disabled plugin",
     (token) =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture();
@@ -82,10 +82,11 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
             records: [],
           };
           assert.strictEqual(yield* expandPstackComposer(plain, { createdBy: "user" }), plain);
-          yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
-            pstackEnabled: false,
-          });
-          assert.strictEqual(yield* expandPstackComposer(input, { createdBy: "user" }), input);
+          fixture.plugin.disable();
+          const disabled = yield* expandPstackComposer(input, { createdBy: "user" });
+          assert.include(disabled.text, "Enable pstack in Settings → Plugins");
+          assert.notInclude(disabled.text, "<t3_pstack>");
+          assert.strictEqual(disabled.records, input.records);
         }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
       }),
   );

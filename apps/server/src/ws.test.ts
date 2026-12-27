@@ -609,14 +609,10 @@ it.effect("reports a rejected settings file as it changes, with its path only to
     assert.deepEqual(yield* nextIssues(reader), [withoutPath]);
     assert.deepEqual(yield* nextIssues(writer), [rejected]);
 
-    // An unchanged fault is not sent again, and a later snapshot still carries it.
+    // An unchanged fault is not sent again.
     yield* settings.updateSettings({ defaultAutoPull: false });
     assert.isUndefined(yield* nextIssues(reader));
     assert.equal(yield* nextIssues(writer), "settingsPatched");
-    const { pstackEnabled } = yield* settings.getSettings;
-    yield* settings.updateSettings({ pstackEnabled: !pstackEnabled });
-    assert.deepEqual(yield* nextIssues(reader), [withoutPath]);
-    assert.deepEqual(yield* nextIssues(writer), [rejected]);
 
     yield* Ref.set(fileIssue, undefined);
     yield* settings.updateSettings({ defaultAutoPull: true });
@@ -2320,21 +2316,14 @@ it.effect.each([
       const configRpcServices = Layer.mergeAll(
         layerServerConfigRpcServices("config-test"),
         overrideService(PstackPack.PstackPack, {
-          catalog: settings.getSettings.pipe(
-            Effect.map((settings) =>
-              settings.pstackEnabled
-                ? [
-                    {
-                      name: "pstack:architect",
-                      path: "/pack/skills/architect/SKILL.md",
-                      scope: "t3",
-                      enabled: true,
-                    },
-                  ]
-                : undefined,
-            ),
-            Effect.orDie,
-          ),
+          catalog: Effect.succeed([
+            {
+              name: "pstack:architect",
+              path: "/pack/skills/architect/SKILL.md",
+              scope: "t3",
+              enabled: true,
+            },
+          ]),
           catalogUpdates: Stream.fromQueue(pstackUpdates),
         }),
 
@@ -2517,20 +2506,6 @@ it.effect.each([
       assert.isEmpty(expectedSettings);
       assert.isEmpty(expectedKeybindings);
       const callsBeforeToggle = editorDiscoveryCalls;
-      for (const enabled of [false, true]) {
-        yield* settings.updateSettings({ pstackEnabled: enabled });
-        const event = yield* Queue.take(responses);
-        assert.equal(event.type, "snapshot");
-        if (event.type !== "snapshot")
-          return yield* Effect.die("Pstack toggle did not republish config");
-        assert.equal(editorDiscoveryCalls, callsBeforeToggle);
-        assert.equal(event.config.settings.pstackEnabled, enabled);
-        assert.deepEqual(
-          event.config.pstackSkills?.map((skill) => skill.name),
-          enabled ? ["pstack:architect"] : undefined,
-        );
-        yield* acknowledge;
-      }
       // The plugin stops and starts while the client stays connected.
       const lateSkills = [
         { name: "pstack:late", path: "/pack/SKILL.md", scope: "t3", enabled: true },
@@ -2542,6 +2517,7 @@ it.effect.each([
         const event = yield* Queue.take(responses);
         if (event.type !== "snapshot") return yield* Effect.die("Late skills were not published");
         assert.deepEqual(event.config.pstackSkills, skills);
+        assert.equal(editorDiscoveryCalls, callsBeforeToggle);
         yield* acknowledge;
       }
       if (discovery === "pending" || discovery === "expired-targets") {
