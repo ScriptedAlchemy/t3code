@@ -1,4 +1,4 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composerModelMentions";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   providerSkillHasFile,
   type ProviderMentionSkill,

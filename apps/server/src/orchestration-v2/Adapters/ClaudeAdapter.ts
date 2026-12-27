@@ -244,8 +244,8 @@ import {
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
-import { claudeNativePluginOverrides } from "../../pstack/nativePlugins.ts";
-import { nativePluginPrefixes } from "../../pstack/PstackFeatureHost.ts";
+import { claudeNativePluginOverrides } from "../../skillPacks/nativePlugins.ts";
+import { nativePluginPrefixes } from "../../skillPacks/SkillPackHost.ts";
 import {
   claudeAliasOverrideEnv,
   compileClaudeModelSelection,

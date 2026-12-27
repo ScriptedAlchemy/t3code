@@ -1,4 +1,4 @@
-import * as PstackPackTestkit from "../pstack/PstackPack.testkit.ts";
+import * as SkillPacksTestkit from "../skillPacks/SkillPacks.testkit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as CodeIntelligence from "../project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../project/knowledge/FileHistory.ts";
@@ -172,7 +172,7 @@ const layerRoot = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
   layerOfflineHttpClient,
-  PstackPackTestkit.disabledLayer,
+  SkillPacksTestkit.disabledLayer,
   ProviderReplayHarness.layerTestIntelligence,
   FeatureFlags.layer,
   ManagedPolicy.layerTest(),

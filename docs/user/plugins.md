@@ -33,6 +33,12 @@ choose the environment that holds your project. Install and enable **TraceDecay*
 and turn on **Code search in drafts and threads** under **Project intelligence**. Wait for running
 agents to finish before restarting that server. Repeat for each linked environment that hosts projects.
 
+Updating TraceDecay from the same source keeps your code search choice, and so does rolling back that
+update. Uninstalling it or changing its source turns code search off. Changing its source includes
+replacing the official source's copy with one installed from its own address, and rolling back from
+that copy to the official one. To use code search again, make sure TraceDecay is installed and
+enabled, turn on **Code search in drafts and threads**, then restart.
+
 ## Attach context from a plugin
 
 Some plugins add a search button to the composer on web and desktop. In an empty draft, your pick
@@ -85,7 +91,8 @@ ones you haven't installed, and the options of installed ones.
 - **Models** appears if the plugin's agents run on models you can choose. See
   [Choose a plugin's models](#choose-a-plugins-models).
 - **Model use** appears if a plugin can call a model in the background. Turn that on or off, or set a
-  daily limit.
+  daily limit. Both apply to every project on the environment. If a project is selected, select
+  **Change for all projects** first.
 - **Always allowed tools** lists the plugin's tools that agents use without asking you. Select
   **Revoke** to be asked again.
 - **Update** switches to the version the source offers. Check the version shown beside yours

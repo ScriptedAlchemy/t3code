@@ -320,10 +320,10 @@ export function NewThreadSettingsSection() {
 }
 
 type MachineBetaSetting =
-  | "backgroundCompactionEnabled"
   | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
-  | "threadGroupsEnabled";
+  | "threadGroupsEnabled"
+  | "backgroundCompactionEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({

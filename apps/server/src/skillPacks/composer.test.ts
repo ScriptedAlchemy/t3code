@@ -11,14 +11,14 @@ import {
 import * as Effect from "effect/Effect";
 import * as ServerSettings from "../serverSettings.ts";
 import { planClaudeSkillDispatch } from "../provider/Drivers/ClaudeSkillDispatch.ts";
-import * as PstackPack from "./PstackPack.ts";
-import { claudeProvider, makeFixture } from "./PstackPack.testkit.ts";
+import * as SkillPacks from "./SkillPacks.ts";
+import { claudeProvider, makeFixture } from "./SkillPacks.testkit.ts";
 
-const expandPstackComposer = Effect.fn("PstackComposerTest.expand")(function* (
-  input: Parameters<PstackPack.PstackPack["Service"]["expandComposer"]>[0],
-  message: Parameters<PstackPack.PstackPack["Service"]["expandComposer"]>[1],
+const expandSkillPackComposer = Effect.fn("SkillPackComposerTest.expand")(function* (
+  input: Parameters<SkillPacks.SkillPacks["Service"]["expandComposer"]>[0],
+  message: Parameters<SkillPacks.SkillPacks["Service"]["expandComposer"]>[1],
 ) {
-  const pack = yield* PstackPack.PstackPack;
+  const pack = yield* SkillPacks.SkillPacks;
   return yield* pack.expandComposer(input, message);
 });
 
@@ -41,7 +41,7 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
           label: "review",
           name: "native:review",
         };
-        const result = yield* expandPstackComposer(
+        const result = yield* expandSkillPackComposer(
           {
             projectId: ProjectId.make("composer-test"),
             text: `${formatComposerContextReference(pstack)} plan ${formatComposerContextReference(native)}`,
@@ -74,16 +74,16 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
           records: [],
         };
         yield* Effect.gen(function* () {
-          const expanded = yield* expandPstackComposer(input, { createdBy: "user" });
+          const expanded = yield* expandSkillPackComposer(input, { createdBy: "user" });
           assert.isTrue(expanded.text.startsWith("pstack:architect build this\n\n<t3_pstack>"));
           const plain = {
             projectId: ProjectId.make("composer-test"),
             text: "plain text",
             records: [],
           };
-          assert.strictEqual(yield* expandPstackComposer(plain, { createdBy: "user" }), plain);
+          assert.strictEqual(yield* expandSkillPackComposer(plain, { createdBy: "user" }), plain);
           fixture.plugin.disable();
-          const disabled = yield* expandPstackComposer(input, { createdBy: "user" });
+          const disabled = yield* expandSkillPackComposer(input, { createdBy: "user" });
           assert.include(disabled.text, "Enable pstack in Settings → Plugins");
           assert.notInclude(disabled.text, "<t3_pstack>");
           assert.strictEqual(disabled.records, input.records);
@@ -100,7 +100,7 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
           text: `${leading} design this, then $pstack:setup-pstack configure it. $pstack:architect again $pstack:missing`,
           records: [],
         };
-        const result = yield* expandPstackComposer(input, { createdBy: "user" }).pipe(
+        const result = yield* expandSkillPackComposer(input, { createdBy: "user" }).pipe(
           Effect.provide(fixture.layer),
         );
         assert.isTrue(
@@ -137,7 +137,7 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
         records: [record],
       };
       fixture.plugin.failing = true;
-      const result = yield* expandPstackComposer(input, { createdBy: "user" }).pipe(
+      const result = yield* expandSkillPackComposer(input, { createdBy: "user" }).pipe(
         Effect.provide(fixture.layer),
       );
       assert.isTrue(result.text.startsWith(`${input.text}\n\npstack is unavailable: `));
@@ -156,7 +156,7 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
         text: "$pstack:architect build",
         records: [],
       };
-      const result = yield* expandPstackComposer(input, { createdBy: "user" }).pipe(
+      const result = yield* expandSkillPackComposer(input, { createdBy: "user" }).pipe(
         Effect.provide(fixture.layer),
       );
       assert.strictEqual(result, input);
@@ -180,7 +180,7 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
         text: "$pstack:architect build",
         records: [],
       };
-      const result = yield* expandPstackComposer(input, { createdBy: "user" }).pipe(
+      const result = yield* expandSkillPackComposer(input, { createdBy: "user" }).pipe(
         Effect.provide(fixture.layer),
       );
       assert.isTrue(result.text.startsWith(`${input.text}\n\npstack is unavailable: `));
@@ -196,10 +196,10 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
         records: [],
       };
       yield* Effect.gen(function* () {
-        assert.strictEqual(yield* expandPstackComposer(input, { createdBy: "agent" }), input);
-        assert.strictEqual(yield* expandPstackComposer(input, { createdBy: "system" }), input);
+        assert.strictEqual(yield* expandSkillPackComposer(input, { createdBy: "agent" }), input);
+        assert.strictEqual(yield* expandSkillPackComposer(input, { createdBy: "system" }), input);
         assert.strictEqual(
-          yield* expandPstackComposer(input, {
+          yield* expandSkillPackComposer(input, {
             createdBy: "user",
             notification: {
               source: { kind: "command" },

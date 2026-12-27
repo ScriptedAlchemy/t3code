@@ -1,4 +1,4 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composerModelMentions";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";

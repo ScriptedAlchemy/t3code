@@ -28,17 +28,3 @@ export const SentMessage = Schema.Struct({
   activeProvider: Schema.NullOr(ProviderInstanceId),
 });
 export const isSentMessage = Schema.is(SentMessage);
-
-export type DraftVersionStorage = Pick<
-  Storage,
-  "getItem" | "setItem" | "removeItem" | "key" | "length"
->;
-
-// Not from lib/utils, which imports the draft store.
-export const newId = () => crypto.getRandomValues(new Uint32Array(4)).join("-");
-
-const VERSION_PREFIX = "t3code:composer-draft:v1:";
-const ERASED_PREFIX = "t3code:composer-draft-erased:";
-
-export const isDraftVersionStorageKey = (key: string) =>
-  key.startsWith(VERSION_PREFIX) || key.startsWith(ERASED_PREFIX);

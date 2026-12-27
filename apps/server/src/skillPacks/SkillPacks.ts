@@ -37,13 +37,14 @@ import {
   formatSkillPackLocator,
   findSkillPackReferences,
 } from "./composer.ts";
+import { SkillPackHost, skillPackOperation, type SkillPackBinding } from "./SkillPackHost.ts";
 import {
-  PstackFeatureHost,
-  skillPackOperation,
-  type PstackFeatureBinding,
-} from "./PstackFeatureHost.ts";
-import { PSTACK_LAYOUT_VERSION, PstackProviderResponse, pstackHash } from "./providerContract.ts";
-class PstackPackError extends Schema.TaggedError<PstackPackError>()("PstackPackError", {
+  SKILL_PACK_LAYOUT_VERSION,
+  SkillPackProviderResponse,
+  skillPackHash,
+} from "./providerContract.ts";
+
+class SkillPackError extends Schema.TaggedError<SkillPackError>()("SkillPackError", {
   path: Schema.String,
   operation: Schema.Literals(["materialize", "catalog"]),
   cause: Schema.Defect(),
@@ -53,22 +54,25 @@ class PstackPackError extends Schema.TaggedError<PstackPackError>()("PstackPackE
   }
 }
 
-const isPstackPackError = Schema.is(PstackPackError);
+const isSkillPackError = Schema.is(SkillPackError);
 
-/** The plugin is not running, so a harness's own pstack install is still in charge. */
+/** The plugin is not running, so a harness's own copy of the pack is still in charge. */
 const ABSENT_REASONS = ["disabled", "starting", "not-started"] as const;
 
-class PstackProviderError extends Schema.TaggedError<PstackProviderError>()("PstackProviderError", {
-  prefix: Schema.String,
-  reason: Schema.Literals([
-    ...ABSENT_REASONS,
-    "incompatible",
-    "no-project",
-    "timed-out",
-    "failed",
-    "invalid-result",
-  ]),
-}) {
+class SkillPackProviderError extends Schema.TaggedError<SkillPackProviderError>()(
+  "SkillPackProviderError",
+  {
+    prefix: Schema.String,
+    reason: Schema.Literals([
+      ...ABSENT_REASONS,
+      "incompatible",
+      "no-project",
+      "timed-out",
+      "failed",
+      "invalid-result",
+    ]),
+  },
+) {
   override get message() {
     switch (this.reason) {
       case "disabled":
@@ -91,11 +95,11 @@ class PstackProviderError extends Schema.TaggedError<PstackProviderError>()("Pst
   }
 }
 
-const isPstackProviderError = Schema.is(PstackProviderError);
+const isSkillPackProviderError = Schema.is(SkillPackProviderError);
 const isAbsent = (error: unknown) =>
-  isPstackProviderError(error) && ABSENT_REASONS.some((reason) => reason === error.reason);
+  isSkillPackProviderError(error) && ABSENT_REASONS.some((reason) => reason === error.reason);
 
-const decodeProviderResponse = Schema.decodeUnknownEffect(PstackProviderResponse);
+const decodeProviderResponse = Schema.decodeUnknownEffect(SkillPackProviderResponse);
 const MAX_PROVIDER_PACK_BYTES = 64 * 1024 * 1024;
 const MIN_PROVIDER_CHUNK_BYTES = 16 * 1024;
 const isProviderPackPath = (packPath: string) =>
@@ -108,10 +112,10 @@ const providerPrincipal: FeatureRuntime.FeaturePrincipal = {
   scopes: [AuthOrchestrationReadScope],
 };
 
-export const bindFeatureRuntime = Effect.fn("PstackPack.bindFeatureRuntime")(function* (
-  runtime: PstackFeatureBinding["runtime"],
+export const bindFeatureRuntime = Effect.fn("SkillPacks.bindFeatureRuntime")(function* (
+  runtime: SkillPackBinding["runtime"],
 ) {
-  const host = yield* PstackFeatureHost;
+  const host = yield* SkillPackHost;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
@@ -144,8 +148,8 @@ export const bindFeatureRuntime = Effect.fn("PstackPack.bindFeatureRuntime")(fun
   });
 });
 
-export class PstackPack extends Context.Service<
-  PstackPack,
+export class SkillPacks extends Context.Service<
+  SkillPacks,
   {
     readonly catalog: Effect.Effect<ReadonlyArray<ServerProviderSkill> | undefined>;
     /** The catalog again whenever the plugin's state may have changed it. */
@@ -172,22 +176,22 @@ export class PstackPack extends Context.Service<
       readonly records: ReadonlyArray<ComposerContextRecord>;
     }>;
   }
->()("t3/pstack/PstackPack") {}
+>()("t3/skillPacks/SkillPacks") {}
 
-const make = Effect.fn("PstackPack.make")(function* () {
+const make = Effect.fn("SkillPacks.make")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
-  const featureHost = yield* PstackFeatureHost;
-  const makeMaterializer = Effect.fn("PstackPack.makeMaterializer")(function* (prefix: string) {
+  const featureHost = yield* SkillPackHost;
+  const makeMaterializer = Effect.fn("SkillPacks.makeMaterializer")(function* (prefix: string) {
     const directory = path.join(config.stateDir, "plugin-skill-packs", prefix);
-    const packDir = path.join(directory, `pack-v${PSTACK_LAYOUT_VERSION}`);
-    const stampPath = path.join(packDir, ".t3-pstack-hash");
+    const packDir = path.join(directory, `pack-v${SKILL_PACK_LAYOUT_VERSION}`);
+    const stampPath = path.join(packDir, ".t3-skill-pack-hash");
     // Names the plugin release that wrote the pack, so a restart reuses it without a call.
-    const providerPath = path.join(packDir, ".t3-pstack-provider");
+    const providerPath = path.join(packDir, ".t3-skill-pack-provider");
     const readStamp = fs.readFileString(stampPath).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "NotFound",
@@ -200,13 +204,13 @@ const make = Effect.fn("PstackPack.make")(function* () {
         () => Effect.void,
       ),
     );
-    const matchesStamp = Effect.fn("PstackPack.matchesStamp")(function* (
+    const matchesStamp = Effect.fn("SkillPacks.matchesStamp")(function* (
       hash: string,
       marker: string,
     ) {
       return (yield* readStamp) === hash && (yield* readProviderMarker) === marker;
     });
-    const remove = Effect.fn("PstackPack.remove")(function* (target: string) {
+    const remove = Effect.fn("SkillPacks.remove")(function* (target: string) {
       yield* fs
         .remove(target, { recursive: true, force: true })
         .pipe(
@@ -215,7 +219,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
           ),
         );
     });
-    const prune = Effect.fn("PstackPack.prune")(
+    const prune = Effect.fn("SkillPacks.prune")(
       function* () {
         const entries = yield* fs.readDirectory(directory);
         for (const entry of entries) {
@@ -228,7 +232,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
         Effect.logWarning("Could not prune plugin skill pack files", cause),
       ),
     );
-    const readMetadata = Effect.fn("PstackPack.readMetadata")(
+    const readMetadata = Effect.fn("SkillPacks.readMetadata")(
       function* (from: string) {
         const skills: ServerProviderSkill[] = [];
         const skillsDir = path.join(from, "skills");
@@ -252,16 +256,16 @@ const make = Effect.fn("PstackPack.make")(function* () {
         return { skills, packDir };
       },
       Effect.mapError((cause) =>
-        isPstackPackError(cause)
+        isSkillPackError(cause)
           ? cause
-          : new PstackPackError({ path: packDir, operation: "catalog", cause }),
+          : new SkillPackError({ path: packDir, operation: "catalog", cause }),
       ),
     );
     let cached:
       | { hash: string; marker: string; metadata: Effect.Success<ReturnType<typeof readMetadata>> }
       | undefined;
     const materializeLock = yield* Semaphore.make(1);
-    const readStampedMetadata = Effect.fn("PstackPack.readStampedMetadata")(function* (
+    const readStampedMetadata = Effect.fn("SkillPacks.readStampedMetadata")(function* (
       hash: string,
       marker: string,
     ) {
@@ -270,7 +274,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
           ? cached.metadata
           : yield* readMetadata(packDir);
       if (!(yield* matchesStamp(hash, marker)))
-        return yield* new PstackPackError({
+        return yield* new SkillPackError({
           path: packDir,
           operation: "materialize",
           cause: "Pack changed while reading",
@@ -289,8 +293,8 @@ const make = Effect.fn("PstackPack.make")(function* () {
           const trash = temporary.replace(/\.pack-tmp-([^/\\]+)$/, ".pack-trash-$1");
           const hash = yield* fill(temporary);
           const metadata = yield* readMetadata(temporary);
-          yield* fs.writeFileString(path.join(temporary, ".t3-pstack-hash"), hash);
-          yield* fs.writeFileString(path.join(temporary, ".t3-pstack-provider"), marker);
+          yield* fs.writeFileString(path.join(temporary, ".t3-skill-pack-hash"), hash);
+          yield* fs.writeFileString(path.join(temporary, ".t3-skill-pack-provider"), marker);
           if (yield* matchesStamp(hash, marker)) return { hash, metadata };
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
@@ -319,7 +323,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
             }),
           );
           if (!(yield* matchesStamp(hash, marker)))
-            return yield* new PstackPackError({
+            return yield* new SkillPackError({
               path: packDir,
               operation: "materialize",
               cause: "Pack changed during publication",
@@ -327,14 +331,14 @@ const make = Effect.fn("PstackPack.make")(function* () {
           return { hash, metadata };
         }),
       );
-    const readPack = Effect.fn("PstackPack.readPack")(
+    const readPack = Effect.fn("SkillPacks.readPack")(
       function* (
-        binding: PstackFeatureBinding,
+        binding: SkillPackBinding,
         plugin: ServerFeaturePlugin,
         projectId: ProjectId | undefined,
       ) {
-        const failed = (reason: PstackProviderError["reason"]) =>
-          new PstackProviderError({ prefix, reason });
+        const failed = (reason: SkillPackProviderError["reason"]) =>
+          new SkillPackProviderError({ prefix, reason });
         const { releaseId, generation, pluginId } = plugin;
         const operation = skillPackOperation(plugin);
         if (operation === undefined || generation === undefined)
@@ -347,7 +351,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
         const project = projectId ?? (yield* binding.anyProject);
         if (project === undefined) return yield* failed("no-project");
         const { hash, metadata } = yield* publish(
-          Effect.fn("PstackPack.fillFromProvider")(
+          Effect.fn("SkillPacks.fillFromProvider")(
             function* (temporary) {
               const read = (offset: number | null) =>
                 binding.runtime
@@ -418,7 +422,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
                 offset += file.size;
                 return entry;
               });
-              if (pstackHash(entries) !== index.hash) return yield* failed("invalid-result");
+              if (skillPackHash(entries) !== index.hash) return yield* failed("invalid-result");
               for (const entry of entries) {
                 const destination = path.join(temporary, entry.packPath);
                 yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
@@ -438,9 +442,9 @@ const make = Effect.fn("PstackPack.make")(function* () {
         return metadata;
       },
       Effect.mapError((cause) =>
-        isPstackProviderError(cause) || isPstackPackError(cause)
+        isSkillPackProviderError(cause) || isSkillPackError(cause)
           ? cause
-          : new PstackPackError({ path: directory, operation: "materialize", cause }),
+          : new SkillPackError({ path: directory, operation: "materialize", cause }),
       ),
       materializeLock.withPermits(1),
       Effect.tap(() => prune()),
@@ -451,15 +455,15 @@ const make = Effect.fn("PstackPack.make")(function* () {
   type Materializer = Effect.Success<ReturnType<typeof makeMaterializer>>;
   const materializers = new Map<string, Materializer>();
   const materializersLock = yield* Semaphore.make(1);
-  const readPack = Effect.fn("PstackPack.readPluginPack")(function* (
+  const readPack = Effect.fn("SkillPacks.readPluginPack")(function* (
     prefix: string,
-    binding: PstackFeatureBinding,
+    binding: SkillPackBinding,
     plugin: ServerFeaturePlugin,
     projectId?: ProjectId,
   ) {
     if (!plugin.available) {
       const status = plugin.startup?.status;
-      return yield* new PstackProviderError({
+      return yield* new SkillPackProviderError({
         prefix,
         reason:
           status === undefined
@@ -482,7 +486,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
   });
 
   const warnedDuplicates = new Set<string>();
-  const activePacks = Effect.fn("PstackPack.activePacks")(function* (
+  const activePacks = Effect.fn("SkillPacks.activePacks")(function* (
     entries: ReadonlyArray<ServerFeaturePlugin>,
   ) {
     const packs = new Map<string, ServerFeaturePlugin>();
@@ -510,7 +514,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
     return packs;
   });
 
-  const getCatalog = Effect.fn("PstackPack.catalog")(
+  const getCatalog = Effect.fn("SkillPacks.catalog")(
     function* () {
       const binding = featureHost.current();
       if (binding === undefined) return undefined;
@@ -522,7 +526,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
           readPack(prefix, binding, plugin).pipe(
             Effect.map((pack) => pack.skills),
             Effect.catch((error) => {
-              const ordinary = isPstackProviderError(error) && error.reason === "no-project";
+              const ordinary = isSkillPackProviderError(error) && error.reason === "no-project";
               return (
                 ordinary ? Effect.void : Effect.logWarning("Plugin skills are unavailable", error)
               ).pipe(Effect.as([]));
@@ -567,9 +571,9 @@ const make = Effect.fn("PstackPack.make")(function* () {
     return references && { ...references, binding };
   };
 
-  const expandReferences = Effect.fn("PstackPack.expandReferences")(
+  const expandReferences = Effect.fn("SkillPacks.expandReferences")(
     function* (
-      input: Parameters<PstackPack["Service"]["expandComposer"]>[0],
+      input: Parameters<SkillPacks["Service"]["expandComposer"]>[0],
       { plan, requested, binding }: NonNullable<ReturnType<typeof findReferences>>,
     ) {
       const currentSettings = yield* settings.getSettings;
@@ -633,7 +637,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
                 return undefined;
               yield* Effect.logWarning("Plugin skill expansion is unavailable", error);
               const reason =
-                isPstackPackError(error) || isPstackProviderError(error)
+                isSkillPackError(error) || isSkillPackProviderError(error)
                   ? error.message
                   : "Could not read providers.";
               return `${prefix} is unavailable: ${reason}`;
@@ -660,15 +664,15 @@ const make = Effect.fn("PstackPack.make")(function* () {
         ),
       ),
   );
-  return PstackPack.of({
+  return SkillPacks.of({
     catalog: getCatalog(),
     catalogUpdates,
     references: (input, message) => findReferences(input, message) !== undefined,
-    expandComposer: Effect.fn("PstackPack.expandComposer")(function* (input, message) {
+    expandComposer: Effect.fn("SkillPacks.expandComposer")(function* (input, message) {
       const references = findReferences(input, message);
       return references === undefined ? input : yield* expandReferences(input, references);
     }),
   });
 });
 
-export const layer = Layer.effect(PstackPack, make());
+export const layer = Layer.effect(SkillPacks, make());

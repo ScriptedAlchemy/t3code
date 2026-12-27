@@ -1,4 +1,4 @@
-import { rankComposerModelMentions } from "@t3tools/client-runtime/composerModelMentions";
+import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";

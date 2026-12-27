@@ -19,6 +19,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
 import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
+import { installer, onCompanionHost, writeCompanion } from "../plugins/featureCompanionFixture.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
@@ -196,6 +197,103 @@ it.effect("doctor distinguishes missing, unreadable and invalid settings files",
       yield* fs.readFileString(settingsPath),
       `{ "backgroundActivityProfile": "custom" }`,
     );
+  }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer, TestConsole.layer))),
+);
+
+it.effect("doctor explains why opted-in model evaluations stopped, without changing plugins", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-evaluations-" }),
+    );
+    const stateDir = path.join(baseDir, "userdata");
+    const settingsPath = path.join(stateDir, "settings.json");
+    yield* fs.makeDirectory(stateDir, { recursive: true });
+    yield* SqlClient.SqlClient.pipe(
+      Effect.flatMap((sql) => sql`CREATE TABLE fixture (id INTEGER)`),
+      Effect.provide(NodeSqliteClient.layer({ filename: path.join(stateDir, "statev2.sqlite") })),
+    );
+    const optIn = (enabled: boolean, paused = false) =>
+      fs.writeFileString(
+        settingsPath,
+        `{ "enableModelEvaluations": ${enabled}, "pausePluginGeneration": ${paused} }`,
+      );
+    let printed = 0;
+    const doctor = Effect.gen(function* () {
+      yield* Command.runWith(doctorCommand, { version: "0.0.0" })([
+        "--base-dir",
+        baseDir,
+        "--dry-run",
+      ]);
+      const lines = yield* TestConsole.logLines;
+      const output = lines.slice(printed).join("\n");
+      printed = lines.length;
+      return output;
+    }).pipe(
+      onCompanionHost,
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              T3CODE_PORT: "3773",
+              T3CODE_TRACE_FILE: path.join(baseDir, "trace", "trace.ndjson"),
+            },
+          }),
+        ),
+      ),
+    );
+
+    yield* optIn(false);
+    assert.notInclude(yield* doctor, "Model evaluations");
+
+    yield* optIn(true);
+    const absent = yield* doctor;
+    assert.include(absent, "plugin is not installed");
+    assert.include(absent, "t3 plugins get t3/model-evaluations --base-dir ");
+    assert.include(absent, "Judge model calls can start right after the restart");
+    assert.isFalse(yield* fs.exists(path.join(stateDir, "feature-artifacts")));
+
+    yield* optIn(true, true);
+    const paused = yield* doctor;
+    assert.include(paused, "Plugin model use is also paused");
+    assert.notInclude(paused, "can start right after");
+    yield* optIn(true);
+
+    const site = yield* fs.makeTempDirectoryScoped();
+    const { pluginId, pin } = yield* writeCompanion(site, {
+      pluginId: "t3/model-evaluations",
+      nodeOnly: true,
+    });
+    const plugins = yield* installer(stateDir);
+    yield* plugins.enable(site, pin);
+    assert.notInclude(yield* doctor, "Model evaluations");
+
+    yield* plugins.disable(pluginId);
+    const disabled = yield* doctor;
+    assert.include(disabled, "plugin is disabled");
+    assert.include(disabled, "Enable it in Settings → Plugins");
+    assert.isFalse((yield* plugins.status())?.plugins[0]?.enabled);
+
+    yield* plugins.enable(site, pin);
+    const artifacts = path.join(stateDir, "feature-artifacts");
+    const installed = (yield* fs.readDirectory(artifacts, { recursive: true })).filter((file) =>
+      file.endsWith("remoteEntry.js"),
+    );
+    assert.isNotEmpty(installed);
+    yield* Effect.forEach(installed, (file) =>
+      Effect.gen(function* () {
+        yield* fs.chmod(path.join(artifacts, file), 0o600);
+        yield* fs.writeFileString(path.join(artifacts, file), "damaged");
+      }),
+    );
+    const unavailable = yield* doctor;
+    assert.include(unavailable, "plugin is installed but cannot run");
+    assert.include(unavailable, "t3 plugins list --base-dir ");
+    assert.notInclude(unavailable, "Enable it");
+
+    yield* optIn(false);
+    assert.notInclude(yield* doctor, "Model evaluations");
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer, TestConsole.layer))),
 );
 

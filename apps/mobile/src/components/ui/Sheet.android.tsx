@@ -37,7 +37,6 @@ export function Sheet(props: SheetProps) {
       onDidAppear={props.onShown}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}
-      // FormSheetDialog owns hardware Back, so use its prevented-dismiss event, not BackHandler.
     >
       <BottomSheetContext value>
         <RoutedFormSheetContext value={false}>

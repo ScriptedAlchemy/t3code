@@ -236,7 +236,7 @@ import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.t
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import * as PstackFeatureHost from "../pstack/PstackFeatureHost.ts";
+import * as SkillPackHost from "../skillPacks/SkillPackHost.ts";
 import {
   modelRoleView,
   type ModelRolesUpdateInput,
@@ -1830,7 +1830,7 @@ const make = Effect.gen(function* () {
   const modelEvaluations = yield* ModelEvaluations.ModelEvaluations;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const featureHost = Option.getOrUndefined(
-    yield* Effect.serviceOption(PstackFeatureHost.PstackFeatureHost),
+    yield* Effect.serviceOption(SkillPackHost.SkillPackHost),
   );
   const pluginCatalog = () => featureHost?.current()?.runtime.catalog ?? [];
   const loadRoleSettings = serverSettings.getSettings.pipe(
@@ -5505,11 +5505,6 @@ const make = Effect.gen(function* () {
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
         timedOut: result.timedOut,
-        ...(result.resultRun === undefined
-          ? {}
-          : {
-              resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
-            }),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}

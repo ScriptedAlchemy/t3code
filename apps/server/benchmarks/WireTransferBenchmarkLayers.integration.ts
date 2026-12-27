@@ -1,5 +1,5 @@
 import * as WorktreeBranches from "../src/orchestration-v2/WorktreeBranches.ts";
-import * as PstackPackTestkit from "../src/pstack/PstackPack.testkit.ts";
+import * as SkillPacksTestkit from "../src/skillPacks/SkillPacks.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -626,7 +626,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
 
   const stageProjectDerived = Layer.mergeAll(
     WorktreeBranches.layer,
-    PstackPackTestkit.disabledLayer,
+    SkillPacksTestkit.disabledLayer,
     ProjectCloneTracker.layer,
     ProjectSetupScriptRunner.layer,
     TextGeneration.layer,

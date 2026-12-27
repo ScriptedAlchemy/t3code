@@ -1151,12 +1151,7 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenBinding
         environmentId={selectedProject.environmentId}
         header={
-          <DraftThreadHeader
-            thread={thread}
-            project={selectedProject}
-            cwd={flow.workspaceCwd}
-            draftKey={flow.draftKey}
-          />
+          <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
         }
         draftMode={{
           content: heroViewport,

@@ -27,10 +27,10 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { compileFeatureOperations, makeFeatureInvoker } from "../plugins/FeatureRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import * as PstackFeatureHost from "./PstackFeatureHost.ts";
-import * as PstackPack from "./PstackPack.ts";
-import { PstackProviderResponse, pstackHash } from "./providerContract.ts";
-import { claudeProvider, dependencies, packOperation } from "./PstackPack.testkit.ts";
+import * as SkillPackHost from "./SkillPackHost.ts";
+import * as SkillPacks from "./SkillPacks.ts";
+import { SkillPackProviderResponse, skillPackHash } from "./providerContract.ts";
+import { claudeProvider, dependencies, packOperation } from "./SkillPacks.testkit.ts";
 
 const environmentId = EnvironmentId.make("environment:pstack-provider");
 const projectId = ProjectId.make("project:pstack-provider");
@@ -42,7 +42,7 @@ const readPack = defineFeatureOperation({
   input: Schema.Struct({
     offset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
-  output: PstackProviderResponse,
+  output: SkillPackProviderResponse,
   error: Schema.Literal("out-of-range"),
 });
 const release = decodeFeaturePluginSelection({
@@ -73,7 +73,7 @@ const entries = Object.entries({
   executable: packPath.endsWith("/statechart"),
   bytes: new TextEncoder().encode(text),
 }));
-const content = { hash: pstackHash(entries) };
+const content = { hash: skillPackHash(entries) };
 const packBytes = Buffer.concat(entries.map((entry) => entry.bytes));
 const servePack = (hash: string, chunkBytes = 36 * 1024) =>
   implementFeatureOperation(readPack, ({ offset }) =>
@@ -178,7 +178,7 @@ const makeProvider = Effect.fn("makeProvider")(function* (
     ],
   };
   const catalog: ServerFeaturePlugin[] = [entry];
-  const runtime: PstackFeatureHost.PstackFeatureBinding["runtime"] = {
+  const runtime: SkillPackHost.SkillPackBinding["runtime"] = {
     get catalog() {
       return catalog;
     },
@@ -191,7 +191,7 @@ const makeProvider = Effect.fn("makeProvider")(function* (
       );
     },
   };
-  const bind = PstackPack.bindFeatureRuntime(runtime).pipe(Effect.provide(context));
+  const bind = SkillPacks.bindFeatureRuntime(runtime).pipe(Effect.provide(context));
   return { bind, calls, catalog, entry };
 });
 
@@ -216,8 +216,8 @@ const makeLayers = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.deriveServerPaths(root, undefined);
   return {
     stateDir,
-    provider: PstackPack.layer.pipe(
-      Layer.provideMerge(PstackFeatureHost.layer),
+    provider: SkillPacks.layer.pipe(
+      Layer.provideMerge(SkillPackHost.layer),
       Layer.provide(providers),
     ),
   };
@@ -225,7 +225,7 @@ const makeLayers = Effect.gen(function* () {
 
 const architect = { text: "$pstack:architect design it", records: [], projectId };
 
-it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
+it.layer(NodeServices.layer)("SkillPacks with an installed provider", (it) => {
   it.effect("serves the provider's pack with T3's roles and reuses it after a restart", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -236,7 +236,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       // The user's saved seats stay authoritative over the provider's defaults.
       const first = yield* Effect.gen(function* () {
         yield* provider.bind;
-        const pack = yield* PstackPack.PstackPack;
+        const pack = yield* SkillPacks.SkillPacks;
         const catalog = yield* pack.catalog;
         assert.isTrue(catalog?.some((skill) => skill.name === "pstack:architect"));
         assert.isTrue(catalog?.every((skill) => skill.path.startsWith(packDir)));
@@ -259,7 +259,10 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       );
       for (const call of provider.calls)
         assert.deepEqual(call.scope, { type: "project", environmentId, projectId });
-      assert.equal(yield* fs.readFileString(path.join(packDir, ".t3-pstack-hash")), content.hash);
+      assert.equal(
+        yield* fs.readFileString(path.join(packDir, ".t3-skill-pack-hash")),
+        content.hash,
+      );
       assert.equal(
         (yield* fs.stat(path.join(packDir, "skills/statechart/scripts/statechart"))).mode & 0o111,
         0o111,
@@ -268,7 +271,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       // A restarted server finds the same release's pack on disk and makes no call.
       const restarted = yield* Effect.gen(function* () {
         yield* provider.bind;
-        return yield* (yield* PstackPack.PstackPack).catalog;
+        return yield* (yield* SkillPacks.SkillPacks).catalog;
       }).pipe(Effect.provide(layers.provider));
       assert.isTrue(restarted?.some((skill) => skill.name === "pstack:architect"));
       assert.equal(provider.calls.length, calls);
@@ -281,7 +284,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       const layers = yield* makeLayers;
       const provider = yield* makeProvider();
       yield* Effect.gen(function* () {
-        const pack = yield* PstackPack.PstackPack;
+        const pack = yield* SkillPacks.SkillPacks;
         assert.equal(yield* pack.catalog, undefined);
         assert.strictEqual(yield* pack.expandComposer(architect, { createdBy: "user" }), architect);
         yield* provider.bind;
@@ -300,7 +303,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
         const rejected = yield* makeProvider(operation);
         const expanded = yield* Effect.gen(function* () {
           yield* rejected.bind;
-          return yield* (yield* PstackPack.PstackPack).expandComposer(architect, {
+          return yield* (yield* SkillPacks.SkillPacks).expandComposer(architect, {
             createdBy: "user",
           });
         }).pipe(Effect.provide(layers.provider));
@@ -324,7 +327,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       });
       const pending = yield* Effect.gen(function* () {
         yield* slow.bind;
-        return yield* (yield* PstackPack.PstackPack).expandComposer(architect, {
+        return yield* (yield* SkillPacks.SkillPacks).expandComposer(architect, {
           createdBy: "user",
         });
       }).pipe(Effect.provide(layers.provider), Effect.forkChild);

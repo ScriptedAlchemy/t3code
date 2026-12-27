@@ -1,4 +1,4 @@
-import * as PstackPackTestkit from "./pstack/PstackPack.testkit.ts";
+import * as SkillPacksTestkit from "./skillPacks/SkillPacks.testkit.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { assert, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -319,7 +319,7 @@ const layerStartupDependencies = (options: {
           Layer.provide(Layer.merge(layerStubVcsDriverRegistry, layerUnusedVcsProcess)),
         ),
         ProviderTurnStartServiceTestkit.layer,
-        PstackPackTestkit.disabledLayer,
+        SkillPacksTestkit.disabledLayer,
         ProviderReplayHarness.layerTestIntelligence,
       ),
     ),

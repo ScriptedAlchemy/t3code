@@ -3,8 +3,8 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProjectStore from "./ProjectStore.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
-import * as PstackPack from "../pstack/PstackPack.ts";
-import { claudeProvider, disabledLayer, makeFixture } from "../pstack/PstackPack.testkit.ts";
+import * as SkillPacks from "../skillPacks/SkillPacks.ts";
+import { claudeProvider, disabledLayer, makeFixture } from "../skillPacks/SkillPacks.testkit.ts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
@@ -567,7 +567,7 @@ it.each([
 });
 
 function makeLocalCommandHarness(input: {
-  readonly pstack?: PstackPack.PstackPack["Service"];
+  readonly pstack?: SkillPacks.SkillPacks["Service"];
   readonly text: string;
   readonly recoveryNativeId?: string;
   readonly modelContextWindow?: number;
@@ -1545,7 +1545,7 @@ function makeLocalCommandHarness(input: {
       Layer.mock(BackgroundCompactionService.BackgroundCompactions)({ ready: readyCompaction }),
     ),
     Layer.provide(
-      input.pstack ? Layer.succeed(PstackPack.PstackPack, input.pstack) : disabledLayer,
+      input.pstack ? Layer.succeed(SkillPacks.SkillPacks, input.pstack) : disabledLayer,
     ),
     Layer.provide(
       input.contextCoordinator === undefined
@@ -4304,7 +4304,7 @@ effectIt.effect.each([
     if (!enabled) fixture.plugin.disable();
     if (mode === "pack-failure") fixture.plugin.failing = true;
     yield* Effect.gen(function* () {
-      const pstack = yield* PstackPack.PstackPack;
+      const pstack = yield* SkillPacks.SkillPacks;
       const settings = yield* ServerSettings.ServerSettingsService;
       const record = {
         version: 1 as const,

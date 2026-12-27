@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- incremental digest over ordered recovery inputs.
 import * as NodeCrypto from "node:crypto";
-import * as PstackPack from "../pstack/PstackPack.ts";
+import * as SkillPacks from "../skillPacks/SkillPacks.ts";
 import {
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
@@ -610,7 +610,7 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
-  | PstackPack.PstackPack
+  | SkillPacks.SkillPacks
   | BackgroundCompactionService.BackgroundCompactions
   | DelegateLaunches.DelegateLaunches
   | EventSink.EventSinkV2
@@ -635,7 +635,7 @@ export const layer: Layer.Layer<
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
-    const pstack = yield* PstackPack.PstackPack;
+    const skillPacks = yield* SkillPacks.SkillPacks;
     const launches = yield* DelegateLaunches.DelegateLaunches;
     const eventSink = yield* EventSink.EventSinkV2;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
@@ -4235,7 +4235,7 @@ export const layer: Layer.Layer<
       const { routableSubagents } = projection;
       const supportsT3Tools =
         session.supportsT3Tools ?? session.providerSession.capabilities.tools.supportsMcpTools;
-      const pstackComposer = yield* pstack.expandComposer(
+      const skillPackComposer = yield* skillPacks.expandComposer(
         {
           projectId: projection.thread.projectId,
           parentModelSelection: projection.thread.modelSelection,
@@ -4245,7 +4245,7 @@ export const layer: Layer.Layer<
         },
         message,
       );
-      userText = renderMessage(projectComposerContextForProvider(pstackComposer));
+      userText = renderMessage(projectComposerContextForProvider(skillPackComposer));
       const storedHandoffBodies = new Map<string, OrchestrationV2ContextHandoff>(
         projection.contextHandoffs.map((handoff) => [handoff.id, handoff]),
       );

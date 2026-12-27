@@ -802,6 +802,8 @@ it("a message sends in browsers without Promise.withResolvers, such as Safari be
     [Symbol.dispose]: () => Object.defineProperty(Promise, "withResolvers", withResolvers),
   };
   Reflect.deleteProperty(Promise, "withResolvers");
+  // main.tsx loads this before the app; openApp starts at AppRoot, past it.
+  rs.requireActual("~/browserPolyfills");
   await pressKeys("{Enter}");
 
   await rs.waitFor(() =>

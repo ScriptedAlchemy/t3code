@@ -10,7 +10,10 @@ import type {
   FeatureProjectWorkerDeclaration,
   FeatureProjectWorkerResource,
 } from "@t3tools/plugin-api/feature-project-workers";
-import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
+import {
+  FeatureResourceError,
+  featureResourceDirectory,
+} from "@t3tools/plugin-api/feature-resources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -569,6 +572,73 @@ describe("verified project worker resources", () => {
         expect((yield* resources.open("query", null).pipe(Stream.runDrain, Effect.flip)).code).toBe(
           "unavailable",
         );
+      }),
+    ),
+  );
+
+  it.live("restages a worker once after its temporary directory is deleted", () =>
+    live(
+      Effect.gen(function* () {
+        const { fs, path, staging, worker, add, prepare } = yield* setup();
+        const resource = yield* add("query", "query.mjs", query, { protocol: "query-v1" });
+        const data = yield* add("data", "data.bin", "data", { kind: "data" });
+        const owner = yield* Effect.scope;
+        const prepareScope = yield* Scope.fork(owner);
+        const prepared = yield* prepare([resource, data]).pipe(Scope.provide(prepareScope));
+        const bound = prepared.bind(worker, () => true, owner);
+        const ask = bound.openQuery("query", Stream.make('"hi"\n')).pipe(Stream.runCollect);
+        const answer = [{ input: "hi", launchInput: null }];
+        yield* fs.remove(staging, { recursive: true });
+        expect(yield* Effect.all([ask, ask], { concurrency: "unbounded" })).toEqual([
+          answer,
+          answer,
+        ]);
+        expect(yield* fs.readDirectory(staging)).toHaveLength(1);
+        // Cleaners that go by age can delete a single file.
+        const file = yield* bound.dataPath("data");
+        yield* fs.remove(file);
+        expect(yield* fs.readFileString(yield* bound.dataPath("data"))).toBe("data");
+        expect(yield* ask).toEqual(answer);
+        expect(path.dirname(yield* bound.dataPath("data"))).not.toBe(path.dirname(file));
+        yield* Scope.close(prepareScope, Exit.void);
+        expect(yield* fs.readDirectory(staging)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("restages only current, admitted workers from unaltered installed files", () =>
+    live(
+      Effect.gen(function* () {
+        const { fs, path, releases, staging, worker, add, prepare } = yield* setup();
+        const resource = yield* add("echo", "echo.mjs", echo);
+        const prepared = yield* prepare([resource]);
+        const owner = yield* Effect.scope;
+        yield* fs.remove(staging, { recursive: true });
+        const codeOf = (bound: Resources.BoundWorkerResources) =>
+          bound.open("echo", null).pipe(
+            Stream.runDrain,
+            Effect.flip,
+            Effect.map((error) => error.code),
+          );
+        expect(yield* codeOf(prepared.bind(worker, () => false, owner))).toBe("stale");
+        expect(yield* fs.exists(staging)).toBe(false);
+
+        const source = path.join(releases, resource.path);
+        const bound = prepared.bind(worker, () => true, owner);
+        yield* fs.writeFileString(source, echo.replace("text", "test"));
+        expect(yield* codeOf(bound)).toBe("integrity");
+        expect(yield* fs.readDirectory(staging)).toEqual([]);
+
+        yield* fs.writeFileString(source, echo);
+        // Consent can be revoked while the files are written again.
+        const revoked = prepared.bind(
+          worker,
+          () => true,
+          owner,
+          Effect.fail(new FeatureResourceError({ code: "unavailable" })),
+        );
+        expect(yield* codeOf(revoked)).toBe("unavailable");
+        expect(yield* bound.open("echo", null).pipe(Stream.runCollect)).toHaveLength(1);
       }),
     ),
   );

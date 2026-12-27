@@ -103,7 +103,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { ThreadPolicyDelegationRefusal } from "../plugins/ThreadPolicyRegistry.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import * as PstackFeatureHost from "../pstack/PstackFeatureHost.ts";
+import * as SkillPackHost from "../skillPacks/SkillPackHost.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
@@ -3015,7 +3015,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const task = makeSubagent({ id: taskId, threadId: parentThreadId, childThreadId, model });
       const commands: Array<OrchestrationV2ServerCommand> = [];
       const scans: Array<{ cwd: string; fresh?: boolean }> = [];
-      const binding: PstackFeatureHost.PstackFeatureBinding = {
+      const binding: SkillPackHost.SkillPackBinding = {
         environmentId: scope.environmentId,
         anyProject: Effect.succeed(projectId),
         firstProject: Stream.empty,
@@ -3041,7 +3041,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           invoke: () => Effect.die("No feature operations in this test"),
         },
       };
-      const layerHost = Layer.succeed(PstackFeatureHost.PstackFeatureHost, {
+      const layerHost = Layer.succeed(SkillPackHost.SkillPackHost, {
         bound: Effect.succeed(binding),
         current: () => binding,
         bind: () => Effect.void,
