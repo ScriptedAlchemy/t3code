@@ -203,8 +203,8 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
-import { codexPstackPluginOverrideArgs } from "../../pstack/nativePlugins.ts";
-import { replacesNativePstack } from "../../pstack/PstackFeatureHost.ts";
+import { codexNativePluginOverrideArgs } from "../../pstack/nativePlugins.ts";
+import { nativePluginPrefixes } from "../../pstack/PstackFeatureHost.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -2486,14 +2486,15 @@ export const openCodexAppServerClient: (
   const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
   const agentScope = yield* AgentScope;
   const portDiscovery = yield* PortScanner.PortDiscovery;
-  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const pstackPluginOverrideArgs = Effect.fn("CodexAdapter.pstackPluginOverrideArgs")(
+  const nativePluginOverrideArgs = Effect.fn("CodexAdapter.nativePluginOverrideArgs")(
     function* (codexHome: string | undefined) {
-      if (Option.isNone(serverSettings)) return [];
-      const settings = yield* serverSettings.value.getSettings;
-      if (!settings.pstackEnabled || !(yield* replacesNativePstack)) return [];
+      const prefixes = yield* nativePluginPrefixes("codex");
+      if (!prefixes.size) return [];
       const home = codexHome ?? `${yield* HostProcess.HomeDirectory}/.codex`;
-      return codexPstackPluginOverrideArgs(yield* fileSystem.readFileString(`${home}/config.toml`));
+      return codexNativePluginOverrideArgs(
+        prefixes,
+        yield* fileSystem.readFileString(`${home}/config.toml`),
+      );
     },
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
@@ -2512,7 +2513,7 @@ export const openCodexAppServerClient: (
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
-    args: [...args, ...(yield* pstackPluginOverrideArgs(environment.CODEX_HOME))],
+    args: [...args, ...(yield* nativePluginOverrideArgs(environment.CODEX_HOME))],
     env: environment,
     threadId: input.threadId,
   }).pipe(Effect.provideService(AgentScope, agentScope));
