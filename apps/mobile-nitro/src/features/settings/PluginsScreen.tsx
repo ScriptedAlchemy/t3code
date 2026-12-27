@@ -4,6 +4,7 @@ import { pluginStatus } from "@t3tools/client-runtime/pluginCatalog/actions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
@@ -13,11 +14,14 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { ActionRow, Note, SettingsPage } from "./controls.tsx";
+import { ActionRow, Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { usePlugins, useServerRestart } from "./plugins.ts";
 
 export const PLUGINS_TITLE = msg("Plugins");
+
+/** The Android icon set has no puzzle piece. */
+export const PLUGIN_ICON = Platform.OS === "ios" ? "puzzlepiece.extension" : "cable.connector";
 
 /** apps/mobile's Settings → Plugins list. A plugin's page holds what can be done with it. */
 export function PluginsScreen() {
@@ -142,7 +146,7 @@ function EnvironmentPlugins(props: {
     return (
       <GroupedRow
         key={`${plugin.registryId ?? ""}:${plugin.pluginId}`}
-        icon={plugin.kind === "provider" ? "person.crop.circle" : "cable.connector"}
+        icon={plugin.kind === "provider" ? "person.crop.circle" : PLUGIN_ICON}
         title={plugin.title}
         {...(subtitle === undefined ? {} : { subtitle })}
         chevron
@@ -157,7 +161,8 @@ function EnvironmentPlugins(props: {
     );
   };
   return (
-    <>
+    // One child of the page, so it spaces its own sections.
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {catalog.restartRequired ? (
         <RestartSection environmentId={environmentId} label={label} disabled={pending !== null} />
       ) : null}
@@ -197,6 +202,6 @@ function EnvironmentPlugins(props: {
           {available.map(row)}
         </GroupedSection>
       )}
-    </>
+    </View>
   );
 }

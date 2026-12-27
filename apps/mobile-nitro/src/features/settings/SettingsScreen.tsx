@@ -36,6 +36,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
+import { PLUGIN_ICON } from "./PluginsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
@@ -458,7 +459,7 @@ function settingsSections(input: {
         },
         {
           id: "plugins",
-          icon: "cable.connector",
+          icon: PLUGIN_ICON,
           title: m(msg("Plugins")),
           disabled: noServer,
           terms: [
