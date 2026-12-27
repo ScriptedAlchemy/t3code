@@ -7,7 +7,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Stream from "effect/Stream";
 import type * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
-import { PSTACK_SKILL_PREFIX } from "./providerContract.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { PSTACK_PLUGIN_ID, PSTACK_SKILL_PREFIX } from "./providerContract.ts";
 
 export interface PstackFeatureBinding {
   readonly runtime: Pick<
@@ -54,12 +55,38 @@ export function skillPackOperation(plugin: ServerFeaturePlugin) {
   );
 }
 
-/** A harness's own pstack install stays on until T3's plugin can replace it. */
-export const replacesNativePstack = Effect.map(Effect.serviceOption(PstackFeatureHost), (host) => {
-  const plugin = Option.getOrUndefined(host)
-    ?.current()
-    ?.runtime.catalog.find(
-      (entry) => entry.available && entry.skillPack?.prefix === PSTACK_SKILL_PREFIX,
-    );
-  return plugin?.generation !== undefined && skillPackOperation(plugin) !== undefined;
+export function nativeReplacements(
+  catalog: ReadonlyArray<ServerFeaturePlugin>,
+  harness: "codex" | "claude",
+  pstackEnabled: boolean,
+): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const prefixes = new Set<string>();
+  for (const plugin of catalog) {
+    const pack = plugin.skillPack;
+    if (!plugin.available || !pack || seen.has(pack.prefix)) continue;
+    // The composer uses the first available pack for a duplicate prefix.
+    seen.add(pack.prefix);
+    if (!plugin.generation || !skillPackOperation(plugin)) continue;
+    if (pack.prefix === PSTACK_SKILL_PREFIX && !pstackEnabled) continue;
+    // The first published skill pack predates the harness declaration.
+    const legacy =
+      plugin.pluginId === PSTACK_PLUGIN_ID &&
+      plugin.releaseId === "pstack-0.16.0-t3code.1" &&
+      pack.prefix === PSTACK_SKILL_PREFIX;
+    if (pack.replacesNative?.includes(harness) ?? legacy) prefixes.add(pack.prefix);
+  }
+  return prefixes;
+}
+
+export const nativePluginPrefixes = Effect.fn("PstackFeatureHost.nativePluginPrefixes")(function* (
+  harness: "codex" | "claude",
+) {
+  const host = yield* Effect.serviceOption(PstackFeatureHost);
+  const catalog = Option.getOrUndefined(host)?.current()?.runtime.catalog;
+  if (!catalog?.some((plugin) => plugin.available && plugin.skillPack)) return new Set<string>();
+  const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  if (Option.isNone(settings)) return new Set<string>();
+  const current = yield* settings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+  return current ? nativeReplacements(catalog, harness, current.pstackEnabled) : new Set<string>();
 });
