@@ -37,6 +37,7 @@ import {
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
+  type OrchestrationV2ShellThreadStatus,
   type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
@@ -61,6 +62,7 @@ import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -74,6 +76,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -606,13 +609,15 @@ export interface ThreadManagementServiceShape {
     readonly liveCandidatesOnly?: boolean;
     /** Lists archived threads instead of active ones. */
     readonly archived?: boolean;
+    /** Reads `knownStatus` and leaves out threads known to have another status. */
+    readonly statuses?: ReadonlyArray<OrchestrationV2ShellThreadStatus> | undefined;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
   /**
-   * Send now for a scheduled task's queued run: moves its message into the running turn only
-   * when it steers that turn as is. False, or a refused dispatch, leaves the message queued.
+   * Send now for a scheduled task's or an agent's queued run: moves its message into the running
+   * turn only when it steers that turn as is. False, or a refused dispatch, leaves the message queued.
    */
   readonly steerQueuedRun: (input: {
     readonly threadId: ThreadId;
@@ -1077,7 +1082,13 @@ const make = Effect.gen(function* () {
 
   const listProjectThreads: ThreadManagementServiceShape["listProjectThreads"] = (input) =>
     orchestrator
-      .listActiveThreads(input.projectId, input.liveCandidatesOnly, input.threadId, input.archived)
+      .listActiveThreads(
+        input.projectId,
+        input.liveCandidatesOnly,
+        input.threadId,
+        input.archived,
+        input.statuses,
+      )
       .pipe(
         Effect.mapError(
           (cause) =>
@@ -1374,6 +1385,53 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const readDelegatedWorkRecords = (
+    input: Pick<ThreadManagementWaitInput, "projectId" | "threadId">,
+  ) =>
+    getProjectThreadRecords(
+      input,
+      ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+      {
+        messageRoles: ["user"],
+        monitorNotificationsOnly: true,
+        runtimeRequestStatuses: ["pending"],
+      },
+    );
+  // Remote follow-ups can wait on different runs of one thread, and an update rechecks them all.
+  // Checks that queue behind a read share the next one. It starts after each of them asked, so it
+  // is as fresh as a read of their own.
+  const delegatedWorkReads = yield* RcMap.make({
+    lookup: (_thread: Pick<ThreadManagementWaitInput, "projectId" | "threadId">) =>
+      Effect.sync(() => ({
+        lock: Semaphore.makeUnsafe(1),
+        started: 0,
+        latest: undefined as
+          | {
+              readonly read: number;
+              readonly records: Effect.Success<ReturnType<typeof readDelegatedWorkRecords>>;
+            }
+          | undefined,
+      })),
+  });
+  const readDelegatedWork = Effect.fnUntraced(function* (input: ThreadManagementWaitInput) {
+    const shared = yield* RcMap.get(delegatedWorkReads, {
+      projectId: input.projectId,
+      threadId: input.threadId,
+    });
+    const startedBefore = shared.started;
+    return yield* shared.lock.withPermit(
+      Effect.gen(function* () {
+        if (shared.latest === undefined || shared.latest.read <= startedBefore) {
+          // Lets the other checks that the same update woke queue behind this one.
+          yield* Effect.yieldNow;
+          const read = ++shared.started;
+          shared.latest = { read, records: yield* readDelegatedWorkRecords(input) };
+        }
+        return shared.latest.records;
+      }),
+    );
+  }, Effect.scoped);
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1533,15 +1591,7 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
-      const all = yield* getProjectThreadRecords(
-        input,
-        ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
-        {
-          messageRoles: ["user"],
-          monitorNotificationsOnly: true,
-          runtimeRequestStatuses: ["pending"],
-        },
-      );
+      const all = yield* readDelegatedWork(input);
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
       // thread after it started: that would hold it until the whole queue drains. A later run
       // counts when it continues a counted run or wakes for one. Notifications without a source
@@ -2009,12 +2059,15 @@ const make = Effect.gen(function* () {
           }),
         );
     });
+    // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
+    // Stop drops those, so only after it does an ended item leave nothing to wait for.
+    let stopRequested = false;
     yield* Stream.fromEffect(tryAction).pipe(
       Stream.concat(
         Stream.mergeAll(
           // Background work can end without another run, and nothing else archives the thread later.
           (input.action === "archive"
-            ? (["run.updated", "provider-thread.updated"] as const)
+            ? (["run.updated", "provider-thread.updated", "turn-item.updated"] as const)
             : (["run.updated"] as const)
           ).map((eventType) =>
             orchestrator.streamStoredEventsFrom({
@@ -2024,7 +2077,14 @@ const make = Effect.gen(function* () {
             }),
           ),
           { concurrency: "unbounded" },
-        ).pipe(Stream.mapEffect(() => tryAction)),
+        ).pipe(
+          Stream.filter(({ event }) => {
+            if (event.type !== "turn-item.updated") return true;
+            if (event.payload.type === "run_interrupt_request") stopRequested = true;
+            return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
+          }),
+          Stream.mapEffect(() => tryAction),
+        ),
       ),
       Stream.filter((done) => done),
       Stream.runHead,

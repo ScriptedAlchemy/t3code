@@ -675,7 +675,11 @@ export const ThreadPullRequestInput = Schema.Struct({
   number: BranchDefaultNumber,
   repository: Schema.optional(TrimmedNonEmptyString),
 });
-export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
+const readTargetFields = {
+  ...ThreadPullRequestInput.fields,
+  url: Schema.optional(TrimmedNonEmptyString),
+  host: Schema.optional(TrimmedNonEmptyString),
+};
 
 export const PullRequestReadSection = Schema.Literals([
   "body",
@@ -709,6 +713,7 @@ export const ReadPullRequestResult = Schema.Struct({
   baseBranch: Schema.String,
   headSha: Schema.NullOr(Schema.String),
   mergeability: PullRequestMergeability,
+  reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   behindBy: Schema.NullOr(Schema.Int),
   autoMergeEnabled: Schema.NullOr(Schema.Boolean),
   checks: Schema.Struct({
@@ -871,7 +876,7 @@ export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 const ReadPullRequestTool = Tool.make("pull_request_read", {
   description: "PR state and check counts.",
   parameters: Schema.Struct({
-    ...ThreadPullRequestInput.fields,
+    ...readTargetFields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
         description: "threads: unresolved. artifacts: GitHub metadata. diff: a file when large.",
@@ -1090,7 +1095,7 @@ export type RerunChecksResult = typeof RerunChecksResult.Type;
 const CheckLogsTool = Tool.make("ci_logs", {
   description: "Read the tail of a PR's failing check logs, or one named check's.",
   parameters: Schema.Struct({
-    ...ThreadPullRequestInput.fields,
+    ...readTargetFields,
     check: Schema.optional(TrimmedNonEmptyString),
     tailLines: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2000 })).annotate({

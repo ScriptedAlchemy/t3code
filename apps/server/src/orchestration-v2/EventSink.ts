@@ -4,6 +4,7 @@ import {
   EventId,
   CommandId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -314,6 +315,10 @@ export interface EventSinkV2Shape {
     readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
     /** Like writeWithEffects' keepStoredContextUsage. */
     readonly keepStoredContextUsage?: boolean;
+    /** Leaves out each provider-turn.updated whose stored turn has already ended. */
+    readonly keepEndedProviderTurns?: boolean;
+    /** Also refuse unless each of these turns is still stored as cancelled or interrupted. */
+    readonly whileProviderTurnsStopped?: ReadonlyArray<ProviderTurnId>;
   }) => Effect.Effect<
     {
       readonly committed: boolean;
@@ -875,6 +880,17 @@ const layerBase: Layer.Layer<
           ],
         },
       };
+    });
+
+    const isStoredProviderTurnEnded = Effect.fnUntraced(function* (id: ProviderTurnId) {
+      const rows = yield* sql<{ readonly status: string }>`
+        SELECT status
+        FROM orchestration_v2_projection_provider_turns
+        WHERE provider_turn_id = ${id}
+          AND status NOT IN ('pending', 'running')
+        LIMIT 1
+      `;
+      return rows.length > 0;
     });
 
     const normalizeEvents = Effect.fnUntraced(function* (
@@ -1565,12 +1581,36 @@ const layerBase: Layer.Layer<
               }
             }
 
-            const events =
-              input.expectedStatus === "starting"
-                ? yield* Effect.forEach(input.events, (event) =>
-                    keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
+            if (input.whileProviderTurnsStopped !== undefined) {
+              const reported = yield* sql`
+                SELECT 1
+                FROM orchestration_v2_projection_provider_turns
+                WHERE provider_turn_id IN ${sql.in(input.whileProviderTurnsStopped)}
+                  AND status NOT IN ('cancelled', 'interrupted')
+                LIMIT 1
+              `;
+              if (reported.length > 0) {
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              }
+            }
+
+            const requested =
+              input.keepEndedProviderTurns === true
+                ? yield* Effect.filter(input.events, (event) =>
+                    event.type === "provider-turn.updated"
+                      ? Effect.map(isStoredProviderTurnEnded(event.payload.id), (ended) => !ended)
+                      : Effect.succeed(true),
                   )
                 : input.events;
+            const events =
+              input.expectedStatus === "starting"
+                ? yield* Effect.forEach(requested, (event) =>
+                    keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
+                  )
+                : requested;
             // The running boundary precedes provider I/O. A pending attempt with no
             // native evidence can be ended here; an in-flight start must retain its
             // exact cleanup obligation until its native turn is known.

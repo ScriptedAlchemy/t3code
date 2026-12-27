@@ -4,7 +4,7 @@ import type {
   ForgeReadIntent,
 } from "@t3tools/source-control-core/shared/definition";
 
-// Every `gh pr view --json` field pull_request_status reports.
+// Every `gh pr view --json` field pull_request_read reports.
 const STATUS_FIELDS = new Set([
   "number",
   "url",

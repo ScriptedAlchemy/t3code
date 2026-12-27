@@ -35,6 +35,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 import * as ContextRegistry from "../plugins/ContextRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -312,6 +313,59 @@ it.effect("never repeats a consumed prompt whose start acknowledgement was lost"
       );
     }).pipe(Effect.provide(layerHost(filename, provider.layer)), Effect.scoped);
   }).pipe(Effect.scoped),
+);
+
+it.effect("runs a grouped command without plugin context and records none as sent", () =>
+  Effect.gen(function* () {
+    const filename = yield* temporaryDatabase;
+    const consumed: Array<string> = [];
+    const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+      beforeStart: (input) =>
+        Effect.suspend(() => {
+          consumed.push(input.message.text);
+          return Effect.fail(lostStart(input));
+        }),
+    });
+    const command = send("command", "/git/hello world");
+    const path = send("path", "/src/app is broken");
+    yield* Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      yield* createThread;
+      yield* api.dispatch(command);
+      yield* settle;
+      assert.deepEqual(consumed, [command.text]);
+      assert.isEmpty(yield* receiptStatuses);
+
+      yield* api.dispatch(path);
+      yield* settle;
+      assert.include(consumed[1], NOTE);
+      assert.isTrue(consumed[1]!.endsWith(path.text));
+      assert.deepEqual(yield* receiptStatuses, [[path.messageId, "uncertain"]]);
+    }).pipe(Effect.provide(layerHost(filename, provider.layer)), Effect.scoped);
+  }).pipe(
+    Effect.provideServiceEffect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+        ...registry,
+        getProviders: Effect.succeed([
+          {
+            instanceId: modelSelection.instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready" as const,
+            auth: { status: "authenticated" as const },
+            checkedAt: "2026-12-25T00:00:00.000Z",
+            models: [],
+            slashCommands: [{ name: "git/hello" }],
+            skills: [],
+          },
+        ]),
+      })).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
+    ),
+    Effect.scoped,
+  ),
 );
 
 it.effect.each([

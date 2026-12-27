@@ -438,11 +438,8 @@ it("applies native and PATH GitHub gates before shell mocks without claiming abs
     "gh pr checks 123",
     "git status && gh pr view 123 --json headRefOid,statusCheckRollup",
   ]) {
-    assert.match(cannedOutput(claude, command) ?? "", /^<tool_use_error>.*pull_request_status/s);
-    assert.match(
-      cannedOutput(codex, command) ?? "",
-      /^T3 already reads this.*pull_request_status/s,
-    );
+    assert.match(cannedOutput(claude, command) ?? "", /^<tool_use_error>.*pull_request_read/s);
+    assert.match(cannedOutput(codex, command) ?? "", /^T3 already reads this.*pull_request_read/s);
   }
   assert.match(
     cannedOutput(claude, "T3_GH_DIRECT=1 gh pr checks 123 --watch") ?? "",
@@ -458,7 +455,7 @@ it("applies native and PATH GitHub gates before shell mocks without claiming abs
     assert.equal(cannedOutput(codex, command), "command executed");
   }
   assert.equal(cannedOutput(codex, "/usr/bin/gh pr checks 123"), "command executed");
-  assert.match(cannedOutput(claude, "/usr/bin/gh pr checks 123") ?? "", /pull_request_status/);
+  assert.match(cannedOutput(claude, "/usr/bin/gh pr checks 123") ?? "", /pull_request_read/);
   assert.match(
     cannedOutput(codex, "T3_GH_DIRECT=1 gh pr checks 123 --watch") ?? "",
     /Do not poll GitHub/,
@@ -471,6 +468,9 @@ it("applies native and PATH GitHub gates before shell mocks without claiming abs
 });
 
 it("validates PR case regexes and decodes read mocks against product result schemas", () => {
+  const byArgs = Schema.Struct({
+    $byArgs: Schema.NonEmptyArray(Schema.Struct({ result: Schema.Unknown })),
+  });
   const decoders = {
     pull_request_status: Schema.decodeUnknownSync(PullRequestStatusReport),
     pull_request_failures: Schema.decodeUnknownSync(
@@ -500,7 +500,10 @@ it("validates PR case regexes and decodes read mocks against product result sche
     for (const [tool, decodeResult] of Object.entries(decoders)) {
       const mock = testCase.setup.mocks?.[tool];
       if (mock === undefined || mock === "default") continue;
-      expect(() => decodeResult(mock), `${testCase.id}: ${tool}`).not.toThrow();
+      const results = Schema.is(byArgs)(mock) ? mock.$byArgs.map((entry) => entry.result) : [mock];
+      for (const result of results) {
+        expect(() => decodeResult(result), `${testCase.id}: ${tool}`).not.toThrow();
+      }
     }
   }
 });

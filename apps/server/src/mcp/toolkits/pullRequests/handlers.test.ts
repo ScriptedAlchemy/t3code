@@ -665,6 +665,35 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("unlinks a PR linked by URL when named by its Bitbucket web path", () =>
+      Effect.gen(function* () {
+        const url = "https://acme.test/bitbucket/projects/WEB/repos/shop/pull-requests/7";
+        const project = makeProject({
+          canonicalKey: "acme.test/web/shop",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://acme.test/bitbucket/scm/web/shop.git",
+          },
+          provider: SourceControlProviderKind.make("bitbucket-data-center"),
+          displayName: "WEB/shop",
+          webUrl: "https://acme.test/bitbucket/projects/WEB/repos/shop",
+        });
+        const linking = yield* makeHarness({ project });
+        const { host, repository } = yield* linking.call("link_pull_request", { url });
+        const harness = yield* makeHarness({
+          project,
+          thread: makeThread([{ ...makeLink(7), host, repository, url }]),
+        });
+        expect(
+          yield* harness.call("unlink_pull_request", {
+            repository: "bitbucket/projects/WEB/repos/shop",
+            number: 7,
+          }),
+        ).toMatchObject({ host: "acme.test", repository: "web/shop", wasLinked: true });
+      }),
+    );
+
     it.effect("links several pull requests in one call", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -981,6 +1010,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       baseBranch: GitRefName.make("main"),
       headSha: "abc123",
       mergeability: "mergeable",
+      reviewDecision: "review-required",
       additions: 1,
       deletions: 0,
       changedFiles: 1,
@@ -1094,6 +1124,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const compact = yield* harness.call("pull_request_read", {});
         expect(compact).toMatchObject({
           visibility: "private",
+          reviewDecision: "review-required",
           headSha: "abc123",
           checks: {
             passed: 1,
@@ -1209,6 +1240,26 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(asked).toMatchObject([
           { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
         ]);
+      }),
+    );
+
+    it.effect("reads a PR and its logs on an explicit forge without a project remote", () =>
+      Effect.gen(function* () {
+        const asked: Array<PullRequestRef> = [];
+        const harness = yield* makeHarness({
+          project: { ...makeProject(), repositoryIdentity: null },
+          thread: makeThread([makeLink(123)]),
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+            checkLogs: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as([])),
+          },
+        });
+        const target = { host: "gitlab.com", repository: "t3tools/t3code", number: 123 };
+        const url = "https://gitlab.com/t3tools/t3code/-/merge_requests/123";
+        expect(yield* harness.call("pull_request_read", { url })).toMatchObject(target);
+        expect(yield* harness.call("ci_logs", target)).toMatchObject(target);
+        expect(asked).toMatchObject([target, target]);
       }),
     );
 

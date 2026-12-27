@@ -1,9 +1,4 @@
 import { assert, describe, it } from "effect-rstest";
-import {
-  PullRequestFailuresInput,
-  PullRequestReadInput,
-  PullRequestStatusInput,
-} from "@t3tools/contracts/pullRequestMcp";
 import type { ForgeCommandTarget } from "@t3tools/source-control-core/shared/definition";
 import * as Schema from "effect/Schema";
 
@@ -15,6 +10,9 @@ import {
   PULL_REQUEST_READ_TOOLS,
   pullRequestReadArguments,
 } from "./agentGitHubReads.ts";
+
+const decodeRead = Schema.decodeSync(PullRequestsToolkit.tools.pull_request_read.parametersSchema);
+const decodeLogs = Schema.decodeSync(PullRequestsToolkit.tools.ci_logs.parametersSchema);
 
 const redirect = (tool: keyof typeof PULL_REQUEST_READ_TOOLS, args: string, command: string) =>
   `T3 already reads this. Call ${PULL_REQUEST_READ_TOOLS[tool]} with ${args} (load it with ToolSearch if it is deferred). If it can't answer what you need, rerun as \`T3_GH_DIRECT=1 ${command}\`.`;
@@ -61,7 +59,7 @@ describe("decideGitHubCommand", () => {
       command: "gh pr checks 123",
       decision: {
         allow: false,
-        reason: redirect("status", '{"pullRequests":[{"number":123}]}', "gh pr checks 123"),
+        reason: redirect("status", '{"number":123,"include":["checks"]}', "gh pr checks 123"),
       },
     },
     {
@@ -69,7 +67,7 @@ describe("decideGitHubCommand", () => {
       command: "gh pr checks --json bucket",
       decision: {
         allow: false,
-        reason: redirect("status", "{}", "gh pr checks --json bucket"),
+        reason: redirect("status", '{"include":["checks"]}', "gh pr checks --json bucket"),
       },
     },
     {
@@ -79,7 +77,7 @@ describe("decideGitHubCommand", () => {
         allow: false,
         reason: redirect(
           "feedback",
-          '{"pullRequests":[{"repository":"acme/app","number":4391}]}',
+          '{"repository":"acme/app","number":4391,"include":["threads","comments"],"includeResolved":true}',
           "gh api repos/acme/app/pulls/4391/reviews -R acme/app",
         ),
       },
@@ -91,7 +89,7 @@ describe("decideGitHubCommand", () => {
         allow: false,
         reason: redirect(
           "status",
-          '{"pullRequests":[{"url":"https://github.com/acme/app/pull/12"}]}',
+          '{"url":"https://github.com/acme/app/pull/12","include":["checks"]}',
           "gh pr view https://github.com/acme/app/pull/12 --json state",
         ),
       },
@@ -150,23 +148,6 @@ describe("gate regression hints", () => {
   );
 });
 
-describe("pullRequestReadArguments", () => {
-  it("names the pull request the way the tools take one, or nothing for the current branch", () => {
-    assert.deepStrictEqual(pullRequestReadArguments({}), {});
-    assert.deepStrictEqual(pullRequestReadArguments({ repository: "acme/app" }), {});
-    assert.deepStrictEqual(pullRequestReadArguments({ number: 12 }), {
-      pullRequests: [{ number: 12 }],
-    });
-    assert.deepStrictEqual(pullRequestReadArguments({ repository: "acme/app", number: 12 }), {
-      pullRequests: [{ repository: "acme/app", number: 12 }],
-    });
-    assert.deepStrictEqual(
-      pullRequestReadArguments({ url: "https://github.com/acme/app/pull/12", number: 12 }),
-      { pullRequests: [{ url: "https://github.com/acme/app/pull/12" }] },
-    );
-  });
-});
-
 describe("the tools the gate names", () => {
   it("exist in the pull request toolkit", () => {
     for (const name of Object.values(PULL_REQUEST_READ_TOOLS)) {
@@ -180,9 +161,11 @@ describe("the tools the gate names", () => {
     { name: "a repository and number", target: { repository: "acme/app", number: 12 } },
     { name: "a URL", target: { url: "https://github.com/acme/app/pull/12" } },
   ])("decode with every read tool's input schema for $name", ({ target }) => {
-    const args = pullRequestReadArguments(target);
-    for (const input of [PullRequestStatusInput, PullRequestReadInput, PullRequestFailuresInput]) {
-      assert.deepStrictEqual(Schema.decodeSync(input)(args), args);
+    for (const intent of ["status", "feedback"] as const) {
+      const args = pullRequestReadArguments(intent, target);
+      assert.deepStrictEqual(decodeRead(args), args);
     }
+    const args = pullRequestReadArguments("failures", target);
+    assert.deepStrictEqual(decodeLogs(args), args);
   });
 });

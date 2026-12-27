@@ -297,8 +297,16 @@ To add that host to the desktop app as well, use **Add environment → SSH** and
 enter the same host and user. A compatible CLI already installed on the host is
 reused; otherwise the desktop version must have published CLI archives. A missing
 preview archive is a release availability problem, not an SSH password failure.
-Agent links do not send credentials over plain HTTP LAN addresses; use SSH or
-HTTPS instead.
+
+A link can also use a machine's plain `http://` IP address in a private range
+(`10.x`, `172.16–31.x`, `192.168.x`), but only when no encrypted address is
+offered. With an HTTPS, SSH, Tailscale or T3 Connect address the link uses only
+that and never falls back to plain HTTP. Forget an existing encrypted link
+before switching to plain HTTP. Plain HTTP to any other address or hostname is
+refused, except loopback and Tailscale addresses. If the server sends its
+requests through a proxy, add the exact LAN address to `NO_PROXY` (ranges like
+`192.168.0.0/16` don't work). Otherwise the link's credentials pass through the
+proxy unencrypted.
 
 To link many machines at once, choose **Link several…** (it appears once this
 app has two other machines saved). Tick the machines, pick one access level for

@@ -528,7 +528,11 @@ export const layer: Layer.Layer<
         });
       }
       let rolledBackThread = providerThread;
-      const providerRewinds = runsToRollback.length > 0 && !providerNeverStarted;
+      const nothingToDiscard = runsToRollback.length === 0;
+      // Work an earlier rewind to this point left running could overwrite the restored files.
+      const endsKeptWork =
+        nothingToDiscard && restoreFiles && providerThread.rollbackKeptBackgroundWork === true;
+      const providerRewinds = (!nothingToDiscard || endsKeptWork) && !providerNeverStarted;
       if (providerRewinds && session === undefined) {
         const { deliveredInstructions: _discarded, ...nativeMetadata } =
           providerThread.nativeMetadata ?? {};
@@ -545,6 +549,7 @@ export const layer: Layer.Layer<
           providerThread: rollbackProviderThread,
           target: rollbackTarget,
           providerThreadTurns,
+          restoreFiles,
         });
         const sourceId = rollbackProviderThread.nativeThreadRef?.nativeId;
         // An empty session at the baseline has none of the old session's delivered handoffs.

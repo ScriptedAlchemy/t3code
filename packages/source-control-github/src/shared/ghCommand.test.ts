@@ -6,7 +6,7 @@ const words = (command: string) => command.split(" ");
 
 describe("classifyGhCommand", () => {
   it.each([
-    // Status reads pull_request_status answers.
+    // Status reads pull_request_read answers.
     ["gh pr checks 4497", { kind: "read", intent: "status", target: { number: 4497 } }],
     [
       "gh pr checks 4499 -R acme/app",
