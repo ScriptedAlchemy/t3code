@@ -2,7 +2,7 @@
 # xyOps Shell Script event. Always load the job code from the fork's main branch.
 set -euo pipefail
 exec /usr/bin/env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
-  ref="${ref:-}" merge="${merge:-main}" JOB_ID="${JOB_ID:-manual}" /bin/bash -euo pipefail <<'BOOTSTRAP'
+  ref="${ref:-}" merge="${merge:-main}" profile="${profile:-fork}" JOB_ID="${JOB_ID:-manual}" /bin/bash -euo pipefail <<'BOOTSTRAP'
 [[ $ref =~ ^[0-9a-f]{40}$ && $JOB_ID =~ ^[a-zA-Z0-9_-]+$ ]]
 git check-ref-format "refs/heads/$merge"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
@@ -19,6 +19,7 @@ mkdir -p "${mirror%/*}"
 trusted=$(mktemp -d)
 trap 'rm -rf -- "$trusted"' EXIT
 git -C "$mirror" archive refs/heads/main .github/scriptedalchemy/xyops | tar -x -C "$trusted"
-git -C "$mirror" archive refs/heads/main .github/workflows/fork-ci.yml .github/scripts/ci-changes.cjs | tar -x -C "$trusted"
+git -C "$mirror" archive refs/heads/main .github/workflows/fork-ci.yml \
+  .github/workflows/native-federation-build.yml .github/scripts/ci-changes.cjs | tar -x -C "$trusted"
 bash "$trusted/.github/scriptedalchemy/xyops/linux.sh" "$mirror" "$trusted"
 BOOTSTRAP

@@ -6,6 +6,7 @@ mirror=$1
 trusted=$2
 started=$SECONDS
 sha=${ref:?Missing commit SHA}
+profile=${profile:-fork}
 merge=${merge:?Missing base branch}
 base=$(git -C "$mirror" rev-parse --verify "refs/heads/$merge^{commit}")
 if [[ -z $(git -C "$mirror" for-each-ref --contains "$sha" --count=1 refs/heads) ]]; then
@@ -65,8 +66,24 @@ changes() {
   fi
 }
 gate() { ! grep -Fxq "$1=false" "$RUNNER_TEMP/gates"; }
-step changes changes
-cat "$RUNNER_TEMP/gates"
+case "$profile" in
+  fork)
+    step changes changes
+    cat "$RUNNER_TEMP/gates"
+    ;;
+  native-bundles)
+    native=(python3 -B "$trusted/.github/scriptedalchemy/xyops/native-bundles.py" "$trusted" "$base")
+    decision=$("${native[@]}" changed)
+    if [[ $decision == skip ]]; then
+      echo "No paths changed that affect native federation bundles"
+      exit 0
+    fi
+    ;;
+  *)
+    echo "Unknown xyOps profile $profile" >&2
+    exit 2
+    ;;
+esac
 
 node_version=$(jq -er .engines.node package.json)
 pnpm_version=$(jq -er '.packageManager | capture("^pnpm@(?<version>[^+]+)").version' package.json)
@@ -108,6 +125,12 @@ toolchain() {
 step toolchain toolchain
 export PATH="$node_home/bin:$vp_home/node_modules/.bin:$pnpm_home/node_modules/.bin:$HOME/.cargo/bin:$PATH"
 [[ $(node -p process.versions.node) == "$node_version" ]]
+if [[ $profile == native-bundles ]]; then
+  step native-bundles-ios "${native[@]}" ios
+  mkdir "$RUNNER_TEMP/android-bundles"
+  RUNNER_TEMP="$RUNNER_TEMP/android-bundles" step native-bundles-android "${native[@]}" android
+  exit 0
+fi
 step install vp install --frozen-lockfile
 
 if gate build || gate rust || gate test_server; then
