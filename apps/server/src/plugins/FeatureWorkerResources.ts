@@ -331,7 +331,8 @@ const make = Effect.gen(function* () {
       Effect.forEach(resources.values(), (resource) => fs.exists(resource.path)),
     ).pipe(
       Effect.map((found) => found.every(Boolean)),
-      Effect.orElseSucceed(() => true),
+      // A path that cannot be checked cannot be launched either. Restaging reports a lasting fault.
+      Effect.orElseSucceed(() => false),
     );
     const restaging = yield* Semaphore.make(1);
     const restage = Effect.gen(function* () {
@@ -342,7 +343,9 @@ const make = Effect.gen(function* () {
       });
       resources = yield* stage;
     }).pipe(restaging.withPermit);
-    // System cleaners delete old temporary files while the server still runs.
+    // Keep this when aligning with upstream, which has no plugin workers. System cleaners delete old
+    // temporary files while the server runs. Without recovery every later launch, including code
+    // search, fails until a restart.
     const ensureStaged = Effect.gen(function* () {
       if (yield* present) return;
       const exit = yield* Effect.forkIn(restage, restages).pipe(Effect.flatMap(Fiber.await));
