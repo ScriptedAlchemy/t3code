@@ -335,17 +335,14 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ),
     );
 
-  const platforms = provide(probe(config, owner)).pipe(
-    Effect.map((value) => {
-      summary = { ...summary, platforms: value.platforms };
-      return value.platforms;
-    }),
-  );
   const platformAvailability: DeviceHost.DeviceHost["Service"]["platformAvailability"] = (
     platform,
   ) =>
-    platforms.pipe(
-      Effect.map((values) => values.find((value) => value.platform === platform)!),
+    provide(probe(config, owner)).pipe(
+      Effect.map((value) => {
+        summary = { ...summary, platforms: value.platforms };
+        return value.platforms.find((p) => p.platform === platform)!;
+      }),
       Effect.orElseSucceed(() => ({
         platform,
         available: false,
