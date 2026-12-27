@@ -11,6 +11,7 @@ import {
   PluginOperationJson,
   type PluginCommandResult,
   type PluginOperationScope,
+  type PluginInvocationScope,
   type PluginProjectScope,
   type PluginReadScope,
 } from "@t3tools/contracts/plugins";
@@ -20,7 +21,9 @@ import {
   type FeatureDomainSnapshot,
   type FeatureDomainImplementation,
   type FeatureDomainValidationInput,
+  type FeatureEnvironmentCommandHandler,
   type FeatureProjectCommandHandler,
+  type FeatureProjectPlan,
   type ValidatedFeatureDomainCommandHandler,
 } from "@t3tools/plugin-api/feature-domain";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
@@ -45,7 +48,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
-import { leaveOnInterrupt, waitForCommit } from "./FeatureProjectStorageStore.ts";
+import { leaveOnInterrupt, storageScope, waitForCommit } from "./FeatureProjectStorageStore.ts";
 import { hostTracingContext } from "./FeatureServiceBindings.ts";
 import type { FeaturePrincipal } from "./FeatureRuntime.ts";
 
@@ -257,7 +260,7 @@ export const layer = Layer.effect(
     // the write lands, so turning the plugin off waits for it, but not on a stuck database.
     const commitPlan = (
       plugin: Scope.Scope,
-      compiled: DomainPlanner.CompiledDomainPlan<PluginReadScope>,
+      compiled: DomainPlanner.CompiledDomainPlan<PluginInvocationScope>,
     ) =>
       leaveOnInterrupt(sink.commitFeatureCommand(compiled), (fiber) =>
         waitForCommit(
@@ -281,10 +284,14 @@ export const layer = Layer.effect(
         // Older clients omitted the thread discriminator. Both forms name the same receipt.
         scope: {
           environmentId: request.scope.environmentId,
-          projectId: request.scope.projectId,
-          ...(request.scope.type === "project"
+          ...(request.scope.type === "environment"
             ? { type: request.scope.type }
-            : { threadId: request.scope.threadId }),
+            : {
+                projectId: request.scope.projectId,
+                ...(request.scope.type === "project"
+                  ? { type: request.scope.type }
+                  : { threadId: request.scope.threadId }),
+              }),
         },
         commandName: request.commandName,
         commandVersion: request.commandVersion,
@@ -374,7 +381,7 @@ export const layer = Layer.effect(
                 yield* verifyCallback;
                 const result = yield* readRecord(collectionId, key).pipe(
                   Effect.provideService(FeatureServiceInvocation, {
-                    scope: scope.type === "project" ? scope : { ...scope, type: "thread" },
+                    scope: storageScope(scope),
                     principal: { sessionId },
                     pluginId: registration.pluginId,
                     consumerPluginId: registration.pluginId,
@@ -425,7 +432,7 @@ export const layer = Layer.effect(
     const readRecords = Effect.fn("DomainCommit.readRecords")(function* (
       command: DomainCommand,
       input: unknown,
-      scope: PluginReadScope,
+      scope: PluginInvocationScope,
       registration: DomainRegistry.PinnedDomainRegistration,
       sessionId: string,
       validated: ReadonlyArray<DomainStore.ProjectStorageRevision>,
@@ -446,7 +453,7 @@ export const layer = Layer.effect(
       const records = yield* Effect.forEach(references, ({ collectionId, key }) =>
         storage.read(collectionId, key).pipe(
           Effect.provideService(FeatureServiceInvocation, {
-            scope: scope.type === "project" ? scope : { ...scope, type: "thread" },
+            scope: storageScope(scope),
             principal: { sessionId },
             pluginId: registration.pluginId,
             consumerPluginId: registration.pluginId,
@@ -488,7 +495,9 @@ export const layer = Layer.effect(
           return yield* wireError("command-conflict");
         const operation = Effect.gen(function* () {
           const { scope } = request;
-          yield* scope.type === "project" ? validateProject(scope) : validateScope(scope);
+          if (scope.type === "environment") {
+            if (scope.environmentId !== environmentId) return yield* fail("scope", "invalid-scope");
+          } else yield* scope.type === "project" ? validateProject(scope) : validateScope(scope);
           const wireInput = yield* Effect.try({
             try: () => DomainPlanner.copyCommandInput(request.input),
             catch: (cause) => fail("decode", "invalid-input", cause),
@@ -529,8 +538,17 @@ export const layer = Layer.effect(
               entry.localId === request.commandName && entry.version === request.commandVersion,
           );
           if (command === undefined) return yield* fail("execute", "incompatible");
-          if (scope.type === "project" && request.expectedRevision !== undefined)
+          if (scope.threadId === undefined && request.expectedRevision !== undefined)
             return yield* fail("execute", "invalid-input");
+          // After the receipt lookup: reading a saved result again changes nothing.
+          if (command.confirm !== undefined && request.confirmed !== true)
+            return yield* new PluginCommandError({
+              requestId,
+              commandId,
+              code: "forbidden",
+              retryable: false,
+              confirmationRequired: true,
+            });
           if (
             "validate" in command &&
             (!principal.scopes.includes(AuthFilesystemReadScope) ||
@@ -581,7 +599,7 @@ export const layer = Layer.effect(
               .pipe(Effect.mapError((cause) => fail("plan", "invalid-input", cause)));
           /** The committed result, or undefined when the command should be decided again. */
           const commitAttempt = Effect.fnUntraced(function* (
-            compiled: DomainPlanner.CompiledDomainPlan<PluginReadScope>,
+            compiled: DomainPlanner.CompiledDomainPlan<PluginInvocationScope>,
             attempt: number,
           ) {
             const outcome = yield* Effect.result(commitPlan(registration.scope, compiled));
@@ -608,17 +626,23 @@ export const layer = Layer.effect(
             logicalTime,
             sessionId: principal.sessionId,
           };
-          const runProject = Effect.fnUntraced(function* (
-            command: FeatureProjectCommandHandler,
-            projectScope: PluginProjectScope,
+          const runThreadless = Effect.fnUntraced(function* (
+            command: FeatureProjectCommandHandler | FeatureEnvironmentCommandHandler,
+            requested: DomainPlanner.ThreadlessScope,
           ) {
-            const scope = Object.freeze({ ...projectScope });
+            const scope = Object.freeze({ ...requested });
             for (let attempt = 0; attempt < 3; attempt++) {
               if (!registration.isCurrent()) return yield* fail("execute", "stale");
-              const commandScopeFence = yield* store.readCommandScopeFence(scope);
+              const commandScopeFence =
+                scope.type === "project" ? yield* store.readCommandScopeFence(scope) : undefined;
               let commandInput = attempt === 0 ? decoded : yield* decodeInput();
               let projectStorageRevisions: ReadonlyArray<DomainStore.ProjectStorageRevision> = [];
-              if (command.validate !== undefined) {
+              if (
+                "validate" in command &&
+                command.validate !== undefined &&
+                scope.type === "project" &&
+                commandScopeFence !== undefined
+              ) {
                 projectStorageRevisions = yield* validateCommand(
                   command.validate,
                   commandInput,
@@ -637,34 +661,44 @@ export const layer = Layer.effect(
                 principal.sessionId,
                 projectStorageRevisions,
               );
-              const plan = yield* decide(
-                () =>
-                  command.decideProject({
-                    ...(read.records && { records: read.records }),
-                    command: DomainPlanner.freezeDecodedInput(commandInput),
-                    principal: Object.freeze({ sessionId: principal.sessionId }),
-                    scope,
-                    logicalTime,
-                    allocatedIds,
-                  }),
-                (value) =>
-                  Result.try({
-                    try: () => DomainPlanner.copyProjectPlan(value),
-                    catch: (cause) => fail("plan", "invalid-input", cause),
-                  }),
-              );
+              const decision = {
+                ...(read.records && { records: read.records }),
+                command: DomainPlanner.freezeDecodedInput(commandInput),
+                principal: Object.freeze({ sessionId: principal.sessionId }),
+                logicalTime,
+                allocatedIds,
+              };
+              const copy = (read: (value: unknown) => FeatureProjectPlan) => (value: unknown) =>
+                Result.try({
+                  try: () => read(value),
+                  catch: (cause) => fail("plan", "invalid-input", cause),
+                });
+              const plan =
+                "decideProject" in command
+                  ? scope.type === "project"
+                    ? yield* decide(
+                        () => command.decideProject({ ...decision, scope }),
+                        copy(DomainPlanner.copyProjectPlan),
+                      )
+                    : yield* fail("execute", "invalid-scope")
+                  : scope.type === "environment"
+                    ? yield* decide(
+                        () => command.decideEnvironment({ ...decision, scope }),
+                        copy(DomainPlanner.copyEnvironmentPlan),
+                      )
+                    : yield* fail("execute", "invalid-scope");
               if (options?.effects === "data" && !isDataPlan(plan))
                 return yield* wireError("forbidden");
               yield* checkOutput(plan.result);
               const compiled = yield* Effect.try({
                 try: () =>
-                  DomainPlanner.compileProject({
+                  DomainPlanner.compileThreadless({
                     ...identity,
                     lookupDomain: registry.get,
                     registration,
                     scope,
                     projectStorageRevisions: read.projectStorageRevisions,
-                    commandScopeFence,
+                    ...(commandScopeFence && { commandScopeFence }),
                     plan,
                   }),
                 catch: (cause) => fail("plan", "invalid-input", cause),
@@ -675,7 +709,10 @@ export const layer = Layer.effect(
             return yield* fail("execute", "conflict");
           });
           const runThread = Effect.fnUntraced(function* (
-            command: Exclude<DomainCommand, FeatureProjectCommandHandler>,
+            command: Exclude<
+              DomainCommand,
+              FeatureProjectCommandHandler | FeatureEnvironmentCommandHandler
+            >,
             scope: PluginOperationScope,
           ) {
             const validated = "decideValidated" in command ? command : undefined;
@@ -749,12 +786,13 @@ export const layer = Layer.effect(
             }
             return yield* fail("execute", "conflict");
           });
+          const threadless = scope.type === "project" || scope.type === "environment";
           const run =
-            "decideProject" in command
-              ? scope.type === "project"
-                ? runProject(command, scope)
+            "decideProject" in command || "decideEnvironment" in command
+              ? threadless
+                ? runThreadless(command, scope)
                 : fail("execute", "invalid-scope")
-              : scope.type === "project"
+              : threadless
                 ? fail("execute", "invalid-scope")
                 : runThread(command, scope);
           return yield* Effect.acquireUseRelease(

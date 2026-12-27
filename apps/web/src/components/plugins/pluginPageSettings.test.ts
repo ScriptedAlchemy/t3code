@@ -1,3 +1,8 @@
+import {
+  acceptsPluginSetting,
+  extensionSettingKey,
+  resolvePluginSetting,
+} from "@t3tools/client-runtime/pluginCatalog/extensionSettings";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -14,11 +19,8 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it } from "@rstest/core";
 
 import {
-  acceptsPluginSetting,
-  extensionSettingKey,
   pluginSettingsPageLink,
   pluginSettingsSearch,
-  resolvePluginSetting,
   type PluginSettingsWorld,
 } from "./pluginPageSettings";
 

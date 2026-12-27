@@ -169,17 +169,18 @@ export interface FeatureOperationHandler {
 }
 
 /**
- * Both scopes can read declared project collections and, with `projectThreads`, project evidence.
- * Only a thread operation receives thread context and evidence. A project operation has no implicit
- * thread or checkout.
+ * Every scope reads its own part of the declared collections: a thread and its project share one, and
+ * the environment has another. With `projectThreads`, threads and projects also read project
+ * evidence. Only a thread operation receives thread context and evidence. A project operation has no
+ * implicit thread or checkout, and an environment operation has no project either.
  */
 export type FeatureOperationServices<OperationScope extends FeatureOperationScope> =
-  | ([OperationScope] extends ["project"]
+  | ([OperationScope] extends ["project" | "environment"]
       ? never
       : FeatureInvocation | FeatureEvidence | FeaturePreviews)
-  | FeatureServiceInvocation
-  | FeatureProjectEvidence
+  | ([OperationScope] extends ["environment"] ? never : FeatureProjectEvidence)
   | FeatureProjectStorage
+  | FeatureServiceInvocation
   | Scope.Scope;
 
 export function implementFeatureOperation<
@@ -471,8 +472,8 @@ export function validateFeatureOperationHandlers(
       declaration.version !== definition.version ||
       declaration.scope !== definition.scope ||
       declaration.access !== definition.access ||
-      // A project operation has no thread checkout to bind.
-      (definition.scope === "project" && definition.requiresCheckout !== undefined)
+      // Only a thread operation has a checkout to bind.
+      (definition.scope !== "thread" && definition.requiresCheckout !== undefined)
     ) {
       throw new Error("A feature activation returned an undeclared or duplicate operation.");
     }

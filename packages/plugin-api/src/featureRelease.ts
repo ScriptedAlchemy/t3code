@@ -6,6 +6,7 @@ import {
   PluginOperationDeclaration,
   PluginSubscriptionDeclaration,
 } from "@t3tools/contracts/plugins";
+import { PluginScreenDeclaration } from "@t3tools/contracts/pluginScreens";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   ThreadKindDeclaration,
@@ -89,6 +90,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   finalizations: unsupportedDeclaration,
   subscriptions: unsupportedDeclaration,
   resources: unsupportedDeclaration,
+  screens: unsupportedDeclaration,
 });
 
 const FeatureToolMetadata = {
@@ -191,6 +193,10 @@ const newerReleaseFields = {
   ),
   resources: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureResourceDeclaration).check(Schema.isMaxLength(32)),
+  ),
+  /** Screens the host draws on every client from the plugin's page in Settings. */
+  screens: Schema.optionalKey(
+    Schema.NonEmptyArray(PluginScreenDeclaration).check(Schema.isMaxLength(16)),
   ),
 };
 
@@ -651,6 +657,21 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       ids.add(finalization.localId);
     }
   }
+  if (
+    release.format < 29 &&
+    release.operations.some((operation) => operation.scope === "environment")
+  )
+    throw new Error("Environment operations require manifest format 29 or later.");
+  if (release.screens !== undefined) {
+    if (release.format < 29) throw new Error("Plugin screens require manifest format 29 or later.");
+    if (new Set(release.screens.map((screen) => screen.localId)).size !== release.screens.length)
+      throw new Error("A feature declares a screen more than once.");
+    for (const screen of release.screens) {
+      const operation = release.operations.find((entry) => entry.localId === screen.operationId);
+      if (operation === undefined || operation.scope === "thread")
+        throw new Error("A plugin screen requires a declared environment or project operation.");
+    }
+  }
   if (release.tools !== undefined) {
     if (release.format < 4) throw new Error("Feature tools require manifest format 4 or later.");
     const ids = new Set<string>();
@@ -661,14 +682,14 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
         if (operation === undefined || operation.access !== tool.access)
           throw new Error("A feature tool declares an unavailable operation.");
         if (
-          operation.scope === "project" &&
+          operation.scope !== "thread" &&
           (release.format < 29 ||
             tool.resultMedia !== undefined ||
             tool.descendantRead !== undefined ||
             tool.linkedEnvironments !== undefined)
         )
           throw new Error(
-            "A project tool requires format 29 and cannot read previews, descendants or linked environments.",
+            "A project or environment tool requires format 29 and cannot read previews, descendants or linked environments.",
           );
       } else {
         if (release.format < 24)
@@ -678,6 +699,9 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
           ?.commands.find((command) => command.localId === tool.commandId);
         if (command === undefined || command.version !== tool.commandVersion)
           throw new Error("A feature tool declares an unavailable command version.");
+        // A data tool runs unasked, which its own project bounds. Nothing bounds this one.
+        if (command.scope === "environment" && tool.effects !== "host")
+          throw new Error('A tool for an environment command must declare effects "host".');
       }
       ids.add(tool.localId);
     }
@@ -688,8 +712,13 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   const ids = new Set<string>();
   for (const domain of release.domains ?? []) {
     validateFeatureDomainDeclaration(domain);
-    if (release.format < 29 && domain.commands.some((command) => command.scope === "project"))
-      throw new Error("Project commands require manifest format 29 or later.");
+    if (
+      release.format < 29 &&
+      domain.commands.some(({ scope, confirm }) => scope !== undefined || confirm !== undefined)
+    )
+      throw new Error(
+        "Project and environment commands, and confirmations, require manifest format 29 or later.",
+      );
     if (release.format < 20 && domain.migrations !== undefined)
       throw new Error("Mutable domain migrations require manifest format 20 or later.");
     if (

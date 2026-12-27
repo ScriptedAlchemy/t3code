@@ -2,7 +2,7 @@ import { resolveFeatureOperation } from "@t3tools/client-runtime/rpc/feature-ope
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { FeatureOperation, FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
-import type { FeatureReadScope, FeatureResult } from "@t3tools/plugin-api/feature-client";
+import type { FeatureInvocationScope, FeatureResult } from "@t3tools/plugin-api/feature-client";
 import type { NativePageController } from "@t3tools/plugin-api/native";
 
 export function createNativeServerReadSession(
@@ -21,7 +21,7 @@ export function createNativeServerReadSession(
       operation: FeatureOperation<Input, Output, Error>,
       input: Input,
       binding: {
-        readonly scope: FeatureReadScope;
+        readonly scope: FeatureInvocationScope;
         readonly session: RpcSession;
         readonly generation: string;
         readonly signal: AbortSignal;
@@ -38,18 +38,15 @@ export function createNativeServerReadSession(
     const cancelled = { ok: false, code: "cancelled", retryable: false } as const;
     if (lifetime.signal.aborted || caller?.aborted || !isCurrent()) return cancelled;
     const operation = { ...definition };
-    if (
-      !environmentId ||
-      !projectId ||
-      (operation.scope === "thread" && !threadId) ||
-      (operation.scope !== "thread" && operation.scope !== "project") ||
-      operation.access !== "read"
-    )
+    if (!environmentId || operation.access !== "read")
       return { ok: false, code: "invalid-scope", retryable: false };
-    const scope: FeatureReadScope =
-      operation.scope === "thread" && threadId
-        ? { environmentId, projectId, threadId }
-        : { type: "project", environmentId, projectId };
+    let scope: FeatureInvocationScope;
+    if (operation.scope === "environment") scope = { type: "environment", environmentId };
+    else if (operation.scope === "project" && projectId)
+      scope = { type: "project", environmentId, projectId };
+    else if (operation.scope === "thread" && projectId && threadId)
+      scope = { environmentId, projectId, threadId };
+    else return { ok: false, code: "invalid-scope", retryable: false };
     const { config, session, canRead } = transport.snapshot();
     if (session === null) return { ok: false, code: "unavailable", retryable: true };
     if (!canRead) return { ok: false, code: "forbidden", retryable: false };

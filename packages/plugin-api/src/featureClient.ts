@@ -32,7 +32,14 @@ export interface FeatureProjectScope {
   readonly projectId: string;
 }
 
+/** An environment-scoped operation names no project and no thread. */
+export interface FeatureEnvironmentScope {
+  readonly type: "environment";
+  readonly environmentId: string;
+}
+
 export type FeatureReadScope = FeatureScope | FeatureProjectScope;
+export type FeatureInvocationScope = FeatureReadScope | FeatureEnvironmentScope;
 
 export type FeatureFailureCode = PluginOperationError["code"] | "cancelled";
 
@@ -61,18 +68,20 @@ export type FeatureAvailability =
       readonly code: "unavailable" | "incompatible" | "invalid-scope" | "forbidden";
     };
 
-export interface FeatureInvocationOptions<Scope extends FeatureReadScope = FeatureReadScope> {
+export interface FeatureInvocationOptions<Scope extends FeatureInvocationScope = FeatureReadScope> {
   readonly scope: Scope;
   readonly signal?: AbortSignal;
   readonly deadlineMs?: number;
 }
 
-export interface FeatureCommandOptions extends FeatureInvocationOptions<FeatureReadScope> {
+export interface FeatureCommandOptions extends FeatureInvocationOptions<FeatureInvocationScope> {
   /**
    * Reuse this ID and input to recover an uncertain response. A new ID is a new mutation.
    * T3 reserves `feature-` followed by 64 lowercase hex digits for its own IDs and refuses it here.
    */
   readonly commandId: string;
+  /** Set after the user agreed to what the command's `confirm` declares. T3 refuses it otherwise. */
+  readonly confirmed?: true;
   readonly expectedRevision?: number;
 }
 
@@ -179,7 +188,7 @@ export interface FeatureClient {
       FeatureDomainCommandDefinition<unknown, unknown, unknown>,
       "localId" | "version" | "scope"
     >,
-    scope: FeatureReadScope,
+    scope: FeatureInvocationScope,
   ) => FeatureAvailability;
   readonly command: <Input, Output, Error>(
     identity: FeaturePluginIdentity,
@@ -194,13 +203,13 @@ export interface FeatureClient {
       FeatureOperation<unknown, unknown, unknown>,
       "localId" | "version" | "scope" | "access" | "requiresCheckout"
     >,
-    scope: FeatureReadScope,
+    scope: FeatureInvocationScope,
   ) => FeatureAvailability;
   readonly invoke: <Input, Output, Error>(
     identity: FeaturePluginIdentity,
     operation: FeatureOperation<Input, Output, Error>,
     input: Input,
-    options: FeatureInvocationOptions,
+    options: FeatureInvocationOptions<FeatureInvocationScope>,
   ) => Promise<FeatureResult<Output, Error>>;
 }
 

@@ -1,6 +1,11 @@
 import * as Schema from "effect/Schema";
 
 import { CommandId, EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import {
+  PluginCommandConfirmation,
+  PluginScreenDeclaration,
+  PluginSettingsPageFields,
+} from "./pluginScreens.ts";
 import { ThreadKindDeclaration } from "./threadPolicy.ts";
 
 const Identifier = Schema.String.check(
@@ -51,6 +56,22 @@ export const PluginReadScope = Schema.Union([
 ]);
 export type PluginReadScope = typeof PluginReadScope.Type;
 
+/** What belongs to the whole environment. It names no project and no thread. */
+export const PluginEnvironmentScope = Schema.Struct({
+  type: Schema.Literal("environment"),
+  environmentId: EnvironmentId,
+  projectId: Schema.optionalKey(Schema.Never),
+  threadId: Schema.optionalKey(Schema.Never),
+});
+export type PluginEnvironmentScope = typeof PluginEnvironmentScope.Type;
+
+/** What an operation or a command can run in. It must match what the plugin declared. */
+export const PluginInvocationScope = Schema.Union([
+  ...PluginReadScope.members,
+  PluginEnvironmentScope,
+]);
+export type PluginInvocationScope = typeof PluginInvocationScope.Type;
+
 export const PluginOperationDeclaration = Schema.Struct({
   localId: Identifier.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/)),
   version: Identifier,
@@ -61,7 +82,7 @@ export type PluginOperationDeclaration = typeof PluginOperationDeclaration.Type;
 
 export const FeatureOperationDeclaration = Schema.Struct({
   ...PluginOperationDeclaration.fields,
-  scope: Schema.Literals(["thread", "project"]),
+  scope: Schema.Literals(["thread", "project", "environment"]),
 });
 export type FeatureOperationDeclaration = typeof FeatureOperationDeclaration.Type;
 
@@ -79,7 +100,7 @@ export const PluginOperationInput = Schema.Struct({
   operationId: PluginOperationDeclaration.fields.localId,
   operationVersion: PluginOperationDeclaration.fields.version,
   requestId: Identifier,
-  scope: PluginReadScope,
+  scope: PluginInvocationScope,
   input: PluginOperationJson,
   deadlineMs: Schema.optionalKey(
     Schema.Int.check(
@@ -129,9 +150,11 @@ export const PluginCommandInput = Schema.Struct({
   requestId: Identifier,
   commandId: CommandId,
   /** Must match the command's declared scope. */
-  scope: PluginReadScope,
+  scope: PluginInvocationScope,
   input: PluginOperationJson,
-  /** Thread commands only. A project command has no domain revision. */
+  /** The caller confirmed what the command declares. Refused without it, except for a saved result. */
+  confirmed: Schema.optionalKey(Schema.Literal(true)),
+  /** Thread commands only. No other command has a domain revision. */
   expectedRevision: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   deadlineMs: PluginOperationInput.fields.deadlineMs,
 });
@@ -141,7 +164,7 @@ export const PluginCommandResult = Schema.Struct({
   requestId: Identifier,
   commandId: CommandId,
   value: PluginOperationJson,
-  /** The thread's domain revision, or 0 for a project command. */
+  /** The thread's domain revision, or 0 for a project or environment command. */
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   replayed: Schema.Boolean,
 });
@@ -170,12 +193,22 @@ export class PluginCommandError extends Schema.TaggedError<
   ]),
   retryable: Schema.Boolean,
   pluginError: Schema.optionalKey(PluginOperationJson),
+  // Beside `forbidden`, not a new code: older clients reject codes they do not know.
+  confirmationRequired: Schema.optionalKey(Schema.Literal(true)),
 }) {}
 
 export const ServerFeatureDomain = Schema.Struct({
   localId: Identifier,
   stateVersion: Schema.Int.check(Schema.isGreaterThan(0)),
-  commands: Schema.Array(Schema.Struct({ localId: Identifier, version: Identifier })),
+  commands: Schema.Array(
+    Schema.Struct({
+      localId: Identifier,
+      version: Identifier,
+      /** Absent for a thread command. */
+      scope: Schema.optionalKey(Schema.Literals(["project", "environment"])),
+      confirm: Schema.optionalKey(PluginCommandConfirmation),
+    }),
+  ),
 });
 export type ServerFeatureDomain = typeof ServerFeatureDomain.Type;
 
@@ -371,6 +404,9 @@ export const ServerFeaturePlugin = Schema.Struct({
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
   modelRoles: Schema.optionalKey(Schema.Array(PluginModelRole)),
   skillPack: Schema.optionalKey(PluginSkillPack),
+  /** Drawn by the host: a phone cannot load a plugin's code, nor web code only another machine has. */
+  settingsPages: Schema.optionalKey(Schema.Array(PluginSettingsPageFields)),
+  screens: Schema.optionalKey(Schema.Array(PluginScreenDeclaration)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;
 

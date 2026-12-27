@@ -106,6 +106,7 @@ function threadContextServer() {
         snapshot: () => ({ session: connected ? session : null, config, canRead: true }),
         subscribe: () => () => {},
         invoke: async (_identity, _operation, _input, binding) => {
+          if (!("projectId" in binding.scope)) throw new Error("Expected a project.");
           scopes.push(binding.scope);
           const projectTitle = binding.scope.projectId === thread.projectId ? "Acme" : "Other";
           return { ok: true, value: { projectTitle, threadTitle: "Triage" } as never };

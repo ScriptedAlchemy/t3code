@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PluginReadScope } from "@t3tools/contracts/plugins";
+import type { PluginInvocationScope } from "@t3tools/contracts/plugins";
 import {
   FeatureProjectStorage,
   FeatureProjectStorageWriter,
@@ -15,7 +15,10 @@ import {
   type FeatureProjectStoragePage,
   type FeatureProjectStorageWrite,
 } from "@t3tools/plugin-api/feature-project-storage";
-import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import {
+  FeatureServiceInvocation,
+  type FeatureServiceScope,
+} from "@t3tools/plugin-api/feature-services";
 import { FeatureStateMigrationDeclaration } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
@@ -167,7 +170,7 @@ export interface ProjectStorageBinding {
   readonly compileWrites: (
     writes: ReadonlyArray<FeatureProjectStorageWrite>,
     owner: {
-      readonly scope: PluginReadScope;
+      readonly scope: PluginInvocationScope;
       readonly commandId: string;
       readonly source:
         | { readonly type: "command"; readonly sessionId: string; readonly domainId: string }
@@ -188,6 +191,18 @@ export class FeatureProjectStorageStore extends Context.Service<
     }) => ProjectStorageBinding;
   }
 >()("t3/plugins/FeatureProjectStorageStore") {}
+
+/**
+ * Which part of a collection a scope uses. The environment's own is keyed by an empty ID, which no
+ * project can have, so deleting a project never touches it.
+ */
+export const collectionOwner = (scope: PluginInvocationScope): CollectionOwner =>
+  scope.type === "environment" ? "" : scope.projectId;
+type CollectionOwner = ProjectId | "";
+
+/** The scope a plugin's code sees while the host reads a collection for it. */
+export const storageScope = (scope: PluginInvocationScope): FeatureServiceScope =>
+  scope.type === "project" || scope.type === "environment" ? scope : { ...scope, type: "thread" };
 
 const Metadata = Schema.Struct({
   revision: Schema.Int,
@@ -285,12 +300,14 @@ const make = Effect.gen(function* () {
           return yield* new FeatureProjectStorageError({ reason: "undeclared" });
         const invocation = yield* FeatureServiceInvocation;
         const scope = invocation.scope;
-        if (
-          invocation.pluginId !== pluginId ||
-          scope.environmentId !== environmentId ||
-          scope.type === "environment"
-        )
+        if (invocation.pluginId !== pluginId || scope.environmentId !== environmentId)
           return yield* new FeatureProjectStorageError({ reason: "unavailable" });
+        if (scope.type === "environment") {
+          // Only a caller's own session. Workers, tasks and automatic context belong to a project.
+          if (!("sessionId" in invocation.principal))
+            return yield* new FeatureProjectStorageError({ reason: "unavailable" });
+          return { owner: collectionOwner(scope), collection, workerCurrent: Effect.succeed(true) };
+        }
         let workerCurrent: Effect.Effect<boolean, FeatureProjectStorageError> =
           Effect.succeed(true);
         if ("workerId" in invocation.principal) {
@@ -313,10 +330,10 @@ const make = Effect.gen(function* () {
           if (thread === null || thread.deletedAt !== null || thread.projectId !== scope.projectId)
             return yield* new FeatureProjectStorageError({ reason: "unavailable" });
         }
-        return { projectId: scope.projectId, collection, invocation, workerCurrent };
+        return { owner: collectionOwner(scope), collection, workerCurrent };
       });
       const readMetadata = Effect.fn("FeatureProjectStorage.readMetadata")(function* (
-        projectId: ProjectId,
+        projectId: CollectionOwner,
         collectionId: string,
         implementation: FeatureProjectCollectionImplementation,
       ) {
@@ -380,9 +397,11 @@ const make = Effect.gen(function* () {
       };
       const observe = Effect.fn("FeatureProjectStorage.observe")(function* (
         collectionId: string,
-        projectId: ProjectId,
+        projectId: CollectionOwner,
         revision: number,
       ) {
+        // Automatic context cites a project's records, and never reads the environment's.
+        if (projectId === "") return;
         const observer = yield* Effect.serviceOption(ProjectStorageObservation);
         if (Option.isSome(observer))
           observer.value.record({ pluginId, collectionId, projectId, revision });
@@ -390,7 +409,7 @@ const make = Effect.gen(function* () {
       const read = Effect.fn("FeatureProjectStorage.read")(
         function* (collectionId: string, inputKey: string) {
           const key = yield* decodeKey(inputKey).pipe(validateStorageInput);
-          const { projectId, collection, workerCurrent } = yield* authorize(collectionId);
+          const { owner: projectId, collection, workerCurrent } = yield* authorize(collectionId);
           const metadata = yield* readMetadata(projectId, collectionId, collection);
           const [row] = yield* sql`
           SELECT record_key AS key, schema_version AS "schemaVersion", value_json AS value
@@ -417,7 +436,7 @@ const make = Effect.gen(function* () {
       const list = Effect.fn("FeatureProjectStorage.list")(
         function* (collectionId: string, input: FeatureProjectStorageQuery) {
           const query = yield* decodeQuery(input).pipe(validateStorageInput);
-          const { projectId, collection, workerCurrent } = yield* authorize(collectionId);
+          const { owner: projectId, collection, workerCurrent } = yield* authorize(collectionId);
           const metadata = yield* readMetadata(projectId, collectionId, collection);
           const revision = metadata?.revision ?? 0;
           const prefix = query.prefix ?? "";
@@ -428,7 +447,7 @@ const make = Effect.gen(function* () {
               query.cursor.pluginId !== pluginId ||
               query.cursor.collectionId !== collectionId ||
               query.cursor.environmentId !== environmentId ||
-              query.cursor.projectId !== projectId)
+              (query.cursor.projectId ?? "") !== projectId)
           )
             return yield* new FeatureProjectStorageError({ reason: "conflict" });
           const limit = query.limit ?? 32;
@@ -467,7 +486,7 @@ const make = Effect.gen(function* () {
                     pluginId,
                     collectionId,
                     environmentId,
-                    projectId,
+                    ...(projectId !== "" && { projectId }),
                     revision,
                     afterKey: records.at(-1)!.key,
                     prefix,
@@ -503,7 +522,7 @@ const make = Effect.gen(function* () {
         },
         expectedRecord?: FeatureProjectStorageRecord,
       ) {
-        const { projectId, collection } = yield* authorize(collectionId);
+        const { owner: projectId, collection } = yield* authorize(collectionId);
         if (!(yield* owner.isCurrent))
           return yield* new FeatureProjectStorageError({ reason: "stale" });
         const declaration = collection.declaration;
@@ -706,8 +725,7 @@ const make = Effect.gen(function* () {
           { discard: true },
         ).pipe(
           Effect.provideService(FeatureServiceInvocation, {
-            scope:
-              owner.scope.type === "project" ? owner.scope : { ...owner.scope, type: "thread" },
+            scope: storageScope(owner.scope),
             principal:
               source.type === "command"
                 ? { sessionId: source.sessionId }

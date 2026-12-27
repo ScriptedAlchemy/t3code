@@ -45,6 +45,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   FeatureClientProvider,
   type FeatureClient,
+  type FeatureInvocationScope,
   type FeatureReadScope,
   type FeatureResult,
   type FeatureThreadPolicyResult,
@@ -138,7 +139,13 @@ export function createHostFeatureClient(
     scope.threadId === threadId &&
     (!("type" in scope) || scope.type === undefined || scope.type === "thread");
   // A panel may reach its containing project without sending its thread to a project handler.
-  const owns = (scope: FeatureReadScope) =>
+  const owns = (scope: FeatureInvocationScope) =>
+    "type" in scope && scope.type === "environment"
+      ? !("projectId" in scope) &&
+        !("threadId" in scope) &&
+        scope.environmentId === owner.environmentId
+      : ownsInProject(scope);
+  const ownsInProject = (scope: FeatureReadScope) =>
     "type" in scope && scope.type === "project" && !("threadId" in scope)
       ? ownsProject(scope)
       : ownsThread(scope);
@@ -269,8 +276,8 @@ export function createHostFeatureClient(
     ...[identity, domainId, definition, scope]: Parameters<FeatureClient["commandAvailability"]>
   ): ReturnType<typeof resolveFeatureCommand> => {
     if (!lifetime.isActive() || session === null) return { available: false, code: "unavailable" };
-    const inProject = "type" in scope && scope.type === "project";
-    if (!owns(scope) || inProject !== (definition.scope === "project"))
+    const scopeType = ("type" in scope && scope.type) || "thread";
+    if (!owns(scope) || scopeType !== (definition.scope ?? "thread"))
       return { available: false, code: "invalid-scope" };
     if (!canOperate) return { available: false, code: "forbidden" };
     return resolveFeatureCommand(config, identity, domainId, definition, scope);
@@ -316,6 +323,7 @@ export function createHostFeatureClient(
                 environmentId,
                 input: { ...payload, expectedSession },
               }),
+            ...(options.confirmed && { confirmed: options.confirmed }),
             ...(options.expectedRevision === undefined
               ? {}
               : { expectedRevision: options.expectedRevision }),

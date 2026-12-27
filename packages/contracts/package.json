@@ -60,6 +60,7 @@
     "./peerLink": "./src/peerLink.ts",
     "./pluginCatalog": "./src/pluginCatalog.ts",
     "./pluginPreview": "./src/pluginPreview.ts",
+    "./pluginScreens": "./src/pluginScreens.ts",
     "./plugins": "./src/plugins.ts",
     "./preview": "./src/preview.ts",
     "./previewAutomation": "./src/previewAutomation.ts",

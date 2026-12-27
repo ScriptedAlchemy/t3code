@@ -1,4 +1,5 @@
 import { PluginOperationDeclaration } from "@t3tools/contracts/plugins";
+import { PluginCommandConfirmation } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
 
 import { FeatureStateMigrationDeclaration } from "./featureState.ts";
@@ -16,8 +17,13 @@ const bounded = <S extends Schema.Top>(schema: S) =>
 export const FeatureDomainCommandDeclaration = Schema.Struct({
   localId: FeatureDomainIdentifier,
   version: FeatureDomainIdentifier,
-  /** Runs in a project without a thread. Absent for a thread command. */
-  scope: Schema.optionalKey(Schema.Literal("project")),
+  /**
+   * `"project"` runs without a thread, and `"environment"` without a project too. Absent for a
+   * thread command.
+   */
+  scope: Schema.optionalKey(Schema.Literals(["project", "environment"])),
+  /** Refused unless the caller says it was confirmed. Declare it for what cannot be undone. */
+  confirm: Schema.optionalKey(PluginCommandConfirmation),
 });
 
 export const FeatureDomainEventDeclaration = Schema.Struct({

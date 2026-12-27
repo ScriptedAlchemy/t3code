@@ -6,7 +6,8 @@ import {
   PLUGIN_SUBSCRIPTION_MAX_EVENTS,
   PluginOperationJson,
   PluginOperationScope,
-  PluginReadScope,
+  PluginInvocationScope,
+  type PluginReadScope,
 } from "@t3tools/contracts/plugins";
 import {
   FeatureDomainDeclaration,
@@ -33,6 +34,7 @@ import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { bumpDomainCoreRevision } from "../persistence/DomainCoreRevision.ts";
+import { collectionOwner } from "./FeatureProjectStorageStore.ts";
 
 export class DomainError extends Schema.TaggedError<
   DomainError,
@@ -64,8 +66,8 @@ export type DomainIdentity = typeof DomainIdentity.Type;
 
 export const DomainReceipt = Schema.Struct({
   ...DomainIdentity.fields,
-  /** A project command's receipt names no thread. */
-  scope: PluginReadScope,
+  /** Names no thread for a project command, and no project either for an environment one. */
+  scope: PluginInvocationScope,
   commandId: Schema.String,
   sessionId: Schema.optionalKey(Schema.String),
   callerVersion: Schema.optionalKey(Schema.Literal(2)),
@@ -138,7 +140,7 @@ export interface DerivedStateReset {
 }
 
 export interface DomainWrite extends Omit<DomainIdentity, "scope"> {
-  readonly scope: PluginReadScope;
+  readonly scope: PluginInvocationScope;
   readonly resets?: ReadonlyArray<DerivedStateReset>;
   readonly commandId: string;
   readonly sessionId?: string;
@@ -267,7 +269,7 @@ function freezeMigrationJson(value: FeatureStateJson): FeatureStateJson {
   }
   return value;
 }
-const sameScope = (left: PluginReadScope, right: PluginReadScope) =>
+const sameScope = (left: PluginInvocationScope, right: PluginInvocationScope) =>
   left.environmentId === right.environmentId &&
   left.projectId === right.projectId &&
   left.threadId === right.threadId;
@@ -283,9 +285,11 @@ const receiptDigest = (receipt: DomainReceipt) =>
   receipt.fingerprint.startsWith(fingerprintPrefix)
     ? receipt.fingerprint
     : digestCommandIdentity(receipt);
-/** The aggregate a write changes. A project command has none. */
+/** The aggregate a write changes. Only a thread command has one. */
 const aggregateOf = (write: DomainWrite): DomainIdentity | undefined =>
-  write.scope.type === "project" ? undefined : { ...write, scope: write.scope };
+  write.scope.type === "project" || write.scope.type === "environment"
+    ? undefined
+    : { ...write, scope: write.scope };
 function digestCommandIdentity(identity: CommandReceiptIdentity): string {
   const { pluginId, domainId, scope, commandId, commandName, commandVersion, fingerprint } =
     identity;
@@ -419,7 +423,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           // Older command receipts omitted the session. Only their atomic collection commits can prove it.
           const owners = yield* sql<{ actor_session_id: string | null }>`
             SELECT DISTINCT actor_session_id FROM plugin_project_commits
-            WHERE plugin_id = ${identity.pluginId} AND project_id = ${identity.scope.projectId}
+            WHERE plugin_id = ${identity.pluginId} AND project_id = ${collectionOwner(identity.scope)}
               AND owner_key = ${yield* encodeCommandOwner(["command", identity.domainId, identity.commandId])}
               AND command_id = ${identity.commandId} LIMIT 2
           `;
@@ -524,9 +528,12 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       write: DomainWrite,
       reset: DerivedStateReset,
     ) {
+      // Only a project's records are cited by a thread's derived state.
+      const { projectId } = write.scope;
+      if (projectId === undefined) return;
       const scope = sql`plugin_id = ${write.pluginId} AND domain_id = ${reset.domainId}
         AND json_extract(snapshot_json, '$.scope.environmentId') = ${write.scope.environmentId}
-        AND json_extract(snapshot_json, '$.scope.projectId') = ${write.scope.projectId}`;
+        AND json_extract(snapshot_json, '$.scope.projectId') = ${projectId}`;
       const incompatible = yield* sql`
         SELECT 1 FROM plugin_domain_aggregates WHERE ${scope}
           AND (state_version != ${reset.stateVersion}
@@ -554,7 +561,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             domainId: reset.domainId,
             scope: {
               environmentId: write.scope.environmentId,
-              projectId: write.scope.projectId,
+              projectId,
               threadId: ThreadId.make(row.thread_id),
             },
           }),
@@ -918,7 +925,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             yield* service.assertTaskSources(aggregate, write.sources ?? []);
           // Compare under the commit lock. An unrelated reply can advance the task's own
           // revision again between model delivery and settlement.
-          if (write.commandScopeFence !== undefined) {
+          if (write.commandScopeFence !== undefined && write.scope.type !== "environment") {
             const scope = yield* readCommandScopeFence(write.scope, "include-archived");
             const expected = write.allowThreadAdvance
               ? { ...write.commandScopeFence, threadRevision: scope.threadRevision }
@@ -937,7 +944,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           for (const { collectionId, revision } of write.projectStorageRevisions ?? []) {
             const [collection] = yield* sql<{ readonly revision: number }>`
               SELECT revision FROM plugin_project_collections
-              WHERE plugin_id = ${write.pluginId} AND project_id = ${write.scope.projectId}
+              WHERE plugin_id = ${write.pluginId} AND project_id = ${collectionOwner(write.scope)}
                 AND collection_id = ${collectionId}
             `;
             if ((collection?.revision ?? 0) !== revision) {
@@ -990,7 +997,8 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             } else if (intent.type === "receipt.erase") {
               const commits = yield* sql<{ owner_key: string; command_id: string }>`
                 SELECT owner_key, command_id FROM plugin_project_commits WHERE plugin_id = ${write.pluginId}
-                  AND collection_id = ${intent.collectionId} AND project_id = ${write.scope.projectId}
+                  AND collection_id = ${intent.collectionId}
+                  AND project_id = ${collectionOwner(write.scope)}
                   AND revision = ${intent.revision}
               `;
               // Every committed collection revision has a receipt, even after its records are deleted.
@@ -1092,7 +1100,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       cancelOwnedWork: Effect.fn("DomainStore.cancelOwnedWork")(
         function* (write, completingTaskId) {
           const ids: string[] = [];
-          if (write.scope.type === "project") return ids;
+          if (aggregateOf(write) === undefined) return ids;
           for (const intent of write.plan.intents) {
             if (intent.type !== "work.cancel") continue;
             const rows = yield* sql<{ effect_id: string }>`

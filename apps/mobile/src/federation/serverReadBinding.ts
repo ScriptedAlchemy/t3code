@@ -33,7 +33,7 @@ export function createNativeServerReadBinding<R, E>(
     isCurrent: () => boolean,
   ): { read: NativePageController["readServer"]; dispose: () => void } {
     const environmentId = scope.environmentId ? EnvironmentId.make(scope.environmentId) : null;
-    if (environmentId === null || !scope.projectId)
+    if (environmentId === null)
       return {
         read: async () => ({ ok: false, code: "invalid-scope", retryable: false }) as const,
         dispose: () => {},

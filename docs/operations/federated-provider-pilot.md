@@ -563,7 +563,7 @@ const open = readOpenPullRequests ? yield * readOpenPullRequests : undefined;
 
 Treat a missing member as unavailable. Worktree and folder reads need the caller's `filesystem:read` scope, and linked callers get none of these. A host that predates a declaration refuses the whole release, so publish a release without it for those hosts. [Service API](../../packages/plugin-api/src/featureServices.ts)
 
-A command declared with `scope: "project"` runs without a thread, from a project page, an agent tool or an outside MCP client. It keeps no domain state: `implementFeatureProjectCommand` saves to project collections and can erase what it saved. It cannot queue jobs or publish notices, because both belong to a thread. An agent tool takes its scope from its operation or command. A thread's agent can use a project tool only in its own project, and linked environments cannot use one, as with built-in project memory. [Command API](../../packages/plugin-api/src/featureDomain.ts)
+A command declared with `scope: "project"` runs without a thread, from a project page, an agent tool or an outside MCP client. It keeps no domain state: `implementFeatureProjectCommand` saves to project collections and can erase what it saved. It cannot queue jobs or publish notices, because both belong to a thread. An agent tool takes its scope from its operation or command. A thread's agent can use a project tool only in its own project, and linked environments cannot use one, as with built-in project memory. For a change that belongs to no project, use an [environment command](#change-something-for-the-whole-environment). [Command API](../../packages/plugin-api/src/featureDomain.ts)
 
 Declare a tool that changes only the plugin's own data as `effects: "data"`. Agents can then run it in every mode without an approval. Its plan can write the plugin's project collections and use `context-source.erase`; any other intent or a job is refused. T3 keeps each command's result in a receipt that `context-source.erase` does not touch, so return an ID or a status, never the saved text. To answer "no such record", name the records a command needs in `reads` and check `records` in `decide`. Older hosts leave `records` undefined.
 
@@ -1065,15 +1065,83 @@ The first command writes a tarball and `SHA256SUMS`. The second extracts the tar
 
 The author checks the hash and extracts the tarball with `tar -xzf`. `npm install` drops the links it needs. For a plain directory instead of a tarball, use `node scripts/export-feature-sdk.ts "$OUTPUT/feature-sdk"`. Make a new export when the host API, runtime versions, patches or target platform change.
 
+## Environment operations and host-drawn screens
+
+An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope, and can read the environment's own part of the declared `projectStorage` collections. It has no evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, and linked environments and delegated reads cannot, so return only what any of this environment's clients may see. An operation only reads. Make changes with a command.
+
+Phones cannot load a plugin's web code, and a desktop has only the web code of the plugins on its own machine. T3 therefore draws two things itself on web, desktop, `apps/mobile` and `apps/mobile-nitro`:
+
+- The `fields` of a `settings.page`. Web and desktop show the page's own component where it is loaded.
+- The release's `screens`. Each names an environment or project operation defined with `defineFeatureScreenOperation`. T3 sends it `{ screenId, parameters }` and draws the sections it returns.
+
+```ts
+export const readArchive = defineFeatureScreenOperation({
+  localId: "read-archive",
+  version: "1",
+  scope: "environment",
+});
+
+// In the format 29 release, beside the declared operation:
+screens: [
+  { localId: "search", title: "Search the archive", operationId: "read-archive" },
+  { localId: "note", title: "Archived note", operationId: "read-archive", linkOnly: true },
+],
+```
+
+A `link` opens another screen with its parameters. A `submit` reads the same screen again with every input's value, under its own parameters. Parameters come from the client, so check them. Fail with `{ message }` to tell the user why a screen cannot open. A view must fit the 64 KB operation limit, so page long text, as [the example](../../examples/plugin-thread-context/src/archiveServer.ts) does. [Screen contract](../../packages/contracts/src/pluginScreens.ts)
+
+### Change something for the whole environment
+
+A command declared with `scope: "environment"` runs without a project or a thread. `implementFeatureEnvironmentCommand` returns `{ result, writes }`, and T3 commits the writes with the command's receipt or not at all. They go to the environment's own part of the plugin's collections, which no project reads and deleting a project never clears. The command has no domain state, and cannot queue jobs, post notices or erase receipts, so return an ID or a status and never the saved text.
+
+```ts
+export const deleteNote = defineFeatureScreenCommand({
+  localId: "delete-note",
+  version: "1",
+  scope: "environment",
+  confirm: {
+    title: "Delete this note?",
+    message: "It is removed for everyone who uses this environment.",
+    button: "Delete note",
+    destructive: true,
+  },
+});
+```
+
+- **Permission:** The caller needs `orchestration:operate` on that environment. T3 refuses a call that names another environment, a project or a thread.
+- **Confirmation:** Declare `confirm` for what the user cannot undo. T3's screens ask with your words, and nothing is sent when the user cancels. The server refuses a call without `confirmed: true` with `confirmationRequired`. That field is the caller's word that someone agreed, not proof. It works for thread and project commands too.
+- **Retries:** The same caller gets the saved result by sending the same command ID and input again. It needs no second confirmation. Changed input, or another caller, is refused.
+- **Agent tools:** Declare `effects: "host"`. Only a local agent with full access can call it, and its client treats the tool as destructive. When the command declares `confirm`, the tool asks the agent to set `confirmed` only after the user agreed. T3 cannot check that they did.
+- **Concurrent changes:** Name the records you need in `reads` and use their revision in `writes`. If they change before the commit, T3 reads and decides again.
+
+A screen offers a command with a `command` item. T3 sends `{ screenId, parameters }`, with every input's value as for `submit`. An environment screen can run environment commands. A project screen can also run project commands.
+
+```ts
+{
+  kind: "command",
+  label: "Delete note",
+  subject: note.title, // Shown in the confirmation.
+  domainId: "archive",
+  commandId: "delete-note",
+  parameters: { id: note.id },
+}
+```
+
+The result can carry a `message` for the user and `close: true` to leave the screen. Otherwise T3 reads the plugin's open screens again. Fail with `{ message }` to say why nothing was changed. If no answer comes back, T3 says the change may be saved and offers **Try again**, which keeps the command ID. The offer is still there when the user opens the screen again, until the app restarts.
+
+Hosts that predate `screens`, `confirm` or the environment scope refuse the whole release. Older clients leave out a plugin whose operations or commands use a scope they do not know. They skip a `command` item.
+
+Build the example with `vp run --filter @t3tools/plugin-thread-context build:archive`.
+
 ## Native mobile UI releases
 
-The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases.
+The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases, so use [host-drawn screens](#environment-operations-and-host-drawn-screens) for anything both apps need.
 
 Selected releases use `@t3tools/plugin-api/native`, which has no DOM imports. Before fetching an artifact, the host checks the exact API, React, React Native, Effect and installed Expo `runtimeVersion`, the platform and the installed capabilities. A remote must share the host's SDK and runtime objects, so it cannot bundle its own React or Effect. Adding a native module still requires a new binary; an artifact cannot extend the compiled capability set.
 
 Selected pages appear in Settings and, when declared, in the thread composer's Extensions menu. The host owns page and sheet navigation, Back, deep links (`extensions/<plugin>/<page>`), bounded route parameters and restoring the last page on launch. A missing or incompatible release shows an unavailable view and keeps the saved route. A page can insert text or a relative workspace-file token into the draft of the thread it was opened from. It cannot send a turn. Draft edits, scope changes, release removal and closing the page revoke that ability; new-thread and queued-edit drafts do not offer the menu.
 
-The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies. The fixture shows no server read by default. To exercise the bridge, build its remote with `EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and add `--server-read` to its selection command. That variant takes the Thread Context example's identity and gains a **Read server thread context** action, so run the server with that example's Node release from [Install a paired release](#install-a-paired-release). Opened from a thread's composer, the action shows the project and thread titles. Settings and project pages without a thread cannot read.
+The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project can only read environment operations, and a thread page can only narrow to its own project or environment. Closing the route cancels reads; a connection or server generation change discards outstanding replies. The fixture shows no server read by default. To exercise the bridge, build its remote with `EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and add `--server-read` to its selection command. That variant takes the Thread Context example's identity and gains a **Read server thread context** action, so run the server with that example's Node release from [Install a paired release](#install-a-paired-release). Opened from a thread's composer, the action shows the project and thread titles. Settings and project pages without a thread cannot read.
 
 To prove that bridge in the real app, build the Node release and run the device check against a disposable booted device with a freshly installed dev client. It starts its own server, reads from threads in two projects, then stops the server and expects the open page to report `unavailable`.
 

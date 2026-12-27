@@ -4,7 +4,7 @@ import {
   PluginOperationError,
   PluginOperationInput,
   PluginOperationJson,
-  PluginReadScope,
+  PluginInvocationScope,
   type FeatureOperationDeclaration,
 } from "@t3tools/contracts/plugins";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -12,7 +12,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import type { FeatureOperation, FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type {
   FeatureAvailability,
-  FeatureReadScope,
+  FeatureInvocationScope,
   FeatureResult,
 } from "@t3tools/plugin-api/feature-client";
 import * as Cause from "effect/Cause";
@@ -35,10 +35,10 @@ class FeatureClientFailure extends Schema.TaggedError<FeatureClientFailure>()(
   },
 ) {}
 
-const isReadScope = Schema.is(PluginReadScope);
-const decodeScope = Schema.decodeUnknownEffect(PluginReadScope);
+const isReadScope = Schema.is(PluginInvocationScope);
+const decodeScope = Schema.decodeUnknownEffect(PluginInvocationScope);
 /** The scope kind must match the declaration; a thread scope never satisfies a project read. */
-const scopeKind = (scope: PluginReadScope) => (scope.type === "project" ? "project" : "thread");
+const scopeKind = (scope: PluginInvocationScope) => scope.type ?? "thread";
 const decodeWireInput = Schema.decodeUnknownEffect(PluginOperationInput);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 
@@ -51,7 +51,7 @@ export function resolveFeatureOperation(
   config: FeatureConfig | null,
   identity: FeaturePluginIdentity,
   operation: FeatureOperationDeclaration,
-  scope: FeatureReadScope,
+  scope: FeatureInvocationScope,
 ): FeatureResolution {
   if (!isReadScope(scope) || scopeKind(scope) !== operation.scope)
     return { available: false, code: "invalid-scope" };
@@ -83,7 +83,7 @@ export function resolveFeatureOperation(
 }
 
 interface FeatureOperationRequestOptions {
-  readonly scope: FeatureReadScope;
+  readonly scope: FeatureInvocationScope;
   readonly requestId: string;
   readonly deadlineMs?: number;
   readonly expectedSession?: RpcSession;

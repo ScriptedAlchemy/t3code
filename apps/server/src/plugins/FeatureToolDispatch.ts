@@ -1,5 +1,6 @@
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PluginCommandConfirmation } from "@t3tools/contracts/pluginScreens";
 import { PluginPreviewHandle, PluginPreviewObservation } from "@t3tools/contracts/pluginPreview";
 import {
   PluginCommandError,
@@ -11,7 +12,11 @@ import {
   type PluginOperationResult,
   type PluginOperationScope,
 } from "@t3tools/contracts/plugins";
-import type { FeaturePluginIdentity, FeatureOperation } from "@t3tools/plugin-api/feature";
+import type {
+  FeatureOperation,
+  FeatureOperationScope,
+  FeaturePluginIdentity,
+} from "@t3tools/plugin-api/feature";
 import type {
   FeaturePluginRelease,
   FeatureToolDeclaration,
@@ -36,8 +41,10 @@ export interface FeatureToolBinding extends FeaturePluginIdentity {
   readonly generation: string;
   readonly declaration: FeatureToolDeclaration;
   /** The scope its operation or command declares. */
-  readonly scope: "thread" | "project";
+  readonly scope: FeatureOperationScope;
   readonly version: string;
+  /** What its command asks the user first. */
+  readonly confirm?: PluginCommandConfirmation;
   readonly input: Schema.Codec<unknown, unknown>;
   readonly output: Schema.Codec<unknown, unknown>;
   readonly isCurrent: () => boolean;
@@ -54,11 +61,14 @@ export type FeaturePeerAccess =
 export interface FeatureToolInput {
   readonly requireProjectRoot?: boolean;
   readonly peer?: FeaturePeerAccess;
-  /** Required by a project tool. For a thread tool, the project the thread must be in. */
+  /**
+   * Required by a project tool and refused by an environment tool. For a thread tool, the project
+   * the thread must be in.
+   */
   readonly projectId?: PluginOperationScope["projectId"];
   readonly name: string;
   readonly environmentId: EnvironmentId;
-  /** Required by a thread tool, and refused by a project tool. */
+  /** Required by a thread tool, and refused by any other. */
   readonly threadId?: ThreadId;
   readonly requestId: string;
   readonly input: unknown;
@@ -68,6 +78,7 @@ export interface FeatureToolInput {
 interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer" | "deadlineMs"> {
   readonly commandId: CommandId;
   readonly expectedRevision?: number;
+  readonly confirmed?: true;
 }
 
 export interface FeatureCommandPrincipal extends FeaturePrincipal {
@@ -144,6 +155,7 @@ export function compileFeatureTools(
         declaration: Object.freeze({ ...declaration }),
         scope: definition.scope ?? "thread",
         version: definition.version,
+        ...("confirm" in definition && definition.confirm && { confirm: definition.confirm }),
         input: definition.input,
         output: definition.output,
         isCurrent,
@@ -196,6 +208,10 @@ export function makeToolDispatch(
       const sessionId = principal.sessionId;
       const { threadId, projectId, peer } = input;
       const resolveScope = Effect.gen(function* () {
+        if (tool.scope === "environment")
+          return projectId !== undefined || threadId !== undefined || peer !== undefined
+            ? yield* failure("invalid-scope")
+            : { type: "environment" as const, environmentId };
         if (tool.scope === "project")
           return projectId === undefined || threadId !== undefined || peer !== undefined
             ? yield* failure("invalid-scope")
@@ -307,6 +323,11 @@ export function makeToolDispatch(
       return thread;
     });
     const resolve = Effect.gen(function* () {
+      if (tool.scope === "environment") {
+        if (input.projectId !== undefined || input.threadId !== undefined)
+          return yield* failure("invalid-scope");
+        return { thread: undefined, project: undefined };
+      }
       if (tool.scope === "project" && input.threadId !== undefined)
         return yield* failure("invalid-scope");
       const thread = tool.scope === "project" ? undefined : yield* resolveThread;
@@ -340,10 +361,13 @@ export function makeToolDispatch(
       requestId,
       commandId: CommandId.make(stableId(...callerKey, tool.name, effects, commandId)),
       scope:
-        thread === undefined
-          ? { type: "project", environmentId, projectId: project.projectId }
-          : { environmentId, projectId: thread.projectId, threadId: thread.id },
+        project === undefined
+          ? { type: "environment", environmentId }
+          : thread === undefined
+            ? { type: "project", environmentId, projectId: project.projectId }
+            : { environmentId, projectId: thread.projectId, threadId: thread.id },
       input: input.input,
+      ...(input.confirmed && { confirmed: input.confirmed }),
       ...(input.expectedRevision === undefined ? {} : { expectedRevision: input.expectedRevision }),
     }).pipe(Effect.mapError(() => failure("invalid-input")));
     const commits = yield* DomainCommit.DomainCommit;
@@ -361,19 +385,20 @@ export function makeToolDispatch(
     if (
       (thread !== undefined &&
         (latest.thread === undefined || !sameAdmittedThread(latest.thread, thread))) ||
-      latest.project.createdAt !== project.createdAt ||
-      latest.project.workspaceRoot !== project.workspaceRoot
+      latest.project?.createdAt !== project?.createdAt ||
+      latest.project?.workspaceRoot !== project?.workspaceRoot
     )
       return yield* failure("invalid-scope");
     const result = yield* Effect.fromResult(outcome).pipe(
       Effect.mapError(
-        ({ code, retryable, pluginError }) =>
+        ({ code, retryable, pluginError, confirmationRequired }) =>
           new PluginCommandError({
             requestId,
             commandId,
             code,
             retryable,
             ...(pluginError !== undefined && { pluginError }),
+            ...(confirmationRequired && { confirmationRequired }),
           }),
       ),
     );

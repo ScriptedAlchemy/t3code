@@ -167,6 +167,30 @@ const guards = [
     steps: ['tap("enable")', "serverHandles", "disconnect", "reconnect"],
   },
   {
+    model: "plugin-change.tla.ts",
+    off: ["RETRY_KEEPS_ID"],
+    property: "savesOnce",
+    steps: ["press", "agree", "serverRuns", "connectionDrops", "tryAgain", "serverRuns"],
+  },
+  {
+    model: "plugin-change.tla.ts",
+    off: ["RECEIPT_COMMITS_WITH_WRITE"],
+    property: "savesOnce",
+    steps: ["press", "agree", "serverRuns", "connectionDrops", "tryAgain", "serverRuns"],
+  },
+  {
+    model: "plugin-change.tla.ts",
+    off: ["SERVER_REQUIRES_CONFIRMATION"],
+    property: "savesOnlyWhatWasAgreed",
+    steps: ["callUnconfirmed", "serverRuns"],
+  },
+  {
+    model: "plugin-change.tla.ts",
+    off: ["RETRY_STAYS_UNCERTAIN"],
+    property: "saysNothingChangedOnlyThen",
+    steps: ["press", "agree", "serverRuns", "connectionDrops", "tryAgainFails"],
+  },
+  {
     model: "plugin-restart.tla.ts",
     off: ["REQUEST_RELAUNCHES_APP"],
     property: "restartAppliesChanges",
@@ -195,6 +219,26 @@ const guards = [
     off: ["PAGE_SAVES_LAST"],
     property: "relaunchKeepsText",
     steps: ["pressRestart", "superviseStop", "type", "relaunch"],
+  },
+  {
+    model: "plugin-screen.tla.ts",
+    off: ["ANSWER_IS_KEYED"],
+    property: "neverShowsAnOlderSubmit",
+    steps: [
+      "open",
+      "serverAnswers(0)",
+      "answerArrives(0)",
+      "restartPlugin",
+      "submit",
+      "serverAnswers(0)",
+      "answerArrives(0)",
+    ],
+  },
+  {
+    model: "plugin-screen.tla.ts",
+    off: ["REQUEST_NAMES_GENERATION"],
+    property: "settledPageIsFromTheRunningPlugin",
+    steps: ["open", "serverAnswers(0)", "restartPlugin", "answerArrives(0)"],
   },
   {
     model: "stop-commit.tla.ts",
@@ -334,31 +378,38 @@ async function verify(fileName: string, source: string, files = new Map<string, 
   });
 }
 
-it.effect("this repository's models all pass, and each fails once a guarded rule is off", () =>
+const models = [...new Set(guards.map(({ model }) => model))];
+
+it.effect("every model of this repository has a guarded rule", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* path.fromFileUrl(new URL("../tla/", import.meta.url));
-    const files = yield* fs.readDirectory(root);
-    expect(files.toSorted()).toEqual([...new Set(guards.map(({ model }) => model))]);
-    for (const file of files) {
-      const source = yield* fs.readFileString(path.join(root, file));
-      const result = yield* Effect.promise(() => verify(file, source));
-      expect(result.status, file).toBe("success");
-      expect(result.distinctStates).toBeGreaterThan(0);
-      for (const { off, property, steps } of guards.filter(({ model }) => model === file)) {
-        const mutant = off.reduce((text, rule) => {
-          const on = `const ${rule}: boolean = true;`;
-          expect(text).toContain(on);
-          return text.replace(on, `const ${rule}: boolean = false;`);
-        }, source);
-        const { violation } = yield* Effect.promise(() => verify(file, mutant));
-        expect(violation?.name, off.join()).toBe(property);
-        expect(
-          violation?.trace.slice(1).map((step) => step.label?.split(" line ")[0] ?? step.action),
-          off.join(),
-        ).toEqual(steps);
-      }
+    expect((yield* fs.readDirectory(root)).toSorted()).toEqual(models);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(models)("%s passes, and fails once a guarded rule is off", (file) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* path.fromFileUrl(new URL("../tla/", import.meta.url));
+    const source = yield* fs.readFileString(path.join(root, file));
+    const result = yield* Effect.promise(() => verify(file, source));
+    expect(result.status, file).toBe("success");
+    expect(result.distinctStates).toBeGreaterThan(0);
+    for (const { off, property, steps } of guards.filter(({ model }) => model === file)) {
+      const mutant = off.reduce((text, rule) => {
+        const on = `const ${rule}: boolean = true;`;
+        expect(text).toContain(on);
+        return text.replace(on, `const ${rule}: boolean = false;`);
+      }, source);
+      const { violation } = yield* Effect.promise(() => verify(file, mutant));
+      expect(violation?.name, off.join()).toBe(property);
+      expect(
+        violation?.trace.slice(1).map((step) => step.label?.split(" line ")[0] ?? step.action),
+        off.join(),
+      ).toEqual(steps);
     }
   }).pipe(Effect.provide(NodeServices.layer)),
 );

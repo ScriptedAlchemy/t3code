@@ -41,6 +41,10 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { PickerRowContent } from "../ui/picker-row-content";
+import {
+  pluginHostSurface,
+  pluginSurfaceUsesProjects,
+} from "@t3tools/client-runtime/pluginCatalog/screens";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
@@ -179,9 +183,14 @@ export function SettingsScopeSentence() {
 /** A plugin is installed on a machine. Its own settings pages, and the list's settings, can vary by project. */
 function useIsEnvironmentOnlyPage(pathname: string) {
   const pages = useSettingsPages();
+  const scope = useOptionalSettingsScope();
+  if (!pathname.startsWith("/settings/plugins/")) return false;
+  const pluginId = pathname.slice("/settings/plugins/".length);
   return (
-    pathname.startsWith("/settings/plugins/") &&
-    !pages.some((page) => pathname === `/settings/plugins/${page.pluginId}`)
+    !pages.some((page) => page.pluginId === pluginId) &&
+    !pluginSurfaceUsesProjects(
+      pluginHostSurface(scope?.environment?.serverConfig ?? null, pluginId),
+    )
   );
 }
 

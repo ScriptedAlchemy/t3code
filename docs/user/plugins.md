@@ -5,8 +5,8 @@ They are installed on the machine that runs T3 Code, so pick the environment at 
 first.
 
 On your phone, the same page lists the plugins of each connected environment. You can install, update,
-turn off and uninstall them there, and restart T3 Code. Sources, rollback, a plugin's own options and
-**Needs confirmation** need web or desktop.
+turn off and uninstall them there, change their options, open the screens they offer, and restart
+T3 Code. Sources, rollback, models and **Needs confirmation** need web or desktop.
 
 A plugin runs with full access to that machine. Install plugins only from publishers you trust.
 
@@ -47,6 +47,19 @@ The choice covers all threads in that environment for your macOS user. It surviv
 Restoring a complete backup on the same Mac under the same user can also restore that choice.
 After restoring a backup, check **Manage access** before starting an agent. To end access for
 all threads, select **Turn off Peekaboo access**.
+
+## Open a plugin's screens
+
+Some plugins have screens of their own, such as a search over everything on a machine. Open the plugin
+in **Settings → Plugins** and select one. Most need no project or thread. If one belongs to a project,
+choose the project at the top of the page, or under **Applies to** on your phone.
+
+A plugin that is installed only on another machine works too: pick that environment first.
+
+A screen can also change things, such as adding or deleting a note. The change applies to the
+environment you picked, for everyone who uses it. T3 Code asks first when the plugin says a change
+needs confirming. If the connection drops before an answer arrives, select **Try again**: the change
+is never saved twice. A connection that may only read shows these buttons turned off.
 
 ## Change a plugin
 

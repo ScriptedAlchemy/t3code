@@ -18,6 +18,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { pluginActionKey, usePlugins } from "./plugins.ts";
+import { PluginOptions } from "./PluginOptions.tsx";
 import { RestartingSection, RestartSection } from "./PluginsScreen.tsx";
 
 /** apps/mobile's plugin page: one plugin on one environment. */
@@ -100,7 +101,7 @@ export function PluginScreen() {
                   plugin.installed
                     ? m(
                         msg(
-                          "Change a plugin's options, models and sources in Settings → Plugins on web or desktop.",
+                          "Change a plugin's models and sources in Settings → Plugins on web or desktop.",
                         ),
                       )
                     : m(
@@ -155,6 +156,9 @@ export function PluginScreen() {
                 ) : null}
               </GroupedSection>
             )}
+            {plugin.installed ? (
+              <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
+            ) : null}
           </>
         )}
       </SettingsPage>

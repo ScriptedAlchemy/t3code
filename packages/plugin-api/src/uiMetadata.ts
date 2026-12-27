@@ -1,3 +1,4 @@
+import { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
 
 import { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
@@ -34,33 +35,7 @@ const pageTitle = Schema.String.check(
 const pageTerms = Schema.Array(
   Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
 ).check(Schema.isMaxLength(24));
-const commonSetting = {
-  id: LocalId,
-  label: pageTitle,
-  searchTerms: Schema.optionalKey(pageTerms),
-  scopes: Schema.NonEmptyArray(Schema.Literals(["environment", "project"])).check(
-    Schema.isUnique(),
-  ),
-};
-export const PluginSettingField = Schema.Union([
-  Schema.Struct({ ...commonSetting, kind: Schema.Literal("boolean"), default: Schema.Boolean }),
-  Schema.Struct({
-    ...commonSetting,
-    kind: Schema.Literal("number"),
-    default: Schema.Number.check(Schema.isFinite()),
-  }),
-  Schema.Struct({
-    ...commonSetting,
-    kind: Schema.Literal("text"),
-    default: Schema.String.check(Schema.isMaxLength(4096)),
-  }),
-  Schema.Struct({
-    ...commonSetting,
-    kind: Schema.Literal("secret-reference"),
-    default: Schema.Null,
-  }),
-]);
-export type PluginSettingField = typeof PluginSettingField.Type;
+export { PluginSettingField };
 
 export const UiCommandShortcut = Schema.Struct({
   code: Schema.String.check(Schema.isPattern(/^(?:Key[A-Z]|Digit[0-9])$/)),

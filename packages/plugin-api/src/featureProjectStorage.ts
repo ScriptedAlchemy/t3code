@@ -44,7 +44,8 @@ export const FeatureProjectStorageCursor = Schema.Struct({
   pluginId: Identifier,
   collectionId: PluginOperationDeclaration.fields.localId,
   environmentId: PluginOperationScope.fields.environmentId,
-  projectId: PluginOperationScope.fields.projectId,
+  /** Absent in the environment's own part of a collection. */
+  projectId: Schema.optionalKey(PluginOperationScope.fields.projectId),
   revision: Revision,
   afterKey: Key,
   prefix: Schema.String.check(Schema.isMaxLength(512)),

@@ -229,6 +229,15 @@ const command = {
   commandId: "save",
   commandVersion: "1",
 };
+const readEverywhere = defineFeatureOperation({
+  localId: "everywhere",
+  version: "1",
+  scope: "environment",
+  access: "read",
+  input: Schema.Struct({}),
+  output: Schema.Json,
+  error: Schema.Never,
+});
 const release = decodeFeaturePluginSelection({
   format: 1,
   plugins: [
@@ -252,9 +261,11 @@ const release = decodeFeaturePluginSelection({
         domains: [declaration],
         operations: [
           { localId: read.localId, version: read.version, scope: read.scope, access: read.access },
+          { localId: "everywhere", version: "1", scope: "environment", access: "read" },
         ],
         tools: [
           { ...tool, localId: "local" },
+          { ...tool, localId: "everywhere", operationId: "everywhere" },
           { ...tool, localId: "child", descendantRead: true },
           { ...tool, localId: "paired", linkedEnvironments: true },
           { ...tool, localId: "preview", resultMedia: "preview-observation" },
@@ -469,6 +480,9 @@ const setup = Effect.fn("test.featureTools")(function* () {
           return invocation.scope.threadId;
         }),
       ),
+      implementFeatureOperation(readEverywhere, () =>
+        FeatureServiceInvocation.useSync(({ scope }) => scope),
+      ),
     ],
     release,
   );
@@ -560,6 +574,7 @@ describe("feature tool dispatch", () => {
         const { runtime, request, state, operations } = yield* setup();
         expect(runtime.tools.map((t) => t.declaration.localId)).toEqual([
           "local",
+          "everywhere",
           "child",
           "paired",
           "preview",
@@ -1183,12 +1198,12 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
     ),
   );
   const server = Context.get(context, McpServer.McpServer);
-  const nameOf = (localId: "save" | "queue" | "note" | "forget") =>
+  const nameOf = (localId: "save" | "queue" | "note" | "forget" | "everywhere") =>
     runtime.tools.find((tool) => tool.declaration.localId === localId)!.name;
   const textOf = (result: McpSchema.CallToolResult) =>
     result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
   const callTool = (
-    localId: "save" | "queue" | "note" | "forget",
+    localId: "save" | "queue" | "note" | "forget" | "everywhere",
     args: Record<string, unknown>,
     scope: McpInvocationContext.McpInvocationScope,
   ) =>
@@ -1482,6 +1497,18 @@ const threadAgent = (
       );
     return { ...scope, isSessionCurrent } satisfies McpInvocationContext.McpInvocationScope;
   });
+
+it.effect("reads the environment for any local agent and no linked one", () =>
+  Effect.gen(function* () {
+    const { callTool, visible, nameOf } = yield* serveCommandTools();
+    const linked = { ...agent, client: { ...agent.client!, linked: true } };
+    const value = { type: "environment", environmentId };
+    for (const caller of [callerWith("read-only"), yield* threadAgent(yield* makeRegistry)])
+      expect(yield* callTool("everywhere", { input: {} }, caller)).toMatchObject({ value });
+    expect(yield* visible(linked)).not.toContain(nameOf("everywhere"));
+    expect(yield* callTool("everywhere", { input: {} }, linked)).toHaveProperty("protocolError");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
 
 it.effect("holds a project command to its caller's project, access and plugin", () =>
   Effect.gen(function* () {

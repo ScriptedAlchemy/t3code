@@ -3,8 +3,14 @@ import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   PluginOperationJson,
   PluginOperationScope,
+  type PluginEnvironmentScope,
   type PluginProjectScope,
 } from "@t3tools/contracts/plugins";
+import {
+  PluginScreenCommandResult,
+  PluginScreenProblem,
+  PluginScreenRequest,
+} from "@t3tools/contracts/pluginScreens";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   ThreadPolicyActiveExecution,
@@ -201,6 +207,13 @@ export const FeatureProjectPlan = Schema.Struct({
 });
 export type FeatureProjectPlan = typeof FeatureProjectPlan.Type;
 
+/** An environment command saves to the environment's part of the plugin's collections, and no more. */
+export const FeatureEnvironmentPlan = Schema.Struct({
+  result: PluginOperationJson,
+  writes: Schema.optionalKey(projectWrites),
+});
+export type FeatureEnvironmentPlan = typeof FeatureEnvironmentPlan.Type;
+
 export const FeatureDomainRelation = Schema.Struct({
   localId: FeatureDomainIdentifier,
   targetThreadId: ThreadId,
@@ -244,7 +257,7 @@ export interface FeatureStoredRecord {
 }
 export interface FeatureCommandOptions<Input> {
   /**
-   * Up to 16 records of the command's own project, given to `decide` in this order. If their
+   * Up to 16 records of the command's own project or environment, given to `decide` in this order. If their
    * collections change before the commit, the host reads and decides again.
    */
   readonly reads?: (command: Input) => ReadonlyArray<FeatureRecordReference>;
@@ -274,6 +287,13 @@ export interface FeatureProjectDecisionInput<Input = unknown> {
   readonly allocatedIds: ReadonlyArray<string>;
 }
 
+export interface FeatureEnvironmentDecisionInput<Input = unknown> extends Omit<
+  FeatureProjectDecisionInput<Input>,
+  "scope"
+> {
+  readonly scope: PluginEnvironmentScope;
+}
+
 export interface FeatureDomainCommandDefinition<
   Input,
   Output,
@@ -292,9 +312,20 @@ export interface FeatureProjectCommandDefinition<
   readonly scope: "project";
 }
 
+export interface FeatureEnvironmentCommandDefinition<
+  Input,
+  Output,
+  Error,
+> extends FeatureDomainCommandDefinition<Input, Output, Error> {
+  readonly scope: "environment";
+}
+
 export function defineFeatureCommand<Input, Output, Error>(
   definition: FeatureProjectCommandDefinition<Input, Output, Error>,
 ): FeatureProjectCommandDefinition<Input, Output, Error>;
+export function defineFeatureCommand<Input, Output, Error>(
+  definition: FeatureEnvironmentCommandDefinition<Input, Output, Error>,
+): FeatureEnvironmentCommandDefinition<Input, Output, Error>;
 export function defineFeatureCommand<Input, Output, Error>(
   definition: FeatureDomainCommandDefinition<Input, Output, Error>,
 ): FeatureDomainCommandDefinition<Input, Output, Error>;
@@ -302,6 +333,20 @@ export function defineFeatureCommand<Input, Output, Error>(
   definition: FeatureDomainCommandDefinition<Input, Output, Error>,
 ): FeatureDomainCommandDefinition<Input, Output, Error> {
   return Object.freeze(definition);
+}
+
+/** The change behind a `command` item of a screen. Pass it to the function for its scope. */
+export function defineFeatureScreenCommand<
+  const Declaration extends FeatureDomainCommandDeclaration & {
+    readonly scope: "project" | "environment";
+  },
+>(definition: Declaration) {
+  return Object.freeze({
+    ...definition,
+    input: PluginScreenRequest,
+    output: PluginScreenCommandResult,
+    error: PluginScreenProblem,
+  });
 }
 
 export interface FeatureDomainCommand<Input, Error>
@@ -358,6 +403,16 @@ export interface FeatureProjectCommandHandler extends Omit<
   ) => Result.Result<FeatureProjectPlan, unknown>;
 }
 
+export interface FeatureEnvironmentCommandHandler extends Omit<
+  FeatureDomainCommandHandler,
+  "decide" | "scope"
+> {
+  readonly scope: "environment";
+  readonly decideEnvironment: (
+    input: FeatureEnvironmentDecisionInput,
+  ) => Result.Result<FeatureEnvironmentPlan, unknown>;
+}
+
 const erasedReads = <Input>(reads: FeatureCommandOptions<Input>["reads"] | undefined) =>
   reads && { reads: (command: unknown) => reads(command as Input) };
 
@@ -387,10 +442,11 @@ export function implementValidatedFeatureDomainCommand<Input, Output, Error>(
   decide: (input: FeatureDomainDecisionInput<Input>) => Result.Result<FeatureDomainPlan, Error>,
   options: FeatureCommandOptions<Input> = {},
 ): ValidatedFeatureDomainCommandHandler {
-  const { localId, version, input, output, error } = definition;
+  const { localId, version, confirm, input, output, error } = definition;
   return Object.freeze({
     localId,
     version,
+    ...(confirm && { confirm }),
     input,
     output,
     error,
@@ -415,11 +471,12 @@ export function implementFeatureProjectCommand<Input, Output, Error>(
   validate?: FeatureDomainValidator<Input>,
   options: FeatureCommandOptions<Input> = {},
 ): FeatureProjectCommandHandler {
-  const { localId, version, scope, input, output, error } = definition;
+  const { localId, version, scope, confirm, input, output, error } = definition;
   return Object.freeze({
     localId,
     version,
     scope,
+    ...(confirm && { confirm }),
     input,
     output,
     error,
@@ -429,6 +486,33 @@ export function implementFeatureProjectCommand<Input, Output, Error>(
         validate({ ...input, command: input.command as Input }),
     }),
     decideProject: (input: FeatureProjectDecisionInput) =>
+      decide({ ...input, command: input.command as Input }),
+  });
+}
+
+/**
+ * A command for the whole environment, without a project or a thread. It saves to the environment's
+ * own part of the plugin's collections, which no project shares. As for a project command, the host
+ * commits the writes with the receipt, so a retry with the same command ID saves once.
+ */
+export function implementFeatureEnvironmentCommand<Input, Output, Error>(
+  definition: FeatureEnvironmentCommandDefinition<Input, Output, Error>,
+  decide: (
+    input: FeatureEnvironmentDecisionInput<Input>,
+  ) => Result.Result<FeatureEnvironmentPlan, Error>,
+  options: FeatureCommandOptions<Input> = {},
+): FeatureEnvironmentCommandHandler {
+  const { localId, version, scope, confirm, input, output, error } = definition;
+  return Object.freeze({
+    localId,
+    version,
+    scope,
+    ...(confirm && { confirm }),
+    input,
+    output,
+    error,
+    ...erasedReads(options.reads),
+    decideEnvironment: (input: FeatureEnvironmentDecisionInput) =>
       decide({ ...input, command: input.command as Input }),
   });
 }
@@ -519,6 +603,7 @@ export interface FeatureDomainImplementation {
     | FeatureDomainCommandHandler
     | ValidatedFeatureDomainCommandHandler
     | FeatureProjectCommandHandler
+    | FeatureEnvironmentCommandHandler
   >;
   readonly events: ReadonlyArray<FeatureDomainEventDefinition>;
   readonly tasks: ReadonlyArray<FeatureTaskHandler>;
@@ -572,6 +657,17 @@ const Implementation = Schema.Struct({
         validate: Schema.optionalKey(Validate),
         decideProject: Schema.declare(
           (value): value is FeatureProjectCommandHandler["decideProject"] =>
+            Predicate.isFunction(value),
+        ),
+      }),
+      Schema.Struct({
+        ...CommandCodecs,
+        scope: Schema.Literal("environment"),
+        decide: Schema.optionalKey(Schema.Never),
+        decideValidated: Schema.optionalKey(Schema.Never),
+        validate: Schema.optionalKey(Schema.Never),
+        decideEnvironment: Schema.declare(
+          (value): value is FeatureEnvironmentCommandHandler["decideEnvironment"] =>
             Predicate.isFunction(value),
         ),
       }),

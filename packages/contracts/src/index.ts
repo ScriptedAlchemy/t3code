@@ -35,6 +35,7 @@ export * from "./checkpointDiff.ts";
 export * from "./model.ts";
 export * from "./keybindings.ts";
 export * from "./server.ts";
+export * from "./pluginScreens.ts";
 export * from "./plugins.ts";
 export * from "./pluginCatalog.ts";
 export * from "./pluginPreview.ts";

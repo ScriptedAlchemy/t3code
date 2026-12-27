@@ -29,6 +29,12 @@ import type { WsRpcProtocolClient } from "./protocol.ts";
 import type { RpcSession } from "./session.ts";
 import { RpcPermissionGuard } from "./client.ts";
 import { executeFeatureCommand, resolveFeatureCommand } from "./featureCommands.ts";
+import {
+  applyPluginScreenChange,
+  type PluginScreenChange,
+  type PluginScreenOutcome,
+  type UnansweredPluginScreenChange,
+} from "../pluginCatalog/screens.ts";
 
 const identity = { pluginId: "test/context", releaseId: "v1", hostApiVersion: "1" };
 const scope = { environmentId: "environment-a", projectId: "project-a", threadId: "thread-a" };
@@ -476,4 +482,127 @@ describe("feature command client", () => {
       }),
     ).toEqual({ available: false, code: "invalid-scope" });
   });
+});
+
+describe("a change made from a plugin's screen", () => {
+  const confirm = { title: "Delete it?", button: "Delete" };
+  const change: PluginScreenChange = {
+    title: "Delete",
+    screen: {
+      localId: "note",
+      source: { ...identity, generation: "generation-a", operationVersion: "1" },
+    },
+    command: { domainId: "notes", localId: "delete", version: "1", scope: "environment", confirm },
+    projectId: null,
+    parameters: { id: "one" },
+  };
+  const served: ServerConfig = {
+    ...config,
+    featurePlugins: [
+      {
+        ...plugin,
+        domains: [
+          {
+            localId: "notes",
+            stateVersion: 1,
+            commands: [{ localId: "delete", version: "1", scope: "environment", confirm }],
+          },
+        ],
+      },
+    ],
+  };
+  type Answer = Effect.Effect<Partial<PluginCommandResult>, Partial<PluginCommandError>>;
+  /** Sends changes one after another. Each entry of `answers` replies to one request. */
+  const screen = Effect.fn("FeatureCommandsTest.screen")(function* (...answers: Answer[]) {
+    const sent: PluginCommandInput[] = [];
+    let current = served;
+    const { supervisor } = yield* makeHarness(
+      session(
+        (request) => {
+          sent.push(request);
+          const { requestId, commandId } = request;
+          return answers.shift()!.pipe(
+            Effect.map((answer) => ({
+              requestId,
+              commandId,
+              revision: 0,
+              replayed: false,
+              value: {},
+              ...answer,
+            })),
+            Effect.mapError(
+              (error) =>
+                new PluginCommandError({
+                  requestId,
+                  commandId,
+                  code: "internal",
+                  retryable: false,
+                  ...error,
+                }),
+            ),
+          );
+        },
+        Effect.sync(() => current),
+      ),
+    );
+    let next = 0;
+    let unanswered: UnansweredPluginScreenChange | null = null;
+    const press = Effect.fnUntraced(function* (pressed = change) {
+      const outcome: PluginScreenOutcome = yield* applyPluginScreenChange(
+        pressed,
+        unanswered,
+        () => `id-${++next}`,
+      ).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+      );
+      unanswered = (outcome.status === "failed" && outcome.unanswered) || null;
+      return outcome;
+    });
+    return { sent, press, serve: (config: ServerConfig) => void (current = config) };
+  });
+
+  it.effect("keeps its ID until the plugin answers, and takes a new one afterwards", () =>
+    Effect.gen(function* () {
+      const { sent, press, serve } = yield* screen(
+        Effect.fail({ code: "deadline", retryable: true }),
+        Effect.fail({ code: "invalid-scope" }),
+        Effect.succeed({ replayed: true, value: { message: "Deleted.", close: true } }),
+        Effect.succeed({}),
+      );
+      expect(yield* press()).toMatchObject({ status: "failed", unanswered: { change } });
+      // A plugin that stopped meanwhile says nothing about the first attempt.
+      serve({ ...served, featurePlugins: [] });
+      expect(yield* press({ ...change })).toMatchObject({ unanswered: { change } });
+      serve(served);
+      expect(yield* press()).toEqual({ status: "done", message: "Deleted.", close: true });
+      expect(yield* press()).toEqual({ status: "done" });
+      const [first, second, third, fourth] = sent.map(({ commandId }) => commandId);
+      expect([second, third]).toEqual([first, first]);
+      expect(fourth).not.toBe(first);
+      expect(sent[0]).toMatchObject({
+        scope: { type: "environment", environmentId: scope.environmentId },
+        confirmed: true,
+        input: { screenId: "note", parameters: { id: "one" } },
+      });
+    }),
+  );
+
+  it.effect("treats another change as a new one, and shows the plugin's own refusal", () =>
+    Effect.gen(function* () {
+      const { sent, press } = yield* screen(
+        Effect.fail({ code: "unavailable", retryable: true }),
+        Effect.fail({ code: "refused", pluginError: { message: "It is already gone." } }),
+        Effect.fail({ code: "forbidden" }),
+      );
+      yield* press();
+      const other = { ...change, parameters: { id: "two" } };
+      expect(yield* press(other)).toEqual({ status: "failed", message: "It is already gone." });
+      expect(sent[1]!.commandId).not.toBe(sent[0]!.commandId);
+      expect(yield* press(other)).toMatchObject({
+        status: "failed",
+        message: "This connection can't make changes with this plugin.",
+      });
+    }),
+  );
 });

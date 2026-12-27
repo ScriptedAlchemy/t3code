@@ -234,7 +234,7 @@ export function PluginSettingsForm({
   );
 }
 
-function ScalarControl({
+export function ScalarControl({
   environmentId,
   field,
   value,

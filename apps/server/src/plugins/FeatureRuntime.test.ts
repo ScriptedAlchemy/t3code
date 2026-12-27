@@ -773,6 +773,9 @@ describe("feature activation and operations", () => {
             title: "Preferences",
             order: 3,
             searchTerms: ["options"],
+            fields: [
+              { kind: "boolean", id: "on", label: "On", default: false, scopes: ["environment"] },
+            ],
           },
         ],
       };
@@ -791,6 +794,13 @@ describe("feature activation and operations", () => {
       const [active, disabled, failed] = runtime.catalog;
       expect(active?.available).toBe(true);
       expect(active?.navigationPageSearchTerms).toEqual({ "example/context/guide": ["tutorial"] });
+      expect(active?.settingsPages).toEqual([
+        {
+          id: "example/context/prefs",
+          title: "Preferences",
+          fields: pages.contributions[2]!.fields,
+        },
+      ]);
       for (const plugin of [disabled, failed]) {
         expect(plugin?.available).toBe(false);
         expect(plugin).not.toHaveProperty("navigationPageSearchTerms");

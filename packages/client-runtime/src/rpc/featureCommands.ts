@@ -13,7 +13,7 @@ import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type {
   FeatureAvailability,
   FeatureCommandResult,
-  FeatureReadScope,
+  FeatureInvocationScope,
 } from "@t3tools/plugin-api/feature-client";
 import type { FeatureDomainCommandDefinition } from "@t3tools/plugin-api/feature-domain";
 import * as Cause from "effect/Cause";
@@ -55,10 +55,14 @@ export function resolveFeatureCommand(
   config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
   identity: FeaturePluginIdentity,
   domainId: string,
-  command: { readonly localId: string; readonly version: string; readonly scope?: "project" },
-  scope: FeatureReadScope,
+  command: {
+    readonly localId: string;
+    readonly version: string;
+    readonly scope?: "project" | "environment";
+  },
+  scope: FeatureInvocationScope,
 ): Resolution {
-  if (!isScope(scope) || (scope.type === "project") !== (command.scope === "project"))
+  if (!isScope(scope) || (scope.type ?? "thread") !== (command.scope ?? "thread"))
     return { available: false, code: "invalid-scope" };
   if (config === null) return { available: false, code: "unavailable" };
   if (config.environment.environmentId !== scope.environmentId)
@@ -80,10 +84,11 @@ export function resolveFeatureCommand(
 }
 
 interface RequestOptions {
-  readonly scope: FeatureReadScope;
+  readonly scope: FeatureInvocationScope;
   readonly commandId: string;
   readonly requestId: string;
   readonly expectedRevision?: number;
+  readonly confirmed?: true | undefined;
   readonly deadlineMs?: number;
   readonly expectedSession?: RpcSession;
   /** Null permits only lookup of an existing receipt from a missing release. */
@@ -220,6 +225,7 @@ export const executeFeatureCommand = Effect.fn("FeatureClient.command")(function
         commandId: options.commandId,
         scope,
         input: encoded,
+        ...(options.confirmed && { confirmed: options.confirmed }),
         deadlineMs,
         ...(options.expectedRevision === undefined
           ? {}
