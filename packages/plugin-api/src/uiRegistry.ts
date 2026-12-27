@@ -5,6 +5,7 @@ import type { FeatureDependencyUnavailableKind } from "./featureDependencyPlan.t
 import type { BrowserSurfaceProps } from "./browser.ts";
 
 import type {
+  ComposerDraftHistory,
   ComposerIntent,
   PullRequestCodeViewProps,
   ComposerSurfaceProps,
@@ -139,6 +140,7 @@ export interface ComposerUiRegistrySnapshot {
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
   readonly views: ReadonlyArray<RegisteredUiView>;
   readonly searchSources: ReadonlyArray<RegisteredSearchSource>;
+  readonly draftHistory: ComposerDraftHistory | null;
   readonly contextCodecs: ReadonlyArray<RegisteredContextCodec>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
@@ -242,6 +244,7 @@ const renderedKind = (kind: BrowserUiContributionDeclaration["kind"]) =>
   kind !== "composer.intent.prepare" &&
   kind !== "composer.intent.validate" &&
   kind !== "search.source" &&
+  kind !== "composer.drafts" &&
   kind !== "composer.context.codec" &&
   kind !== "browser.navigation.deny" &&
   kind !== "command" &&
@@ -312,6 +315,7 @@ export function createComposerUiRegistry(
     const pages: RegisteredPluginPage[] = [];
     const views: RegisteredUiView[] = [];
     const searchSources: RegisteredSearchSource[] = [];
+    let draftHistory: ComposerDraftHistory | null = null;
     const contextCodecs: RegisteredContextCodec[] = [];
     const browserToolbar: RegisteredBrowserComponent[] = [];
     const browserMenu: RegisteredBrowserComponent[] = [];
@@ -427,6 +431,10 @@ export function createComposerUiRegistry(
           searchSources.push(Object.freeze({ ...owner, search: contribution.search }));
         continue;
       }
+      if (contribution.kind === "composer.drafts") {
+        draftHistory ??= contribution.history;
+        continue;
+      }
       if (contribution.kind === "composer.context.codec") {
         if (entry.declaration.kind === contribution.kind)
           contextCodecs.push(
@@ -532,6 +540,7 @@ export function createComposerUiRegistry(
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
       views: Object.freeze(views),
       searchSources: Object.freeze(searchSources),
+      draftHistory,
       contextCodecs: Object.freeze(contextCodecs),
       decorators: Object.freeze(decorators),
       replacement,

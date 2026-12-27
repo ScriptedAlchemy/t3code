@@ -31,7 +31,7 @@ export interface PluginGenerationConfig {
   readonly environment?: {
     readonly capabilities?: Pick<
       ServerConfig["environment"]["capabilities"],
-      "pluginGenerationControls"
+      "pluginGenerationControls" | "modelEvaluations"
     >;
   };
 }
@@ -93,6 +93,13 @@ export function pluginGenerationNotice(
         environments: [...new Set(older.map(({ label }) => label))].join(", "),
       }}. Update T3 Code there to use them.`,
     );
+  // Evaluations use their own consent switch and share the global pause.
+  if (
+    environments.some(
+      ({ serverConfig }) => serverConfig?.environment?.capabilities?.modelEvaluations,
+    )
+  )
+    return null;
   return generationPluginIds(environments.map(({ serverConfig }) => serverConfig)).length === 0
     ? resolve(msg("No plugin on your connected environments calls a model in the background."))
     : null;

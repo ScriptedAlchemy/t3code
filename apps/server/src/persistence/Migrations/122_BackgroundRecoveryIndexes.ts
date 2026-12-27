@@ -5,7 +5,7 @@ export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   // Usage-limit recovery scans every thread's failures. The latest executed run lookup it
-  // joins is already served by 084's orchestration_v2_projection_runs_last_executed_idx.
+  // joins is already served by 101's orchestration_v2_projection_runs_last_executed_idx.
   // Keep this predicate identical to ProjectionStore's usage-limit recovery filter.
   // json_valid keeps a malformed payload writable, as the other payload indexes do.
   yield* sql`

@@ -22,7 +22,7 @@ describe("buildRuntimeInstructions", () => {
     assert.include(instructions, "never watch, even if told to");
     assert.include(
       instructions,
-      "After PR work, a child's last line is the `report` line from pull_request_status.",
+      "Children end with PR URL, head, checks, reviews and mergeability.",
     );
     assert.include(instructions, "For PR waits, no sleep");
     assert.include(instructions, "unwatch_pull_request any you watch");
@@ -32,7 +32,7 @@ describe("buildRuntimeInstructions", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 
     assert.include(instructions, "T3 PR reads share the UI/agent cache");
-    assert.include(instructions, "pull_request_status (head/checks/reviews/mergeability)");
+    assert.include(instructions, "pull_request_read per PR");
     assert.include(instructions, "gh shares T3's GitHub quota");
     assert.include(instructions, "Use T3 tools for PR writes when available.");
     assert.include(instructions, "stop all GitHub reads, gh included, until its stated time");

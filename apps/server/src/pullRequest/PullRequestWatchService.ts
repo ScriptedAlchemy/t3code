@@ -23,7 +23,7 @@ import {
   type PullRequestTargetError,
   type ResolvedTarget,
 } from "./pullRequestTarget.ts";
-import { resolvePullRequestTarget } from "./pullRequestTargets.ts";
+import { resolveTarget as resolvePullRequestTarget } from "./pullRequestTarget.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   threadPullRequestKeyOf,

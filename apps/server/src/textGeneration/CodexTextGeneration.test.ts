@@ -488,6 +488,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
                   { id: "serviceTier", value: "priority" },
                 ],
               ),
+              rubric: "Evaluate this anonymous outcome.",
               packet: {
                 scope: "turn",
                 runOutcome: "completed",

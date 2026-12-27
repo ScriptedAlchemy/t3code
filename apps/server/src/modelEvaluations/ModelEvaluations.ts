@@ -3,13 +3,13 @@ import {
   BlindModelEvaluationPacket,
   ModelEvaluationError,
   ModelEvaluationRecord,
-  type ModelEvaluationGuidance,
+  ModelEvaluationGuidance,
   type ModelEvaluationReport,
   type ModelEvaluationRunOutcome,
 } from "@t3tools/contracts/modelEvaluation";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  MODEL_EVALUATION_RUBRIC_VERSION,
   buildModelEvaluationEvidence,
   modelEvaluationAwaitsSubagents,
   validateModelEvaluationVerdict,
@@ -30,17 +30,11 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { modelEvaluationEffects } from "./modelEvaluationSchedule.ts";
+import { EvaluationPlugin } from "./EvaluationPlugin.ts";
+import { canGenerateModelEvaluation, modelEvaluationEffects } from "./modelEvaluationSchedule.ts";
 
 const WINDOW_LIMIT = 200;
 const HISTORY_LIMIT = 50;
-const GUIDANCE_LIMIT = 20;
-const DIMENSIONS = [
-  "taskCompletion",
-  "correctness",
-  "instructionFollowing",
-  "verification",
-] as const;
 const encodeRecord = Schema.encodeSync(Schema.fromJsonString(ModelEvaluationRecord));
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(ModelEvaluationRecord));
 const encodePacket = Schema.encodeSync(
@@ -129,105 +123,6 @@ const nonSubagentSourceRevised = (sql: SqlClient.SqlClient) => sql`EXISTS (
     )
 )`;
 
-function summarize(
-  records: ReadonlyArray<ModelEvaluationRecord>,
-): ReadonlyArray<ModelEvaluationGuidance> {
-  const groups = new Map<string, ModelEvaluationRecord[]>();
-  for (const record of records) {
-    if (record.verdict === null || !["scored", "insufficient_evidence"].includes(record.status))
-      continue;
-    const key = JSON.stringify([
-      selectionKey(record.modelSelection),
-      selectionKey(record.evaluatorSelection),
-      record.rubricVersion,
-      record.scope,
-      record.verdict.taskCategory,
-    ]);
-    const group = groups.get(key) ?? [];
-    group.push(record);
-    groups.set(key, group);
-  }
-  return [...groups.values()]
-    .map((group) => {
-      const first = group[0]!;
-      const scored = group.filter((record) => record.status === "scored");
-      const meanScores = {
-        taskCompletion: null,
-        correctness: null,
-        instructionFollowing: null,
-        verification: null,
-      } as ModelEvaluationGuidance["meanScores"];
-      const scoreCounts = {
-        taskCompletion: 0,
-        correctness: 0,
-        instructionFollowing: 0,
-        verification: 0,
-      };
-      for (const dimension of DIMENSIONS) {
-        const values = scored.flatMap((record) => record.verdict?.scores[dimension] ?? []);
-        scoreCounts[dimension] = values.length;
-        Object.assign(meanScores, {
-          [dimension]:
-            values.length === 0
-              ? null
-              : values.reduce((sum, value) => sum + value, 0) / values.length,
-        });
-      }
-      const prompts = scored.map((record) => record.promptChars).toSorted((a, b) => a - b);
-      const observations = (field: "strengths" | "weaknesses" | "promptAdvice") =>
-        [
-          ...new Set(
-            scored.flatMap(
-              (record) =>
-                record.verdict?.[field].map((observation) =>
-                  observation.text.replace(/\s+/g, " ").trim().slice(0, 240),
-                ) ?? [],
-            ),
-          ),
-        ].slice(0, 3);
-      const confidence: ModelEvaluationGuidance["confidence"] =
-        scored.filter((record) => record.verdict?.confidence !== "low").length >= 5
-          ? "observed"
-          : "provisional";
-      return {
-        scope: first.scope,
-        modelSelection: qualitySelection(first.modelSelection),
-        evaluatorSelection: qualitySelection(first.evaluatorSelection),
-        rubricVersion: first.rubricVersion,
-        taskCategory: first.verdict!.taskCategory,
-        sampleCount: scored.length,
-        insufficientEvidenceCount: group.length - scored.length,
-        meanScores,
-        scoreCounts,
-        confidence,
-        promptChars: {
-          min: prompts[0] ?? 0,
-          median:
-            prompts.length === 0
-              ? 0
-              : ((prompts[Math.floor((prompts.length - 1) / 2)] ?? 0) +
-                  (prompts[Math.floor(prompts.length / 2)] ?? 0)) /
-                2,
-          max: prompts.at(-1) ?? 0,
-        },
-        strengths: observations("strengths"),
-        weaknesses: observations("weaknesses"),
-        promptAdvice: observations("promptAdvice"),
-        latestAt: group.reduce(
-          (latest, record) => (record.at > latest ? record.at : latest),
-          group[0]!.at,
-        ),
-      };
-    })
-    .filter((group) => group.sampleCount > 0)
-    .toSorted(
-      (left, right) =>
-        right.sampleCount - left.sampleCount ||
-        (left.latestAt < right.latestAt ? 1 : left.latestAt > right.latestAt ? -1 : 0),
-    )
-    .slice(0, GUIDANCE_LIMIT);
-}
-
 export class ModelEvaluationPassError extends Schema.TaggedError<ModelEvaluationPassError>()(
   "ModelEvaluationPassError",
   { runId: Schema.String, cause: Schema.Defect() },
@@ -257,6 +152,7 @@ export class ModelEvaluations extends Context.Service<
 >()("t3/modelEvaluations/ModelEvaluations") {}
 
 const make = Effect.gen(function* () {
+  const plugin = yield* EvaluationPlugin;
   const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -456,6 +352,19 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const validGuidance = Schema.is(
+    Schema.Array(ModelEvaluationGuidance).check(Schema.isMaxLength(20)),
+  );
+  const summarize = (records: readonly ModelEvaluationRecord[]) => {
+    // A failing extension must not make saved scores unreadable.
+    try {
+      const result = plugin.current()?.summarize(records);
+      return validGuidance(result) ? result : [];
+    } catch {
+      return [];
+    }
+  };
+
   const list: ModelEvaluations["Service"]["list"] = Effect.fn("ModelEvaluations.list")(
     function* ({ projectId }) {
       yield* requireProject(projectId);
@@ -463,7 +372,7 @@ const make = Effect.gen(function* () {
       const current = yield* settings.getSettings;
       return {
         projectId,
-        enabled: current.enableModelEvaluations,
+        enabled: current.enableModelEvaluations && !!plugin.current(),
         records: records.slice(0, HISTORY_LIMIT),
         guidance: summarize(records),
         windowLimit: WINDOW_LIMIT,
@@ -474,10 +383,10 @@ const make = Effect.gen(function* () {
   const guidance: ModelEvaluations["Service"]["guidance"] = Effect.fn("ModelEvaluations.guidance")(
     function* ({ projectId, models }) {
       if (!(yield* settings.getSettings).enableModelEvaluations) return [];
-      if (models?.length === 0) return [];
+      if (!plugin.current() || models?.length === 0) return [];
       yield* requireProject(projectId);
       const records = yield* readRecords(projectId);
-      return summarize(
+      const selected =
         models === undefined
           ? records
           : records.filter((record) =>
@@ -486,8 +395,8 @@ const make = Effect.gen(function* () {
                   selection.instanceId === record.modelSelection.instanceId &&
                   selection.model === record.modelSelection.model,
               ),
-            ),
-      );
+            );
+      return summarize(selected);
     },
     (effect, { projectId }) => effect.pipe(Effect.mapError(mapError(projectId))),
   );
@@ -510,6 +419,7 @@ const make = Effect.gen(function* () {
     "ModelEvaluations.enqueueRun",
   )(
     function* (input) {
+      if (!plugin.current()) return;
       const effects = modelEvaluationEffects({ ...input, settings: yield* settings.getSettings });
       if (effects.length === 0) return;
       yield* outbox.enqueue(effects);
@@ -524,7 +434,8 @@ const make = Effect.gen(function* () {
   )(
     function* ({ threadId, runId, runOutcome: requestedOutcome }) {
       const initial = yield* settings.getSettings;
-      if (!initial.enableModelEvaluations) return;
+      const policy = plugin.current();
+      if (!policy || !canGenerateModelEvaluation(initial)) return;
       const source = yield* sql.withTransaction(
         Effect.gen(function* () {
           const records = yield* loadSource(threadId, runId);
@@ -601,11 +512,31 @@ const make = Effect.gen(function* () {
         reason = "The run could not finish checkpoint finalization. No model score was recorded.";
       if (!automatedWake && awaitsSubagents) reason = "Delegated work from this run is still open.";
       if (!automatedWake && evidence !== null && attributed && settled && !awaitsSubagents) {
+        const allowed = settings.withSettingsSnapshot((current) =>
+          Effect.succeed(plugin.current() === policy && canGenerateModelEvaluation(current)),
+        );
+        if (!(yield* allowed)) return;
+        let withheld = false;
+        const beforeDispatch = allowed.pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((active) => {
+            if (active) return Effect.void;
+            withheld = true;
+            return Effect.fail(
+              new TextGenerationError({
+                operation: "generateModelEvaluation",
+                detail: "Model evaluation is no longer enabled.",
+              }),
+            );
+          }),
+        );
         const generated = yield* Effect.gen(function* () {
           const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-model-evaluation-" });
           return yield* textGeneration.generateModelEvaluation({
             cwd,
             modelSelection: evaluatorSelection,
+            beforeDispatch,
+            rubric: policy.rubric,
             packet: evidence.packet,
           });
         }).pipe(
@@ -616,6 +547,7 @@ const make = Effect.gen(function* () {
               Effect.succeed({ verdict: null, failure: evaluatorFailureReason(error) }),
           }),
         );
+        if (withheld) return;
         if (generated.failure !== null) {
           status = "failed";
           reason = generated.failure;
@@ -633,7 +565,8 @@ const make = Effect.gen(function* () {
         sql.withTransaction(
           Effect.gen(function* () {
             if (
-              !current.enableModelEvaluations ||
+              plugin.current() !== policy ||
+              !canGenerateModelEvaluation(current) ||
               selectionKey(
                 current.modelEvaluationModelSelection ?? current.textGenerationModelSelection,
               ) !== selectionKey(evaluatorSelection)
@@ -688,7 +621,7 @@ const make = Effect.gen(function* () {
               runOutcome,
               modelSelection: records.run.modelSelection,
               evaluatorSelection,
-              rubricVersion: MODEL_EVALUATION_RUBRIC_VERSION,
+              rubricVersion: policy.rubricVersion,
               at: DateTime.formatIso(yield* DateTime.now),
               status,
               reason,
@@ -722,7 +655,7 @@ const make = Effect.gen(function* () {
     Effect.fn("ModelEvaluations.enqueueSettledSubagentRefreshes")(
       function* (input) {
         const current = yield* settings.getSettings;
-        if (!current.enableModelEvaluations) return;
+        if (!plugin.current() || !canGenerateModelEvaluation(current)) return;
         const candidates = yield* settledSubagentRevisions(input?.runId);
         const effects = yield* Effect.forEach(candidates, (candidate) =>
           Effect.gen(function* () {

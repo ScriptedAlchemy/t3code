@@ -16,6 +16,7 @@ import {
   modelEvaluationSelectionLabel,
   isModelEvaluationJudge,
 } from "@t3tools/client-runtime/modelEvaluations";
+import { pluginGenerationPausedLabel } from "@t3tools/client-runtime/pluginGeneration";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Hash from "effect/Hash";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -177,6 +178,7 @@ function EnvironmentEvaluationSettings(props: {
       Dialog.alert(gt`Could not save model evaluations`, String(squashAtomCommandFailure(result)));
   };
   const disabledFor = (key: string) => readOnly || isManagedSettingPath(config.managedPolicy, key);
+  const paused = pluginGenerationPausedLabel([{ label, settings }], m);
   const actions: MenuAction[] = [
     {
       id: "default",
@@ -197,7 +199,7 @@ function EnvironmentEvaluationSettings(props: {
         subtitle={
           props.projectSelected
             ? gt`Environment-wide setting. Select all projects to change it.`
-            : gt`Each evaluation uses an additional model call.`
+            : (paused ?? gt`Each evaluation uses an additional model call.`)
         }
         value={settings.enableModelEvaluations}
         disabled={

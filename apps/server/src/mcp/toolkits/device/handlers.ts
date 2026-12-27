@@ -27,13 +27,11 @@ export function openedDeviceSummary(
   devices: readonly DeviceSummary[],
   session: { readonly hostId: DeviceHostId; readonly deviceId: DeviceId },
 ): DeviceSummary {
-  return {
-    ...(devices.find(
+  return (
+    devices.find(
       (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
-    ) ?? target),
-    hostId: session.hostId,
-    id: session.deviceId,
-  };
+    ) ?? { ...target, hostId: session.hostId, id: session.deviceId }
+  );
 }
 
 function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {

@@ -13,13 +13,6 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { assert, expect, it } from "effect-rstest";
 import {
-  PullRequestFailureReport,
-  PullRequestFeedbackReport,
-  PullRequestRateLimited,
-  PullRequestStatusReport,
-} from "@t3tools/contracts/pullRequestMcp";
-
-import {
   answerToolCall,
   buildBase,
   buildMessages,
@@ -467,19 +460,7 @@ it("applies native and PATH GitHub gates before shell mocks without claiming abs
   assert.isUndefined(cannedOutput(claude, "git status"));
 });
 
-it("validates PR case regexes and decodes read mocks against product result schemas", () => {
-  const byArgs = Schema.Struct({
-    $byArgs: Schema.NonEmptyArray(Schema.Struct({ result: Schema.Unknown })),
-  });
-  const decoders = {
-    pull_request_status: Schema.decodeUnknownSync(PullRequestStatusReport),
-    pull_request_failures: Schema.decodeUnknownSync(
-      Schema.Union([PullRequestFailureReport, PullRequestRateLimited]),
-    ),
-    pull_request_feedback: Schema.decodeUnknownSync(
-      Schema.Union([PullRequestFeedbackReport, PullRequestRateLimited]),
-    ),
-  };
+it("validates PR case regexes", () => {
   const decode = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
   const cases = NodeFS.readFileSync(
     new URL("./cases/pull-requests.ndjson", import.meta.url),
@@ -496,14 +477,6 @@ it("validates PR case regexes and decodes read mocks against product result sche
       ...(testCase.expect.textMustNot ?? []),
     ]) {
       expect(() => new RegExp(pattern), `${testCase.id}: ${pattern}`).not.toThrow();
-    }
-    for (const [tool, decodeResult] of Object.entries(decoders)) {
-      const mock = testCase.setup.mocks?.[tool];
-      if (mock === undefined || mock === "default") continue;
-      const results = Schema.is(byArgs)(mock) ? mock.$byArgs.map((entry) => entry.result) : [mock];
-      for (const result of results) {
-        expect(() => decodeResult(result), `${testCase.id}: ${tool}`).not.toThrow();
-      }
     }
   }
 });
@@ -950,7 +923,7 @@ it("gives native children hook context while excluding the parent's T3 append an
   assert.include(shown, testCase.prompt);
   const withoutDevices = await t3SubagentContext("claude-sonnet-5-5", false);
   assert.include(withoutDevices, "<github_reads>");
-  assert.include(withoutDevices, "pull_request_status");
+  assert.include(withoutDevices, "pull_request_read");
   assert.notInclude(withoutDevices, "## T3 Code devices");
 });
 

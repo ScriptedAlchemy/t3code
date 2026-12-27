@@ -717,7 +717,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   pauseDisabled={disabledFor("pausePluginGeneration")}
                   write={write}
                 />
-                <ModelEvaluationSettings />
+                {selectedTargets.some(
+                  (target) => target.serverConfig.environment.capabilities.modelEvaluations,
+                ) ? (
+                  <ModelEvaluationSettings />
+                ) : null}
               </>
             ) : null}
 

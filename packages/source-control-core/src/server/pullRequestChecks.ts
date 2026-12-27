@@ -57,10 +57,6 @@ function isAtLeastAsNew(
   );
 }
 
-/** action-required is a finished check needing human input. */
-export const isFailedCheck = (check: Pick<PullRequestCheck, "status">) =>
-  check.status === "failure" || check.status === "cancelled" || check.status === "action-required";
-
 export function rollupCheckStatuses(
   statuses: ReadonlyArray<PullRequestCheckStatus>,
 ): PullRequestChecksState | null {
