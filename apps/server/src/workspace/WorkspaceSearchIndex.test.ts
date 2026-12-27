@@ -494,6 +494,31 @@ it.live("answers content searches with git grep while a slow content index build
     ]);
     yield* fileSystem.remove(path.join(cwd, "src/accents.ts"));
 
+    // For an ASCII query the ready index folds ASCII only, so `k` does not find the Kelvin sign.
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "src/kelvin.ts"),
+      "\u212Aelvin KELVIN\n\u212Aelvin\n",
+    );
+    expect(
+      (yield* search({ query: "kelvin" })).matches.map((match) => [
+        match.lineNumber,
+        match.matchRanges,
+      ]),
+    ).toEqual([[1, [{ start: 7, end: 13 }]]]);
+    yield* fileSystem.remove(path.join(cwd, "src/kelvin.ts"));
+
+    // Git is ended after enough lines, which must not hide a match behind lines `.ignore` excludes.
+    yield* fileSystem.writeFileString(path.join(cwd, "out/many.txt"), "mango\n".repeat(50));
+    yield* fileSystem.writeFileString(path.join(cwd, "src/mango.ts"), "mango\n".repeat(3));
+    const pastIgnored = yield* search({ query: "mango", limit: 2 });
+    expect(pastIgnored.matches.map((match) => match.path)).toEqual([
+      "src/mango.ts",
+      "src/mango.ts",
+    ]);
+    expect(pastIgnored.truncated).toBe(true);
+    yield* fileSystem.remove(path.join(cwd, "out/many.txt"));
+    yield* fileSystem.remove(path.join(cwd, "src/mango.ts"));
+
     // Lines longer than the 512-character cap are matched whole, then show only ranges that fit.
     yield* fileSystem.writeFileString(
       path.join(cwd, "src/long.ts"),

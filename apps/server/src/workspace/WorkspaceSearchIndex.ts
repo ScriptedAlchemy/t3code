@@ -25,6 +25,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type {
   ProjectEntry,
@@ -1936,11 +1937,30 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       readonly maxMatchesPerFile: number;
       readonly onlyMatching: boolean;
       readonly wholeWord: boolean;
+      readonly foldsAsciiOnly?: boolean;
+      // Ends Git once it has printed this many lines.
+      readonly stopAfterLines?: number | undefined;
     },
     passes: GitGrepPasses,
   ) {
-    const grep = ({ extraArgs, pathspecs }: GitGrepPass) =>
-      vcsProcess.run({
+    const { stopAfterLines } = options;
+    const grep = Effect.fnUntraced(function* ({ extraArgs, pathspecs }: GitGrepPass) {
+      const enough = yield* Deferred.make<{ readonly stoppedAtLines: boolean }>();
+      const chunks: Array<Uint8Array> = [];
+      let bytes = 0;
+      let lines = 0;
+      const collect = (stopAt: number) => (chunk: Uint8Array) => {
+        if (lines >= stopAt || bytes > GIT_GREP_MAX_OUTPUT_BYTES) return;
+        chunks.push(chunk);
+        bytes += chunk.byteLength;
+        for (let at = chunk.indexOf(0x0a); at !== -1; at = chunk.indexOf(0x0a, at + 1)) lines += 1;
+        if (bytes > GIT_GREP_MAX_OUTPUT_BYTES) {
+          Deferred.doneUnsafe(enough, Effect.succeed({ stoppedAtLines: false }));
+        } else if (lines >= stopAt) {
+          Deferred.doneUnsafe(enough, Effect.succeed({ stoppedAtLines: true }));
+        }
+      };
+      const run = vcsProcess.run({
         operation: "WorkspaceSearchIndex.gitGrep",
         command: "git",
         args: [
@@ -1983,7 +2003,24 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         appendTruncationMarker: false,
         // Each git grep holds up to four files in memory, so the server runs four at a time.
         concurrency: { key: "WorkspaceSearchIndex.gitGrep", limit: 4 },
+        // Apple's Git folds case several times slower in a UTF-8 locale.
+        ...(options.foldsAsciiOnly ? { env: { LC_ALL: "C" } } : {}),
+        ...(stopAfterLines === undefined ? {} : { onStdoutChunk: collect(stopAfterLines) }),
       });
+      const stopped = Deferred.await(enough).pipe(
+        Effect.map(({ stoppedAtLines }) => ({
+          exitCode: ChildProcessSpawner.ExitCode(0),
+          stdout: Buffer.concat(chunks).toString("utf8", 0, GIT_GREP_MAX_OUTPUT_BYTES),
+          stderr: "",
+          stdoutTruncated: true,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stoppedAtLines,
+        })),
+      );
+      const finished = run.pipe(Effect.map((output) => ({ ...output, stoppedAtLines: false })));
+      return yield* stopAfterLines === undefined ? finished : Effect.raceFirst(finished, stopped);
+    });
     return yield* Effect.gen(function* () {
       const main = yield* grep(passes.main);
       // A truncated first pass ends mid-record, so nothing can follow it.
@@ -2027,6 +2064,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
     prefilterWholeWord: boolean,
+    // On Windows, ending Git early runs taskkill, which can cost more than it saves.
+    stopEarly = !input.useRegex && !input.wholeWord && !hostIsWindows,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
     // Git would search a filter word (`src/ foo`, `foo *.ts`) as text, so filtered queries wait for
     // fff. A lone word only filters in regex mode.
@@ -2040,7 +2079,18 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       !input.useRegex && !input.caseSensitive && foldsCase(input.query)
         ? foldCaseForLiteralSearch(input.query)
         : undefined;
+    // The ready index folds only ASCII for these, so `k` must not find the Kelvin sign here either.
+    const foldsAsciiOnly =
+      !input.useRegex &&
+      !input.wholeWord &&
+      !input.caseSensitive &&
+      /^\p{ASCII}+$/u.test(input.query);
     const options = {
+      foldsAsciiOnly,
+      // One line past the limit shows there are more; a file over its cap adds one unused line.
+      stopAfterLines: stopEarly
+        ? input.limit + 1 + Math.ceil(input.limit / CONTENT_SEARCH_MAX_MATCHES_PER_FILE)
+        : undefined,
       ignoreCase: !input.caseSensitive && foldedLiteral === undefined,
       maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE + 1,
       onlyMatching: false,
@@ -2120,7 +2170,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       ? undefined
       : new RegExp(
           foldedLiteral ?? escapeRegExp(input.query),
-          input.caseSensitive || foldedLiteral !== undefined ? "gu" : "giu",
+          input.caseSensitive || foldedLiteral !== undefined ? "gu" : foldsAsciiOnly ? "gi" : "giu",
         );
 
     const isExcludedByIgnoreFiles = makeIgnoreFileFilter();
@@ -2190,6 +2240,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         matchRanges: ranges.filter((range) => range.end <= lineContent.length),
       });
       if (matches.length > input.limit) break;
+    }
+    // `.ignore` files can leave out lines that counted towards the stop.
+    if (result.value.stoppedAtLines && matches.length <= input.limit) {
+      return yield* searchContentsWithGit(input, prefilterWholeWord, false);
     }
     return Option.some({
       matches: matches.slice(0, input.limit),
