@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /**
- * One total per thread beside 085's per-run counts, so a shell read does not sum every run the
+ * One total per thread beside 102's per-run counts, so a shell read does not sum every run the
  * thread has had. It holds the items without a run or with an existing run, the rows the shell
  * read used to sum; the read still applies the run status rules. Triggers keep it exact.
  */
@@ -32,7 +32,7 @@ export default Effect.gen(function* () {
     WHERE status IN ('rolled_back', 'queued', 'cancelled')
   `;
 
-  // 085's triggers upsert per-run counts, so an item write fires the insert or the update here.
+  // 102's triggers upsert per-run counts, so an item write fires the insert or the update here.
   yield* sql`
     CREATE TRIGGER orchestration_v2_thread_item_counts_count_insert
     AFTER INSERT ON orchestration_v2_projection_turn_item_counts

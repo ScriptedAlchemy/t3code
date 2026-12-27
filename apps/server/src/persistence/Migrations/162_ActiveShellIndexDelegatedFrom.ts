@@ -4,7 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Rebuild 098's active shell index so ProjectionStore.listActiveShellIndex reads
+  // Rebuild 120's active shell index so ProjectionStore.listActiveShellIndex reads
   // $.delegatedFrom.* directly from the index instead of seeking and parsing every payload.
   yield* sql`DROP INDEX IF EXISTS orchestration_v2_projection_threads_active_shell_idx`;
   yield* sql`
