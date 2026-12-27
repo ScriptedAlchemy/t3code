@@ -154,16 +154,16 @@ export class RemoteDelegation extends Context.Service<
   }
 >()("t3/peer/RemoteDelegation") {}
 
-/**
- * Refusals that following again cannot change: the link was revoked, expired
- * or forgotten, or the thread or run there is gone. Anything else (the other
- * machine asleep, a dropped route) is worth retrying.
- */
 /** The other side refused because the thread there runs above this caller's modes. */
 const isModeRefusal = (error: OrchestratorMcpFailure) =>
   error.code === "runtime_mode_escalation_denied" ||
   error.code === "interaction_mode_escalation_denied";
 
+/**
+ * Refusals that following again cannot change: the link was revoked, expired
+ * or forgotten, or the thread or run there is gone. Anything else (the other
+ * machine asleep, a dropped route) is worth retrying.
+ */
 const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "capability_denied" ||
   error.code === "thread_not_found" ||
@@ -295,8 +295,10 @@ const make = Effect.gen(function* () {
       Effect.provideService(ThreadManagement.ThreadManagementService, threads),
     );
     yield* assertNotLinked(caller, "use this environment's links");
+    const taskId = IdAllocator.derive.delegatedTaskNode({ commandId });
     const parent = yield* threads
-      .getThreadRecords(scope.thread.threadId, ["runs"], {
+      .getThreadRecords(scope.thread.threadId, ["runs", "subagents"], {
+        subagentIds: [taskId],
         runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
       })
       .pipe(
@@ -332,18 +334,7 @@ const make = Effect.gen(function* () {
       input.interactionMode === undefined || input.interactionMode === "inherit"
         ? undefined
         : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
-    const recordedTaskId = IdAllocator.derive.delegatedTaskNode({ commandId });
-    const recordedTask = yield* readTask(scope.thread.threadId, recordedTaskId).pipe(
-      Effect.map(({ task }) => task),
-      Effect.mapError(
-        () =>
-          // oxlint-disable-next-line t3code/require-error-cause -- The MCP failure returned to the caller has no cause field.
-          new OrchestratorMcpFailure({
-            code: "orchestration_error",
-            message: "Unable to read the recorded delegated task.",
-          }),
-      ),
-    );
+    const recordedTask = parent.subagents[0];
     if (recordedTask !== undefined) {
       if (recordedTask.remoteChild?.environmentId !== target.environmentId) {
         return yield* new OrchestratorMcpFailure({
@@ -482,7 +473,7 @@ const make = Effect.gen(function* () {
           title,
           ...(launched.runId === null ? {} : { runId: launched.runId }),
         };
-        const recorded = yield* threads
+        yield* threads
           .dispatch({
             type: "delegated_task.remote.request",
             commandId,
@@ -520,26 +511,6 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        const taskEvent = recorded.storedEvents.find(
-          (stored) => stored.event.type === "subagent.updated",
-        );
-        const taskId =
-          taskEvent?.event.type === "subagent.updated"
-            ? taskEvent.event.payload.id
-            : // A replayed request recorded the task the first time.
-              yield* threads.getThreadRecords(scope.thread.threadId, ["subagents"]).pipe(
-                Effect.map(
-                  ({ subagents }) =>
-                    subagents.find((task) => task.remoteChild?.threadId === launched.threadId)?.id,
-                ),
-                Effect.orElseSucceed(() => undefined),
-              );
-        if (taskId === undefined) {
-          return yield* new OrchestratorMcpFailure({
-            code: "orchestration_error",
-            message: "The delegated task was not recorded.",
-          });
-        }
         yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
         return { taskId };
       }),
@@ -1424,7 +1395,7 @@ const make = Effect.gen(function* () {
     const caller = scope.thread;
     const filter = {
       subagentRemoteThread: { environmentId: input.environmentId, threadId: input.threadId },
-      runStatuses: ["preparing", "queued", "starting", "running", "waiting"] as const,
+      runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
     };
     const parent =
       caller === undefined
@@ -1455,17 +1426,16 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // A follow-up to a finished task binds as one here does: a background caller's
         // foreground run may have ended, so it falls back to the run that last ran.
-        const owner =
-          parent.runs
-            .filter(ThreadManagement.isActiveRun)
-            .toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
-          (parent.subagents.some((task) => task.result !== null)
-            ? followUpOwnerRun(
-                (yield* threads
-                  .getThreadRecords(caller.threadId, ["runs"])
-                  .pipe(Effect.mapError(unavailable))).runs,
-              )
-            : undefined);
+        const runs =
+          parent.runs.length === 0 && parent.subagents.some((task) => task.result !== null)
+            ? (yield* threads
+                .getThreadRecords(caller.threadId, ["runs"], {
+                  runStatuses: [],
+                  includeLatestExecutedRun: true,
+                })
+                .pipe(Effect.mapError(unavailable))).runs
+            : parent.runs;
+        const owner = followUpOwnerRun(runs);
         if (owner?.rootNodeId == null || owner.providerInstanceId !== caller.providerInstanceId) {
           return yield* new OrchestratorMcpFailure({
             code: "parent_not_active",
