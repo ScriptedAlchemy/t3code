@@ -1,0 +1,192 @@
+#!/bin/bash
+# shellcheck disable=SC2329
+set -euo pipefail
+
+mirror=$1
+trusted=$2
+started=$SECONDS
+sha=${ref:?Missing commit SHA}
+merge=${merge:?Missing base branch}
+base=$(git -C "$mirror" rev-parse --verify "refs/heads/$merge^{commit}")
+if [[ -z $(git -C "$mirror" for-each-ref --contains "$sha" --count=1 refs/heads) ]]; then
+  echo "$sha is not on a branch of ScriptedAlchemy/t3code" >&2
+  exit 2
+fi
+
+mkdir -p "$HOME/jobs"
+work=$(mktemp -d "$HOME/jobs/t3code-$JOB_ID.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+export CI=true RUNNER_OS=Linux RUNNER_ARCH=X64
+export RUNNER_TEMP="$work/temp" TMPDIR="$work/temp/tmp" GITHUB_WORKSPACE="$work/src"
+export GITHUB_STEP_SUMMARY="$work/temp/summary" GITHUB_ENV="$work/temp/env"
+mkdir -p "$TMPDIR"
+
+step() {
+  local label=$1 began=$SECONDS status=0
+  shift
+  set +e
+  (set -e; "$@") >"$RUNNER_TEMP/$label.log" 2>&1
+  status=$?
+  set -e
+  if (( status != 0 )); then
+    tail -n 100 "$RUNNER_TEMP/$label.log"
+    echo "FAIL $label ($((SECONDS - began))s, exit $status)"
+  else
+    echo "PASS $label ($((SECONDS - began))s)"
+  fi
+  return "$status"
+}
+
+checkout() {
+  git clone --quiet --shared --no-checkout "$mirror" "$GITHUB_WORKSPACE"
+  cd "$GITHUB_WORKSPACE"
+  git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+  git checkout --quiet --detach "$base"
+  git -c user.name=xyOps -c user.email=xyops@localhost merge --quiet --no-ff --no-edit "$sha"
+}
+echo "Testing T3 Code $sha merged into $merge ($base)"
+step checkout checkout
+cd "$GITHUB_WORKSPACE"
+export GITHUB_SHA
+GITHUB_SHA=$(git rev-parse HEAD)
+
+changes() {
+  python3 -B .github/scripts/check-runner-labels.test.py
+  python3 -B .github/scripts/check-runner-labels.py
+  if git diff --name-only --no-renames -z "$base" HEAD >"$RUNNER_TEMP/changed-paths"; then
+    node .github/scripts/ci-changes.cjs --paths "$RUNNER_TEMP/changed-paths" >"$RUNNER_TEMP/gates"
+  else
+    node .github/scripts/ci-changes.cjs >"$RUNNER_TEMP/gates"
+  fi
+}
+gate() { ! grep -Fxq "$1=false" "$RUNNER_TEMP/gates"; }
+step changes changes
+cat "$RUNNER_TEMP/gates"
+
+node_version=$(jq -er .engines.node package.json)
+pnpm_version=$(jq -er '.packageManager | capture("^pnpm@(?<version>[^+]+)").version' package.json)
+vp_version=$(sed -nE 's/^  vite-plus: ([0-9][^ ]*)$/\1/p' pnpm-workspace.yaml)
+version_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$'
+[[ $node_version =~ $version_pattern && $vp_version =~ $version_pattern && $pnpm_version =~ $version_pattern ]]
+tools="$HOME/tools"
+vp_home="$tools/t3-vp-$vp_version"
+node_home="$tools/node-$node_version"
+pnpm_home="$tools/pnpm-$pnpm_version"
+export VP_DOWNLOAD_TIMEOUT=120
+export NPM_CONFIG_CACHE="$HOME/cache/npm"
+export pnpm_config_cache_dir="$HOME/.cache/pnpm"
+toolchain() {
+  mkdir -p "$tools"
+  (
+    flock 9
+    if [[ ! -x $node_home/bin/node ]]; then
+      archive="node-v$node_version-linux-x64.tar.xz"
+      origin="https://nodejs.org/dist/v$node_version"
+      cd "$RUNNER_TEMP"
+      curl --retry 2 -fsSLO "$origin/$archive"
+      curl --retry 2 -fsSLO "$origin/SHASUMS256.txt"
+      grep -F "  $archive" SHASUMS256.txt | sha256sum -c -
+      mkdir node-dist
+      tar -xJf "$archive" -C node-dist --strip-components=1
+      mv -T node-dist "$node_home" || [[ -x $node_home/bin/node ]]
+    fi
+    if [[ ! -x $pnpm_home/node_modules/.bin/pnpm ]]; then
+      PATH="$node_home/bin:$PATH" npm install --prefix "$RUNNER_TEMP/pnpm" --no-audit --no-fund "pnpm@$pnpm_version"
+      mv -T "$RUNNER_TEMP/pnpm" "$pnpm_home" || [[ -x $pnpm_home/node_modules/.bin/pnpm ]]
+    fi
+    if [[ ! -x $vp_home/node_modules/.bin/vp ]]; then
+      PATH="$node_home/bin:$PATH" npm install --prefix "$RUNNER_TEMP/vp" --no-audit --no-fund "vite-plus@$vp_version"
+      mv -T "$RUNNER_TEMP/vp" "$vp_home"
+    fi
+  ) 9>"$tools/t3-vp.lock"
+}
+step toolchain toolchain
+export PATH="$node_home/bin:$vp_home/node_modules/.bin:$pnpm_home/node_modules/.bin:$HOME/.cargo/bin:$PATH"
+[[ $(node -p process.versions.node) == "$node_version" ]]
+step install vp install --frozen-lockfile
+
+if gate build || gate rust || gate test_server; then
+  step rust-toolchain rustup run stable rustfmt --version
+fi
+if gate build || gate test; then
+  step electron vp run --filter @t3tools/desktop ensure:electron
+fi
+if gate test_web; then
+  step chromium-web node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+fi
+if gate test_server; then
+  step chromium-server node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+fi
+
+checks() {
+  vp run check:changed "$base" --concurrency 1 --skip-tests
+  if gate build; then
+    vp run build:desktop
+    node apps/desktop/scripts/verify-preload-bundle.mjs
+  fi
+  if gate release_smoke; then
+    node scripts/release-smoke.ts
+  fi
+}
+clients() {
+  python3 -B .github/scripts/stage-preview-bundle.test.py
+  node --test .github/scripts/check-nightly-release.test.cjs \
+    .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
+  if ! git diff --quiet "$base" HEAD -- scripts/metrics/server scripts/metrics/core; then
+    # Execute the same bounded probe as GitHub, sourced from the trusted workflow.
+    python3 - "$trusted" <<'PYTHON'
+import os
+import sys
+from pathlib import Path
+
+import yaml
+
+workflow = yaml.safe_load((Path(sys.argv[1]) / ".github/workflows/fork-ci.yml").read_text())
+probe, = (step for step in workflow["jobs"]["clients"]["steps"]
+          if step.get("name") == "Measure Linux child memory attribution")
+os.chdir(probe["working-directory"])
+os.execl("/bin/bash", "bash", "-e", "-o", "pipefail", "-c", probe["run"])
+PYTHON
+  fi
+  local -a filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
+  local -a packages
+  local package
+  read -r -a packages <<<"$(sed -n 's/^test_packages=//p' "$RUNNER_TEMP/gates")"
+  if (( ${#packages[@]} > 0 )); then
+    filters=()
+    for package in "${packages[@]}"; do filters+=(--filter "$package"); done
+  fi
+  vp run --parallel --concurrency-limit 2 "${filters[@]}" test
+}
+rust() {
+  local crate
+  for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+    cargo +stable fmt --manifest-path "native/$crate/Cargo.toml" -- --check
+    cargo +stable test --locked --jobs 8 --manifest-path "native/$crate/Cargo.toml"
+  done
+}
+
+pids=()
+start() {
+  # Preserve errexit in functions by running step independently of the wait.
+  (step "$@") &
+  pids+=("$!")
+}
+start checks checks
+if gate test; then start clients clients; fi
+if gate test_web; then
+  for shard in {1..4}; do
+    start "web-$shard" vp run --filter @t3tools/web test --shard "$shard/4" --pool.maxWorkers 2
+  done
+fi
+if gate test_server; then
+  for shard in {1..8}; do
+    start "server-$shard" vp run --filter t3 test --shard "$shard/8" --pool.maxWorkers 1
+  done
+fi
+if gate rust; then start rust rust; fi
+
+result=0
+for pid in "${pids[@]}"; do wait "$pid" || result=1; done
+echo "T3 Code Linux CI finished in $((SECONDS - started))s (exit $result)"
+exit "$result"
