@@ -45,6 +45,7 @@ export const claudeProvider: ServerProvider = {
 export const disabledLayer = Layer.mock(PstackPack.PstackPack)({
   catalog: Effect.undefined,
   catalogUpdates: Stream.empty,
+  references: () => false,
   expandComposer: (input) => Effect.succeed(input),
 });
 

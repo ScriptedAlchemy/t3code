@@ -360,7 +360,7 @@ export type PluginModelRole = typeof PluginModelRole.Type;
  * host writes the files, so the plugin never chooses where they go.
  */
 export const PluginSkillPack = Schema.Struct({
-  /** Skills appear as `<prefix>:<name>`. */
+  /** Skills appear as `<prefix>:<name>`. A message naming the prefix also points agents at the pack. */
   prefix: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/), Schema.isMaxLength(32)),
   operationId: PluginOperationDeclaration.fields.localId,
   /** Only replaces a native plugin with the same name as this pack's prefix. */

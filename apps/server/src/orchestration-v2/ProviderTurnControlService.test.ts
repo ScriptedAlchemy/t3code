@@ -603,8 +603,8 @@ it.effect.each([
       });
     }).pipe(Effect.provide(Layer.merge(layers, fixture.settingsLayer)));
     const locates = mode === "plain-name";
-    // The pack service knows which prefixes belong to plugins and whether pstack is on.
-    const asksPack = shouldExpand || locates || !enabled || mode === "no-mention";
+    // A message that names no plugin's pack must not cost a thread read.
+    const asksPack = shouldExpand || locates || !enabled;
     assert.equal(threadReads, asksPack || mode === "local-peer" ? 1 : 0);
     assert.lengthOf(received, 1);
     assert.include(received[0]!, "native:review");
