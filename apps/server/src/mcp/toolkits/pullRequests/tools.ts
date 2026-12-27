@@ -898,8 +898,7 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 const ListPullRequestsTool = Tool.make("pull_request_list", {
   description: "List PRs in this thread's repo, newest updates first.",
@@ -1093,13 +1092,13 @@ export const RerunChecksResult = Schema.Struct({
 export type RerunChecksResult = typeof RerunChecksResult.Type;
 
 const CheckLogsTool = Tool.make("ci_logs", {
-  description: "Read the tail of a PR's failing check logs, or one named check's.",
+  description: "Failed checks or one named check. GitHub excerpts by default.",
   parameters: Schema.Struct({
     ...readTargetFields,
     check: Schema.optional(TrimmedNonEmptyString),
     tailLines: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2000 })).annotate({
-        description: "Default: 200.",
+        description: "Log tail.",
       }),
     ),
   }),
@@ -1111,8 +1110,7 @@ const CheckLogsTool = Tool.make("ci_logs", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 const RerunChecksTool = Tool.make("ci_rerun", {
   description: "Rerun failing PR checks or one named check.",

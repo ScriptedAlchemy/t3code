@@ -213,6 +213,35 @@ export type FeatureModelEvaluation = typeof Evaluation.Type;
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly modelEvaluation?: FeatureModelEvaluation;
+  /** Convert host-supplied legacy settings to local role IDs. Undefined leaves the import pending. */
+  readonly parseLegacyModels?: (
+    text: string,
+    declared: ReadonlySet<string>,
+  ) =>
+    | {
+        readonly choices: Readonly<
+          Record<
+            string,
+            ReadonlyArray<
+              | { readonly kind: "inherit" }
+              | {
+                  readonly kind: "model";
+                  readonly selection: {
+                    readonly instanceId: string;
+                    readonly model: string;
+                    readonly options?: ReadonlyArray<{
+                      readonly id: string;
+                      readonly value: string | boolean;
+                    }>;
+                  };
+                }
+            >
+          >
+        >;
+        readonly preferences: string;
+      }
+    | { readonly invalidLine: number }
+    | undefined;
   readonly state?: FeatureStateImplementation;
   readonly projectStorage?: ReadonlyArray<FeatureProjectCollectionImplementation>;
   readonly projectWorkers?: ReadonlyArray<FeatureProjectWorkerImplementation>;
@@ -235,6 +264,11 @@ const ServerFeatureModule = Schema.Struct({
     hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
     modelEvaluation: Schema.optionalKey(Evaluation),
+    parseLegacyModels: Schema.optionalKey(
+      Schema.declare((value): value is NonNullable<ServerFeaturePlugin["parseLegacyModels"]> =>
+        Predicate.isFunction(value),
+      ),
+    ),
     state: Schema.optionalKey(Schema.Unknown),
     projectStorage: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     projectWorkers: Schema.optionalKey(Schema.Array(Schema.Unknown)),

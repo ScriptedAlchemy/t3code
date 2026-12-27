@@ -4195,6 +4195,10 @@ it.effect("coalesces completed check failures and separates credentials and atte
                 ],
               };
             }),
+          getCheckLogs: () =>
+            Effect.succeed([
+              { name: "lint", url: null, log: "teardown", truncated: true, detail: null },
+            ]),
           getChangeRequestCheckFailure: () =>
             Effect.gen(function* () {
               calls++;
@@ -4243,7 +4247,10 @@ it.effect("coalesces completed check failures and separates credentials and atte
     expect(a).toEqual(b);
     expect(calls).toBe(1);
     expect(checksReads).toBe(1);
-    yield* service.checkFailures(input);
+    expect(yield* service.checkLogs(ref)).toMatchObject([{ name: "lint", log: "first" }]);
+    expect(yield* service.checkLogs({ ...ref, tailLines: 10 })).toMatchObject([
+      { log: "teardown" },
+    ]);
     expect(calls).toBe(1);
     credential = "second";
     expect((yield* service.checkFailures(input)).log).toMatchObject({ text: "second" });
