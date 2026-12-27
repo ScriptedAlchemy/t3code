@@ -402,6 +402,13 @@ export type SettingsRoutes = {
     readonly accountId?: string;
   };
   ScheduledTasks: undefined;
+  Plugins: undefined;
+  Plugin: {
+    readonly environmentId: EnvironmentId;
+    readonly pluginId: string;
+    /** The registry of this listing, when two list the same plugin. */
+    readonly source?: string;
+  };
   Tools: undefined;
   /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
   ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };

@@ -143,6 +143,30 @@ const guards = [
     ],
   },
   {
+    model: "phone-plugin-actions.tla.ts",
+    off: ["GUARD_WHEN_STARTING"],
+    property: "oneChangeAtATime",
+    steps: ['tap("uninstall")', 'tap("enable")', "answer(TRUE)"],
+  },
+  {
+    model: "phone-plugin-actions.tla.ts",
+    off: ["REFUSAL_REREADS"],
+    property: "settledPageShowsTheAnswer",
+    steps: ['tap("enable")', 'otherClient("absent")', "serverHandles", "settle"],
+  },
+  {
+    model: "phone-plugin-actions.tla.ts",
+    off: ["SUCCESS_REREADS"],
+    property: "settledPageShowsTheAnswer",
+    steps: ['tap("enable")', "serverHandles", "settle"],
+  },
+  {
+    model: "phone-plugin-actions.tla.ts",
+    off: ["RECONNECT_REREADS"],
+    property: "connectedPageIsNotStale",
+    steps: ['tap("enable")', "serverHandles", "disconnect", "reconnect"],
+  },
+  {
     model: "plugin-restart.tla.ts",
     off: ["REQUEST_RELAUNCHES_APP"],
     property: "restartAppliesChanges",

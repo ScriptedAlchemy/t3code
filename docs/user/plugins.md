@@ -4,6 +4,10 @@ Plugins add providers, connections and features to T3 Code. Manage them in **Set
 They are installed on the machine that runs T3 Code, so pick the environment at the top of the page
 first.
 
+On your phone, the same page lists the plugins of each connected environment. You can install, update,
+turn off and uninstall them there, and restart T3 Code. Sources, rollback, a plugin's own options and
+**Needs confirmation** need web or desktop.
+
 A plugin runs with full access to that machine. Install plugins only from publishers you trust.
 
 ## Install a plugin

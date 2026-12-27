@@ -206,7 +206,7 @@ describe("searchSettings", () => {
   });
 
   it("opens Labs search results under All environments", () => {
-    const labsItems = filterAvailableSettingsSearchItems({
+    const items = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: true,
       hasEnvironment: true,
       hasProviderSettingsEnvironment: true,
@@ -221,7 +221,12 @@ describe("searchSettings", () => {
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
-    }).filter((item) => item.to === "/settings/labs");
+    });
+    for (const id of ["blind-model-evaluations", "model-evaluation-judge"]) {
+      expect(items.find((item) => item.id === id)?.to).toBe("/settings/plugins");
+      expect(getSettingsSearchTargetScope(id)?.modelEvaluationsOnly).toBe(true);
+    }
+    const labsItems = items.filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems
       .filter(
@@ -230,12 +235,7 @@ describe("searchSettings", () => {
       )
       .map((item) => item.id);
 
-    expect(blockedInAllScope).toEqual([
-      "blind-model-evaluations",
-      "model-evaluation-judge",
-      "worktree-fast-checkout",
-      "external-history",
-    ]);
+    expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
     expect(labsItems.some((item) => item.id === "thread-groups")).toBe(true);
   });
 

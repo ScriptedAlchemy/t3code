@@ -64,25 +64,30 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
   const searchTarget = getSettingsSearchTargetScope(hash);
-  const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
+  const capability = searchTarget?.modelEvaluationsOnly
+    ? "modelEvaluations"
+    : searchTarget?.agentFeedbackOnly
+      ? "agentFeedback"
+      : null;
+  const capabilityAvailability = capability
     ? {
         eligibleEnvironmentIds: environments
           .filter(
             (environment) =>
               environment.connection.phase === "connected" &&
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+              environment.serverConfig?.environment.capabilities[capability] === true,
           )
           .map((environment) => environment.environmentId),
         isTargetAvailable:
           connectedEnvironments.length > 0 &&
           connectedEnvironments.every(
             (environment) =>
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+              environment.serverConfig?.environment.capabilities[capability] === true,
           ),
       }
     : null;
   const targetAvailability =
-    agentFeedbackAvailability ??
+    capabilityAvailability ??
     (searchTarget?.requiresThreadAutoSettlement
       ? getThreadAutoSettlementSearchAvailability(environments, scope)
       : null);
@@ -186,7 +191,7 @@ function SettingsContentLayout() {
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
     pathname === "/settings/tools" ||
-    pathname.startsWith("/settings/plugins")
+    pathname.startsWith("/settings/plugins/")
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -230,7 +235,7 @@ function SettingsRouteLayout() {
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
         pathname === "/settings/tools" ||
-        pathname.startsWith("/settings/plugins")
+        pathname.startsWith("/settings/plugins/")
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

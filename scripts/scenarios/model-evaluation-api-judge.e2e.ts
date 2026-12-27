@@ -20,8 +20,8 @@ test(
       ),
     );
     if (!config.environment.capabilities.modelEvaluations) {
-      await t3.open("/settings/labs");
-      await expect(screen.getByText("Zack", { exact: true })).toBeVisible();
+      await t3.open("/settings/plugins");
+      await expect(screen.getByRole("switch", "Pause plugin model use")).toBeVisible();
       await expect(screen.getByRole("button", "Judge model", { exact: true })).toHaveCount(0);
       await expect(screen.getByRole("switch", "Blind model evaluations")).toHaveCount(0);
       return;
@@ -89,7 +89,7 @@ test(
     await screen.getByRole("button", "Connect", { exact: true }).tap();
     await screen.getByRole("button", "Done", { exact: true }).tap();
 
-    await app.open("/settings/labs");
+    await app.open("/settings/plugins");
     const judge = screen.getByRole("button", "Judge model", { exact: true });
     await expect(judge).toBeEnabled();
     await app.screenshot("judge-api-selection");
@@ -101,6 +101,7 @@ test(
     await expect(judge).toHaveText(/judge-fixture-model$/);
     const enabled = screen.getByRole("switch", "Blind model evaluations");
     await expect(enabled).toBeEnabled();
+    await expect(enabled).not.toBeChecked();
     await enabled.tap();
     await expect(enabled).toBeChecked();
 
@@ -112,7 +113,7 @@ test(
     });
     expect(JSON.parse(await judged.promise).model).toBe("judge-fixture-model");
 
-    await app.open("/settings/labs");
+    await app.open("/settings/plugins");
     await expect(judge).toHaveText(/judge-fixture-model$/);
     await expect(enabled).toBeChecked();
     await app.screenshot("judge-api-saved");

@@ -12,6 +12,7 @@ import {
   modelEvaluationSelectionLabel,
   isModelEvaluationJudge,
 } from "@t3tools/client-runtime/modelEvaluations";
+import { pluginGenerationPausedLabel } from "@t3tools/client-runtime/pluginGeneration";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
@@ -47,12 +48,21 @@ import {
 export function ModelEvaluationSettings() {
   const gt = useGT();
   const setting = useSearchableSetting();
+  const m = useMessages();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const { environment, connectedEnvironments, targets } = useSettingsScope();
   const providersByEnvironment = useEnvironmentProviders();
   const supportedEnvironments = connectedEnvironments.filter(
     (target) => target.serverConfig?.environment.capabilities.modelEvaluations === true,
+  );
+  const paused = pluginGenerationPausedLabel(
+    targets.filter((target) =>
+      supportedEnvironments.some(
+        (environment) => environment.environmentId === target.environmentId,
+      ),
+    ),
+    m,
   );
   const supported =
     supportedEnvironments.length > 0 &&
@@ -129,6 +139,7 @@ export function ModelEvaluationSettings() {
         serverScoped
         settingKeys={["enableModelEvaluations"]}
         {...setting("blind-model-evaluations")}
+        status={paused}
         description={
           <>
             <T>
