@@ -67,9 +67,8 @@ Core wire invariants:
 `report:server` measures server CPU, wakeups, RSS, heap, and first-request latency against a fake
 Anthropic API and the real `claude` CLI:
 
-- Use `scaling` to separate per-thread cost from fixed server overhead, and `--soak <minutes>` to
-  spot rising heap slopes (leaks). A leak only shows in code the soak drives, so give a new
-  subsystem with long-lived state a part in its workload.
+- Use `scaling` to separate per-thread cost from fixed server overhead. For a memory check,
+  use `--quick --only working` and compare the same thread count before and after completion.
 - Steer server work by `working`: many worktree threads editing files at once with one client
   subscribed to all of them. Turns per minute that stay flat as threads are added mean the
   server, not the agents, is the bottleneck.
