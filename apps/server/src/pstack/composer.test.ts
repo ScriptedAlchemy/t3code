@@ -149,7 +149,7 @@ it.layer(NodeServices.layer)("pstack composer", (it) => {
     Effect.gen(function* () {
       const skill = { name: "pstack:architect", path: "/native/SKILL.md", enabled: true };
       const fixture = yield* makeFixture([{ ...claudeProvider, skills: [skill] }]);
-      fixture.plugin.entry = undefined;
+      fixture.plugin.entry = { ...fixture.plugin.entry!, available: false };
       const input = {
         projectId: ProjectId.make("composer-test"),
         parentModelSelection: { instanceId: claudeProvider.instanceId, model: "claude-opus-5-5" },

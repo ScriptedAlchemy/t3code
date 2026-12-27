@@ -11,8 +11,9 @@ your thread uses.
 1. Open **Settings → Plugins** and pick the environment that runs your threads.
 2. Select **Install** next to **pstack**, then **Restart**. This stops running agents there.
 
-The `pstack:` skills then appear in the composer, on your phone too. If they don't, type
-`$pstack:architect` and send it: the reply says whether the plugin is missing, off, or still starting.
+The `pstack:` skills then appear in the composer, on your phone too. If they don't, check that **pstack**
+is installed and enabled in **Settings → Plugins**. With the plugin installed, sending
+`$pstack:architect` also tells you whether it is off, still starting, or failed to start.
 
 T3 Code used to include pstack. After you update from such a release, install the plugin once to get
 the skills back. Your model choices are kept.

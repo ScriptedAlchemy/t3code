@@ -3,6 +3,7 @@ import {
   type OrchestrationV2ConversationMessage,
   parseGoalCommand,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import {
   collectComposerContextReferences,
@@ -20,14 +21,10 @@ const isUserAuthored = (message: ComposerMessage) =>
   message.notification === undefined &&
   message.delegatedCompletion === undefined;
 
-export function planPluginSkills(
-  input: {
-    readonly text: string;
-    readonly records: ReadonlyArray<ComposerContextRecord>;
-  },
-  message: ComposerMessage,
-) {
-  if (!isUserAuthored(message)) return undefined;
+function planPluginSkills(input: {
+  readonly text: string;
+  readonly records: ReadonlyArray<ComposerContextRecord>;
+}) {
   const mentions = [...input.text.matchAll(SKILL_MENTION_PATTERN)]
     .filter((match) => match[2]?.includes(":"))
     .map((match) => ({
@@ -85,29 +82,59 @@ export function planPluginSkills(
   };
 }
 
-/** A user naming pstack without invoking a skill, for example "use pstack principles". */
-export function mentionsPstack(
+/**
+ * The skill packs a user's message asks for, by prefix. No skill names means the message only names
+ * the pack, for example "use pstack principles", which counts while its plugin is running.
+ */
+export function findSkillPackReferences(
   input: Parameters<typeof planPluginSkills>[0],
   message: ComposerMessage,
+  plugins: ReadonlyArray<ServerFeaturePlugin>,
 ) {
-  return (
-    isUserAuthored(message) && /\bpstack\b/i.test(input.text) && parseGoalCommand(input) === null
-  );
+  if (!isUserAuthored(message)) return undefined;
+  // The first running plugin owns a prefix, as in the catalog. A stopped one can only say why.
+  const owners = new Map<string, ServerFeaturePlugin>();
+  for (const plugin of plugins) {
+    const prefix = plugin.skillPack?.prefix;
+    if (prefix === undefined) continue;
+    const owner = owners.get(prefix);
+    if (owner === undefined || (plugin.available && !owner.available)) owners.set(prefix, plugin);
+  }
+  if (owners.size === 0) return undefined;
+  const plan = planPluginSkills(input);
+  const requested = new Map<string, { plugin: ServerFeaturePlugin; skillNames: string[] }>();
+  for (const name of plan?.skillNames ?? []) {
+    const prefix = name.slice(0, name.indexOf(":"));
+    const plugin = owners.get(prefix);
+    if (plugin === undefined) continue;
+    const reference = requested.get(prefix) ?? { plugin, skillNames: [] };
+    reference.skillNames.push(name);
+    requested.set(prefix, reference);
+  }
+  if (parseGoalCommand(input) === null) {
+    // Longest first, so naming `review-kit` does not also name `review`.
+    const prefixes = [...owners.keys()].sort((a, b) => b.length - a.length).join("|");
+    for (const [match] of input.text.matchAll(new RegExp(`\\b(?:${prefixes})\\b`, "gi"))) {
+      const prefix = match.toLowerCase();
+      const plugin = owners.get(prefix);
+      if (plugin?.available && !requested.has(prefix))
+        requested.set(prefix, { plugin, skillNames: [] });
+    }
+  }
+  return requested.size === 0 ? undefined : { plan, requested };
 }
 
-export function referencesPstack(
-  input: Parameters<typeof planPluginSkills>[0],
-  message: ComposerMessage,
-) {
-  return planPluginSkills(input, message) !== undefined || mentionsPstack(input, message);
-}
-
-export function formatPstackLocator(packDir: string): string {
+export function formatSkillPackLocator(input: {
+  readonly prefix: string;
+  readonly packDir: string;
+  readonly hasModelRoles: boolean;
+}): string {
+  const { prefix, packDir, hasModelRoles } = input;
   return [
-    "<t3_pstack>",
-    `T3 Code's pstack plugin supplies pstack. <pstack>: ${packDir}`,
-    "Read <pstack>/skills/<name>/SKILL.md for a pstack skill; its principles are the principle-* skills. Running a workflow with T3's model roles needs $pstack:<skill>.",
-    "</t3_pstack>",
+    `<t3_${prefix}>`,
+    `T3 Code's ${prefix} plugin supplies ${prefix}. <${prefix}>: ${packDir}`,
+    `List <${prefix}>/skills to find a ${prefix} skill, then read its SKILL.md.${hasModelRoles ? ` Running a workflow with T3's model roles needs $${prefix}:<skill>.` : ""}`,
+    `</t3_${prefix}>`,
   ].join("\n");
 }
 
