@@ -863,7 +863,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               : options.hideOfflineEnvironments &&
                   options.selectedEnvironmentId === null &&
                   selectedProjectScope === null
-                ? gt`No visible threads. Turn off Hide offline environments in Settings → Threads, or choose another filter.`
+                ? gt`No visible threads. Turn off Hide offline environments in Settings → Plugins, or choose another filter.`
                 : selectedProjectScope !== null
                   ? gt`No threads in ${{ project: selectedProjectScope.title }}`
                   : gt`No threads yet`}

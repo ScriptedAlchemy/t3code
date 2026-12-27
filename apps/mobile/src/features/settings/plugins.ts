@@ -14,7 +14,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironmentQuery } from "../../state/query";
@@ -39,16 +39,21 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
   const changePlugins = useAtomCommand(serverEnvironment.changePlugins, { reportFailure: false });
   /** What is in flight: a plugin and its action, or the check for updates. */
   const [pending, setPending] = useState<string | null>(null);
+  // A confirmation can be answered after another change began, before this render sees it.
+  const inFlight = useRef(false);
 
   const run = async <A, E>(
     key: string,
     failed: string,
     work: () => Promise<AtomCommandResult<A, E>>,
   ) => {
+    if (inFlight.current) return false;
+    inFlight.current = true;
     setPending(key);
     const result = await work();
     // Another client may already have changed the plugin that this action targeted.
     if (result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)) query.refresh();
+    inFlight.current = false;
     setPending(null);
     const problem = pluginCommandProblem(result, m);
     if (problem !== null) Dialog.alert(failed, [environment, problem].join(" · "));

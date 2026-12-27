@@ -20,6 +20,8 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
+import { AgentGitHubReadSettings } from "./AgentGitHubReadSettings";
+import { ContextSettings } from "./ContextSettings";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
 import { PluginGenerationSettings } from "./PluginGenerationSettings";
@@ -63,7 +65,9 @@ export function PluginsSettingsPanel() {
       ) : (
         <UnmanagedPlugins environmentLabel={environment.label} />
       )}
+      <ContextSettings />
       <PluginSkillsSettings />
+      <AgentGitHubReadSettings />
       <PluginGenerationSettings />
       <ModelEvaluationSettings />
     </SettingsPageContainer>

@@ -1109,7 +1109,7 @@ export function HomeScreen(props: HomeScreenProps) {
       scopedProjectGroup === null ? (
       <EmptyState
         title={gt`No visible threads`}
-        detail={gt`Turn off Hide offline environments in Settings → Threads, or choose another filter.`}
+        detail={gt`Turn off Hide offline environments in Settings → Plugins, or choose another filter.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : scopedProjectGroup !== null ? (

@@ -1171,7 +1171,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "context-restart",
     title: msg("Restart large threads from summaries"),
-    to: "/settings/threads",
+    to: "/settings/plugins",
     scope: "project-defaults",
     searchTerms: [
       "lcm lossless context codex restart tokens cost cache fresh conversation summaries",
@@ -1180,7 +1180,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "external-history",
     title: msg("External history"),
-    to: "/settings/threads",
+    to: "/settings/plugins",
     scope: "environment",
     searchTerms: ["lcm lossless context codex native cli app vscode conversation search history"],
   },
@@ -1674,7 +1674,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "agent-github-reads",
     title: msg("Send agents' GitHub reads through T3"),
-    to: "/settings/source-control",
+    to: "/settings/plugins",
     scope: "environment-defaults",
     searchTerms: [
       "source control gh cli claude codex agents pull request status checks failures feedback rate limit gate block T3_GH_DIRECT",

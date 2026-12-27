@@ -90,7 +90,6 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
-    "contextRestartAboveTokens",
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
@@ -101,7 +100,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "branchNameInstructions",
   ],
   maintenance: ["continueThreadsAfterServerUpdate"],
-  plugins: [],
+  plugins: ["contextRestartAboveTokens"],
 };
 
 const SUBMODULE_CHOICES: ReadonlyArray<{
@@ -368,7 +367,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {props.page === "threads" ? (
+        {props.page === "plugins" ? <PluginCatalogSettings targets={selectedTargets} /> : null}
+        {props.page === "plugins" ? (
           <SettingsSection title={gt`Thread list`}>
             <SettingsSwitchRow
               icon="wifi.slash"
@@ -379,7 +379,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             />
           </SettingsSection>
         ) : null}
-        {props.page === "plugins" ? <PluginCatalogSettings targets={selectedTargets} /> : null}
         {!hasConnectedSelection || reference === null ? (
           <Text className="px-2 text-base text-foreground-muted">
             {scopeConfigPending
@@ -622,6 +621,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ) : null}
                   </SettingsSection>
                 ) : null}
+              </>
+            ) : null}
+
+            {props.page === "plugins" ? (
+              <>
                 <SettingsSection
                   title={gt`LCM: restart large threads`}
                   footer={gt`When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs a plugin that supplies summaries.`}
@@ -682,11 +686,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       ))}
                   </SettingsSection>
                 ) : null}
-              </>
-            ) : null}
-
-            {props.page === "plugins" ? (
-              <>
                 <SettingsSection title={gt`Skills`}>
                   <SettingsSwitchRow
                     icon="square.grid.2x2"

@@ -186,7 +186,7 @@ function SettingsContentLayout() {
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
     pathname === "/settings/tools" ||
-    pathname.startsWith("/settings/plugins")
+    pathname.startsWith("/settings/plugins/")
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
