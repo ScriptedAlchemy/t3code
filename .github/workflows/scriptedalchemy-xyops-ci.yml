@@ -17,7 +17,7 @@ jobs:
       github.repository == 'ScriptedAlchemy/t3code' &&
       (github.event.workflow_run.event == 'pull_request' ||
        (github.event_name == 'status' && github.event.sender.id == github.repository_owner_id &&
-        contains(fromJSON('["xyOps / T3 Code Linux CI", "xyOps / T3 mobile native checks"]'), github.event.context)))
+        github.event.context == 'xyOps / T3 Code Linux CI'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -80,36 +80,29 @@ jobs:
               ref: sha,
               per_page: 100,
             });
-            const ownedJobs = personal ? [
-              ["xyOps / T3 Code Linux CI", "Linux CI on ubuntu-main"],
-              ["xyOps / T3 mobile native checks", "Mobile native checks on the MacBook"],
-            ].map(([name, label]) => ({
-              label,
-              status: statuses.data.find(status =>
-                status.context === name && status.creator?.id === ownerId &&
-                /^http:\/\/100\.125\.144\.4:5522\/#Job\?id=[a-z0-9]+$/.test(status.target_url),
-              ),
-            })) : [];
-
-            const failed = ownedJobs.find(job => ["failure", "error"].includes(job.status?.state));
-            const waiting = ownedJobs.find(job => job.status?.state !== "success");
+            // Fork Check already requires the MacBook's mobile result when a PR
+            // affects it. Other PRs never get that status, so don't wait for it.
+            const linux = statuses.data.find(status =>
+              status.context === "xyOps / T3 Code Linux CI" && status.creator?.id === ownerId &&
+              /^http:\/\/100\.125\.144\.4:5522\/#Job\?id=[a-z0-9]+$/.test(status.target_url),
+            );
             let state = "pending";
             let description = "Waiting for Fork Check";
             let target = forkCheck?.html_url;
-            if (failed) {
+            if (personal && ["failure", "error"].includes(linux?.state)) {
               state = "failure";
-              description = `${failed.label} failed`;
-              target = failed.status.target_url;
+              description = "Linux CI on ubuntu-main failed";
+              target = linux.target_url;
             } else if (forkCheck?.status === "completed" && forkCheck.conclusion !== "success") {
               state = "failure";
               description = "Fork Check failed";
             } else if (forkCheck?.conclusion === "success") {
-              if (waiting) {
-                description = `Waiting for ${waiting.label}`;
-                target = waiting.status?.target_url;
+              if (personal && linux?.state !== "success") {
+                description = "Waiting for Linux CI on ubuntu-main";
+                target = linux?.target_url;
               } else {
                 state = "success";
-                description = personal ? "Linux CI, mobile checks, and Fork Check passed" : "Fork Check passed";
+                description = personal ? "Linux CI and Fork Check passed" : "Fork Check passed";
               }
             }
 
