@@ -19,13 +19,19 @@ const providersEnvironmentsAtom = createProvidersEnvironmentsAtom({
 
 export const acpAgentSearchAtom = createAcpAgentSearchAtom(serverEnvironment.searchAcpRegistry);
 
-/** The environments and project the Settings filter counts, and their provider accounts. */
-export function useProviderAccounts() {
-  const { selectedIds, selectedProjectKey, projectGroups } = useSettingsScopeFilter();
+/** The environments the Settings filter counts, whatever project it is on. */
+export function useSettingsEnvironments() {
+  const { selectedIds } = useSettingsScopeFilter();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const all = useAtomValue(
+  return useAtomValue(
     providersEnvironmentsAtom(JSON.stringify(matrixEnvironmentIds(presentations, selectedIds))),
   );
+}
+
+/** The environments and project the Settings filter counts, and their provider accounts. */
+export function useProviderAccounts() {
+  const { selectedProjectKey, projectGroups } = useSettingsScopeFilter();
+  const all = useSettingsEnvironments();
   const environments = providersEnvironmentsInScope(all, projectGroups, selectedProjectKey);
   return {
     environments,
