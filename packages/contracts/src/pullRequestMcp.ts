@@ -13,19 +13,16 @@ import {
 /** A pull request named the way link_pull_request names one. */
 export const PullRequestReadTarget = Schema.Struct({
   url: Schema.optional(TrimmedNonEmptyString),
-  repository: Schema.optional(
-    TrimmedNonEmptyString.annotate({ description: "With `number`, when no `url`." }),
-  ),
-  number: Schema.optional(
-    PositiveInt.annotate({ description: "With `repository`, when no `url`." }),
-  ),
+  repository: Schema.optional(TrimmedNonEmptyString),
+  number: Schema.optional(PositiveInt),
   host: Schema.optional(
     TrimmedNonEmptyString.annotate({ description: "Default: this project's host." }),
   ),
 });
 export type PullRequestReadTarget = typeof PullRequestReadTarget.Type;
 
-const DEFAULT_TARGET = "Default: links on this thread or its parent, else the open branch PR.";
+const DEFAULT_TARGET =
+  "URL or repository + number. Default: links on this thread or its parent, else the open branch PR.";
 
 export const PullRequestStatusInput = Schema.Struct({
   pullRequests: Schema.optional(

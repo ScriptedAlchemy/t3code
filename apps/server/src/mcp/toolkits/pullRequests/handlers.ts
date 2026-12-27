@@ -88,7 +88,6 @@ import {
   type PullRequestReadSection,
   type ReadPullRequestResult,
   type ReviewLineComment,
-  type ThreadPullRequestInput,
   PullRequestLinkFailedError,
   PullRequestUnlinkFailedError,
   PullRequestListFailedError,
@@ -850,7 +849,7 @@ const make = Effect.gen(function* () {
     );
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
+  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: PullRequestReadTarget) {
     const thread = yield* requireThread(PullRequestForgeError, undefined, false);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
@@ -929,10 +928,13 @@ const make = Effect.gen(function* () {
       !ownPullRequestRepositories(project.repositoryIdentity).some(
         ({ key }) => key.repository.toLowerCase() === repository,
       );
-    const target =
-      input.number === undefined
-        ? yield* branchTarget(thread, project)
-        : yield* useLinkedTarget ? linkedTarget : defaultTarget;
+    const target = yield* input.url !== undefined || input.host !== undefined
+      ? resolvePullRequestTarget(input, project)
+      : input.number === undefined
+        ? branchTarget(thread, project)
+        : useLinkedTarget
+          ? linkedTarget
+          : defaultTarget;
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,

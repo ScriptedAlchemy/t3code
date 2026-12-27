@@ -471,6 +471,9 @@ it("applies native and PATH GitHub gates before shell mocks without claiming abs
 });
 
 it("validates PR case regexes and decodes read mocks against product result schemas", () => {
+  const byArgs = Schema.Struct({
+    $byArgs: Schema.NonEmptyArray(Schema.Struct({ result: Schema.Unknown })),
+  });
   const decoders = {
     pull_request_status: Schema.decodeUnknownSync(PullRequestStatusReport),
     pull_request_failures: Schema.decodeUnknownSync(
@@ -500,7 +503,10 @@ it("validates PR case regexes and decodes read mocks against product result sche
     for (const [tool, decodeResult] of Object.entries(decoders)) {
       const mock = testCase.setup.mocks?.[tool];
       if (mock === undefined || mock === "default") continue;
-      expect(() => decodeResult(mock), `${testCase.id}: ${tool}`).not.toThrow();
+      const results = Schema.is(byArgs)(mock) ? mock.$byArgs.map((entry) => entry.result) : [mock];
+      for (const result of results) {
+        expect(() => decodeResult(result), `${testCase.id}: ${tool}`).not.toThrow();
+      }
     }
   }
 });
