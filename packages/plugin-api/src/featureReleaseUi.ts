@@ -140,6 +140,7 @@ export function projectBrowserUiContribution(
   contribution: FeatureUiContributionDeclaration,
 ): BrowserUiContributionDeclaration | undefined {
   switch (contribution.kind) {
+    case "composer.drafts":
     case "composer.editor":
     case "toolbar":
     case "decorator":

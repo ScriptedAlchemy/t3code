@@ -40,6 +40,8 @@ import type { FeatureResult } from "./featureClient.ts";
 import type { BrowserSurfaceProps } from "./browser.ts";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { ExtensionSettingValue } from "@t3tools/contracts/settings";
+import type { ComposerDraftHistory } from "./uiDrafts.ts";
+export type { ComposerDraftHistory } from "./uiDrafts.ts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import type { SidebarCollectionContribution } from "./uiCollections.ts";
 import type { UiCommandContribution } from "./uiCommands.ts";
@@ -242,6 +244,11 @@ export type UiContribution =
       readonly localId: string;
       readonly kind: "search.source";
       readonly search: PluginSearch;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "composer.drafts";
+      readonly history: ComposerDraftHistory;
     }
   | {
       readonly localId: string;
