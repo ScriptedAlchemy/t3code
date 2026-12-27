@@ -1,3 +1,4 @@
+import { draftHistory } from "../../composerDraftVersions";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { type ComponentProps, useState } from "react";
@@ -120,13 +121,12 @@ export function RewindCopyCard(props: {
       note={gt`This message did not return to the composer. The rewind may still finish, so this copy stays until you put it back or discard it.`}
       message={{ createdBy: "user", ...copy.message }}
       useLabel={gt`Put back in composer`}
-      onUse={onPutBack && (() => onPutBack(copy))}
-      onDiscard={() =>
-        removeRewindCopy(copy.commandId).then(
-          () => null,
-          () => gt`The message could not be discarded. Try again.`,
-        )
-      }
+      {...draftHistory().rewindActions(
+        copy,
+        onPutBack,
+        (item) => removeRewindCopy(item.commandId),
+        () => gt`The message could not be discarded. Try again.`,
+      )}
       question={gt`This may be the only copy, and the rewind may still finish.`}
     />
   );
@@ -137,15 +137,9 @@ export function RewindCopyCards(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onPutBack: (copy: RewindCopy) => Promise<string | null>;
 }) {
-  const { environmentId, threadId } = props.threadRef;
   const copies = useRewindCopies();
   const inHand = useRewindCopyStore((state) => state.inHand);
-  const shown = copies.filter(
-    (copy) =>
-      copy.environmentId === environmentId &&
-      copy.threadId === threadId &&
-      !inHand.has(copy.commandId),
-  );
+  const shown = draftHistory().rewindCards(copies, inHand, props.threadRef);
   if (shown.length === 0) return null;
   return (
     <div className="mb-2 flex max-h-[60vh] flex-col gap-2 overflow-y-auto">

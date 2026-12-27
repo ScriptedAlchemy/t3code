@@ -1,3 +1,4 @@
+import { begin, end, sendingEnds } from "@t3tools/plugin-saved-drafts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
@@ -44,7 +45,7 @@ import { newMessageId, randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSession } from "../../state/session";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
-import type { SendDelivery } from "../../composerDraftVersions";
+import { draftHistory, type SendDelivery } from "../../composerDraftVersions";
 
 /** How long a message waits for a connection and an answer before it comes back regardless. */
 const ASK_TIMEOUT_MS = 5_000;
@@ -124,52 +125,6 @@ export const askAboutDeliveryInTime: typeof askAboutDelivery = (environmentId, d
     new Promise<null>((resolve) => setTimeout(() => resolve(null), ASK_TIMEOUT_MS)),
   ]);
 
-/** Says which messages a window is sending. A lock ends with its page, however that ends. */
-const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-const lockName = (id: MessageId) => `t3code:saved-send:${id}`;
-/** Plain-HTTP LAN origins have no locks; there windows ask each other, and silence is a page gone. */
-const channel =
-  locks || typeof BroadcastChannel === "undefined"
-    ? undefined
-    : new BroadcastChannel("t3code:saved-sends");
-const CHANNEL_REPLY_MS = 1_000;
-type ChannelMessage = { readonly asks: MessageId } | { readonly sending: MessageId };
-const post = (message: ChannelMessage) =>
-  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
-  channel?.postMessage(message);
-
-const ends = new Map<MessageId, () => void>();
-channel?.addEventListener("message", ({ data }: MessageEvent<ChannelMessage>) => {
-  if ("asks" in data && ends.has(data.asks)) post({ sending: data.asks });
-});
-
-function isSentElsewhere(id: MessageId): Promise<boolean> {
-  if (!channel) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const answer = (sending: boolean) => {
-      clearTimeout(timer);
-      channel.removeEventListener("message", onMessage);
-      resolve(sending);
-    };
-    const onMessage = ({ data }: MessageEvent<ChannelMessage>) => {
-      if ("sending" in data && data.sending === id) answer(true);
-    };
-    const timer = setTimeout(() => answer(false), CHANNEL_REPLY_MS);
-    channel.addEventListener("message", onMessage);
-    post({ asks: id });
-  });
-}
-
-/** Resolves once no window is sending the message; rejects when `signal` aborts first. */
-async function sendingEnds(id: MessageId, signal: AbortSignal): Promise<void> {
-  if (locks) return locks.request(lockName(id), { signal }, () => {});
-  while (await isSentElsewhere(id)) {
-    signal.throwIfAborted();
-    await new Promise((resolve) => setTimeout(resolve, CHANNEL_REPLY_MS));
-  }
-  signal.throwIfAborted();
-}
-
 /** The ids of a new message for `threadId`. */
 export const newDelivery = (threadId: ThreadId): SendDelivery => ({
   threadId,
@@ -206,8 +161,7 @@ export function beginSavedSend(
 ): void {
   const { runtimeMode, interactionMode, modelSelection } = settings;
   const id = savedSendId({ deliveries });
-  const ended = new Promise<void>((resolve) => ends.set(id, resolve));
-  locks?.request(lockName(id), { mode: "shared" }, () => ended).catch(() => {});
+  begin(id);
   useComposerDraftStore.getState().clearComposerContent(target, {
     savedSend: {
       kind,
@@ -271,8 +225,7 @@ export async function sendDelivery<A, E>(
 export function endSavedSend(id: MessageId, outcome: "done" | "failed"): void {
   if (outcome === "done") settleSavedSend(id);
   else returnFailedSend(id);
-  ends.get(id)?.();
-  ends.delete(id);
+  end(id);
 }
 
 /** Turns a draft into the thread it started; an open draft page follows, with what was typed. */
@@ -347,22 +300,29 @@ export function useSavedSends(target: ComposerThreadTarget, environmentId: Envir
       );
       signal.addEventListener("abort", stop);
     };
-    const check = async (attempt: string) => {
-      const waiting = find(attempt);
-      if (waiting) await sendingEnds(savedSendId(waiting), signal);
-      // Another window may have settled it before the news of it got here, or during a send here.
-      draftSync.sync();
-      const send = find(attempt);
-      if (!send) return;
-      if (send.kind === "thread" && typeof ref !== "string") {
-        watchThread(ref, attempt, send.deliveries[0]);
-      }
-      const timer = setTimeout(() => settle(attempt, false), ASK_TIMEOUT_MS);
-      signal.addEventListener("abort", () => clearTimeout(timer));
-      if (session === null) return;
-      const answer = await askAboutDelivery(environmentId, send.deliveries[0]);
-      clearTimeout(timer);
-      settle(attempt, answer === "arrived");
+    const check = (attempt: string) => {
+      let send = find(attempt);
+      return draftHistory().recoverSend({
+        signal,
+        timeout: ASK_TIMEOUT_MS,
+        wait: () => (send ? sendingEnds(savedSendId(send), signal) : Promise.resolve()),
+        refresh: () => {
+          draftSync.sync();
+          send = find(attempt);
+          return Boolean(send);
+        },
+        watch: () => {
+          if (send?.kind === "thread" && typeof ref !== "string") {
+            watchThread(ref, attempt, send.deliveries[0]);
+          }
+        },
+        ask:
+          session === null
+            ? null
+            : async () =>
+                (await askAboutDelivery(environmentId, send!.deliveries[0])) === "arrived",
+        settle: (arrived) => settle(attempt, arrived),
+      });
     };
     for (const attempt of attempts ? attempts.split(" ") : []) check(attempt).catch(() => {});
     return () => stopped.abort();

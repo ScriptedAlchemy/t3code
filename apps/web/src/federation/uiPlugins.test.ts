@@ -15,6 +15,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";
 
+import { draftHistory, type DraftVersionStorage } from "../composerDraftVersions";
+import { createMemoryStorage } from "../lib/storage";
 import { getUiComposition, getWebServiceContainer } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
 
@@ -71,6 +73,46 @@ const intent: ComposerIntent = {
 };
 
 describe("UI release startup", () => {
+  it("keeps concurrent edits across draft provider activation and disposal", async () => {
+    const storage = createMemoryStorage() as DraftVersionStorage;
+    const offline = draftHistory();
+    const valid = () => false;
+    const original = offline.saveDraftVersion(storage, valid, {
+      draftKey: "thread",
+      content: "before activation",
+      after: [],
+    });
+    const selected: UiPluginRelease = {
+      ...release,
+      contributions: [{ kind: "composer.drafts", localId: "history", order: 0 }],
+    };
+    const remote = { ...offline };
+    const loaded = await initializeFederatedUiPlugins(selection(selected), async () => ({
+      uiPlugin: {
+        ...moduleFor(selected).uiPlugin,
+        contributions: [{ localId: "history", kind: "composer.drafts", history: remote }],
+      },
+    }));
+    try {
+      expect(draftHistory()).toBe(remote);
+      expect(draftHistory().readDraftVersions(storage, valid)).toEqual([original]);
+      draftHistory().saveDraftVersion(storage, valid, {
+        draftKey: "thread",
+        content: "other tab",
+        after: [],
+      });
+    } finally {
+      loaded.dispose();
+    }
+    expect(draftHistory()).toBe(offline);
+    expect(
+      offline
+        .readDraftVersions(storage, valid)
+        .map((version) => version.content)
+        .sort(),
+    ).toEqual(["before activation", "other tab"]);
+  });
+
   it("refuses feature-only contribution kinds before evaluating a UI-only remote", async () => {
     const loader = rs.fn(async () => moduleFor());
     await expect(

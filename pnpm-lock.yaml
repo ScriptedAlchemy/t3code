@@ -1538,6 +1538,9 @@ importers:
       '@t3tools/plugin-api':
         specifier: workspace:*
         version: link:../../packages/plugin-api
+      '@t3tools/plugin-saved-drafts':
+        specifier: github:ScriptedAlchemy/t3-plugins#aacebaa2e0dcc0edebd9f6587fa057c63d51e8e5&path:plugins/saved-drafts
+        version: https://codeload.github.com/ScriptedAlchemy/t3-plugins/tar.gz/aacebaa2e0dcc0edebd9f6587fa057c63d51e8e5#path:plugins/saved-drafts
       '@t3tools/provider-core':
         specifier: workspace:*
         version: link:../../packages/provider-core
@@ -9530,6 +9533,10 @@ packages:
 
   '@t3tools/mobile-terminal-native@file:apps/mobile/modules/t3-terminal':
     resolution: {directory: apps/mobile/modules/t3-terminal, type: directory}
+
+  '@t3tools/plugin-saved-drafts@https://codeload.github.com/ScriptedAlchemy/t3-plugins/tar.gz/aacebaa2e0dcc0edebd9f6587fa057c63d51e8e5#path:plugins/saved-drafts':
+    resolution: {gitHosted: true, integrity: sha512-YHaSClYyQripP8htFuUI5ALVp7JaqKq0ttw35X014GrgrOzlYWJsf6psE54qciudVBdS5krAUv2fNFFVWRWaKg==, path: plugins/saved-drafts, tarball: https://codeload.github.com/ScriptedAlchemy/t3-plugins/tar.gz/aacebaa2e0dcc0edebd9f6587fa057c63d51e8e5}
+    version: 0.0.0
 
   '@tabler/icons-react-native@3.44.0':
     resolution: {integrity: sha512-/Ppp68bpl9vQQsI/c+YiDC9dnLq4JUo0YI5qP72OQMC1WmCaRzdYn3CU79q01M2L3MfXO9a8WctWN8ay1Odkow==}
@@ -22848,6 +22855,8 @@ snapshots:
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
 
   '@t3tools/mobile-terminal-native@file:apps/mobile/modules/t3-terminal': {}
+
+  '@t3tools/plugin-saved-drafts@https://codeload.github.com/ScriptedAlchemy/t3-plugins/tar.gz/aacebaa2e0dcc0edebd9f6587fa057c63d51e8e5#path:plugins/saved-drafts': {}
 
   '@tabler/icons-react-native@3.44.0(react-native-svg@15.16.1(patch_hash=8900226d8346450b54cf138cf5aaf18b4edfa9955bb2b1fce7cf86871f3dd990)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react@19.3.0)':
     dependencies:
