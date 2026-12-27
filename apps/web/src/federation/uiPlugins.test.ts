@@ -15,12 +15,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";
 
-import {
-  draftHistory,
-  readDraftVersions,
-  saveDraftVersion,
-  type DraftVersionStorage,
-} from "../composerDraftVersions";
+import { builtInDraftHistory } from "../builtInDraftHistory";
+import { draftHistory } from "../composerDraftHistory";
+import { type DraftVersionStorage, isSentMessage } from "../composerDraftVersions";
 import { createMemoryStorage } from "../lib/storage";
 import { getUiComposition, getWebServiceContainer } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
@@ -118,20 +115,29 @@ describe("UI release startup", () => {
         },
       };
     });
-    expect(draftHistory()).toBeNull();
-    saveDraftVersion(storage, { draftKey: "thread", content: "before activation", after: [] });
+    expect(draftHistory()).toBe(builtInDraftHistory);
+    draftHistory().saveDraftVersion(storage, isSentMessage, {
+      draftKey: "thread",
+      content: "before activation",
+      after: [],
+    });
     ready.resolve();
     const loaded = await loading;
     try {
       expect(
-        saveDraftVersion(storage, { draftKey: "thread", content: "other tab", after: [] }).id,
+        draftHistory().saveDraftVersion(storage, isSentMessage, {
+          draftKey: "thread",
+          content: "other tab",
+          after: [],
+        }).id,
       ).toBe("remote");
     } finally {
       loaded.dispose();
     }
-    expect(draftHistory()).toBeNull();
+    expect(draftHistory()).toBe(builtInDraftHistory);
     expect(
-      readDraftVersions(storage)
+      draftHistory()
+        .readDraftVersions(storage, isSentMessage)
         .map((version) => version.content)
         .sort(),
     ).toEqual(["before activation", "other tab"]);

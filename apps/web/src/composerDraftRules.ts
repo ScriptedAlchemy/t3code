@@ -1,25 +1,4 @@
-/**
- * Unsent drafts, saved so that no page can overwrite what another one saved. Every save writes a
- * version under a key of its own, which names the versions it replaces, and then removes exactly
- * those. A version that is named by another is not shown, so a page that dies in between leaves
- * nothing to see. Versions never change, and pages have no identity.
- */
-export interface DraftVersion<Content = unknown, Session = unknown> {
-  readonly id: string;
-  readonly draftKey: string;
-  readonly savedAt: number;
-  /** The version before this one, and every older one that still existed when this was saved. */
-  readonly replaces: ReadonlyArray<string>;
-  /** When the first version of this text was saved. Versions that went apart still share it. */
-  readonly startedAt: number;
-  readonly content: Content;
-  /** The new thread the draft is for, which the shared record can lose. */
-  readonly session?: Session;
-  /** A message on its way. Pages of an older version of the app hide it for a while. */
-  readonly sending?: true;
-  /** Written by a page that still runs the version of the app before this format. */
-  readonly old?: true;
-}
+import type { DraftStep, DraftVersion, ShownDraft } from "@t3tools/plugin-api/ui";
 
 /** The versions of a draft a user can see, newest first. */
 export function visibleDraftVersions<V extends DraftVersion>(
@@ -32,23 +11,6 @@ export function visibleDraftVersions<V extends DraftVersion>(
     .filter((version) => !replaced.has(version.id))
     .sort((a, b) => b.savedAt - a.savedAt || (a.id < b.id ? 1 : -1));
 }
-
-/** What a page shows of a draft. */
-export interface ShownDraft<Content> {
-  /** Stays when that version is gone, to find the one that continues it. Null after a send here. */
-  readonly id: string | null;
-  /** As last loaded or saved here. */
-  readonly content?: Content | undefined;
-  readonly startedAt?: number | undefined;
-  /** The version this page sent or cleared. What it writes next takes that one's place. */
-  readonly after?: string | null;
-  /** When the composer was emptied. Texts from before wait on their card, and do not fill it. */
-  readonly emptiedAt?: number;
-}
-
-export type DraftStep<V> =
-  | { readonly type: "none" | "save" | "remove" }
-  | { readonly type: "show"; readonly version: V | undefined };
 
 /**
  * What a page does with a draft: save it, remove it once it is sent or cleared, or show another

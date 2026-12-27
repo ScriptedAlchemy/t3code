@@ -7,7 +7,8 @@ import { openDraftTab } from "../../../test/draftTab";
 import { render } from "../../../test/render";
 import { visibleDraftVersions } from "../../composerDraftRules";
 import { saveComposerDrafts, useComposerDraftStore } from "../../composerDraftStore";
-import { readDraftVersions } from "../../composerDraftVersions";
+import { draftHistory } from "../../composerDraftHistory";
+import { isSentMessage } from "../../composerDraftVersions";
 import { DraftVersionNotices } from "./DraftVersionCard";
 
 const ref = {
@@ -15,7 +16,10 @@ const ref = {
   threadId: ThreadId.make("thread"),
 };
 const saved = () =>
-  visibleDraftVersions(readDraftVersions(localStorage), scopedThreadKey(ref))
+  visibleDraftVersions(
+    draftHistory().readDraftVersions(localStorage, isSentMessage),
+    scopedThreadKey(ref),
+  )
     .map(({ content }) => (content as { prompt: string }).prompt)
     .toSorted();
 

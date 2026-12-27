@@ -4,7 +4,8 @@ import { expect, it, rs } from "@rstest/core";
 
 import { openDraftTab } from "../test/draftTab";
 import { visibleDraftVersions } from "./composerDraftRules";
-import { readDraftVersions } from "./composerDraftVersions";
+import { draftHistory } from "./composerDraftHistory";
+import { isSentMessage } from "./composerDraftVersions";
 
 const environmentId = EnvironmentId.make("environment");
 const ROUNDS = 100;
@@ -46,7 +47,7 @@ it("two real tabs that type in the same threads at once lose none of 200 changes
   );
   // What another process wrote last reaches this page a little later.
   await rs.waitFor(() => {
-    const versions = readDraftVersions(localStorage);
+    const versions = draftHistory().readDraftVersions(localStorage, isSentMessage);
     const texts = threads.map((threadId) =>
       visibleDraftVersions(versions, scopedThreadKey({ environmentId, threadId })).map(
         ({ content }) => (content as { prompt: string }).prompt,

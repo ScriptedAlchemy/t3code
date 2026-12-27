@@ -77,7 +77,8 @@ import {
 import { draftSendState } from "~/components/chat/chatViewSend";
 import { askAboutDelivery } from "~/components/chat/savedSends";
 import { visibleDraftVersions } from "~/composerDraftRules";
-import { readDraftVersions } from "~/composerDraftVersions";
+import { draftHistory } from "~/composerDraftHistory";
+import { isSentMessage } from "~/composerDraftVersions";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { buildMessageContext } from "~/lib/composerContextRecords";
 import {
@@ -1165,10 +1166,12 @@ const closesTabs = (): AsyncDisposable => ({ [Symbol.asyncDispose]: closeDraftTa
 
 /** The deliveries of the sent messages the browser has. */
 const storedSends = () =>
-  readDraftVersions(localStorage).flatMap(({ content }) => {
-    const { sent } = content as { readonly sent?: Pick<SavedSend, "deliveries"> };
-    return sent ? [sent.deliveries[0]] : [];
-  });
+  draftHistory()
+    .readDraftVersions(localStorage, isSentMessage)
+    .flatMap(({ content }) => {
+      const { sent } = content as { readonly sent?: Pick<SavedSend, "deliveries"> };
+      return sent ? [sent.deliveries[0]] : [];
+    });
 
 /** The settings and messages sent to the side chat of the last fork. */
 function sideChatCommands() {
@@ -1557,7 +1560,7 @@ it("a desktop relaunch keeps the page, its pop-outs and text typed just before i
     useComposerDraftStore.getState().setPrompt(threadRef, "typed just before");
     window.dispatchEvent(new Event(DESKTOP_RELAUNCH_EVENT));
     const drafts = visibleDraftVersions(
-      readDraftVersions(localStorage),
+      draftHistory().readDraftVersions(localStorage, isSentMessage),
       scopedThreadKey(threadRef),
     );
     expect(drafts).toMatchObject([{ content: { prompt: "typed just before" } }]);
@@ -1759,7 +1762,7 @@ it("a reload keeps a /side message beside what the user typed after it, still th
   await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
   await rs.waitFor(() => {
     const versions = visibleDraftVersions(
-      readDraftVersions(localStorage),
+      draftHistory().readDraftVersions(localStorage, isSentMessage),
       scopedThreadKey(draft.threadRef),
     );
     expect(versions).toContainEqual(
