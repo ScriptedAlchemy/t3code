@@ -5152,7 +5152,7 @@
   "68a6002c522ab033": ["Läste fil +", ["count"], " till"],
   "27b24e3e8eaada60": ["Läste ", ["path"], " +", ["count"], " till"],
   "1eda8f0046341481": ["Läste ", ["path"]],
-  "15166c1be00d83be": "Unavailable",
+  "15166c1be00d83be": "Inte tillgänglig",
   "9934be8a15d616f3": [["amount"], " (delvis)"],
   "730cbd27813906fc": [["count", "plural", { "one": [["count"], " felaktig eller inkonsekvent användningspost hoppades över; användningen kan vara ofullständig."], "other": [["count"], " felaktiga eller inkonsekventa användningsposter hoppades över; användningen kan vara ofullständig."] }]],
   "67bad58a4e1ae0f0": [["environment"], " kör en äldre serverversion och räknas inte med i totalerna."],

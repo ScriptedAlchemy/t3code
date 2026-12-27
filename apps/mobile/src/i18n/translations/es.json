@@ -5382,7 +5382,7 @@
   "68a6002c522ab033": ["Leyó un archivo y ", ["count"], " más"],
   "27b24e3e8eaada60": ["Leyó ", ["path"], " y ", ["count"], " más"],
   "1eda8f0046341481": ["Leyó ", ["path"]],
-  "15166c1be00d83be": "Unavailable",
+  "15166c1be00d83be": "No disponible",
   "9934be8a15d616f3": [["amount"], " (parcial)"],
   "730cbd27813906fc": [["count", "plural", { "one": ["Se omitió ", ["count"], " registro de uso mal formado o incoherente; el uso puede estar incompleto."], "other": ["Se omitieron ", ["count"], " registros de uso mal formados o incoherentes; el uso puede estar incompleto."] }]],
   "67bad58a4e1ae0f0": [["environment"], " ejecuta una versión anterior del servidor y se excluye de los totales."],
