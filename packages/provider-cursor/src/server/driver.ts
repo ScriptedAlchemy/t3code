@@ -1,6 +1,8 @@
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { stableStringify } from "@t3tools/shared/relaySigning";
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
@@ -8,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import { cursorRateModel } from "./accountUsage.ts";
@@ -108,6 +111,21 @@ export const CursorDriver: ProviderDriver<
     const httpClient = yield* HttpClient.HttpClient;
     const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+    const apiKey = processEnv.CURSOR_API_KEY?.trim();
+    // The SDK worker uses the host's endpoint variables, not the instance's merged environment.
+    const sdkEnvironment = yield* HostProcess.Environment;
+    const featureGenerationRoute =
+      apiKey &&
+      environment.some(({ name, value }) => name === "CURSOR_API_KEY" && value.trim() === apiKey) &&
+      !sdkEnvironment.CURSOR_LLM_GATEWAY_API_KEY_HELPER?.trim()
+        ? Redacted.make(
+            stableStringify([
+              apiKey,
+              sdkEnvironment.CURSOR_BACKEND_URL ?? null,
+              sdkEnvironment.CURSOR_API_BASE_URL ?? null,
+            ]),
+          )
+        : undefined;
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -143,7 +161,7 @@ export const CursorDriver: ProviderDriver<
       instanceId,
       displayName: displayName ?? "Grok Build",
       enabled,
-      ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
+      ...(apiKey ? { apiKey } : {}),
       store: credentials.store,
       credentialBinding: credentials.binding,
       onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
@@ -391,7 +409,10 @@ export const CursorDriver: ProviderDriver<
               ),
             ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       orchestrationAdapter,
-      textGeneration,
+      textGeneration: {
+        ...textGeneration,
+        ...(featureGenerationRoute && { featureGenerationRoute }),
+      },
     } satisfies ProviderInstance;
   }),
 };

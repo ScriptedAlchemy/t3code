@@ -14,7 +14,17 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { CursorDriver } from "@t3tools/provider-cursor/server";
+import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
+import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -967,6 +977,129 @@ it.effect("keeps consent across restart only for the same pinned route and crede
       }).pipe(Layer.provide(NodeServices.layer)),
     ),
   ),
+);
+
+it.effect("keeps accountless Cursor plugin consent for the same saved key and endpoint", () =>
+  Effect.gen(function* () {
+    const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const { instanceId, model } = PROVIDER_CHOICE;
+    const sends: Array<{ apiKey: string; model: string }> = [];
+    const run = <A, E, R>(
+      use: Effect.Effect<A, E, R>,
+      apiKey = "fixture-cursor-key",
+      endpoint = "https://cursor-fixture.invalid",
+      email?: string,
+    ) =>
+      Effect.gen(function* () {
+        const environment = [{ name: "CURSOR_API_KEY", value: apiKey, sensitive: true }];
+        const provider = yield* CursorDriver.create({
+          instanceId,
+          displayName: undefined,
+          enabled: true,
+          environment,
+          config: CursorDriver.defaultConfig(),
+        }).pipe(Effect.orDie);
+        const snapshot = yield* provider.snapshot.refresh;
+        assert.strictEqual(snapshot.auth.type, "api-key");
+        assert.strictEqual(snapshot.auth.email, email);
+        return yield* use.pipe(
+          Effect.provide(
+            layerTransport({
+              provider,
+              settings: {
+                pluginGeneration: { [claim.pluginId]: { enabled: true } },
+                providerInstances: {
+                  [instanceId]: {
+                    driver: provider.driverKind,
+                    environment: [
+                      {
+                        name: "CURSOR_API_KEY",
+                        sensitive: true,
+                        value: {
+                          provider: SecretProviderId.make("fixture"),
+                          reference: "cursor-api-key",
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            }).pipe(Layer.orDie),
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            TestProviderHost.layer({ runBackgroundWork: false }),
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            CursorSdk.layer,
+          ),
+        ),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env: { CURSOR_BACKEND_URL: endpoint } }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, { CURSOR_BACKEND_URL: endpoint }),
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: () => Effect.die("Unexpected Cursor chat"),
+          textGenerate: (input) =>
+            (input.beforeDispatch ?? Effect.void).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  sends.push({ apiKey: input.apiKey, model: input.model.id });
+                  return {
+                    id: "cursor-fixture-run",
+                    status: "finished" as const,
+                    model: input.model,
+                    result: '{"answer":"ok"}',
+                  };
+                }),
+              ),
+            ),
+        }),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const body = request.url.endsWith("/v1/me")
+              ? { apiKeyName: "fixture", createdAt: "2026-01-01", userEmail: email }
+              : request.url.endsWith("/v1/models")
+                ? { items: [{ id: model, displayName: "Local fixture" }] }
+                : undefined;
+            if (request.url.endsWith("/auth/exchange_user_api_key")) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 403 })),
+              );
+            }
+            if (body === undefined) return Effect.die("Unexpected Cursor catalog request");
+            return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
+          }),
+        ),
+      );
+    const [modelSelection] = yield* run(
+      Effect.gen(function* () {
+        const { generation } = yield* bindTransport();
+        return yield* generation.provider!.models;
+      }),
+    );
+    assert.isDefined(modelSelection);
+    const generate = Effect.gen(function* () {
+      const { generation } = yield* bindTransport();
+      return yield* generation.provider!.generate({ ...providerRequest, modelSelection });
+    });
+    assert.deepEqual(yield* run(generate), { answer: "ok" });
+    for (const changed of [
+      ["replacement-key"],
+      [undefined, "https://other-cursor-fixture.invalid"],
+      [undefined, undefined, "other@example.invalid"],
+    ] as const) {
+      assert.strictEqual((yield* run(generate, ...changed).pipe(Effect.flip)).code, "stale");
+    }
+    assert.deepEqual(sends, [{ apiKey: "fixture-cursor-key", model }]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("an interrupted native send retains partial usage and blocks a configured retry", () =>
