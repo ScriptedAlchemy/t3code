@@ -20,7 +20,11 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
+import { AgentGitHubReadSettings } from "./AgentGitHubReadSettings";
+import { ContextSettings } from "./ContextSettings";
 import { FeatureStartupSection } from "./FeatureStartupRows";
+import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
+import { PluginGenerationSettings } from "./PluginGenerationSettings";
 import {
   OfficialBadge,
   PluginIcon,
@@ -35,12 +39,15 @@ import {
   pluginLists,
   pluginOrigin,
   pluginSource,
-} from "./pluginCatalog.logic";
+} from "@t3tools/client-runtime/pluginCatalog";
+import { PluginSkillsSettings } from "./PluginSkillsSettings";
+import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { installKey, usePluginActions, waitWhile, type PluginActions } from "./usePluginActions";
 
 export function PluginsSettingsPanel() {
   const environment = usePluginEnvironment();
+  const { connectedEnvironments, search } = useSettingsScope();
   if (!environment) {
     return (
       <SettingsPageContainer>
@@ -53,14 +60,42 @@ export function PluginsSettingsPanel() {
   return (
     <SettingsPageContainer>
       {environment.serverConfig?.environment.capabilities.pluginCatalog === true ? (
-        <PluginList
-          environmentId={environment.environmentId}
-          environmentLabel={environment.label}
-        />
+        <>
+          {connectedEnvironments.length > 1 && !search.machine ? (
+            <p className="px-3 text-sm text-muted-foreground sm:px-4">
+              <T>
+                Showing the plugins on <Var>{environment.label}</Var>. To see another environment's
+                plugins, pick it above.
+              </T>
+            </p>
+          ) : null}
+          <PluginList
+            environmentId={environment.environmentId}
+            environmentLabel={environment.label}
+          >
+            <PluginFeatureSettings />
+          </PluginList>
+        </>
       ) : (
-        <UnmanagedPlugins environmentLabel={environment.label} />
+        <>
+          <UnmanagedPlugins environmentLabel={environment.label} />
+          <PluginFeatureSettings />
+        </>
       )}
     </SettingsPageContainer>
+  );
+}
+
+/** Settings of features that T3 Code adds for plugins, whichever ones are installed. */
+function PluginFeatureSettings() {
+  return (
+    <>
+      <ContextSettings />
+      <PluginSkillsSettings />
+      <AgentGitHubReadSettings />
+      <PluginGenerationSettings />
+      <ModelEvaluationSettings />
+    </>
   );
 }
 
@@ -141,9 +176,12 @@ function PluginRow({
 function PluginList({
   environmentId,
   environmentLabel,
+  children,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** Shown below the list, once its height is known: a link to one of these scrolls there. */
+  readonly children: ReactNode;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -159,7 +197,10 @@ function PluginList({
   const { catalog } = api;
   if (!catalog) {
     return api.error ? (
-      <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
+      <>
+        <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
+        {children}
+      </>
     ) : (
       <LoadingRows />
     );
@@ -367,6 +408,7 @@ function PluginList({
           ))}
         </SettingsSection>
       )}
+      {children}
       {actions.dialog}
     </>
   );

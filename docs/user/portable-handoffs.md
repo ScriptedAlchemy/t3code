@@ -32,7 +32,7 @@ that supplies summaries, T3 Code can instead continue a large Codex thread in a 
 from the newest messages, word for word, and summaries of everything older. Later requests then
 carry far less context.
 
-Set **Restart large threads from summaries** in **Settings → Labs → Zack** to a number of tokens,
+Set **Restart large threads from summaries** in **Settings → Plugins** to a number of tokens,
 for one project or every project. Leave it empty to turn it off, which is the default. It needs
 an installed plugin that supplies summaries; without one, threads continue as they are. When a Codex thread's measured context reaches the number, the next
 message you send starts the fresh conversation. A divider in the thread shows that it happened and

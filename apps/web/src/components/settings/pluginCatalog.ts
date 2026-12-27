@@ -1,8 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandOutcomeUnknown,
-  squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -14,7 +12,7 @@ import type {
 } from "@t3tools/contracts/pluginCatalog";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useGT, useMessages } from "gt-react";
+import { useMessages } from "gt-react";
 import { useState } from "react";
 
 import { deriveProviderInstanceEntry } from "../../providerInstances";
@@ -23,7 +21,12 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsPages } from "../plugins/pluginPageSettings";
-import { findCatalogPlugin, pluginDisplayText } from "./pluginCatalog.logic";
+import {
+  displayPluginCatalog,
+  findCatalogPlugin,
+  pluginDisplayText,
+} from "@t3tools/client-runtime/pluginCatalog";
+import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 
@@ -41,18 +44,11 @@ export type PluginResult<A> =
 
 /** Turns a finished command into its value or a message written for the user. */
 export function useCommandResult() {
-  const gt = useGT();
   const m = useMessages();
   return <A, E>(result: AtomCommandResult<A, E>): PluginResult<A> =>
     result._tag === "Success"
       ? { ok: true, value: result.value }
-      : {
-          ok: false,
-          message: isAtomCommandOutcomeUnknown(result)
-            ? gt`The connection was interrupted. After reconnecting, check the plugin before trying again.`
-            : (errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-              gt`The environment request failed.`),
-        };
+      : { ok: false, message: pluginCommandProblem(result, m) ?? "" };
 }
 
 const PLUGIN_LIST_INPUT = {};
@@ -92,45 +88,7 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
     return toResult(result);
   };
   return {
-    catalog: query.data && {
-      ...query.data,
-      registries: query.data.registries.map((registry) => ({
-        ...registry,
-        name: pluginDisplayText(registry.name),
-      })),
-      plugins: query.data.plugins.map((plugin) => ({
-        ...plugin,
-        title: pluginDisplayText(plugin.title),
-        description: pluginDisplayText(plugin.description),
-        ...(plugin.publisher && { publisher: pluginDisplayText(plugin.publisher) }),
-        usedBy: plugin.usedBy.map(({ instanceId, name }) => ({
-          instanceId,
-          name: nameOf(instanceId, name),
-        })),
-        ...(plugin.accountRequest && {
-          accountRequest: {
-            ...plugin.accountRequest,
-            ...(plugin.accountRequest.publisher && {
-              publisher: pluginDisplayText(plugin.accountRequest.publisher),
-            }),
-            ...(plugin.accountRequest.registry && {
-              registry: pluginDisplayText(plugin.accountRequest.registry),
-            }),
-            accounts: plugin.accountRequest.accounts.map((name) =>
-              pluginDisplayText(nameOf(name, name)),
-            ),
-            ...(plugin.accountRequest.previous && {
-              previous: {
-                ...plugin.accountRequest.previous,
-                ...(plugin.accountRequest.previous.publisher && {
-                  publisher: pluginDisplayText(plugin.accountRequest.previous.publisher),
-                }),
-              },
-            }),
-          },
-        }),
-      })),
-    },
+    catalog: query.data && displayPluginCatalog(query.data, nameOf),
     error: query.error,
     retry: query.refresh,
     isLoading: query.isPending,

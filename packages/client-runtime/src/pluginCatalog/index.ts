@@ -1,9 +1,8 @@
 import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import { visibleText } from "@t3tools/shared/displayText";
+import { normalizeSearchText } from "@t3tools/shared/searchRanking";
 import { parseUrl } from "@t3tools/shared/url";
-
-import { normalizeSearchText } from "~/lib/utils";
 
 /** T3 Code itself keeps the access its user gave this plugin on a Mac. */
 export const PEEKABOO_PLUGIN_ID = "t3/peekaboo";
@@ -25,11 +24,11 @@ export function isOfficialPlugin(catalog: PluginCatalog, plugin: PluginCatalogEn
 export function pluginLists(catalog: PluginCatalog, query: string) {
   const byTitle = (left: PluginCatalogEntry, right: PluginCatalogEntry) =>
     left.title.localeCompare(right.title);
-  const installed = catalog.plugins.filter((plugin) => plugin.installed).toSorted(byTitle);
+  const installed = catalog.plugins.filter((plugin) => plugin.installed).sort(byTitle);
   const installedIds = new Set(installed.map(({ pluginId }) => pluginId));
   const available = catalog.plugins
     .filter((plugin) => plugin.available && !installedIds.has(plugin.pluginId))
-    .toSorted(
+    .sort(
       (left, right) =>
         Number(isOfficialPlugin(catalog, right)) - Number(isOfficialPlugin(catalog, left)) ||
         byTitle(left, right),
@@ -82,6 +81,55 @@ function listedByDefault(catalog: PluginCatalog, rows: ReadonlyArray<PluginCatal
 
 /** Registry text must not hide anything, nor change the source or warning beside it. */
 export const pluginDisplayText = visibleText;
+
+/**
+ * The catalog as a client shows it. The server sends an unnamed account's ID, so `nameOf` gives the
+ * name the rest of the app uses.
+ */
+export function displayPluginCatalog(
+  catalog: PluginCatalog,
+  nameOf: (instanceId: string, name: string) => string,
+): PluginCatalog {
+  return {
+    ...catalog,
+    registries: catalog.registries.map((registry) => ({
+      ...registry,
+      name: pluginDisplayText(registry.name),
+    })),
+    plugins: catalog.plugins.map((plugin) => ({
+      ...plugin,
+      title: pluginDisplayText(plugin.title),
+      description: pluginDisplayText(plugin.description),
+      ...(plugin.publisher && { publisher: pluginDisplayText(plugin.publisher) }),
+      usedBy: plugin.usedBy.map(({ instanceId, name }) => ({
+        instanceId,
+        name: nameOf(instanceId, name),
+      })),
+      ...(plugin.accountRequest && {
+        accountRequest: {
+          ...plugin.accountRequest,
+          ...(plugin.accountRequest.publisher && {
+            publisher: pluginDisplayText(plugin.accountRequest.publisher),
+          }),
+          ...(plugin.accountRequest.registry && {
+            registry: pluginDisplayText(plugin.accountRequest.registry),
+          }),
+          accounts: plugin.accountRequest.accounts.map((name) =>
+            pluginDisplayText(nameOf(name, name)),
+          ),
+          ...(plugin.accountRequest.previous && {
+            previous: {
+              ...plugin.accountRequest.previous,
+              ...(plugin.accountRequest.previous.publisher && {
+                publisher: pluginDisplayText(plugin.accountRequest.previous.publisher),
+              }),
+            },
+          }),
+        },
+      }),
+    })),
+  };
+}
 
 /** Plugins whose code this window still runs although its server does not offer them any more. */
 export function leftoverPlugins(

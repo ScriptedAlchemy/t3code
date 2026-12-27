@@ -74,7 +74,7 @@ import {
   pluginHomepage,
   pluginOrigin,
   pluginReleaseMismatch,
-} from "./pluginCatalog.logic";
+} from "@t3tools/client-runtime/pluginCatalog";
 import {
   SettingsPageContainer,
   SettingsRow,
