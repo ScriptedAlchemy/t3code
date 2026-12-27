@@ -165,7 +165,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
-import { SettingsFilePill, useSettingsFileNotice } from "./SettingsFilePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
@@ -1439,7 +1438,6 @@ function ChatsContent() {
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
-  const settingsFileNotice = useSettingsFileNotice();
   // Only subscribe to the top safe area on iOS when rows could fit in one screen (shelf gap),
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
   const mightFitShelves =
@@ -1949,8 +1947,6 @@ function ChatsContent() {
           onDelete={handleBulkDelete}
           onClearanceChange={setNoticeClearance}
         />
-      ) : settingsFileNotice ? (
-        <SettingsFilePill notice={settingsFileNotice} onClearanceChange={setNoticeClearance} />
       ) : (
         <HostPressurePill
           onClearanceChange={setNoticeClearance}
