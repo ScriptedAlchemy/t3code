@@ -140,7 +140,6 @@ function textFromBlocks(
     if (typeof resource.text === "string") return resource.text;
     if (typeof resource.uri === "string") return resource.uri;
   }
-  // MCP SDKs stamp `_meta` with server info on every result; it is never the tool's output.
   const keys = Object.keys(value).filter(
     (key) => key !== "isError" && key !== "is_error" && key !== "_meta",
   );

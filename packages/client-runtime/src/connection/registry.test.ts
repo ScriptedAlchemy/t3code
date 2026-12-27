@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

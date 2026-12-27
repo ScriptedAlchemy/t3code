@@ -5,7 +5,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 

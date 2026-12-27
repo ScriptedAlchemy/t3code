@@ -10,14 +10,14 @@ import type { AuthClientMetadata, ServerAuthPolicy } from "@t3tools/contracts/au
 import {
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopServerExposureState,
+  type DesktopSshEnvironmentTarget,
   type DesktopUpdateState,
   type DesktopWslState,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts/ipc";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
 import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,

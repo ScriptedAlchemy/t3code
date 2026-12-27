@@ -1,4 +1,3 @@
-import { DesktopSshEnvironmentTargetSchema, type DesktopSshEnvironmentTarget } from "./ssh.ts";
 import * as Schema from "effect/Schema";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
@@ -412,6 +411,14 @@ export const DesktopEnvironmentBootstrapSchema = Schema.Struct({
   serverPid: Schema.optionalKey(Schema.Number),
   externallyManaged: Schema.optionalKey(Schema.Literal(true)),
 });
+
+export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
+  alias: Schema.String,
+  hostname: Schema.String,
+  username: Schema.NullOr(Schema.String),
+  port: Schema.NullOr(Schema.Number),
+});
+export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 
 export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);

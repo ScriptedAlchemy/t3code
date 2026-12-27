@@ -12,8 +12,9 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { OrchestrationV2Actor, OrchestrationV2CreationSource } from "./messageProvenance.ts";
 import {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestrationV2ThreadReference,
 } from "./orchestrationV2.ts";

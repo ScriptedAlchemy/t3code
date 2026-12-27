@@ -9,8 +9,6 @@ import type {
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
-} from "@t3tools/contracts/messageProvenance";
-import type {
   OrchestrationV2IdleCompaction,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
