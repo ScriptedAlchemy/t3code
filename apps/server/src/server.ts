@@ -874,13 +874,17 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  FeatureRuntime.layer.pipe(
-    Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
-    Layer.provide(layerIssueService),
-    Layer.provide(layerPullRequestService),
-    Layer.provide(ProjectionStoreV2.layer),
-    Layer.tap((context) =>
-      PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+  SkillsLibrary.layer.pipe(
+    Layer.provideMerge(
+      FeatureRuntime.layer.pipe(
+        Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
+        Layer.provide(layerIssueService),
+        Layer.provide(layerPullRequestService),
+        Layer.provide(ProjectionStoreV2.layer),
+        Layer.tap((context) =>
+          PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+        ),
+      ),
     ),
   ),
   AgentAwarenessRelay.layer,
@@ -972,7 +976,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(MilestoneHub.layer),
     Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
     Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
-    Layer.provideMerge(Layer.merge(SkillsLibrary.layer, PstackPack.layer)),
+    Layer.provideMerge(PstackPack.layer),
     Layer.provideMerge(
       ModelEvaluations.layer.pipe(
         Layer.provide(

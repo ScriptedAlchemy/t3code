@@ -57,6 +57,9 @@ import {
 import {
   FeatureServiceError,
   FeatureServiceInvocation,
+  featureServiceKey,
+  resolveFeatureService,
+  type FeatureServiceDefinition,
   FeatureServices,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
@@ -216,6 +219,13 @@ export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
+    /** For server-owned callers only. The plugin and service are fixed by the caller, never RPC input. */
+    readonly invokeEnvironmentService?: <I, O, E>(
+      pluginId: string,
+      localId: string,
+      definition: FeatureServiceDefinition<I, O, E>,
+      input: I,
+    ) => Effect.Effect<O, E | FeatureServiceError>;
     /** Declared by the selection, whether or not its code could load. */
     readonly distributionThreadPolicyDefault?: ThreadKindIdentity;
     /** The current catalog, then each one that replaces it when a slow plugin settles. */
@@ -1273,8 +1283,54 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         );
       }),
     );
+  const invokeEnvironmentService = Effect.fn("FeatureRuntime.invokeEnvironmentService")(function* <
+    I,
+    O,
+    E,
+  >(pluginId: string, localId: string, definition: FeatureServiceDefinition<I, O, E>, input: I) {
+    const provider = activations.get(pluginId)?.services.get(localId);
+    if (
+      !provider ||
+      definition.scope !== "environment" ||
+      definition.target !== "node" ||
+      featureServiceKey(provider.definition) !== featureServiceKey(definition)
+    )
+      return yield* new FeatureServiceError({ reason: "unavailable" });
+    const consumer = "@host";
+    const bindings = bindFeatureServices({
+      pluginId: consumer,
+      environmentId,
+      activations,
+      bindings: [
+        {
+          localId,
+          token: definition,
+          required: true,
+          matches: [pluginId],
+          cyclic: false,
+          provider: { pluginId, localId },
+        },
+      ],
+      isCurrent: () => published && !closed,
+    });
+    const binding = yield* resolveFeatureService(localId, definition).pipe(
+      Effect.provideService(FeatureServices, bindings),
+    );
+    if (binding.status === "absent")
+      return yield* new FeatureServiceError({ reason: "unavailable" });
+    return yield* binding.invoke(input).pipe(
+      Effect.provideService(FeatureServiceInvocation, {
+        scope: { type: "environment", environmentId },
+        principal: { runId: consumer },
+        pluginId: consumer,
+        consumerPluginId: consumer,
+      }),
+      Effect.scoped,
+    );
+  });
   return FeatureRuntime.of({
     ...dispatch,
+    invokeEnvironmentService,
     get catalog() {
       return SubscriptionRef.getUnsafe(catalog);
     },
