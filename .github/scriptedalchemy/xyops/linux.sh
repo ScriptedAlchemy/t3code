@@ -196,7 +196,14 @@ if gate test_web; then
 fi
 if gate test_server; then
   for shard in {1..8}; do
-    start "server-$shard" vp run --filter t3 test --shard "$shard/8" --pool.maxWorkers 1
+    # Some server fixtures use /tmp directly, including for their T3 data.
+    shard_tmp="$RUNNER_TEMP/server-$shard-tmp"
+    mkdir "$shard_tmp"
+    # shellcheck disable=SC2016
+    start "server-$shard" unshare --user --map-current-user --keep-caps --mount \
+      --propagation private --fork --kill-child \
+      bash -ec 'mount --bind "$1" /tmp; shift; export TMPDIR=/tmp; exec "$@"' bash "$shard_tmp" \
+      vp run --filter t3 test --shard "$shard/8" --pool.maxWorkers 1
   done
 fi
 if gate rust; then start rust rust; fi
