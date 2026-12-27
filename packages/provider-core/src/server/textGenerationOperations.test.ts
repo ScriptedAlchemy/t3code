@@ -61,6 +61,7 @@ it.effect("keeps structured intelligence available without allowing checkout inv
       .generateModelEvaluation({
         cwd: "/project",
         modelSelection,
+        rubric: "Evaluate this anonymous outcome.",
         packet: {
           scope: "turn",
           runOutcome: "completed",
@@ -110,6 +111,7 @@ it.effect("rejects a judge response whose evidence reference is not in the blind
       .generateModelEvaluation({
         cwd: "/isolated",
         modelSelection,
+        rubric: "Evaluate this anonymous outcome.",
         packet: {
           scope: "turn",
           runOutcome: "completed",

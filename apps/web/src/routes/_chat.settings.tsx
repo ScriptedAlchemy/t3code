@@ -64,25 +64,30 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
   const searchTarget = getSettingsSearchTargetScope(hash);
-  const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
+  const capability = searchTarget?.modelEvaluationsOnly
+    ? "modelEvaluations"
+    : searchTarget?.agentFeedbackOnly
+      ? "agentFeedback"
+      : null;
+  const capabilityAvailability = capability
     ? {
         eligibleEnvironmentIds: environments
           .filter(
             (environment) =>
               environment.connection.phase === "connected" &&
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+              environment.serverConfig?.environment.capabilities[capability] === true,
           )
           .map((environment) => environment.environmentId),
         isTargetAvailable:
           connectedEnvironments.length > 0 &&
           connectedEnvironments.every(
             (environment) =>
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+              environment.serverConfig?.environment.capabilities[capability] === true,
           ),
       }
     : null;
   const targetAvailability =
-    agentFeedbackAvailability ??
+    capabilityAvailability ??
     (searchTarget?.requiresThreadAutoSettlement
       ? getThreadAutoSettlementSearchAvailability(environments, scope)
       : null);

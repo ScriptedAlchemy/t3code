@@ -283,11 +283,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pstack`,
     msg({ context: "settings search keyword" })`skills library`,
     msg({ context: "settings search keyword" })`shared skills`,
-    msg({ context: "settings search keyword" })`blind model evaluations`,
-    msg({ context: "settings search keyword" })`judge`,
-    msg({ context: "settings search keyword" })`scores`,
-    msg({ context: "settings search keyword" })`guidance`,
-    msg({ context: "settings search keyword" })`orchestration`,
   ],
   SettingsLabs: [
     msg({ context: "settings search keyword" })`legacy`,

@@ -2,12 +2,30 @@ import { expect } from "e2e";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture owns a disposable HTTP listener.
 import * as NodeHttp from "node:http";
 
-import { test, WEB } from "./t3.ts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
+import { T3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "A connected model API can be selected as the evaluation judge",
   WEB,
   async ({ t3, app, screen }) => {
+    const config = await runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          return yield* client[WS_METHODS.serverGetConfig]({});
+        }),
+      ),
+    );
+    if (!config.environment.capabilities.modelEvaluations) {
+      await t3.open("/settings/plugins");
+      await expect(screen.getByRole("switch", "Pause plugin model use")).toBeVisible();
+      await expect(screen.getByRole("button", "Judge model", { exact: true })).toHaveCount(0);
+      await expect(screen.getByRole("switch", "Blind model evaluations")).toHaveCount(0);
+      return;
+    }
     const judged = Promise.withResolvers<string>();
     await using api = NodeHttp.createServer(async (request, response) => {
       response.setHeader("content-type", "application/json");
@@ -71,7 +89,7 @@ test(
     await screen.getByRole("button", "Connect", { exact: true }).tap();
     await screen.getByRole("button", "Done", { exact: true }).tap();
 
-    await app.open("/settings/labs");
+    await app.open("/settings/plugins");
     const judge = screen.getByRole("button", "Judge model", { exact: true });
     await expect(judge).toBeEnabled();
     await app.screenshot("judge-api-selection");
@@ -83,6 +101,7 @@ test(
     await expect(judge).toHaveText(/judge-fixture-model$/);
     const enabled = screen.getByRole("switch", "Blind model evaluations");
     await expect(enabled).toBeEnabled();
+    await expect(enabled).not.toBeChecked();
     await enabled.tap();
     await expect(enabled).toBeChecked();
 
@@ -94,7 +113,7 @@ test(
     });
     expect(JSON.parse(await judged.promise).model).toBe("judge-fixture-model");
 
-    await app.open("/settings/labs");
+    await app.open("/settings/plugins");
     await expect(judge).toHaveText(/judge-fixture-model$/);
     await expect(enabled).toBeChecked();
     await app.screenshot("judge-api-saved");
@@ -104,7 +123,19 @@ test(
     await expect(
       screen.getByText("The fixture judge received the task evidence.", { exact: true }),
     ).toBeVisible();
+    await expect(
+      screen.getByText("No plugin on your connected environments calls a model in the background."),
+    ).toHaveCount(0);
     await app.screenshot("judge-api-evaluation");
+    const pause = screen.getByRole("switch", "Pause plugin model use");
+    const paused = screen.getByText("Paused by the switch above.", { exact: true });
+    await pause.tap();
+    await expect(pause).toBeChecked();
+    await expect(paused.first()).toBeVisible();
+    await expect(enabled).toBeChecked();
+    await pause.tap();
+    await expect(paused).toHaveCount(0);
+    await expect(enabled).toBeChecked();
     await screen.getByRole("button", "Use default", { exact: true }).tap();
     await expect(judge).toHaveText(/gpt-6-luna$/);
   },

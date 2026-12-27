@@ -100,6 +100,7 @@ const evaluationInput = {
   modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "composer-2", [
     { id: "fastMode", value: false },
   ]),
+  rubric: "Evaluate this anonymous outcome.",
   packet: {
     scope: "turn" as const,
     runOutcome: "completed" as const,

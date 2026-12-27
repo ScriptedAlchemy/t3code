@@ -1,6 +1,7 @@
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
 import * as PstackFeatureHost from "./pstack/PstackFeatureHost.ts";
 import * as PstackPack from "./pstack/PstackPack.ts";
+import * as EvaluationPlugin from "./modelEvaluations/EvaluationPlugin.ts";
 import * as ModelEvaluationSubagentRefresh from "./modelEvaluations/ModelEvaluationSubagentRefresh.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
@@ -694,6 +695,7 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 );
 
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(EvaluationPlugin.layer),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(layerServerSettings),
 );
@@ -874,6 +876,7 @@ const layerServerRestart = Layer.effect(
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   FeatureRuntime.layer.pipe(
+    Layer.provide(EvaluationPlugin.layer),
     Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
     Layer.provide(layerIssueService),
     Layer.provide(layerPullRequestService),
@@ -974,6 +977,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(Layer.merge(SkillsLibrary.layer, PstackPack.layer)),
     Layer.provideMerge(
       ModelEvaluations.layer.pipe(
+        Layer.provide(EvaluationPlugin.layer),
         Layer.provide(
           Layer.mergeAll(ProjectionStoreV2.layer, TextGeneration.layer, EffectOutboxV2.layer),
         ),

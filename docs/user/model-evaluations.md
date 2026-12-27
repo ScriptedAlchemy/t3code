@@ -1,5 +1,14 @@
 # Model evaluations
 
+Install **Blind model evaluations** under **Settings → Plugins** on the environment that runs your
+agents. Restart that server and reload your clients. If you used the built-in evaluator, the plugin
+uses your saved opt-in, judge choice, and project scores. Removing the plugin stops new scores
+without deleting history. Disable evaluations before uninstalling if you want them to stay off on
+reinstall.
+
+**Pause plugin model use** stops new judge calls, including queued evaluations. Your saved
+scores and judge choice remain available. Turn the pause off to evaluate future tasks.
+
 Open **Settings → Plugins → Model evaluations** and enable **Blind model evaluations** for the
 environment where your agents run. It starts off because evaluating a task uses an additional
 model call. Use **Judge model** to select the provider and model that scores tasks, independently
