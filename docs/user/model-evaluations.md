@@ -6,6 +6,27 @@ uses your saved opt-in, judge choice, and project scores. Removing the plugin st
 without deleting history. Disable evaluations before uninstalling if you want them to stay off on
 reinstall.
 
+## If scoring stopped after an update
+
+Evaluations used to be built in and now need the plugin. If you had them on, your opt-in, judge
+choice and scores are kept, but new tasks are not scored until the plugin is installed and enabled.
+`t3 doctor` and `t3 update` tell you when it is missing, disabled or cannot run.
+
+- **Not installed:** install it in **Settings → Plugins**, or run
+  `t3 plugins get t3/model-evaluations` on the machine that runs your agents. Then restart T3 Code.
+- **Disabled:** enable it in **Settings → Plugins**, then restart T3 Code. `t3 plugins get` installs
+  or updates the plugin but does not enable one you disabled.
+- **Installed but cannot run:** `t3 plugins list` shows the reason.
+
+Your saved opt-in applies as soon as T3 Code restarts, so calls to your judge model can start right
+away. To prevent them, turn on **Pause plugin model use** in **Settings → Plugins** before you
+restart.
+
+T3 Code does not go back through every task that finished while the plugin was off. Some earlier
+tasks can still be scored after the restart, such as one that was waiting for delegated work.
+
+## Pause or set up evaluations
+
 **Pause plugin model use** stops new judge calls, including queued evaluations. Your saved
 scores and judge choice remain available. Turn the pause off to evaluate future tasks.
 
