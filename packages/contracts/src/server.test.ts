@@ -959,7 +959,7 @@ describe("sparse ServerSettings wire encoding", () => {
     const future = {
       ...known,
       pluginId: "example/future",
-      operations: [{ localId: "context", version: "2", scope: "environment", access: "read" }],
+      operations: [{ localId: "context", version: "2", scope: "a later scope", access: "read" }],
     };
     for (const type of ["snapshot", "compactSnapshot"] as const) {
       const event = decodeServerConfigStreamEvent({
