@@ -327,7 +327,6 @@
     "./pluginCatalog/screens": "./src/pluginCatalog/screens.ts",
     "./externalHistory": "./src/externalHistory/index.ts",
     "./projectCode": "./src/projectCode/index.ts",
-    "./composerModelMentions": "./src/composerModelMentions.ts",
     "./provider-plugins": "./src/providerPlugins.ts",
     "./state/pluginPreviews": "./src/state/pluginPreviews.ts",
     "./preview/plugin-preview-image": "./src/preview/pluginPreviewImage.ts",
