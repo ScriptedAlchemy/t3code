@@ -180,7 +180,12 @@ export const hostAssignmentKey = (
 const isPreviewTabId = Schema.is(PreviewTabId);
 const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
 
-const readResultTabId = (result: unknown): PreviewTabId | null | undefined => {
+export const readResultTabId = (
+  operation: PreviewAutomationOperation,
+  result: unknown,
+): PreviewTabId | null | undefined => {
+  // Page scripts may return arbitrary objects, including tabId; only their request selects a tab.
+  if (operation === "evaluate") return undefined;
   if (typeof result !== "object" || result === null || !("tabId" in result)) return undefined;
   const tabId = result.tabId;
   return tabId === null || isPreviewTabId(tabId) ? tabId : undefined;
@@ -748,8 +753,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       }),
     );
     if (input.updateCurrentTab === false) return result;
-    // Page scripts may return arbitrary objects, including tabId; only their request selects a tab.
-    const responseTabId = input.operation === "evaluate" ? undefined : readResultTabId(result);
+    const responseTabId = readResultTabId(input.operation, result);
     const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
     if (
       requestContext.tabId !== undefined &&
