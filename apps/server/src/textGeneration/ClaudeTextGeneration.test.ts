@@ -364,6 +364,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             instanceId: ProviderInstanceId.make("claudeAgent"),
             model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
           },
+          rubric: "Evaluate this anonymous outcome.",
           packet: {
             scope: "turn",
             runOutcome: "completed",

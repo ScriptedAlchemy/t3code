@@ -230,6 +230,7 @@ const DEFAULT_COMMIT_MESSAGE_INPUT = {
 const DEFAULT_EVALUATION_INPUT = {
   cwd: "/isolated-evaluator",
   modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+  rubric: "Evaluate this anonymous outcome.",
   packet: {
     scope: "turn" as const,
     runOutcome: "completed" as const,

@@ -39,12 +39,13 @@ import {
   settleSavedSend,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { useUiCompositionValue } from "../../federation/uiComposition";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { newMessageId, randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSession } from "../../state/session";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
-import type { SendDelivery } from "../../composerDraftVersions";
+import { draftHistory, type SendDelivery } from "../../composerDraftVersions";
 
 /** How long a message waits for a connection and an answer before it comes back regardless. */
 const ASK_TIMEOUT_MS = 5_000;
@@ -206,8 +207,12 @@ export function beginSavedSend(
 ): void {
   const { runtimeMode, interactionMode, modelSelection } = settings;
   const id = savedSendId({ deliveries });
-  const ended = new Promise<void>((resolve) => ends.set(id, resolve));
-  locks?.request(lockName(id), { mode: "shared" }, () => ended).catch(() => {});
+  const provider = draftHistory();
+  if (provider) ends.set(id, provider.beginSend(id));
+  else {
+    const ended = new Promise<void>((resolve) => ends.set(id, resolve));
+    locks?.request(lockName(id), { mode: "shared" }, () => ended).catch(() => {});
+  }
   useComposerDraftStore.getState().clearComposerContent(target, {
     savedSend: {
       kind,
@@ -287,6 +292,7 @@ export function openStartedThread(draftId: DraftId, thread: ScopedThreadRef): vo
  * even once they are back in the composer.
  */
 export function useSavedSends(target: ComposerThreadTarget, environmentId: EnvironmentId): void {
+  const provider = useUiCompositionValue((state) => state.draftHistory);
   const draftId = typeof target === "string" ? target : null;
   const threadId = typeof target === "string" ? null : target.threadId;
   // Not the messages: one that another window sends again has to be asked about again.
@@ -348,6 +354,30 @@ export function useSavedSends(target: ComposerThreadTarget, environmentId: Envir
       signal.addEventListener("abort", stop);
     };
     const check = async (attempt: string) => {
+      if (provider) {
+        let send = find(attempt);
+        return provider.recoverSend({
+          signal,
+          timeout: ASK_TIMEOUT_MS,
+          wait: () => (send ? provider.sendingEnds(savedSendId(send), signal) : Promise.resolve()),
+          refresh: () => {
+            draftSync.sync();
+            send = find(attempt);
+            return Boolean(send);
+          },
+          watch: () => {
+            if (send?.kind === "thread" && typeof ref !== "string") {
+              watchThread(ref, attempt, send.deliveries[0]);
+            }
+          },
+          ask:
+            session === null
+              ? null
+              : async () =>
+                  (await askAboutDelivery(environmentId, send!.deliveries[0])) === "arrived",
+          settle: (arrived) => settle(attempt, arrived),
+        });
+      }
       const waiting = find(attempt);
       if (waiting) await sendingEnds(savedSendId(waiting), signal);
       // Another window may have settled it before the news of it got here, or during a send here.
@@ -366,5 +396,5 @@ export function useSavedSends(target: ComposerThreadTarget, environmentId: Envir
     };
     for (const attempt of attempts ? attempts.split(" ") : []) check(attempt).catch(() => {});
     return () => stopped.abort();
-  }, [environmentId, draftId, threadId, attempts, session]);
+  }, [environmentId, draftId, threadId, attempts, session, provider]);
 }

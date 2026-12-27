@@ -97,6 +97,7 @@ const make = (
 const evaluationInput = {
   cwd: "/empty-evaluator-directory",
   modelSelection: { instanceId: selected, model: "chosen-model" },
+  rubric: "Evaluate this anonymous outcome.",
   packet: {
     scope: "turn" as const,
     runOutcome: "completed" as const,

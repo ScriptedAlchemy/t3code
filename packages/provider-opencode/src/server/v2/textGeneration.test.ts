@@ -131,6 +131,7 @@ const evaluationInput = {
     model: "openai/gpt-5",
     options: [{ id: "variant", value: "high" }],
   },
+  rubric: "Evaluate this anonymous outcome.",
   packet: {
     scope: "turn" as const,
     runOutcome: "completed" as const,

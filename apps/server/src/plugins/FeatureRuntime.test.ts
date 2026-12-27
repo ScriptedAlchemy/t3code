@@ -57,6 +57,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import migrateFeatureState from "../persistence/FederationMigrations/134_FeaturePluginState.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistry.ts";
+import * as EvaluationPlugin from "../modelEvaluations/EvaluationPlugin.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
@@ -372,6 +373,42 @@ describe("feature activation and operations", () => {
         expect(loaded).toBe(false);
         expect(yield* stateStore.inspect(namespace)).toBeNull();
       }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
+  );
+
+  it.effect("binds blind evaluation only while its declared plugin is active", () =>
+    Effect.gen(function* () {
+      const evaluation = {
+        ...release,
+        format: 29,
+        pluginId: "t3/model-evaluations",
+        operations: [],
+        contributions: [],
+        artifacts: { node: release.artifacts.node },
+        modelEvaluation: "1",
+      } satisfies FeaturePluginRelease;
+      const layer = fixture({
+        selected: { format: 1, plugins: [{ enabled: true, release: evaluation }] },
+        load: () =>
+          Promise.resolve({
+            featurePlugin: {
+              ...evaluation,
+              target: "node",
+              modelEvaluation: {
+                rubric: "Score this task",
+                rubricVersion: "1",
+                summarize: () => [],
+              },
+              activate: Effect.succeed([]),
+            },
+          }),
+      }).pipe(Layer.provideMerge(EvaluationPlugin.layer));
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const context = yield* Layer.buildWithScope(layer, scope);
+      const plugin = Context.get(context, EvaluationPlugin.EvaluationPlugin);
+      expect(plugin.current()?.rubric).toBe("Score this task");
+      yield* Scope.close(scope, Exit.void);
+      expect(plugin.current()).toBeUndefined();
+    }),
   );
 
   it.effect("registers a release's thread kinds for its activation's lifetime", () =>

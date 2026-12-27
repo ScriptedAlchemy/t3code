@@ -7,11 +7,11 @@ import { runMigrations } from "../Migrations.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 
-layer("102_ThreadItemCounts", (it) => {
+layer("125_ThreadItemCounts", (it) => {
   it.effect("matches a recount of items without a run or with an existing run", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 101 });
+      yield* runMigrations({ toMigrationInclusive: 124 });
       const upsertItem = (id: string, threadId: string, runId: string | null) => sql`
         INSERT INTO orchestration_v2_projection_turn_items (
           turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
@@ -58,7 +58,9 @@ layer("102_ThreadItemCounts", (it) => {
       yield* upsertItem("runless", "thread-1", null);
       yield* upsertItem("run-1:a", "thread-1", "run-1");
       yield* upsertItem("late:a", "thread-1", "run-late");
-      yield* runMigrations();
+      assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 125 }), [
+        [125, "ThreadItemCounts"],
+      ]);
       yield* assertTotals([["thread-1", 2]]);
 
       yield* upsertItem("run-1:b", "thread-1", "run-1");

@@ -189,6 +189,8 @@ describe("searchSettings", () => {
       "days-before-auto-settle",
       "linked-environments",
       "agent-feedback",
+      "blind-model-evaluations",
+      "model-evaluation-judge",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
@@ -204,7 +206,7 @@ describe("searchSettings", () => {
   });
 
   it("opens Labs search results under All environments", () => {
-    const labsItems = filterAvailableSettingsSearchItems({
+    const items = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: true,
       hasEnvironment: true,
       hasProviderSettingsEnvironment: true,
@@ -215,10 +217,16 @@ describe("searchSettings", () => {
       managedTunnelActive: true,
       hasPeerLinkHost: true,
       hasFastWorktreeCheckoutEnvironment: true,
+      hasModelEvaluationsEnvironment: true,
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
-    }).filter((item) => item.to === "/settings/labs");
+    });
+    for (const id of ["blind-model-evaluations", "model-evaluation-judge"]) {
+      expect(items.find((item) => item.id === id)?.to).toBe("/settings/plugins");
+      expect(getSettingsSearchTargetScope(id)?.modelEvaluationsOnly).toBe(true);
+    }
+    const labsItems = items.filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems
       .filter(

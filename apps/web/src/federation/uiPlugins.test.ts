@@ -8,13 +8,20 @@ import {
   resolveFeatureService,
 } from "@t3tools/plugin-api/feature-services";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
-import type { ComposerIntent } from "@t3tools/plugin-api/ui";
+import type { ComposerDraftHistory, ComposerIntent } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { it as effectIt } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";
 
+import {
+  draftHistory,
+  readDraftVersions,
+  saveDraftVersion,
+  type DraftVersionStorage,
+} from "../composerDraftVersions";
+import { createMemoryStorage } from "../lib/storage";
 import { getUiComposition, getWebServiceContainer } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
 
@@ -71,6 +78,65 @@ const intent: ComposerIntent = {
 };
 
 describe("UI release startup", () => {
+  it("keeps concurrent edits across draft provider activation and disposal", async () => {
+    const storage = createMemoryStorage() as DraftVersionStorage;
+    const selected: UiPluginRelease = {
+      ...release,
+      contributions: [{ kind: "composer.drafts", localId: "history", order: 0 }],
+    };
+    const ready = Promise.withResolvers<void>();
+    const unused = () => {
+      throw new Error("unexpected operation");
+    };
+    const remote = {
+      beginSend: unused,
+      sendingEnds: unused,
+      recoverSend: unused,
+      rewindCards: unused,
+      rewindActions: unused,
+      inStore: unused,
+      importDrafts: unused,
+      markDraftsErased: unused,
+      readErasedMarks: unused,
+      visibleDraftVersions: unused,
+      nextStep: unused,
+      versionToOffer: unused,
+      removeDraftVersion: unused,
+      readDraftVersions: unused,
+      saveDraftVersion: (target, _validate, input) => {
+        const version = { ...input, id: "remote", savedAt: 2, startedAt: 2, replaces: [] };
+        target.setItem("t3code:composer-draft:v1:remote", JSON.stringify(version));
+        return version;
+      },
+    } satisfies ComposerDraftHistory;
+    const loading = initializeFederatedUiPlugins(selection(selected), async () => {
+      await ready.promise;
+      return {
+        uiPlugin: {
+          ...moduleFor(selected).uiPlugin,
+          contributions: [{ localId: "history", kind: "composer.drafts", history: remote }],
+        },
+      };
+    });
+    expect(draftHistory()).toBeNull();
+    saveDraftVersion(storage, { draftKey: "thread", content: "before activation", after: [] });
+    ready.resolve();
+    const loaded = await loading;
+    try {
+      expect(
+        saveDraftVersion(storage, { draftKey: "thread", content: "other tab", after: [] }).id,
+      ).toBe("remote");
+    } finally {
+      loaded.dispose();
+    }
+    expect(draftHistory()).toBeNull();
+    expect(
+      readDraftVersions(storage)
+        .map((version) => version.content)
+        .sort(),
+    ).toEqual(["before activation", "other tab"]);
+  });
+
   it("refuses feature-only contribution kinds before evaluating a UI-only remote", async () => {
     const loader = rs.fn(async () => moduleFor());
     await expect(

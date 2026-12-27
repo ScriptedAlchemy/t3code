@@ -4,6 +4,10 @@ import type {
   ExternalHistoryResponse,
 } from "@t3tools/contracts/externalHistory";
 import type { ProviderNativeHistory } from "@t3tools/provider-core/server/nativeHistory";
+import type {
+  ModelEvaluationGuidance,
+  ModelEvaluationRecord,
+} from "@t3tools/contracts/modelEvaluation";
 import type { PluginPreviewError } from "@t3tools/contracts/pluginPreview";
 import {
   FeatureOperationDeclaration,
@@ -243,8 +247,21 @@ export interface HistorySearch {
   ) => Effect.Effect<HistoryPage, HistoryFailure>;
 }
 
+const Evaluation = Schema.Struct({
+  rubricVersion: Schema.NonEmptyString.check(Schema.isMaxLength(64)),
+  rubric: Schema.NonEmptyString.check(Schema.isMaxLength(16_384)),
+  summarize: Schema.declare(
+    (
+      value,
+    ): value is (records: readonly ModelEvaluationRecord[]) => readonly ModelEvaluationGuidance[] =>
+      Predicate.isFunction(value),
+  ),
+});
+export type FeatureModelEvaluation = typeof Evaluation.Type;
+
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
+  readonly modelEvaluation?: FeatureModelEvaluation;
   /** Convert host-supplied legacy settings to local role IDs. Undefined leaves the import pending. */
   readonly parseLegacyModels?: (
     text: string,
@@ -296,6 +313,7 @@ const ServerFeatureModule = Schema.Struct({
     releaseId: ProviderPluginRelease.fields.releaseId,
     hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
+    modelEvaluation: Schema.optionalKey(Evaluation),
     parseLegacyModels: Schema.optionalKey(
       Schema.declare((value): value is NonNullable<ServerFeaturePlugin["parseLegacyModels"]> =>
         Predicate.isFunction(value),
@@ -367,6 +385,8 @@ export function validateServerFeaturePluginIdentity(
   if ((release.historySearch !== undefined) !== (featurePlugin.historySearch !== undefined)) {
     throw new Error("Feature history search does not match its declaration.");
   }
+  if ((release.modelEvaluation !== undefined) !== (featurePlugin.modelEvaluation !== undefined))
+    throw new Error("The feature exported a different model evaluation capability.");
   if (release.state === undefined && state !== undefined) {
     throw new Error("A stateless release exported an undeclared state implementation.");
   }

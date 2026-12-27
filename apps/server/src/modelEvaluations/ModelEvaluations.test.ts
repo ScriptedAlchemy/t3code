@@ -11,7 +11,10 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
-import type { ModelEvaluationVerdict } from "@t3tools/contracts/modelEvaluation";
+import type {
+  ModelEvaluationVerdict,
+  ModelEvaluationRecord,
+} from "@t3tools/contracts/modelEvaluation";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2AppThread,
@@ -22,6 +25,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ServerProvider } from "@t3tools/contracts/server";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -40,6 +44,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as EvaluationPlugin from "./EvaluationPlugin.ts";
 import * as ModelEvaluations from "./ModelEvaluations.ts";
 
 type Generate = TextGeneration.TextGeneration["Service"]["generateModelEvaluation"];
@@ -60,6 +65,21 @@ const makeLayer = (
   readProviders: Effect.Effect<ReadonlyArray<ServerProvider>> = Effect.succeed(published),
 ) =>
   ModelEvaluations.layer.pipe(
+    Layer.provideMerge(
+      EvaluationPlugin.layer.pipe(
+        Layer.tap((context) =>
+          Effect.sync(() => {
+            const plugin = Context.get(context, EvaluationPlugin.EvaluationPlugin);
+            const policy = {
+              rubric: "Test scoring instructions",
+              rubricVersion: "1",
+              summarize: () => [],
+            };
+            plugin.bind(() => policy);
+          }),
+        ),
+      ),
+    ),
     Layer.provide(Layer.mock(TextGeneration.TextGeneration)({ generateModelEvaluation: generate })),
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -338,11 +358,26 @@ it.effect(
       assert.equal(report.records.length, 1);
       assert.equal(report.records[0]?.status, "scored");
       assert.deepEqual(report.records[0]?.modelSelection, modelSelection);
-      assert.equal(report.guidance[0]?.sampleCount, 1);
-      assert.equal(report.guidance[0]?.scoreCounts.verification, 0);
-      assert.equal(report.guidance[0]?.meanScores.verification, null);
-      assert.equal(report.guidance[0]?.confidence, "provisional");
-      assert.equal(report.guidance[0]?.promptChars.min, seeded.messages[0]!.text.length);
+      assert.equal(sent.rubric, "Test scoring instructions");
+      assert.equal(report.records[0]?.rubricVersion, "1");
+      const plugin = yield* EvaluationPlugin.EvaluationPlugin;
+      const broken = {
+        ...plugin.current()!,
+        summarize: () => {
+          throw new Error("Plugin failed");
+        },
+      };
+      plugin.bind(() => broken);
+      assert.deepEqual((yield* service.list(scope)).records, report.records);
+      plugin.bind(() => undefined);
+      const history = yield* service.list(scope);
+      assert.isFalse(history.enabled);
+      assert.deepEqual(history.records, report.records);
+      const thread = ThreadId.make("absent-thread");
+      const run = RunId.make("absent-run");
+      yield* seed({ thread, run });
+      yield* service.evaluateRun({ threadId: thread, runId: run, runOutcome: "completed" });
+      assert.equal(calls.length, 1);
     }).pipe(
       Effect.provide(
         makeLayer((request) => {
@@ -375,10 +410,6 @@ it.effect.each([
         : kind === "abstention"
           ? "insufficient_evidence"
           : "failed",
-    );
-    assert.equal(
-      report.guidance.reduce((sum, group) => sum + group.sampleCount, 0),
-      0,
     );
     if (kind !== "abstention") assert.isNull(record.verdict);
     if (
@@ -444,7 +475,86 @@ it.effect.each([
   ),
 );
 
-it.effect.each(["clear", "disable", "edit", "move"] as const)(
+it.effect(
+  "pausing plugin calls blocks new and queued evaluations without clearing scores or consent",
+  () => {
+    let calls = 0;
+    return Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const service = yield* ModelEvaluations.ModelEvaluations;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* seed();
+      yield* service.evaluateRun(input);
+      const history = yield* service.list(scope);
+      assert.equal(history.records.length, 1);
+
+      const queued = {
+        ...input,
+        threadId: ThreadId.make("queued-thread"),
+        runId: RunId.make("queued-run"),
+      };
+      yield* seed({ thread: queued.threadId, run: queued.runId });
+      yield* service.enqueueRun(queued);
+      assert.isTrue(
+        Option.isSome(yield* outbox.get("effect:model-evaluation.generate:queued-run")),
+      );
+      yield* settings.updateSettings({ pausePluginGeneration: true });
+      yield* service.enqueueRun(input);
+      assert.isTrue(Option.isNone(yield* outbox.get(`effect:model-evaluation.generate:${runId}`)));
+      yield* service.evaluateRun(queued);
+      assert.equal(calls, 1);
+      assert.deepEqual(yield* service.list(scope), history);
+
+      yield* settings.updateSettings({ pausePluginGeneration: false });
+      yield* service.evaluateRun(queued);
+      assert.equal(calls, 2);
+      assert.equal((yield* service.list(scope)).records.length, 2);
+    }).pipe(
+      Effect.provide(
+        makeLayer((request) => {
+          calls++;
+          return Effect.succeed(verdict(request.packet));
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "a pause during judge setup prevents dispatch without recording a failed evaluation",
+  () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let sent = false;
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const service = yield* ModelEvaluations.ModelEvaluations;
+        yield* seed();
+        const running = yield* Effect.forkChild(service.evaluateRun(input));
+        yield* Deferred.await(ready);
+        yield* settings.updateSettings({ pausePluginGeneration: true });
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(running);
+        assert.isFalse(sent);
+        assert.deepEqual((yield* service.list(scope)).records, []);
+      }).pipe(
+        Effect.provide(
+          makeLayer((request) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(ready, undefined);
+              yield* Deferred.await(resume);
+              yield* request.beforeDispatch ?? Effect.void;
+              sent = true;
+              return verdict(request.packet);
+            }),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect.each(["clear", "disable", "pause", "uninstall", "edit", "move"] as const)(
   "does not publish a judge result after %s while it was running",
   (action) =>
     Effect.gen(function* () {
@@ -456,6 +566,12 @@ it.effect.each(["clear", "disable", "edit", "move"] as const)(
         const running = yield* service.evaluateRun(input).pipe(Effect.forkScoped);
         yield* Deferred.await(entered);
         if (action === "clear") yield* service.clear(scope);
+        else if (action === "uninstall")
+          (yield* EvaluationPlugin.EvaluationPlugin).bind(() => undefined);
+        else if (action === "pause")
+          yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+            pausePluginGeneration: true,
+          });
         else if (action === "disable")
           yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
             enableModelEvaluations: false,
@@ -560,85 +676,22 @@ it.effect(
         occurredAt: at,
         payload: { ...other.runs[0]!, status: "rolled_back" },
       });
-      assert.deepEqual((yield* service.list({ projectId: otherProject })).guidance, []);
+      assert.deepEqual((yield* service.list({ projectId: otherProject })).records, []);
     }).pipe(Effect.provide(makeLayer((request) => Effect.succeed(verdict(request.packet))))),
 );
 
-it.effect(
-  "pools latency and capacity options, and keeps behavior, effort, judges, scope, and observed scores separate",
-  () =>
-    Effect.gen(function* () {
-      const service = yield* ModelEvaluations.ModelEvaluations;
-      const settings = yield* ServerSettings.ServerSettingsService;
-      const cases: ReadonlyArray<{
-        readonly options: NonNullable<ModelSelection["options"]>;
-        readonly subagent?: boolean;
-        readonly switchJudge?: boolean;
-      }> = [
-        { options: [] },
-        { options: [{ id: "fastMode", value: true }] },
-        { options: [{ id: "fastMode", value: false }] },
-        { options: [{ id: "serviceTier", value: "priority" }] },
-        { options: [{ id: "contextWindow", value: "1m" }] },
-        { options: [{ id: "ultracode", value: true }] },
-        { options: [{ id: "effort", value: "high" }] },
-        { options: [{ id: "effort", value: "low" }] },
-        { options: [{ id: "reasoningEffort", value: "high" }] },
-        { options: [{ id: "reasoning_effort", value: "medium" }] },
-        { options: [{ id: "thinking", value: true }] },
-        { options: [{ id: "thinking", value: false }] },
-        { options: [{ id: "thinking_level", value: "high" }] },
-        { options: [{ id: "agent", value: "plan" }] },
-        { options: [{ id: "mode", value: "architect" }] },
-        { options: [], switchJudge: true },
-        { options: [], subagent: true },
-      ];
-      for (const [index, entry] of cases.entries()) {
-        const id = RunId.make(`group-run-${index}`);
-        const thread = ThreadId.make(`group-thread-${index}`);
-        if (entry.switchJudge)
-          yield* settings.updateSettings({
-            modelEvaluationModelSelection: {
-              instanceId: ProviderInstanceId.make("codex"),
-              model: "another-judge",
-            },
-          });
-        yield* seed({
-          thread,
-          run: id,
-          ...(entry.subagent ? { subagent: true } : {}),
-          model: { ...modelSelection, options: entry.options },
-        });
-        yield* service.evaluateRun({ threadId: thread, runId: id, runOutcome: "completed" });
-      }
-      const report = yield* service.list(scope);
-      const groupsWith = (id: string) =>
-        report.guidance.filter((group) =>
-          (group.modelSelection.options ?? []).some((option) => option.id === id),
-        );
-      assert.equal(report.guidance.length, 12);
-      const learned = report.guidance.find((group) => group.sampleCount === 6)!;
-      assert.deepEqual(learned.modelSelection, modelSelection);
-      assert.equal(learned.confidence, "observed");
-      assert.equal(learned.meanScores.taskCompletion, 3);
-      assert.equal(learned.scoreCounts.taskCompletion, 6);
-      assert.equal(learned.scoreCounts.verification, 0);
-      assert.equal(learned.strengths.length, 1);
-      assert.equal(learned.scope, "turn");
-      assert.equal(groupsWith("effort").length, 2);
-      assert.equal(groupsWith("reasoningEffort").length, 1);
-      assert.equal(groupsWith("reasoning_effort").length, 1);
-      assert.equal(groupsWith("thinking").length, 2);
-      assert.equal(groupsWith("thinking_level").length, 1);
-      assert.equal(groupsWith("agent").length, 1);
-      assert.equal(groupsWith("mode").length, 1);
-      assert.equal(report.guidance.filter((group) => group.scope === "subagent").length, 1);
-      yield* settings.updateSettings({ enableModelEvaluations: false });
-      assert.deepEqual(yield* service.guidance(scope), []);
-      assert.equal((yield* service.list(scope)).records.length, cases.length);
-      yield* TestClock.adjust("91 days");
-      assert.deepEqual((yield* service.list(scope)).guidance, []);
-    }).pipe(Effect.provide(makeLayer((request) => Effect.succeed(verdict(request.packet))))),
+it.effect("keeps history when disabled and expires observations after 90 days", () =>
+  Effect.gen(function* () {
+    const service = yield* ModelEvaluations.ModelEvaluations;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* seed();
+    yield* service.evaluateRun(input);
+    yield* settings.updateSettings({ enableModelEvaluations: false });
+    assert.deepEqual(yield* service.guidance(scope), []);
+    assert.equal((yield* service.list(scope)).records.length, 1);
+    yield* TestClock.adjust("91 days");
+    assert.deepEqual((yield* service.list(scope)).records, []);
+  }).pipe(Effect.provide(makeLayer((request) => Effect.succeed(verdict(request.packet))))),
 );
 
 it.effect.each([false, true])(
@@ -760,7 +813,6 @@ it.effect.each(["default", "mixed"] as const)(
       yield* service.evaluateRun(input);
       assert.deepEqual(calls, []);
       assert.equal((yield* service.list(scope)).records[0]?.status, "skipped");
-      assert.deepEqual((yield* service.list(scope)).guidance, []);
     }).pipe(
       Effect.provide(
         makeLayer((request) => {
@@ -834,23 +886,24 @@ it.effect(
 it.effect("retrieves requested model guidance before applying the group limit", () =>
   Effect.gen(function* () {
     const service = yield* ModelEvaluations.ModelEvaluations;
-    for (let index = 0; index < 21; index++) {
-      const thread = ThreadId.make(`limited-thread-${index}`);
-      const id = RunId.make(`limited-run-${index}`);
-      yield* seed({ thread, run: id, model: { instanceId, model: `model-${index}` } });
-      yield* service.evaluateRun({ threadId: thread, runId: id, runOutcome: "completed" });
-    }
-    const report = yield* service.list(scope);
-    assert.equal(report.guidance.length, 20);
-    const omitted = report.records.find(
-      (record) =>
-        !report.guidance.some(
-          (group) => group.modelSelection.model === record.modelSelection.model,
-        ),
-    )!;
-    const selected = yield* service.guidance({ projectId, models: [omitted.modelSelection] });
-    assert.equal(selected.length, 1);
-    assert.equal(selected[0]?.modelSelection.model, omitted.modelSelection.model);
+    const models: string[] = [];
+    const plugin = yield* EvaluationPlugin.EvaluationPlugin;
+    const policy = {
+      ...plugin.current()!,
+      summarize: (records: readonly ModelEvaluationRecord[]) => {
+        models.push(...records.map((record) => record.modelSelection.model));
+        return [];
+      },
+    };
+    plugin.bind(() => policy);
+    yield* seed();
+    yield* service.evaluateRun(input);
+    const thread = ThreadId.make("other-thread");
+    const run = RunId.make("other-run");
+    yield* seed({ thread, run, model: { instanceId, model: "another" } });
+    yield* service.evaluateRun({ threadId: thread, runId: run, runOutcome: "completed" });
+    yield* service.guidance({ projectId, models: [modelSelection] });
+    assert.deepEqual(models, [modelSelection.model]);
   }).pipe(Effect.provide(makeLayer((request) => Effect.succeed(verdict(request.packet))))),
 );
 
@@ -874,7 +927,6 @@ it.effect(
       const report = yield* service.list(scope);
       assert.equal(report.records[0]?.status, "skipped");
       assert.include(report.records[0]!.reason!, "checkpoint");
-      assert.deepEqual(report.guidance, []);
     }).pipe(
       Effect.provide(
         makeLayer((request) => {
@@ -886,83 +938,15 @@ it.effect(
   },
 );
 
-it.effect("ranks scored guidance ahead of newer single samples and drops unscored groups", () => {
-  let calls = 0;
-  return Effect.gen(function* () {
-    const service = yield* ModelEvaluations.ModelEvaluations;
-    const rich = { instanceId, model: "rich-model" };
-    for (let index = 0; index < 5; index++) {
-      const thread = ThreadId.make(`rich-thread-${index}`);
-      const id = RunId.make(`rich-run-${index}`);
-      yield* seed({ thread, run: id, model: rich });
-      yield* service.evaluateRun({ threadId: thread, runId: id, runOutcome: "completed" });
-      yield* TestClock.adjust("1 second");
-    }
-    for (let index = 0; index < 20; index++) {
-      const thread = ThreadId.make(`thin-thread-${index}`);
-      const id = RunId.make(`thin-run-${index}`);
-      yield* seed({
-        thread,
-        run: id,
-        model: { instanceId, model: `thin-model-${index}` },
-      });
-      yield* service.evaluateRun({ threadId: thread, runId: id, runOutcome: "completed" });
-      yield* TestClock.adjust("1 second");
-    }
-    const emptyRun = RunId.make("empty-run");
-    yield* seed({
-      thread: ThreadId.make("empty-thread"),
-      run: emptyRun,
-      model: { instanceId, model: "empty-model" },
-    });
-    yield* service.evaluateRun({
-      threadId: ThreadId.make("empty-thread"),
-      runId: emptyRun,
-      runOutcome: "completed",
-    });
-    const report = yield* service.list(scope);
-    assert.equal(
-      report.records.find((record) => record.runId === emptyRun)?.status,
-      "insufficient_evidence",
-    );
-    assert.equal(report.guidance[0]?.modelSelection.model, "rich-model");
-    assert.equal(report.guidance[0]?.sampleCount, 5);
-    assert.equal(report.guidance[1]?.modelSelection.model, "thin-model-19");
-    assert.equal(report.guidance.length, 20);
-    assert.isFalse(report.guidance.some((group) => group.sampleCount === 0));
-    assert.isFalse(report.guidance.some((group) => group.modelSelection.model === "empty-model"));
-    assert.isFalse(report.guidance.some((group) => group.modelSelection.model === "thin-model-0"));
-  }).pipe(
-    Effect.provide(
-      makeLayer((request) => {
-        calls += 1;
-        if (calls < 26) return Effect.succeed(verdict(request.packet));
-        const output = verdict(request.packet);
-        return Effect.succeed({
-          ...output,
-          outcome: "insufficient_evidence",
-          confidence: "low",
-          scores: {
-            taskCompletion: null,
-            correctness: null,
-            instructionFollowing: null,
-            verification: null,
-          },
-          strengths: [],
-          weaknesses: [],
-          promptAdvice: [],
-        });
-      }),
-    ),
-  );
-});
-
 it.effect("leaves an already scored automated wake out of guidance", () =>
   Effect.gen(function* () {
     yield* seed();
     const service = yield* ModelEvaluations.ModelEvaluations;
     yield* service.evaluateRun(input);
-    assert.equal((yield* service.list(scope)).guidance[0]?.sampleCount, 1);
+    assert.equal(
+      (yield* service.list(scope)).records.filter((record) => record.status === "scored").length,
+      1,
+    );
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
       UPDATE orchestration_v2_projection_messages
@@ -974,7 +958,6 @@ it.effect("leaves an already scored automated wake out of guidance", () =>
       WHERE message_id = ${`${runId}:user`}
     `;
     const report = yield* service.list(scope);
-    assert.deepEqual(report.guidance, []);
     assert.deepEqual(report.records, []);
   }).pipe(Effect.provide(makeLayer((request) => Effect.succeed(verdict(request.packet))))),
 );
@@ -998,7 +981,6 @@ it.effect.each(["command", "monitor", "delegated_task"] as const)(
       const record = (yield* service.list(scope)).records[0]!;
       assert.equal(record.status, "skipped");
       assert.match(record.reason ?? "", /automated wake/);
-      assert.deepEqual((yield* service.list(scope)).guidance, []);
     }).pipe(
       Effect.provide(
         makeLayer((request) => {
@@ -1077,7 +1059,7 @@ it.effect("scores a delegated child once that child settles", () => {
     const report = yield* service.list(scope);
     assert.equal(report.records.length, 1);
     assert.equal(report.records[0]?.status, "scored");
-    assert.equal(report.guidance[0]?.sampleCount, 1);
+    assert.equal(report.records.filter((record) => record.status === "scored").length, 1);
     yield* service.evaluateRun(input);
     assert.equal(packetsWith(calls, "child-result-token").length, 1);
   }).pipe(
@@ -1106,7 +1088,10 @@ it.effect("waits to rescore until every delegated child has settled", () => {
     yield* service.evaluateRun(input);
     assert.equal(packetsWith(calls, "alpha-result").length, 1);
     assert.equal(packetsWith(calls, "beta-result").length, 1);
-    assert.equal((yield* service.list(scope)).guidance[0]?.sampleCount, 1);
+    assert.equal(
+      (yield* service.list(scope)).records.filter((record) => record.status === "scored").length,
+      1,
+    );
   }).pipe(
     Effect.provide(
       makeLayer((request) => {
@@ -1154,7 +1139,10 @@ it.effect("scores a turn whose delegated child already ended cancelled", () => {
     const service = yield* ModelEvaluations.ModelEvaluations;
     yield* service.evaluateRun(input);
     assert.equal(calls.length, 1);
-    assert.equal((yield* service.list(scope)).guidance[0]?.sampleCount, 1);
+    assert.equal(
+      (yield* service.list(scope)).records.filter((record) => record.status === "scored").length,
+      1,
+    );
   }).pipe(
     Effect.provide(
       makeLayer((request) => {
@@ -1229,7 +1217,11 @@ it.effect.each(["completed", "cancelled", "idle"] as const)(
         assert.equal(calls.length, 1);
         if (settledStatus === "completed")
           assert.equal(packetsWith(calls, "settled-result-token").length, 1);
-        assert.equal((yield* service.list(scope)).guidance[0]?.sampleCount, 1);
+        assert.equal(
+          (yield* service.list(scope)).records.filter((record) => record.status === "scored")
+            .length,
+          1,
+        );
       }).pipe(
         Effect.provide(
           makeLayer(

@@ -107,6 +107,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import { EvaluationPlugin } from "../modelEvaluations/EvaluationPlugin.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
 import { ContextDeliveryStore } from "./ContextDeliveryStore.ts";
 import { DomainCommit } from "./DomainCommit.ts";
@@ -414,6 +415,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
+  const evaluationPlugin = yield* Effect.serviceOption(EvaluationPlugin);
   const contexts = yield* Effect.serviceOption(ContextRegistry);
   const domains = yield* Effect.serviceOption(DomainRegistry);
   const domainStore = yield* Effect.serviceOption(DomainStore);
@@ -1027,6 +1029,15 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       // Its required provider can be taken back while it activates.
       if (!readyServices(planStarts(), release.pluginId)) return yield* takeBack(start, "waiting");
       start.status = "active";
+      if (
+        plugin.modelEvaluation &&
+        release.pluginId === "t3/model-evaluations" &&
+        Option.isSome(evaluationPlugin)
+      ) {
+        evaluationPlugin.value.bind(() =>
+          published && isCurrent() ? plugin.modelEvaluation : undefined,
+        );
+      }
       yield* Deferred.succeed(ready, undefined);
       const navigationPageSearchTerms: Record<string, readonly string[]> = {};
       let pageCount = 0;
