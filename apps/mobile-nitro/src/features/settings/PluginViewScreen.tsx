@@ -108,7 +108,8 @@ function ScreenBody(props: {
     // New inputs even when the plugin answers as before, since these keep what was typed.
     setShown((current) => current && { ...current, answer: current.answer + 1 });
     setInputs({});
-    if (settled.value.close && navigation.canGoBack()) navigation.goBack();
+    if (settled.value.close && navigation.isFocused() && navigation.canGoBack())
+      navigation.goBack();
   };
   const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(params.environmentId, screen));
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
