@@ -408,6 +408,45 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
       }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
     }),
   );
+  it.effect("retries a pack import without applying undeclared roles or partial preferences", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      fixture.plugin.release("pstack-2");
+      const fs = yield* FileSystem.FileSystem;
+      const directory = `${fixture.stateDir}/pstack`;
+      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.writeFileString(`${directory}/models.md`, "custom pack data");
+      fixture.plugin.parse = () => ({
+        choices: { "other/plugin": [{ kind: "inherit" }] },
+        preferences: "invalid",
+      });
+      yield* Effect.gen(function* () {
+        const pack = yield* PstackPack.PstackPack;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* pack.catalog;
+        assert.isFalse(yield* fs.exists(`${directory}/.t3-models-imported`));
+        assert.isUndefined((yield* settings.getSettings).pluginModelPreferences["t3/pstack"]);
+        fixture.plugin.parse = (text) => ({
+          choices: {
+            "architect-runners": [
+              { kind: "model", selection: { instanceId: "pool_codex", model: "openai/gpt-6" } },
+            ],
+          },
+          preferences: text,
+        });
+        yield* pack.catalog;
+        const imported = yield* settings.getSettings;
+        assert.equal(imported.pluginModelPreferences["t3/pstack"], "custom pack data");
+        assert.deepEqual(imported.pluginModelRoles["t3/pstack/architect-runners"], [
+          {
+            kind: "model",
+            selection: { instanceId: ProviderInstanceId.make("codex"), model: "openai/gpt-6" },
+          },
+        ]);
+        assert.isTrue(yield* fs.exists(`${directory}/.t3-models-imported`));
+      }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
+    }),
+  );
   it.effect("imports legacy roles and user rules once while preserving saved choices", () =>
     Effect.gen(function* () {
       const architect = "t3/pstack/architect-runners";

@@ -244,8 +244,8 @@ import {
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
-import { claudePstackPluginOverrides } from "../../pstack/nativePlugins.ts";
-import { replacesNativePstack } from "../../pstack/PstackFeatureHost.ts";
+import { claudeNativePluginOverrides } from "../../pstack/nativePlugins.ts";
+import { nativePluginPrefixes } from "../../pstack/PstackFeatureHost.ts";
 import {
   claudeAliasOverrideEnv,
   compileClaudeModelSelection,
@@ -17157,15 +17157,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 Effect.orElseSucceed(() => true),
               )
             : true;
-          // T3's pstack plugin replaces a native install; two copies register conflicting skills.
-          const pstackPluginOverrides =
-            (yield* replacesNativePstack) &&
-            Option.isSome(serverSettings) &&
-            (yield* serverSettings.value.getSettings.pipe(
-              Effect.map((settings) => settings.pstackEnabled),
-              Effect.orElseSucceed(() => false),
-            ))
-              ? claudePstackPluginOverrides(
+          const prefixes = yield* nativePluginPrefixes("claude");
+          const nativePluginOverrides =
+            prefixes.size > 0
+              ? claudeNativePluginOverrides(
+                  prefixes,
                   yield* readClaudeEnabledPlugins(
                     adapterOptions.settings,
                     turnInput.runtimePolicy.cwd ?? undefined,
@@ -17182,13 +17178,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? undefined
               : claudeSdkLaunchArgSettings(launchArgSettings);
           const providerSdkSettings =
-            pstackPluginOverrides === undefined
+            nativePluginOverrides === undefined
               ? launchSdkSettings
               : ({
                   ...launchSdkSettings,
                   enabledPlugins: {
                     ...launchSdkSettings?.enabledPlugins,
-                    ...pstackPluginOverrides,
+                    ...nativePluginOverrides,
                   },
                 } as ClaudeSdkSettings);
           const sdkSettings = withThreadSkillSettings(

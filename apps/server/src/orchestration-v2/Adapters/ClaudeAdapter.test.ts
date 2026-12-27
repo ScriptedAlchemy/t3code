@@ -1392,7 +1392,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                         pluginId: PSTACK_PLUGIN_ID,
                         available,
                         generation: "test",
-                        skillPack: { prefix: "pstack", operationId: "pack" },
+                        skillPack: {
+                          prefix: "pstack",
+                          operationId: "pack",
+                          replacesNative: ["claude"],
+                        },
                         operations: [{ localId: "pack", scope: "project" }],
                       },
                     ],
