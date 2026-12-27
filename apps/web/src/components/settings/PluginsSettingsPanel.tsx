@@ -88,18 +88,13 @@ export function PluginsSettingsPanel() {
 
 /** Settings of features that T3 Code adds for plugins, whichever ones are installed. */
 function PluginFeatureSettings() {
-  const { connectedEnvironments } = useSettingsScope();
   return (
     <>
       <ContextSettings />
       <SkillsLibrarySettings />
       <AgentGitHubReadSettings />
       <PluginGenerationSettings />
-      {connectedEnvironments.some(
-        (target) => target.serverConfig?.environment.capabilities.modelEvaluations,
-      ) ? (
-        <ModelEvaluationSettings />
-      ) : null}
+      <ModelEvaluationSettings />
     </>
   );
 }

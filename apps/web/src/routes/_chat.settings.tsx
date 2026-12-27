@@ -1,6 +1,10 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  modelEvaluationOptOutsAtom,
+  modelEvaluationsShown,
+} from "@t3tools/client-runtime/modelEvaluations";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -69,21 +73,21 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     : searchTarget?.agentFeedbackOnly
       ? "agentFeedback"
       : null;
+  const evaluationOptOuts = useAtomValue(modelEvaluationOptOutsAtom);
+  const supportsTarget = ({ environmentId, serverConfig }: (typeof environments)[number]) =>
+    capability === "modelEvaluations"
+      ? modelEvaluationsShown(environmentId, serverConfig, evaluationOptOuts)
+      : capability !== null && serverConfig?.environment.capabilities[capability] === true;
   const capabilityAvailability = capability
     ? {
         eligibleEnvironmentIds: environments
           .filter(
             (environment) =>
-              environment.connection.phase === "connected" &&
-              environment.serverConfig?.environment.capabilities[capability] === true,
+              environment.connection.phase === "connected" && supportsTarget(environment),
           )
           .map((environment) => environment.environmentId),
         isTargetAvailable:
-          connectedEnvironments.length > 0 &&
-          connectedEnvironments.every(
-            (environment) =>
-              environment.serverConfig?.environment.capabilities[capability] === true,
-          ),
+          connectedEnvironments.length > 0 && connectedEnvironments.every(supportsTarget),
       }
     : null;
   const targetAvailability =
