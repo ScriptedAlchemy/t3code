@@ -682,6 +682,9 @@ export function useSettingsControlLock({
   return {
     reason,
     unavailable,
+    /** Selecting All projects is all it takes to unlock the control. */
+    needsAllProjects:
+      environmentWide && !unavailable && managedBy === undefined && managed === undefined,
     writable:
       !unavailable &&
       !environmentWide &&
