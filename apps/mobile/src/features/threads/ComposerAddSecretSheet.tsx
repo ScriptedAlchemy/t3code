@@ -61,11 +61,16 @@ export function ComposerAddSecretSheet(props: {
     configAtom,
     (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
   );
+  const secretProviderCatalog = useAtomValue(configAtom, (config) => config?.secretProviderCatalog);
   // The server reads a reference only for this scope; without it the sheet is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   const sources =
     canUseReferences && supportsReferences
-      ? configuredSecretSources(secretProviders, m)
+      ? configuredSecretSources(
+          secretProviders,
+          m,
+          secretProviderCatalog === undefined ? null : { secretProviderCatalog },
+        )
       : NO_SOURCES;
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
