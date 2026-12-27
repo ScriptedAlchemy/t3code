@@ -200,6 +200,27 @@ const isSettledCheckFailure = (failure: PullRequestCheckFailure) =>
   failure.log._tag === "excerpt" ||
   failure.log.reason === "expired" ||
   failure.log.reason === "not-actions";
+function failureLog({
+  check,
+  url,
+  log,
+  failedSteps,
+  annotations,
+}: PullRequestCheckFailure): ProviderCheckLog {
+  const details = [
+    ...failedSteps,
+    ...annotations.map(({ path, startLine, message }) => `${path}:${startLine} ${message}`),
+    ...(log._tag === "unavailable" ? [log.reason] : []),
+  ];
+  return {
+    name: check,
+    url,
+    log: log._tag === "excerpt" ? log.text : null,
+    truncated: log._tag === "excerpt" && log.truncated,
+    detail: details.join("\n") || null,
+  };
+}
+
 const checkFailureKey = Schema.fromJsonString(
   Schema.Tuple([Schema.String, Schema.String, Schema.String]),
 );
@@ -396,9 +417,9 @@ export class PullRequestService extends Context.Service<
     readonly runAction: (
       input: PullRequestActionInput,
     ) => Effect.Effect<PullRequestSummary | undefined, PullRequestError>;
-    /** Tails of the failing checks' logs, or only the named check's. */
+    /** Failure excerpts where available, or log tails when requested. */
     readonly checkLogs: (
-      input: PullRequestRef & { readonly check?: string; readonly tailLines: number },
+      input: PullRequestRef & { readonly check?: string; readonly tailLines?: number },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, PullRequestError>;
     /** Re-runs the failing checks, or only the named check. */
     readonly rerunChecks: (
@@ -5492,7 +5513,10 @@ const make = Effect.gen(function* () {
         detail: `No check is named ${input.check}. Checks: ${available.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
-    return matches.map(({ name, url, nativeId }) => ({
+    return matches.map(({ name, url, nativeId, handle, status }) => ({
+      ...(operation === "checkLogs" && handle && (status === "failure" || status === "cancelled")
+        ? { handle }
+        : {}),
       name,
       url,
       ...(nativeId === undefined ? {} : { nativeId }),
@@ -5518,13 +5542,32 @@ const make = Effect.gen(function* () {
       input.check === undefined
         ? [checks.slice(0, DEFAULT_CHECK_LOGS), checks.slice(DEFAULT_CHECK_LOGS)]
         : [checks, []];
-    const logs = yield* read({
-      cwd: project.project.workspaceRoot,
-      repository: project.repository,
-      host: project.host,
-      checks: shown,
-      tailLines: input.tailLines,
-    }).pipe(Effect.mapError(toPullRequestError("checkLogs")));
+    // A long teardown can push the actual failure out of the log tail.
+    const preferExcerpts =
+      input.tailLines === undefined &&
+      project.api.kind === "github" &&
+      project.api.getChangeRequestCheckFailure !== undefined &&
+      project.api.withVerifiedCredential !== undefined;
+    const readTails = (entries: typeof shown) =>
+      read({
+        cwd: project.project.workspaceRoot,
+        repository: project.repository,
+        host: project.host,
+        checks: entries.map(({ handle: _handle, ...reference }) => reference),
+        tailLines: input.tailLines ?? 200,
+      }).pipe(Effect.mapError(toPullRequestError("checkLogs")));
+    const logs = preferExcerpts
+      ? yield* Effect.forEach(
+          shown,
+          (check) =>
+            check.handle === undefined
+              ? readTails([check])
+              : checkFailures({ ...input, handle: check.handle }).pipe(
+                  Effect.map((failure) => [failureLog(failure)]),
+                ),
+          { concurrency: 3 },
+        ).pipe(Effect.map((groups) => groups.flat()))
+      : yield* readTails(shown);
     return [
       ...logs,
       ...rest.map(({ name, url }) => ({

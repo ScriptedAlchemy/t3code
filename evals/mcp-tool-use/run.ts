@@ -1714,7 +1714,10 @@ const DEFAULT_CHECK_LOGS = 5;
 
 /** The checks `ci_logs` and `ci_rerun` act on, selected as PullRequestService does. */
 const selectedWorldChecks = (sample: Sample, input: Readonly<Record<string, unknown>>) => {
-  const number = typeof input.number === "number" ? input.number : branchPullRequest(sample).number;
+  const number =
+    input.url === undefined && input.number === undefined
+      ? branchPullRequest(sample).number
+      : pullRequest(sample.repo, input).number;
   const world = worldPullRequests(sample).find((pr) => Number(pr.number) === number);
   const all = Array.isArray(world?.checks) ? world.checks.filter(isRecord) : [];
   const named = typeof input.check === "string" ? input.check.trim().toLowerCase() : null;
@@ -3026,7 +3029,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (name === "watch_pull_request" && testCase.setup.role === "delegated-child") {
       return failed(SUBAGENT_WATCH_ERROR);
     }
-    if (BRANCH_PULL_REQUEST_TOOLS.has(name) && input.number === undefined) {
+    if (
+      BRANCH_PULL_REQUEST_TOOLS.has(name) &&
+      input.number === undefined &&
+      input.url === undefined
+    ) {
       // Until the agent opens it, the PR a create would open does not exist.
       if (branchPullRequest(sample).created) return failed(BRANCH_HAS_NO_PR_ERROR);
     }

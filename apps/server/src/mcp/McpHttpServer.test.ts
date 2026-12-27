@@ -1791,13 +1791,19 @@ it.effect("lists issues, watches and forge tools according to the caller and pro
       expect(noForgeTools).toEqual(
         expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
       );
-      const oracleTools = ["pull_request_status", "pull_request_failures", "pull_request_feedback"];
-      expect(noForgeTools).toEqual(expect.arrayContaining(oracleTools));
+      const readTools = [
+        "pull_request_status",
+        "pull_request_failures",
+        "pull_request_feedback",
+        "pull_request_read",
+        "ci_logs",
+      ];
+      expect(noForgeTools).toEqual(expect.arrayContaining(readTools));
       expect(
         noForgeTools.filter(
           (name) =>
-            (name.startsWith("pull_request_") && !oracleTools.includes(name)) ||
-            name.startsWith("ci_"),
+            (name.startsWith("pull_request_") || name.startsWith("ci_")) &&
+            !readTools.includes(name),
         ),
       ).toEqual([]);
     }),
@@ -1888,14 +1894,14 @@ it.effect("waits on a thread's unanswered forge lookup once, not once per MCP re
 
       // The handshake's next request answers at once, with forge tools listed, while the
       // lookup is still out.
-      expect(yield* listTools).toContain("pull_request_read");
+      expect(yield* listTools).toContain("pull_request_merge");
       expect(lookups).toBe(1);
 
       // Once the cached answer expires, a new lookup gets its own wait.
       yield* Deferred.succeed(firstAnswer, true);
       yield* TestClock.adjust("1 millis");
       yield* TestClock.adjust("61 seconds");
-      expect(yield* listTools).not.toContain("pull_request_read");
+      expect(yield* listTools).not.toContain("pull_request_merge");
       expect(lookups).toBe(2);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
