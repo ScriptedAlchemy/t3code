@@ -50,6 +50,7 @@ import {
   FeatureDomainReadError,
   FeatureInvocation,
   validateFeatureOperationHandlers,
+  type HistorySearch,
   validateServerFeaturePluginIdentity,
   type FeatureOperationHandler,
   type FeatureOperationServices,
@@ -219,6 +220,7 @@ class FeatureHandlerError extends Schema.TaggedError<FeatureHandlerError>()("Fea
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
+    readonly historySearch?: () => HistorySearch | undefined;
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
     /** For server-owned callers only. The plugin and service are fixed by the caller, never RPC input. */
     readonly invokeEnvironmentService?: <I, O, E>(
@@ -316,6 +318,7 @@ interface Activation {
   readonly parseLegacyModels?: ReturnType<
     typeof validateServerFeaturePluginIdentity
   >["parseLegacyModels"];
+  readonly historySearch?: HistorySearch;
   readonly releaseId: string;
   readonly generation: string;
   readonly scope: Scope.Closeable;
@@ -1009,6 +1012,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         scope,
         operations,
         parseLegacyModels: plugin.parseLegacyModels,
+        ...(plugin.historySearch && { historySearch: plugin.historySearch }),
         bindingsForTools,
         openIssues: release.evidence?.version === "3" && release.evidence.openIssues === true,
         openPullRequests:
@@ -1347,6 +1351,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   return FeatureRuntime.of({
     ...dispatch,
     invokeEnvironmentService,
+    historySearch: () => {
+      const active = activations.get("t3/external-history");
+      return closed || active?.scope.state._tag === "Closed" ? undefined : active?.historySearch;
+    },
     get catalog() {
       return SubscriptionRef.getUnsafe(catalog);
     },

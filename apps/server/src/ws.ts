@@ -481,6 +481,7 @@ const withSettingsIssues = (
 ) => (next === undefined ? issues : replaceServerConfigIssues(issues, "settings", next));
 
 interface FeaturePluginsUpdated {
+  readonly externalHistory: boolean;
   readonly type: "featurePluginsUpdated";
   readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
   readonly distributionDefaultAvailable: boolean | undefined;
@@ -664,7 +665,9 @@ const withLateConfigDiscovery = <E, R>(
           case "featurePluginsUpdated": {
             // The first catalog is usually the one the snapshot already carries.
             const { distributionThreadPolicyDefaultAvailable: available, ...rest } = current;
+            const { externalHistory, ...capabilities } = current.environment.capabilities;
             if (
+              event.externalHistory === (externalHistory === 1) &&
               event.featurePlugins === (current.featurePlugins ?? event.featurePlugins) &&
               event.distributionDefaultAvailable === available
             )
@@ -674,7 +677,8 @@ const withLateConfigDiscovery = <E, R>(
               environment: {
                 ...current.environment,
                 capabilities: {
-                  ...current.environment.capabilities,
+                  ...capabilities,
+                  ...(event.externalHistory && { externalHistory: 1 as const }),
                   skillsLibrary: SkillsLibrary.available(event.featurePlugins),
                 },
               },
@@ -2660,6 +2664,8 @@ export const layerServerConfigWsRpc = (options: {
             capabilities: {
               ...environment.capabilities,
               skillsLibrary: SkillsLibrary.available(featureRuntime.catalog),
+              ...(canReadThreads &&
+                featureRuntime.historySearch?.() && { externalHistory: 1 as const }),
               ...(!canReadFiles && {
                 projectCode: false,
                 projectCodeFreshness: false,
@@ -3185,6 +3191,7 @@ export const layerServerConfigWsRpc = (options: {
                         featureRuntime.distributionThreadPolicyDefaultAvailable,
                         (distributionDefaultAvailable) => ({
                           type: "featurePluginsUpdated" as const,
+                          externalHistory: Boolean(featureRuntime.historySearch?.()),
                           featurePlugins,
                           distributionDefaultAvailable,
                         }),

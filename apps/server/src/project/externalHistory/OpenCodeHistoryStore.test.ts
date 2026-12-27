@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { makeOpenCodeHistoryStore } from "./OpenCodeHistoryStore.ts";
-import { makeLocalHistory } from "./LocalHistory.ts";
+import { makeHistoryFixture } from "./historyFixture.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("OpenCode local history", (it) => {
   it.effect(
@@ -60,7 +60,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("OpenCode local h
           }
         });
         const before = yield* fs.readFile(file);
-        const history = yield* makeLocalHistory;
+        const history = yield* makeHistoryFixture;
         const store = yield* makeOpenCodeHistoryStore(file, history.cache);
         const result = yield* history.search(store, {
           operation: "search",
@@ -143,7 +143,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("OpenCode local h
           db.close();
         }
       });
-      const history = yield* makeLocalHistory;
+      const history = yield* makeHistoryFixture;
       const store = yield* makeOpenCodeHistoryStore(file, history.cache);
       for (const [id, , query] of samples) {
         const page = yield* history.search(store, {
@@ -169,7 +169,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("OpenCode local h
           db.close();
         }
       });
-      const history = yield* makeLocalHistory;
+      const history = yield* makeHistoryFixture;
       expect((yield* makeOpenCodeHistoryStore(file, history.cache).pipe(Effect.flip)).reason).toBe(
         "unsupported",
       );

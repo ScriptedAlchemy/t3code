@@ -71,6 +71,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   operations: Schema.NonEmptyArray(PluginOperationDeclaration),
   contributions: Schema.NonEmptyArray(UiContributionDeclaration),
   artifacts: ProviderPluginRelease.fields.artifacts,
+  historySearch: unsupportedDeclaration,
   evidence: unsupportedDeclaration,
   previews: unsupportedDeclaration,
   contexts: unsupportedDeclaration,
@@ -139,6 +140,7 @@ const newerReleaseFields = {
     node: ProviderPluginRelease.fields.artifacts.fields.node,
     web: Schema.optionalKey(ProviderPluginRelease.fields.artifacts.fields.web),
   }),
+  historySearch: Schema.optionalKey(Schema.Literal("1")),
   evidence: Schema.optionalKey(FeatureEvidenceDeclaration),
   previews: Schema.optionalKey(
     Schema.NonEmptyArray(PluginPreviewDeclaration).check(Schema.isMaxLength(16)),
@@ -432,6 +434,11 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   )
     throw new Error("Only the model evaluations plugin can use the saved evaluation consent.");
   validateFeatureUiContributions(release.pluginId, release.contributions);
+  if (
+    release.historySearch &&
+    (release.format !== 29 || release.pluginId !== "t3/external-history")
+  )
+    throw new Error("Only the external history plugin can supply the history search reader.");
   if (release.projectWorkers !== undefined && release.format < 27)
     throw new Error("Project workers require manifest format 27 or later.");
   const workerIds = new Set<string>();
@@ -509,7 +516,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.requiredServices === undefined &&
     release.optionalServices === undefined &&
     release.modelEvaluation === undefined &&
-    release.previews === undefined
+    release.previews === undefined &&
+    release.historySearch === undefined
   )
     throw new Error("A feature must declare an executable capability.");
   if (

@@ -33,6 +33,8 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import { FeatureRuntime } from "../../plugins/FeatureRuntime.ts";
+import { makePluginFixture } from "./historyFixture.ts";
 import * as ExternalHistory from "./ExternalHistory.ts";
 
 const thread: ProviderNativeHistoryThread = {
@@ -67,6 +69,7 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
   findOwnedNativeThreadIds: ProjectionStore.ProjectionStoreV2["Service"]["findOwnedNativeThreadIds"] = () =>
     Effect.succeed(new Set<string>()),
 ) {
+  const plugin = yield* makePluginFixture;
   const calls = {
     list: [] as Array<Parameters<ProviderNativeHistory["list"]>[0]>,
     items: [] as Array<Parameters<ProviderNativeHistory["items"]>[0]>,
@@ -135,6 +138,7 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
     instances: [instance] as Array<ProviderInstance>,
     settings: { enabled: true } as ExternalHistorySettings,
     registryReads: 0,
+    installed: true,
     providerInstances: DEFAULT_SERVER_SETTINGS.providerInstances,
   };
   const fs = yield* FileSystem.FileSystem;
@@ -152,6 +156,11 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
       ExternalHistory.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            Layer.mock(FeatureRuntime)({
+              catalog: [],
+              tools: [],
+              historySearch: () => (state.installed ? plugin : undefined),
+            }),
             Layer.succeed(HostProcess.HomeDirectory, home),
             Layer.succeed(HostProcess.Environment, { HOME: home }),
             ServerConfig.layerTest("/operational-project", { prefix: "t3-external-config-" }),
@@ -347,6 +356,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
       ),
   );
 
+  it.effect("refuses discovery and access without an active plugin even when enabled", () =>
+    Effect.gen(function* () {
+      const { service, state } = yield* makeFixture();
+      state.installed = false;
+      expect(yield* service.query({ operation: "sources" })).toMatchObject({
+        enabled: false,
+        sources: [],
+      });
+      const failure = yield* service
+        .query({ operation: "search", sourceId: "unknown", query: "needle" })
+        .pipe(Effect.flip);
+      expect(failure.reason).toBe("disabled");
+      expect(state.registryReads).toBe(0);
+    }),
+  );
+
   it.effect("checks the environment opt-in before touching providers and on every read", () =>
     Effect.gen(function* () {
       const { service, state, calls } = yield* makeFixture();
@@ -382,50 +407,46 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
     }),
   );
 
-  it.effect("paginates empty native pages before advancing explicitly to archived history", () =>
+  it.effect("binds the native reader to the server cwd, request filter and page limits", () =>
     Effect.gen(function* () {
       const { service, calls } = yield* makeFixture();
-      const sources = yield* service.query({ operation: "sources" });
-      if (sources.operation !== "sources") return yield* Effect.die("wrong response");
-      const request = {
+      const catalog = yield* service.query({ operation: "sources" });
+      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
+      const sourceId = catalog.sources[0]!.id;
+      yield* service.query({
         operation: "search",
-        sourceId: sources.sources[0]!.id,
+        sourceId,
         query: "needle",
-        includeArchived: true,
         filterCwd: "/source-project",
-      } as const;
-      const first = yield* service.query(request);
-      if (first.operation !== "search") return yield* Effect.die("wrong response");
-      expect(first.matches).toEqual([]);
-      expect(first.nextCursor).not.toBeNull();
-      const mismatched = yield* service
-        .query({ ...request, query: "different", cursor: first.nextCursor! })
-        .pipe(Effect.flip);
-      expect(mismatched.reason).toBe("invalid_cursor");
-      const second = yield* service.query({ ...request, cursor: first.nextCursor! });
-      if (second.operation !== "search") return yield* Effect.die("wrong response");
-      expect(second.matches[0]?.ref.threadId).toBe("outside-t3");
-      expect(second.matches[0]?.excerpt).toBe("needle");
+      });
       expect(calls.list).toEqual([
         { cwd: "/operational-project", filterCwd: "/source-project", archived: false, limit: 1 },
       ]);
-      const third = yield* service.query({ ...request, cursor: second.nextCursor! });
-      if (third.operation !== "search") return yield* Effect.die("wrong response");
-      expect(third.nextCursor).toBeNull();
-      expect(calls.list.at(-1)?.archived).toBe(true);
-      expect(calls.items).toHaveLength(2);
-      const read = yield* service.query({
+      expect(calls.items).toEqual([
+        {
+          cwd: "/operational-project",
+          nativeThreadId: thread.nativeThreadId,
+          query: "needle",
+          limit: 20,
+          maxCharsPerItem: 2000,
+        },
+      ]);
+      yield* service.query({
         operation: "read",
-        ref: second.matches[0]!.ref,
+        ref: {
+          sourceId,
+          threadId: thread.nativeThreadId,
+          readCursor: item.readCursor,
+          digest: item.digest,
+        },
         textOffset: 101,
         maxChars: 200,
       });
-      expect(read.operation).toBe("read");
       expect(calls.read).toEqual([
         {
           cwd: "/operational-project",
-          nativeThreadId: "outside-t3",
-          readCursor: "source-cursor",
+          nativeThreadId: thread.nativeThreadId,
+          readCursor: item.readCursor,
           digest: item.digest,
           textOffset: 101,
           maxChars: 200,
@@ -514,33 +535,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
         nextCursor: null,
       });
       expect(calls.items).toEqual([]);
-    }),
-  );
-
-  it.effect("rejects a native continuation that cannot fit the public cursor budget", () =>
-    Effect.gen(function* () {
-      const { service, state, instance, native } = yield* makeFixture();
-      state.instances = [
-        {
-          ...instance,
-          nativeHistory: {
-            ...native,
-            items: () =>
-              Effect.succeed({
-                thread,
-                items: [],
-                examinedItems: 1,
-                nextCursor: '"'.repeat(9_000),
-              }),
-          },
-        },
-      ];
-      const sources = yield* service.query({ operation: "sources" });
-      if (sources.operation !== "sources") return yield* Effect.die("wrong response");
-      const error = yield* service
-        .query({ operation: "search", sourceId: sources.sources[0]!.id, query: "needle" })
-        .pipe(Effect.flip);
-      expect(error.reason).toBe("limit_exceeded");
     }),
   );
 

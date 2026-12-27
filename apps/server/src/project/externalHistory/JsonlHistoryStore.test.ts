@@ -6,7 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import { makeClaudeHistoryStore, makePiHistoryStore } from "./JsonlHistoryStore.ts";
-import { makeLocalHistory } from "./LocalHistory.ts";
+import { makeHistoryFixture } from "./historyFixture.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL histories", (it) => {
   it.effect(
@@ -44,7 +44,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
             return fs.readDirectory(path);
           },
         });
-        const history = yield* makeLocalHistory;
+        const history = yield* makeHistoryFixture;
         const store = yield* makeClaudeHistoryStore(root, history.cache).pipe(
           Effect.provideService(FileSystem.FileSystem, counting),
         );
@@ -59,10 +59,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
         expect(first.matches[0]?.threadTitle).toBe("Renamed");
         expect(first.nextCursor).toBeNull();
         const enumerated = enumerations;
-        const paged = { ...request, query: "Other message" };
-        const pageOne = yield* history.search(store, paged);
-        const second = yield* history.search(store, { ...paged, cursor: pageOne.nextCursor! });
-        expect(second.examinedItems).toBe(20);
         const read = yield* history.read(store, { operation: "read", ref: first.matches[0]!.ref });
         expect(read.text).toBe("needle from the distant past");
         expect(enumerations).toBe(enumerated);
@@ -91,10 +87,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
             .pipe(Effect.flip)).reason,
         ).toBe("changed");
         expect(
-          (yield* history.search(store, { ...paged, cursor: second.nextCursor! }).pipe(Effect.flip))
-            .reason,
-        ).toBe("changed");
-        expect(
           (yield* store
             .loadThread({ key: "../../outside.jsonl", version: "", updatedAt: 0 })
             .pipe(Effect.flip)).reason,
@@ -121,7 +113,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
           message("after"),
         ].join("\n"),
       );
-      const history = yield* makeLocalHistory;
+      const history = yield* makeHistoryFixture;
       const store = yield* makeClaudeHistoryStore(root, history.cache);
       const page = yield* history.search(store, {
         operation: "search",
@@ -150,7 +142,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
           JSON.stringify({ type: "user", uuid: project, message: { content: "needle" } }) + "\n",
         );
       }
-      const history = yield* makeLocalHistory;
+      const history = yield* makeHistoryFixture;
       const allKeys = ["blocked/session.jsonl", "good/session.jsonl"];
       for (const failure of [
         { method: "stat", path: `${directory}/blocked`, reason: "NotFound" },
@@ -239,7 +231,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
         }) + "\n",
         { flag: "a" },
       );
-      const history = yield* makeLocalHistory;
+      const history = yield* makeHistoryFixture;
       const store = yield* makeClaudeHistoryStore(root, history.cache);
       const page = yield* history.search(store, {
         operation: "search",
@@ -271,7 +263,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
         `${project}/session.jsonl`,
         JSON.stringify({ type: "user", uuid: "split", message: { content: text } }) + "\n",
       );
-      const history = yield* makeLocalHistory;
+      const history = yield* makeHistoryFixture;
       const claude = yield* makeClaudeHistoryStore(root, history.cache);
       for (const query of ["needle", 'say "hi"']) {
         expect(
@@ -310,7 +302,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
         yield* fs.writeFileString(`${project}/${name}.jsonl`, message(name));
         yield* fs.utimes(`${project}/${name}.jsonl`, modified, modified);
       }
-      const history = yield* makeLocalHistory;
+      const history = yield* makeHistoryFixture;
       const store = yield* makeClaudeHistoryStore(root, history.cache);
       const request = { operation: "search", sourceId: "claude", query: "needle" } as const;
       expect((yield* history.search(store, request)).matches.map((match) => match.itemId)).toEqual([
@@ -342,7 +334,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("local JSONL hist
           message: { content: "needle" },
         }) + "\n",
       );
-      const history = yield* makeLocalHistory;
+      const history = yield* makeHistoryFixture;
       const claude = yield* makeClaudeHistoryStore(root, history.cache);
       expect(
         (yield* history.search(claude, {

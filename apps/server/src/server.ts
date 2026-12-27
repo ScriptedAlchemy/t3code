@@ -886,6 +886,10 @@ const layerFeatureRuntime = FeatureRuntime.layer.pipe(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+  ExternalHistory.layer.pipe(
+    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provideMerge(layerFeatureRuntime),
+  ),
   SkillsLibrary.layer.pipe(Layer.provideMerge(layerFeatureRuntime)),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -985,7 +989,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         ),
       ),
     ),
-    Layer.provideMerge(ExternalHistory.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
     // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
     Layer.provideMerge(
       Layer.mergeAll(

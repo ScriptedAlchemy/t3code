@@ -1941,6 +1941,21 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
+const layerHistoryPlugin = Layer.unwrap(
+  Effect.gen(function* () {
+    const runtime = yield* FeatureRuntime.FeatureRuntime;
+    if (runtime.historySearch?.()) return layerExternalHistoryRegistration;
+    return Layer.effectDiscard(
+      runtime.catalogChanges.pipe(
+        Stream.filter(() => runtime.historySearch?.() !== undefined),
+        Stream.take(1),
+        Stream.runForEach(() => Layer.build(layerExternalHistoryRegistration).pipe(Effect.asVoid)),
+        Effect.forkScoped,
+      ),
+    );
+  }),
+);
+
 const layerBuiltinTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
@@ -1948,7 +1963,6 @@ const layerBuiltinTools = Layer.mergeAll(
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,
-  layerExternalHistoryRegistration,
   layerProjectCodeToolkit,
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
@@ -2266,6 +2280,7 @@ export const layer = layerMcpTransport(
   Layer.mergeAll(
     layerBuiltinTools,
     layerInstalledFeatures,
+    layerHistoryPlugin,
     layerToolSearch,
     layerMilestoneEvents,
   ).pipe(Layer.provide(ToolFailures.layer), Layer.provide(AgentRequests.layer)),

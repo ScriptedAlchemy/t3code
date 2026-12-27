@@ -118,6 +118,46 @@ describe("format 29 feature declarations", () => {
   });
   const decode = (candidate: unknown) => decodeFeaturePluginSelection(selection(candidate));
 
+  it("reserves history access for the declared reader and requires both implementations", () => {
+    const history = {
+      ...release,
+      format: 29,
+      pluginId: "t3/external-history",
+      operations: [],
+      contributions: [],
+      artifacts: { node: release.artifacts.node },
+      historySearch: "1",
+    } satisfies FeaturePluginRelease;
+    expect(decode(history)).toEqual(selection(history));
+    expect(() => decode({ ...history, pluginId: "other/search" })).toThrow();
+    const featurePlugin = {
+      ...history,
+      target: "node",
+      activate: Effect.succeed([]),
+      historySearch: { local: () => Effect.die("unused"), native: () => Effect.die("unused") },
+    };
+    expect(
+      validateServerFeaturePluginIdentity({ featurePlugin }, history).historySearch,
+    ).toBeDefined();
+    expect(() =>
+      validateServerFeaturePluginIdentity(
+        {
+          featurePlugin: {
+            ...featurePlugin,
+            historySearch: { local: featurePlugin.historySearch.local },
+          },
+        },
+        history,
+      ),
+    ).toThrow();
+    expect(() =>
+      validateServerFeaturePluginIdentity(
+        { featurePlugin: { ...featurePlugin, pluginId: release.pluginId } },
+        release,
+      ),
+    ).toThrow();
+  });
+
   it("admits complete format 29 declarations and projects only web metadata", () => {
     expect(decode(declaresWorker)).toEqual(selection(declaresWorker));
     validateFeatureReleaseCompatibility(declaresWorker, release);
