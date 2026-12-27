@@ -39,7 +39,7 @@ it("reports the running Nightly app, not the custom frontend's Stable build vers
 
   await expect
     .element(screen.getByRole("combobox", { name: "Update track" }))
-    .toContainText("Nightly");
+    .toHaveText("Nightly");
   expect.soft(screen.container.textContent).toContain(upToDateNightly.currentVersion);
   expect.soft(screen.container.textContent).not.toContain("still runs Stable");
 });

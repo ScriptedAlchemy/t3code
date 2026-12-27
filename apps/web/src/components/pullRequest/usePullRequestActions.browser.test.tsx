@@ -126,17 +126,17 @@ it("keeps pending merges with their pull request when navigating between threads
   const button = screen.getByRole("button");
 
   await asLocator(button).click();
-  await expect.element(button).toContainText("Merging...");
+  await expect.element(button).toHaveText("Merging...");
   await screen.rerender(
     <MergeButton reference={{ ...first, projectId: ProjectId.make("other-project") }} />,
   );
-  await expect.element(button).toContainText("Merge");
+  await expect.element(button).toHaveText("Merge");
   await expect.element(button).toBeEnabled();
   await screen.rerender(<MergeButton reference={first} />);
-  await expect.element(button).toContainText("Merging...");
+  await expect.element(button).toHaveText("Merging...");
   await expect.element(button).toBeDisabled();
   await screen.rerender(<MergeButton reference={second} />);
-  await expect.element(button).toContainText("Merge");
+  await expect.element(button).toHaveText("Merge");
   await expect.element(button).toBeEnabled();
   await asLocator(button).click();
   expect(state.runAction).toHaveBeenCalledTimes(2);
@@ -147,20 +147,20 @@ it("keeps pending merges with their pull request when navigating between threads
   ]);
 
   await screen.rerender(<MergeButton reference={first} />);
-  await expect.element(button).toContainText("Merging...");
+  await expect.element(button).toHaveText("Merging...");
   await expect.element(button).toBeDisabled();
   await act(async () => {
     firstResult.resolve({ _tag: "Success", value: undefined });
     await firstResult.promise;
   });
-  await expect.element(button).toContainText("Merge");
+  await expect.element(button).toHaveText("Merge");
   await screen.rerender(<MergeButton reference={second} />);
-  await expect.element(button).toContainText("Merging...");
+  await expect.element(button).toHaveText("Merging...");
   await act(async () => {
     secondResult.resolve({ _tag: "Success", value: undefined });
     await secondResult.promise;
   });
-  await expect.element(button).toContainText("Merge");
+  await expect.element(button).toHaveText("Merge");
 });
 
 function FixChecksButton({ mode = "worktree" }: { mode?: "worktree" | "local" }) {

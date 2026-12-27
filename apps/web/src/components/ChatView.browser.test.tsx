@@ -339,7 +339,7 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await expect.element(setup.getByText("Project", { exact: true })).toBeVisible();
   launch.release();
   await expect.element(projectCheck).not.toBeAttached();
-  await expect.element(editor).toContainText("Start without waiting for status");
+  await expect.element(editor).toHaveText("Start without waiting for status");
 });
 
 it("reports a first send that stopped because the user left, and keeps the draft", async () => {
@@ -390,7 +390,7 @@ it("reports a first send that stopped because the user left, and keeps the draft
   workspace.resolve({ envMode: "worktree", startFromOrigin: false });
   await expect.element(page.getByText("Message not sent")).toBeVisible();
   await asLocator(page.getByRole("button", { name: "Open draft", exact: true })).click();
-  await expect.element(editor).toContainText("send after leaving");
+  await expect.element(editor).toHaveText("send after leaving");
   expect(launch).not.toHaveBeenCalled();
 
   await asLocator(editor).click();
@@ -566,11 +566,11 @@ it.each(["image only", "text with an image"] as const)(
     await pressKeys("{Enter}");
     await rs.waitFor(() => expect(launch.calls).toHaveLength(1));
     await pressKeys("next draft");
-    await expect.element(editor).toContainText("next draft");
+    await expect.element(editor).toHaveText("next draft");
     launch.release();
 
     await expect.element(page.getByText("Message not sent")).toBeVisible();
-    await expect.element(editor).toContainText("next draft");
+    await expect.element(editor).toHaveText("next draft");
     if (kind === "image only") {
       // With no text there is nothing to copy.
       expect(within(document.body).queryByText("Copy message")).toBeNull();
@@ -660,7 +660,7 @@ it.each(["new", "existing"] as const)(
     // Typing disarms the queued send and keeps the edit.
     await pressKeys(" now");
     await expect.element(page.getByText("Sending once image is ready")).not.toBeAttached();
-    await expect.element(editor).toContainText("check image now");
+    await expect.element(editor).toHaveText("check image now");
 
     // Enter arms again; Esc cancels cleanly.
     await pressKeys("{Enter}");
@@ -891,7 +891,7 @@ it("a send leaves a queued message alone that was opened for an edit before it e
   await pressKeys("{Enter}");
   await asLocator(page.getByLabel("Edit queued message")).click();
   // The placeholder of a queued run whose message is not loaded.
-  await expect.element(editor).toContainText("Queued message");
+  await expect.element(editor).toHaveText("Queued message");
   removePreparingComposerImages(draftKey, new Set([image.id]));
   await rs.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
@@ -1025,7 +1025,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
   await rejectPendingCommand("Side chats are paused.");
   await expect.element(otherVersion.getByText("/side what is this?")).toBeVisible(LATE);
-  await expect.element(editor).toContainText("next draft");
+  await expect.element(editor).toHaveText("next draft");
   await useOtherVersion();
   await expect.element(image).toBeVisible();
   await expect.element(editor).toContainText("/side what is this?");
@@ -3260,7 +3260,7 @@ it("accepts a suggested prompt when clicking the Tab hint", async () => {
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeFocused();
-  await expect.element(editor).toContainText("Run the checks");
+  await expect.element(editor).toHaveText("Run the checks");
 });
 
 it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone composers", async () => {
@@ -3297,11 +3297,11 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   // Collapsed phone composer surfaces the suggestion before expanding.
   await expect
     .element(page.getByRole("button", { name: "Expand composer" }))
-    .toContainText("Check the touch composer tests");
+    .toHaveText("Check the touch composer tests");
   await page.getByRole("button", { name: "Expand composer" }).click();
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
   const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toContainText("Check the touch composer tests");
+  await expect.element(editor).toHaveText("Check the touch composer tests");
   await asLocator(editor).click();
   await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
   await rs.waitFor(() =>
@@ -3312,7 +3312,7 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   await page.viewport(820, 1180);
   await expect.element(page.getByText(/Check the touch composer tests/)).toBeVisible();
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
-  await expect.element(editor).toContainText("Check the touch composer tests");
+  await expect.element(editor).toHaveText("Check the touch composer tests");
 });
 
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
@@ -3633,7 +3633,7 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect.element(page.getByText("Subagent of")).toBeVisible();
   await expect
     .element(page.getByText(/^From /))
-    .toContainText("From Render scenarios", { timeout: 5_000 });
+    .toHaveText("From Render scenarios", { timeout: 5_000 });
 });
 
 it.each([
@@ -3834,7 +3834,7 @@ it("Send in a tab whose draft was sent elsewhere sends nothing and says so", asy
       .closest('[role="status"]'),
   ).not.toBeNull();
   menu.remove();
-  await expect.element(editor).toContainText("");
+  await expect.element(editor).toHaveText("");
   await expect.element(editor).toBeFocused();
   await pressKeys("{Enter}");
   expect(sent()).toEqual([]);
@@ -3845,7 +3845,7 @@ it("Send in a tab whose draft was sent elsewhere sends nothing and says so", asy
   await pressKeys("{Enter}");
   await rs.waitFor(() => expect(sent()).toHaveLength(1));
   await pressKeys("{Enter}");
-  await expect.element(editor).toContainText("");
+  await expect.element(editor).toHaveText("");
   expect(sent()).toHaveLength(1);
 });
 
@@ -3876,7 +3876,7 @@ it("a draft that two tabs changed shows both texts, to use or to discard", async
   await first.type("From the first tab");
   // The other unused tab has it, so this one heard of it too.
   await rs.waitFor(async () => expect(await second.text()).toBe("From the first tab"));
-  await expect.element(editor).toContainText("");
+  await expect.element(editor).toHaveText("");
   within(document.body)
     .getByTestId("composer-editor")
     .dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));

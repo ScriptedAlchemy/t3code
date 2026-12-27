@@ -43,7 +43,7 @@ it.each([{ width: 1920, height: 1080, axis: "width", typed: "2560", expected: "2
     await screen.getByRole("button", { name: "Leave toolbar" }).click();
     await expect
       .element(screen.getByRole("status", { name: "Saved viewport" }))
-      .toContainText(testCase.expected);
+      .toHaveText(testCase.expected);
   },
 );
 

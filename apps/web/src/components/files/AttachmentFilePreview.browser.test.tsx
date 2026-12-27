@@ -1182,23 +1182,23 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
   // The first match starts in bold text and ends outside it.
   await find.fill("quartermaster");
-  await expect.element(screen.getByRole("status")).toContainText("1/3");
+  await expect.element(screen.getByRole("status")).toHaveText("1/3");
   await pressKeys("{Enter}");
-  await expect.element(screen.getByRole("status")).toContainText("2/3");
+  await expect.element(screen.getByRole("status")).toHaveText("2/3");
   // The match styles in index.css apply only under this marker.
   expect(marked()?.textContent).toContain("A second quartermaster waits.");
   // Literal leading/trailing spaces on meaningful queries exclude the standalone "Quartermaster." match.
   await find.fill(" quartermaster");
-  await expect.element(screen.getByRole("status")).toContainText("1/2");
+  await expect.element(screen.getByRole("status")).toHaveText("1/2");
   await find.fill("quartermaster ");
-  await expect.element(screen.getByRole("status")).toContainText("1/2");
+  await expect.element(screen.getByRole("status")).toHaveText("1/2");
   await find.fill(" ");
   await expect.element(screen.getByRole("status")).not.toBeAttached();
   expect(marked()).toBeNull();
   expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
   await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
   await find.fill("quartermaster");
-  await expect.element(screen.getByRole("status")).toContainText("1/3");
+  await expect.element(screen.getByRole("status")).toHaveText("1/3");
   // Finding again from a step button must not make that soon-unmounted button the return target.
   await screen.getByRole("button", { name: "Next match" }).click();
   await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
