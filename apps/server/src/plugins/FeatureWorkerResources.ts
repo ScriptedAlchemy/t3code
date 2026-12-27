@@ -136,7 +136,13 @@ const make = Effect.gen(function* () {
     platform === "darwin"
       ? Option.map(configuration, ({ stateDir }) => path.join(stateDir, "plugin-worker-stages"))
       : Option.none<string>();
-  if (Option.isSome(keptRoot)) yield* WorkerStaging.emptyUnusedStages(keptRoot.value);
+  if (Option.isSome(keptRoot)) {
+    // By then the plugins of this start have locked their stages.
+    yield* WorkerStaging.maintainKeptStages(keptRoot.value).pipe(
+      Effect.delay("1 minute"),
+      Effect.forkScoped,
+    );
+  }
   const realPath = (pathname: string) => fs.realPath(pathname).pipe(Effect.mapError(integrity));
 
   const verifiedBytes = Effect.fn("FeatureWorkerResources.verifiedBytes")(

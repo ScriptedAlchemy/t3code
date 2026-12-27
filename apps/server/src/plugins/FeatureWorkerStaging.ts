@@ -5,8 +5,6 @@ import * as NodeOS from "node:os";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -14,10 +12,11 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 export const workerStagingRootName = "t3-project-worker-staging";
 const stagePrefix = "t3-project-worker-";
-const KEPT_UNUSED_LIMIT = Duration.days(14);
 const ownerFileName = ".t3-stage-owner.json";
 const OwnerMarker = Schema.fromJsonString(
   Schema.Struct({ pid: Schema.Int.check(Schema.isGreaterThan(0)) }),
@@ -127,21 +126,23 @@ const empty = Effect.fn("FeatureWorkerStaging.empty")(function* (directory: stri
   }
 });
 
-/** Empties the stages that uninstalled plugins left behind. */
-export const emptyUnusedStages = Effect.fn("FeatureWorkerStaging.emptyUnusedStages")(function* (
+/**
+ * Empties kept stages that no server uses, such as those of uninstalled plugins, and leaves the
+ * rest out of Time Machine. Slow: `tmutil` alone can take ten seconds.
+ */
+export const maintainKeptStages = Effect.fn("FeatureWorkerStaging.maintainKeptStages")(function* (
   root: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   if (!(yield* fs.exists(root))) return;
   yield* privateRoot(root);
-  const oldest = DateTime.toEpochMillis(yield* DateTime.now) - Duration.toMillis(KEPT_UNUSED_LIMIT);
   for (const name of yield* fs.readDirectory(root)) {
     const stage = path.join(root, name);
-    const used = Option.getOrUndefined((yield* fs.stat(stage)).mtime)?.getTime() ?? oldest;
-    if (used >= oldest) continue;
     yield* lockDirectory(stage).pipe(Effect.andThen(empty(stage)), Effect.scoped, Effect.ignore());
   }
+  yield* spawner.exitCode(ChildProcess.make("/usr/bin/tmutil", ["addexclusion", root], {}));
 }, Effect.ignore());
 
 /**
@@ -168,7 +169,5 @@ export const keptStage = Effect.fn("FeatureWorkerStaging.keptStage")(function* <
       ),
     ),
   );
-  const now = DateTime.toDate(yield* DateTime.now);
-  yield* fs.utimes(stage, now, now);
   return stage;
 });
