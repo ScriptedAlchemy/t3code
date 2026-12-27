@@ -220,7 +220,6 @@
   "apps/server/src/provider/providerMaintenanceRunner.test.ts",
   "apps/server/src/pstack/PstackPack.testkit.ts",
   "apps/server/src/pstack/composer.test.ts",
-  "apps/server/src/pullRequest/PullRequestOracle.test.ts",
   "apps/server/src/retiredInference.test.ts",
   "apps/server/src/retiredInferenceSessions.test.ts",
   "apps/server/src/skills/SkillsLibrary.test.ts",

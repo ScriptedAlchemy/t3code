@@ -24,7 +24,7 @@ import {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { createContext, use, useState, useSyncExternalStore } from "react";
+import { createContext, use, useEffect, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
@@ -42,12 +42,14 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
+import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm } from "../../ui/uikit.ts";
 import { StoreUpdatePill, useOfferedStoreUpdate } from "../appStore/StoreUpdatePill.tsx";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage.ts";
-import { HideOption, useWarningPillClearance, WarningPill } from "./WarningPill.tsx";
 
 export type OpenThread = (target: {
   readonly environmentId: EnvironmentId;
@@ -75,6 +77,9 @@ function useNowMinuteMs(): number {
   return Date.parse(`${minute}:00Z`);
 }
 
+/** The collapsed pill's height and the room above it. */
+const HOST_PRESSURE_COLLAPSED_HEIGHT = 42 + 2 + 8;
+
 // Leaving the warning for another screen collapses it, as opening a thread does.
 const CollapseWarning = createContext<() => void>(() => {});
 
@@ -88,6 +93,8 @@ export function HostPressurePill(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const insets = useSafeArea("left", "right");
+  const bottomOffset = useFloatingBottom(12);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const loaded = useAtomValue(preferencesLoadedAtom);
@@ -117,7 +124,12 @@ export function HostPressurePill(props: {
   const visible = loaded && strained.length > 0;
   // With no machine to warn about, the slot offers a store update.
   const storeUpdate = useOfferedStoreUpdate();
-  useWarningPillClearance(visible || storeUpdate !== null, props.onClearanceChange);
+  const clearance =
+    visible || storeUpdate !== null ? bottomOffset + HOST_PRESSURE_COLLAPSED_HEIGHT : 0;
+  const { onClearanceChange } = props;
+  useEffect(() => {
+    onClearanceChange?.(clearance);
+  }, [clearance, onClearanceChange]);
 
   if (!visible) return storeUpdate === null ? null : <StoreUpdatePill update={storeUpdate} />;
 
@@ -140,49 +152,124 @@ export function HostPressurePill(props: {
   };
 
   return (
-    <WarningPill title={title} expanded={expanded} onExpandedChange={setExpanded}>
-      {/* Nitro defaults to flex: 1, which collapses inside this auto-height warning. */}
-      <ScrollView
-        contentInsetAdjustmentBehavior="never"
-        isNestedScrollingEnabled
-        layout={{ flex: 0, maxHeight: 280 }}
+    <View
+      layout={{
+        position: "absolute",
+        left: insets.left + 16,
+        right: insets.right + 16,
+        bottom: bottomOffset,
+      }}
+    >
+      <View
+        layout={{ borderWidth: 1, overflow: "hidden" }}
+        style={{
+          background: theme.warningBackground,
+          borderColor: theme.warningBorder,
+          cornerRadius: expanded ? 18 : 22,
+        }}
       >
-        <ScrollViewContent layout={{ gap: 12, paddingTop: 8 }}>
-          <CollapseWarning value={() => setExpanded(false)}>
-            {only === null ? (
-              <MachinesDetails
-                strained={strained}
-                onOpenThread={(target) => {
-                  setExpanded(false);
-                  props.onOpenThread(target);
-                }}
-              />
-            ) : (
-              <SingleMachineDetails
-                entry={only}
-                machineName={only.label}
-                onOpenThread={(target) => {
-                  setExpanded(false);
-                  props.onOpenThread(target);
-                }}
-              />
-            )}
-          </CollapseWarning>
-        </ScrollViewContent>
-      </ScrollView>
-      <View layout={{ gap: 6 }}>
-        <Text fontSize={12} color={theme.muted}>
-          {m(msg("Dismiss notice"))}
-        </Text>
-        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 18 }}>
-          {canHideUntilClear ? (
-            <HideOption label={m(msg("Until it clears"))} onPress={() => hide("untilClear")} />
-          ) : null}
-          <HideOption label={m(msg("1 hour"))} onPress={() => hide("hour")} />
-          <HideOption label={m(msg("Tomorrow"))} onPress={() => hide("tomorrow")} />
-        </View>
+        <Pressable
+          onPress={() => setExpanded((current) => !current)}
+          layout={{
+            minHeight: 42,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 14,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+          }}
+        >
+          <Icon name="exclamationmark.triangle" size={14} color={theme.warningForeground} />
+          <Text
+            fontSize={13}
+            fontWeight="medium"
+            color={theme.warningForeground}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1, minWidth: 0 }}
+          >
+            {title}
+          </Text>
+          <Icon
+            name={expanded ? "chevron.up" : "chevron.down"}
+            size={11}
+            color={theme.warningForeground}
+          />
+        </Pressable>
+        {expanded ? (
+          <View style={{ background: theme.cardAlt }}>
+            <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
+            <View
+              layout={{
+                gap: 12,
+                paddingLeft: 14,
+                paddingRight: 14,
+                paddingBottom: 14,
+                paddingTop: 4,
+              }}
+            >
+              {/* Nitro defaults to flex: 1, which collapses inside this auto-height warning. */}
+              <ScrollView
+                contentInsetAdjustmentBehavior="never"
+                isNestedScrollingEnabled
+                layout={{ flex: 0, maxHeight: 280 }}
+              >
+                <ScrollViewContent layout={{ gap: 12, paddingTop: 8 }}>
+                  <CollapseWarning value={() => setExpanded(false)}>
+                    {only === null ? (
+                      <MachinesDetails
+                        strained={strained}
+                        onOpenThread={(target) => {
+                          setExpanded(false);
+                          props.onOpenThread(target);
+                        }}
+                      />
+                    ) : (
+                      <SingleMachineDetails
+                        entry={only}
+                        machineName={only.label}
+                        onOpenThread={(target) => {
+                          setExpanded(false);
+                          props.onOpenThread(target);
+                        }}
+                      />
+                    )}
+                  </CollapseWarning>
+                </ScrollViewContent>
+              </ScrollView>
+              <View layout={{ gap: 6 }}>
+                <Text fontSize={12} color={theme.muted}>
+                  {m(msg("Dismiss notice"))}
+                </Text>
+                <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 18 }}>
+                  {canHideUntilClear ? (
+                    <HideOption
+                      label={m(msg("Until it clears"))}
+                      onPress={() => hide("untilClear")}
+                    />
+                  ) : null}
+                  <HideOption label={m(msg("1 hour"))} onPress={() => hide("hour")} />
+                  <HideOption label={m(msg("Tomorrow"))} onPress={() => hide("tomorrow")} />
+                </View>
+              </View>
+            </View>
+          </View>
+        ) : null}
       </View>
-    </WarningPill>
+    </View>
+  );
+}
+
+function HideOption(props: { readonly label: string; readonly onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable onPress={props.onPress} layout={{ paddingTop: 4, paddingBottom: 4 }}>
+      <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+        {props.label}
+      </Text>
+    </Pressable>
   );
 }
 

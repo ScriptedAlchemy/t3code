@@ -1,4 +1,3 @@
-import * as PullRequestOracle from "../../../pullRequest/PullRequestOracle.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
@@ -23,7 +22,6 @@ import {
   type PullRequestSummary,
   type PullRequestThreadComment,
 } from "@t3tools/contracts/pullRequest";
-import type { PullRequestStatusReport } from "@t3tools/contracts/pullRequestMcp";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
@@ -164,10 +162,10 @@ function makeLink(
 
 interface HarnessOptions {
   readonly thread?: PullRequestTestThread;
+  readonly parent?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
   readonly reject?: (command: OrchestrationCommand) => string | null;
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
-  readonly oracle?: Partial<PullRequestOracle.PullRequestOracle["Service"]>;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
@@ -217,12 +215,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
-    Layer.succeed(PullRequestOracle.PullRequestOracle, {
-      status: () => Effect.die("unused"),
-      failures: () => Effect.die("unused"),
-      feedback: () => Effect.die("unused"),
-      ...options.oracle,
-    }),
     Layer.succeed(
       PullRequestSyncReactor.PullRequestSyncReactor,
       PullRequestSyncReactor.PullRequestSyncReactor.of({
@@ -268,7 +260,13 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Orchestrator.OrchestratorV2.of({
         ...realOrchestrator,
         getThreadShell: (id) =>
-          Effect.succeed(id === thread.id ? v2PullRequestThread(thread) : null),
+          Effect.succeed(
+            id === thread.id
+              ? v2PullRequestThread(thread)
+              : options.parent?.id === id
+                ? v2PullRequestThread(options.parent)
+                : null,
+          ),
         dispatch,
       }),
     ),
@@ -862,80 +860,10 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
   });
 
   describe("agent reads", () => {
-    const status: PullRequestStatusReport = {
-      pullRequests: [
-        {
-          _tag: "Status",
-          url: "https://github.com/t3tools/t3code/pull/5",
-          number: 5,
-          title: "PR 5",
-          state: "open",
-          isDraft: false,
-          headBranch: "feature",
-          baseBranch: "main",
-          headSha: "5b7e2d9c0ffee",
-          mergeability: "mergeable",
-          reviewDecision: null,
-          checks: {
-            verdict: "none",
-            passed: 0,
-            failed: 0,
-            pending: 0,
-            skipped: 0,
-            failing: [],
-            waiting: [],
-          },
-          observedAt: {},
-          report:
-            "PR https://github.com/t3tools/t3code/pull/5, head 5b7e2d9, checks none, reviews none, mergeable",
-          resolvedVia: "linked",
-        },
-      ],
-    };
-
-    it.effect("asks the oracle as the token's thread, with the named targets", () =>
-      Effect.gen(function* () {
-        const calls = yield* Ref.make<ReadonlyArray<unknown>>([]);
-        const harness = yield* makeHarness({
-          oracle: {
-            status: (input) =>
-              Ref.update(calls, (seen) => [...seen, input]).pipe(Effect.as(status)),
-            failures: (input) =>
-              Ref.update(calls, (seen) => [...seen, input]).pipe(
-                Effect.as({
-                  _tag: "RateLimited" as const,
-                  until: "2026-10-30T20:05:00.000Z",
-                  message: "paused",
-                }),
-              ),
-          },
-        });
-        expect(yield* harness.call("pull_request_status", {})).toEqual(status);
-        expect(
-          yield* harness.call("pull_request_failures", {
-            pullRequests: [{ repository: "t3tools/t3code", number: 5 }],
-            checks: ["lint"],
-          }),
-        ).toMatchObject({ _tag: "RateLimited" });
-        expect(yield* Ref.get(calls)).toEqual([
-          { caller: { threadId: THREAD_ID }, pullRequests: undefined },
-          {
-            caller: { threadId: THREAD_ID },
-            pullRequests: [{ repository: "t3tools/t3code", number: 5 }],
-            checks: ["lint"],
-          },
-        ]);
-      }),
-    );
-
     it.effect("refuses a credential without the pull-requests capability before reading", () =>
       Effect.gen(function* () {
-        const harness = yield* makeHarness({
-          oracle: { feedback: () => Effect.die("must not be called") },
-        });
-        const error = yield* harness
-          .call("pull_request_feedback", {}, ["preview"])
-          .pipe(Effect.flip);
+        const harness = yield* makeHarness();
+        const error = yield* harness.call("pull_request_read", {}, ["preview"]).pipe(Effect.flip);
         expect(error).toMatchObject({
           _tag: "McpCapabilityUnavailableError",
           capability: "pull-requests",
@@ -1240,6 +1168,37 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(asked).toMatchObject([
           { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
         ]);
+      }),
+    );
+
+    it.effect("inherits one open parent link only for reads and refuses ambiguous links", () =>
+      Effect.gen(function* () {
+        const parentId = ThreadId.make("parent");
+        const options = {
+          thread: {
+            ...makeThread([]),
+            lineage: {
+              rootThreadId: parentId,
+              parentThreadId: parentId,
+              relationshipToParent: "subagent" as const,
+            },
+          },
+          parent: { ...makeThread([makeLink(123)]), id: parentId },
+          pullRequests: { checkLogs: () => Effect.succeed([]) },
+        };
+        const child = yield* makeHarness(options);
+        expect(yield* child.call("ci_logs", {})).toMatchObject({ number: 123 });
+        expect(yield* child.call("ci_rerun", {}).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestBranchHasNoneError",
+        });
+        const multiple = yield* makeHarness({
+          ...options,
+          parent: { ...makeThread([makeLink(123), makeLink(124)]), id: parentId },
+        });
+        expect(yield* multiple.call("pull_request_read", {}).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestForgeError",
+        });
+        expect(yield* multiple.call("ci_logs", { number: 124 })).toMatchObject({ number: 124 });
       }),
     );
 

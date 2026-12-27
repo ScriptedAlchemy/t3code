@@ -1,6 +1,5 @@
 import * as PstackPackTestkit from "../pstack/PstackPack.testkit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import * as PullRequestOracle from "../pullRequest/PullRequestOracle.ts";
 import * as CodeIntelligence from "../project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../project/knowledge/FileHistory.ts";
 import * as ToolSearch from "../orchestration-v2/ToolSearch.ts";
@@ -318,7 +317,6 @@ const layerPeersAndHandoff = Layer.mergeAll(
   ThreadHandoff.layer,
   HandoffImport.layer,
   ThreadIssueService.layer,
-  PullRequestOracle.layer,
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(

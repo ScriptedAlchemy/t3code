@@ -495,21 +495,6 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   t3_project_file_history: tool(["Read", "Reading", "Read", "file history"], "project-read"),
   t3_external_history: tool(["Read", "Reading", "Read", "external history"], "thread-read"),
-  pull_request_status: tool(
-    ["Check", "Checking", "Checked", "pull request status"],
-    "read-pr",
-    "pull-request",
-  ),
-  pull_request_failures: tool(
-    ["Read", "Reading", "Read", "pull request failures"],
-    "read-pr",
-    "pull-request",
-  ),
-  pull_request_feedback: tool(
-    ["Read", "Reading", "Read", "pull request feedback"],
-    "read-pr",
-    "pull-request",
-  ),
   t3_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",

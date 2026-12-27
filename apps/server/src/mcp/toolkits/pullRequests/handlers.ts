@@ -24,7 +24,6 @@ import {
   type PullRequestState,
   PullRequestListCursors,
 } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReadTarget } from "@t3tools/contracts/pullRequestMcp";
 import {
   type SourceControlFailureReason,
   SourceControlProviderError,
@@ -50,15 +49,15 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
-import * as PullRequestOracle from "../../../pullRequest/PullRequestOracle.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
-import { namesPullRequest, resolveBranchTarget } from "../../../pullRequest/pullRequestTarget.ts";
-import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import {
-  PullRequestProjectNotFoundError,
-  resolvePullRequestTarget,
-  type ResolvedPullRequestTarget,
-} from "../../../pullRequest/pullRequestTargets.ts";
+  namesPullRequest,
+  resolveBranchTarget,
+  resolveTarget as resolvePullRequestTarget,
+  type ResolvedTarget as ResolvedPullRequestTarget,
+  type PullRequestTarget,
+} from "../../../pullRequest/pullRequestTarget.ts";
+import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionsInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
@@ -94,6 +93,7 @@ import {
   type PullRequestTargetInput,
   PullRequestThreadRequiredError,
   PullRequestGuideFailedError,
+  PullRequestProjectNotFoundError,
   PullRequestsToolkit,
   type ThreadPullRequestEntry,
   alreadyEndedWatchNext,
@@ -505,7 +505,6 @@ const pushHooksQuestion = (
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
-  const oracle = yield* PullRequestOracle.PullRequestOracle;
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -657,7 +656,7 @@ const make = Effect.gen(function* () {
   });
 
   const locateAll = Effect.fn("PullRequestsToolkit.locateAll")(function* (
-    targets: ReadonlyArray<PullRequestReadTarget>,
+    targets: ReadonlyArray<PullRequestTarget>,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const callerThread =
@@ -720,10 +719,6 @@ const make = Effect.gen(function* () {
 
   const guideFailureDetail = (error: { readonly message: string }) =>
     "detail" in error && typeof error.detail === "string" ? error.detail : error.message;
-
-  const caller = McpInvocationContext.requireMcpCapability("pull-requests").pipe(
-    Effect.map((scope) => ({ threadId: scope.thread?.threadId ?? null })),
-  );
 
   const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
     handle: (params: P) => Effect.Effect<A, E, R>,
@@ -848,12 +843,49 @@ const make = Effect.gen(function* () {
       pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure)),
     );
 
+  const openLinks = (thread: OrchestrationV2ThreadShell) =>
+    visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
+      (link) => link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed",
+    );
+
+  const linkedReadTarget = Effect.fn("PullRequestsToolkit.linkedReadTarget")(function* (
+    thread: OrchestrationV2ThreadShell,
+  ) {
+    let links = openLinks(thread);
+    if (links.some((link) => link.source === "created")) return undefined;
+    const { parentThreadId, relationshipToParent } = thread.lineage;
+    if (!links.length && relationshipToParent === "subagent" && parentThreadId) {
+      const parent = yield* engine
+        .getThreadShell(parentThreadId)
+        .pipe(Effect.mapError((cause) => new PullRequestForgeError({ cause })));
+      if (parent && parent.deletedAt === null) links = openLinks(parent);
+    }
+    if (links.length > 1)
+      return yield* new PullRequestForgeError({
+        detail: "Several open PRs are linked. Read each by URL.",
+      });
+    return links[0];
+  });
+
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: PullRequestReadTarget) {
+  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
+    input: PullRequestTarget,
+    mode: "read" | "write" = "write",
+  ) {
     const thread = yield* requireThread(PullRequestForgeError, undefined, false);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
+    }
+    if (mode === "read" && !namesPullRequest(input) && thread.branchPullRequest == null) {
+      const link = yield* linkedReadTarget(thread);
+      if (link !== undefined)
+        input = {
+          url: link.url,
+          repository: link.repository,
+          number: link.number,
+          host: link.host,
+        };
     }
     const branchRepository =
       project.repositoryIdentity == null
@@ -1478,28 +1510,11 @@ const make = Effect.gen(function* () {
         };
       }),
     ),
-    pull_request_status: McpToolAccess.reads((input) =>
-      caller.pipe(
-        Effect.flatMap((caller) => oracle.status({ caller, pullRequests: input.pullRequests })),
-      ),
-    ),
-    pull_request_failures: McpToolAccess.reads((input) =>
-      caller.pipe(
-        Effect.flatMap((caller) =>
-          oracle.failures({ caller, pullRequests: input.pullRequests, checks: input.checks }),
-        ),
-      ),
-    ),
-    pull_request_feedback: McpToolAccess.reads((input) =>
-      caller.pipe(
-        Effect.flatMap((caller) => oracle.feedback({ caller, pullRequests: input.pullRequests })),
-      ),
-    ),
     pull_request_read: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { thread, project, target, ref } = yield* locate(input);
+        const { thread, project, target, ref } = yield* locate(input, "read");
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1918,7 +1933,7 @@ const make = Effect.gen(function* () {
     ),
     ci_logs: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, "read");
         const checks = yield* pullRequests
           .checkLogs({
             ...ref,

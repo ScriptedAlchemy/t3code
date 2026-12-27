@@ -1,4 +1,3 @@
-import * as PullRequestOracle from "../pullRequest/PullRequestOracle.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as IssueService from "../issue/IssueService.ts";
@@ -147,11 +146,6 @@ const makeLayerPullRequestsSupport = (
   const layerGitManager = GitManager.layer.pipe(Layer.provide(layerPullRequestsOverride));
   return Layer.mergeAll(
     layerPullRequestsOverride,
-    PullRequestOracle.layer.pipe(
-      Layer.provide(layerPullRequestsOverride),
-      Layer.provide(PullRequestProviderRegistry.layer),
-    ),
-
     PullRequestReviewGuideService.layer.pipe(
       Layer.provide(PullRequestReviewGuides.layer),
       Layer.provide(layerPullRequestsOverride),
@@ -1791,13 +1785,7 @@ it.effect("lists issues, watches and forge tools according to the caller and pro
       expect(noForgeTools).toEqual(
         expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
       );
-      const readTools = [
-        "pull_request_status",
-        "pull_request_failures",
-        "pull_request_feedback",
-        "pull_request_read",
-        "ci_logs",
-      ];
+      const readTools = ["pull_request_read", "ci_logs"];
       expect(noForgeTools).toEqual(expect.arrayContaining(readTools));
       expect(
         noForgeTools.filter(
