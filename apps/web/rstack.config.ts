@@ -57,8 +57,10 @@ const unitProject = defineInlineProject({
     "../../packages/shared/src/testing/gitEnv.ts",
   ],
   plugins: [pluginReact(), pluginQueryImports(), pluginViteQueryImports()],
-  // Node would load these as-is: a `?url` import and a stylesheet.
-  output: { bundleDependencies: ["heic-to", "@fontsource-variable/inter"] },
+  // Node would load these as-is: a `?url` import, a stylesheet and TypeScript source.
+  output: {
+    bundleDependencies: ["heic-to", "@fontsource-variable/inter", "@t3tools/plugin-saved-drafts"],
+  },
   resolve: { alias: { "gt-react$": "gt-react/testing" } },
 });
 

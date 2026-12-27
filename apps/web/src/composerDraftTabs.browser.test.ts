@@ -3,7 +3,6 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { closeDraftTabs, duplicateDraftTab, type DraftTab, openDraftTab } from "../test/draftTab";
-import { visibleDraftVersions } from "./composerDraftRules";
 import { draftHistory } from "./composerDraftHistory";
 import { isSentMessage } from "./composerDraftVersions";
 
@@ -18,7 +17,8 @@ const open = () => openDraftTab(threadRef);
 /** The texts a user can still reach, whatever tabs are open, once the writes of `tabs` are here. */
 const saved = async (...tabs: ReadonlyArray<DraftTab>) => {
   await Promise.all(tabs.map((tab) => tab.writesArrived()));
-  return visibleDraftVersions(draftHistory().readDraftVersions(localStorage, isSentMessage), key)
+  return draftHistory()
+    .visibleDraftVersions(draftHistory().readDraftVersions(localStorage, isSentMessage), key)
     .map(({ content }) => (content as { prompt: string }).prompt)
     .toSorted();
 };

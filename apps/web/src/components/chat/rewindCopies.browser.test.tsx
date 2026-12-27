@@ -20,7 +20,6 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 import { fakeTimers, render } from "../../../test/render";
 import { COMPOSER_DRAFT_STORAGE_KEY, useComposerDraftStore } from "../../composerDraftStore";
-import { visibleDraftVersions } from "../../composerDraftRules";
 import { draftHistory } from "../../composerDraftHistory";
 import { isSentMessage } from "../../composerDraftVersions";
 import {
@@ -55,7 +54,7 @@ const draft = () => store().getComposerDraft(threadRef);
 const saveDrafts = () => window.dispatchEvent(new Event("beforeunload"));
 /** The newest saved version of the draft, with what the shared record keeps beside it. */
 const savedDraft = () => {
-  const [version] = visibleDraftVersions(
+  const [version] = draftHistory().visibleDraftVersions(
     draftHistory().readDraftVersions(localStorage, isSentMessage),
     scopedThreadKey(threadRef),
   );
@@ -66,10 +65,12 @@ const savedDraft = () => {
 };
 /** The text of every version a user can still reach, newest first. */
 const savedTexts = () =>
-  visibleDraftVersions(
-    draftHistory().readDraftVersions(localStorage, isSentMessage),
-    scopedThreadKey(threadRef),
-  ).map(({ content }) => (content as { prompt: string }).prompt);
+  draftHistory()
+    .visibleDraftVersions(
+      draftHistory().readDraftVersions(localStorage, isSentMessage),
+      scopedThreadKey(threadRef),
+    )
+    .map(({ content }) => (content as { prompt: string }).prompt);
 const copies = async () => {
   await refreshRewindCopies();
   return useRewindCopyStore.getState().copies;
