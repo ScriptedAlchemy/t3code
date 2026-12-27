@@ -443,6 +443,10 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
   });
   await using app = await openApp(`/draft/${draftId}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  // The first machine must be up, or the balancer's wait below also covers the app's first load.
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -466,7 +470,6 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
   );
   const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
   await rs.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
-  const editor = page.getByTestId("composer-editor");
   await asLocator(editor).click();
   await insertText("run where there is room");
   busy = ENVIRONMENT_ID;
