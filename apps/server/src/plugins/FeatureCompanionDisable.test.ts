@@ -5,18 +5,23 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
 import {
   encodeProviderActivation,
+  PACKAGED_PLUGIN_DEFAULTS_DIR,
+  packagedPluginPinFile,
   providerInstallationRoot,
   readFeatureInstallation,
   readProviderInstallation,
 } from "@t3tools/plugin-api/installation";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
 import { installer, writeCompanion } from "./featureCompanionFixture.ts";
+import * as FeatureRuntime from "./FeatureRuntime.ts";
 
 const onHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -190,6 +195,88 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           yield* service.enableInstalled(pstack.pluginId);
           expect(yield* service.migratePstackOptOut(settingsPath)).toBeUndefined();
           expect((yield* service.status())?.plugins.every(({ enabled }) => enabled)).toBe(true);
+        }).pipe(Effect.scoped),
+      );
+
+      it.effect.each([
+        { state: "packaged defaults", defaultsAtUpgrade: true, otherInstalled: false },
+        {
+          state: "no plugin until a later update",
+          defaultsAtUpgrade: false,
+          otherInstalled: false,
+        },
+        { state: "only another plugin", defaultsAtUpgrade: true, otherInstalled: true },
+      ])("keeps a pstack opt-out saved with $state", ({ defaultsAtUpgrade, otherInstalled }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const digest = yield* Digest.Digest;
+          const home = yield* fs.makeTempDirectoryScoped();
+          const [source, otherSource, build, appPath, resourcesPath] = yield* Effect.all(
+            Array.from({ length: 5 }, () => fs.makeTempDirectoryScoped()),
+          );
+          const pstack = yield* writeCompanion(source!, { hosted: true, pluginId: "t3/pstack" });
+          const other = yield* writeCompanion(otherSource!, { hosted: true });
+
+          const packager = yield* installer(build!);
+          yield* packager.enable(source!, pstack.pin);
+          yield* packager.enable(otherSource!, other.pin);
+          const selection = new TextEncoder().encode(
+            JSON.stringify((yield* featureState(build!)).activation.active),
+          );
+          const packaged = path.join(resourcesPath!, PACKAGED_PLUGIN_DEFAULTS_DIR, "feature");
+          yield* fs.makeDirectory(path.dirname(packaged), { recursive: true });
+          yield* fs.rename(path.join(build!, "feature-artifacts"), packaged);
+          yield* fs.writeFile(path.join(packaged, "selection.json"), selection);
+          const pinDirectory = path.join(appPath!, "apps/desktop/dist-electron");
+          yield* fs.makeDirectory(pinDirectory, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(pinDirectory, packagedPluginPinFile("feature")),
+            yield* digest.digestHex(Digest.sha256, selection),
+          );
+
+          const config = yield* ServerConfig.ServerConfig.pipe(
+            Effect.provide(ServerConfig.layerTest(home, path.join(home, "state"))),
+          );
+          const start = (withDefaults = true) =>
+            FeatureRuntime.InstalledFeatures.pipe(
+              Effect.provide(FeatureRuntime.layerInstalled),
+              Effect.provideService(ServerConfig.ServerConfig, {
+                ...config,
+                ...(withDefaults && {
+                  packagedPluginDefaults: { appPath: appPath!, resourcesPath: resourcesPath! },
+                }),
+              }),
+              Effect.provideService(HostProcess.Environment, {}),
+              onHost,
+              Effect.map((installation) =>
+                Object.fromEntries(
+                  installation?.selection.plugins.map(({ enabled, release }) => [
+                    release.pluginId,
+                    enabled,
+                  ]) ?? [],
+                ),
+              ),
+            );
+          const service = yield* installer(config.stateDir);
+          if (otherInstalled) yield* service.enable(otherSource!, other.pin);
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({ pstackEnabled: false, defaultAutoPull: true }),
+          );
+
+          const upgraded = yield* start(defaultsAtUpgrade);
+          expect(upgraded["t3/pstack"] ?? false).toBe(false);
+          expect(JSON.parse(yield* fs.readFileString(config.settingsPath))).toEqual({
+            defaultAutoPull: true,
+          });
+          // Uninstalling the last plugin brings the packaged defaults back.
+          if (otherInstalled) yield* service.uninstall(other.pluginId);
+          expect(yield* start()).toEqual({ "t3/pstack": false, [other.pluginId]: true });
+
+          yield* service.enable(source!, pstack.pin);
+          expect(yield* start()).toEqual({ "t3/pstack": true });
+          expect(yield* start()).toEqual({ "t3/pstack": true });
         }).pipe(Effect.scoped),
       );
 

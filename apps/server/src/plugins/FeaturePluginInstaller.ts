@@ -22,6 +22,7 @@ import {
   MAX_METADATA_BYTES,
   readPluginFile,
   requireDirectory,
+  disableFeatureDefault,
   encodeFeatureActivation,
   featureInstallationRoot,
   type FeatureCompanionUse,
@@ -32,6 +33,7 @@ import {
   verifyFeatureArtifact,
   verifyFeatureCompanion,
   verifyFeatureInstallation,
+  withFeaturesEnabled,
   writeFeatureCompanionPins,
 } from "@t3tools/plugin-api/installation";
 import {
@@ -861,23 +863,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     enabled: boolean,
     pluginId?: string,
   ) {
-    const plugins = current.requestedSelection.plugins;
-    const entries = yield* Effect.forEach(current.entries, (entry, index) => {
-      const plugin = plugins[index]!;
-      if (
-        plugin.enabled === enabled ||
-        (pluginId !== undefined && plugin.release.pluginId !== pluginId)
-      ) {
-        return Effect.succeed(entry);
-      }
-      if (entry.format === 2) return Effect.succeed({ ...entry, enabled });
-      return encodeSelection({ format: 1, plugins: [{ ...plugin, enabled }] }).pipe(
-        Effect.map((selection) => ({
-          ...entry,
-          environment: { T3CODE_FEATURE_PLUGINS: selection },
-        })),
-      );
-    });
+    const entries = yield* withFeaturesEnabled(
+      current,
+      enabled,
+      (id) => pluginId === undefined || id === pluginId,
+    );
     return entries.every((entry, index) => entry === current.entries[index])
       ? current
       : yield* inspect(selectionPointer(entries, savedComposer(current)));
@@ -924,6 +914,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
+  // Upstream has no pstack setting. The plugin cannot read host settings, so this one-time migration
+  // is the only host code that names it. Delete it once upgrades from bundled pstack are unsupported.
   const migratePstackOptOut = Effect.fn("FeaturePluginInstaller.migratePstackOptOut")(
     function* (settingsPath: string) {
       if (overridden) return undefined;
@@ -938,6 +930,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           if (!Object.hasOwn(settings, "pstackEnabled")) return undefined;
           let pointer: FeatureInstallPointer | undefined;
           if (settings.pstackEnabled === false) {
+            // Packaged defaults apply whenever no activation exists, now or after an uninstall.
+            yield* disableFeatureDefault(root, "t3/pstack");
             const activation = yield* readFeatureActivation(root);
             if (activation) {
               const current = yield* inspect(activation.active);

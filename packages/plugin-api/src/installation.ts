@@ -44,7 +44,7 @@ import {
   type ActiveFeatureSelection,
   type BrowserFeatureRelease,
   type FeaturePluginRelease,
-  type InstalledFeatureSelection,
+  InstalledFeatureSelection,
 } from "./featureRelease.ts";
 import type { FeatureCompanionFiles } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
@@ -112,6 +112,7 @@ const Lock = Schema.Struct({
 const FEATURE_COMPANION_DECLARATION = "node/t3-companion.json";
 /** Operator pins by feature. Kept out of the activation record, which older versions must read. */
 const FEATURE_COMPANION_PINS = "companions.json";
+const DISABLED_FEATURE_DEFAULTS = "disabled-defaults.json";
 
 const FeatureCompanionDeclaration = Schema.Struct({
   format: Schema.Literal(1),
@@ -130,6 +131,16 @@ const FeatureCompanionPins = Schema.Struct({
 });
 const decodeCompanionPins = Schema.decodeUnknownSync(FeatureCompanionPins);
 const encodeCompanionPins = Schema.encodeEffect(Schema.fromJsonString(FeatureCompanionPins));
+
+const DisabledFeatureDefaults = Schema.Struct({
+  format: Schema.Literal(1),
+  plugins: Schema.Array(ProviderPluginRelease.fields.pluginId),
+});
+const decodeDisabledDefaults = Schema.decodeUnknownSync(DisabledFeatureDefaults);
+const encodeDisabledDefaults = Schema.encodeEffect(Schema.fromJsonString(DisabledFeatureDefaults));
+const encodeFeatureSelection = Schema.encodeEffect(
+  Schema.fromJsonString(InstalledFeatureSelection),
+);
 
 const Activation = Schema.Struct({
   format: Schema.Literal(1),
@@ -1250,6 +1261,72 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
   ),
 );
 
+/** Rewrites the entries of matching plugins. Unchanged entries keep their identity. */
+export const withFeaturesEnabled = Effect.fn("FeatureInstallation.withFeaturesEnabled")(function* (
+  current: Pick<
+    Effect.Success<ReturnType<typeof verifyFeatureInstallation>>,
+    "entries" | "requestedSelection"
+  >,
+  enabled: boolean,
+  matches: (pluginId: string) => boolean,
+) {
+  return yield* Effect.forEach(current.entries, (entry, index) => {
+    const plugin = current.requestedSelection.plugins[index]!;
+    if (plugin.enabled === enabled || !matches(plugin.release.pluginId)) {
+      return Effect.succeed(entry);
+    }
+    if (entry.format === 2) return Effect.succeed({ ...entry, enabled });
+    return encodeFeatureSelection({ format: 1, plugins: [{ ...plugin, enabled }] }).pipe(
+      Effect.map((selection) => ({
+        ...entry,
+        environment: { T3CODE_FEATURE_PLUGINS: selection },
+      })),
+    );
+  });
+});
+
+const readDisabledFeatureDefaults = Effect.fn("FeatureInstallation.readDisabledDefaults")(
+  function* (root: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(root, DISABLED_FEATURE_DEFAULTS);
+    if (!(yield* fs.exists(file))) return new Set<string>();
+    const { plugins } = yield* readPluginFile(file, MAX_METADATA_BYTES).pipe(
+      Effect.flatMap((bytes) =>
+        decodeMetadata("Invalid disabled plugin defaults.", () =>
+          decodeDisabledDefaults(parseJson(bytes), strict),
+        ),
+      ),
+    );
+    return new Set<string>(plugins);
+  },
+  Effect.mapError(
+    (cause) =>
+      new ProviderInstallationError({
+        problem: "Cannot read the disabled plugin defaults.",
+        cause,
+      }),
+  ),
+);
+
+/**
+ * Keeps a packaged default off while no user activation replaces the packaged selection.
+ * Call only while holding the feature activation lock.
+ */
+export const disableFeatureDefault = Effect.fn("FeatureInstallation.disableDefault")(function* (
+  root: string,
+  pluginId: string,
+) {
+  const path = yield* Path.Path;
+  const disabled = yield* readDisabledFeatureDefaults(root);
+  if (disabled.has(pluginId)) return;
+  yield* writeFileStringAtomically({
+    filePath: path.join(root, DISABLED_FEATURE_DEFAULTS),
+    contents: yield* encodeDisabledDefaults({ format: 1, plugins: [...disabled, pluginId] }),
+    mode: 0o600,
+  });
+});
+
 export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function* (
   stateDir: string,
 ) {
@@ -1273,7 +1350,24 @@ export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(fun
     if (packagedDefaults === undefined) return undefined;
     const packaged = yield* readPackagedSelection("feature", packagedDefaults);
     if (packaged === undefined) return undefined;
-    return (yield* verifyFeatureInstallation(packaged.root, packaged.pointer)).installation;
+    const verified = yield* verifyFeatureInstallation(packaged.root, packaged.pointer);
+    const disabled = yield* readDisabledFeatureDefaults(yield* featureInstallationRoot(stateDir));
+    const entries = yield* withFeaturesEnabled(verified, false, (id) => disabled.has(id)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderInstallationError({ problem: "Cannot disable a packaged plugin.", cause }),
+      ),
+    );
+    if (entries.every((entry, index) => entry === verified.entries[index])) {
+      return verified.installation;
+    }
+    const { pointer: defaults } = verified;
+    return (yield* verifyFeatureInstallation(
+      packaged.root,
+      defaults.format === 2 && defaults.entries !== undefined
+        ? { ...defaults, entries }
+        : entries[0],
+    )).installation;
   }
   const root = yield* featureInstallationRoot(stateDir);
   return (yield* verifyFeatureInstallation(root, pointer)).installation;
