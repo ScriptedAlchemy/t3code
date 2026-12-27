@@ -99,8 +99,9 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
     files,
     additional,
     calls: [] as PluginOperationInput[],
-    entry: pluginEntry("pstack-1") as ServerFeaturePlugin | undefined,
+    entry: pluginEntry("pstack-0.16.0-t3code.1") as ServerFeaturePlugin | undefined,
     failing: false,
+    parse: (_text: string): unknown => undefined,
     release: (releaseId: string) => {
       plugin.entry = pluginEntry(releaseId);
     },
@@ -111,6 +112,7 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
     anyProject: Effect.succeed(ProjectId.make("pack-test")),
     firstProject: Stream.empty,
     runtime: {
+      parseLegacyModels: (_, text) => plugin.parse(text),
       get catalog() {
         const other = SubscriptionRef.getUnsafe(additional);
         return plugin.entry === undefined ? other : [plugin.entry, ...other];

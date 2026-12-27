@@ -218,6 +218,7 @@ export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
+    readonly parseLegacyModels?: (entry: ServerFeaturePlugin, text: string) => unknown;
     /** Declared by the selection, whether or not its code could load. */
     readonly distributionThreadPolicyDefault?: ThreadKindIdentity;
     /** The current catalog, then each one that replaces it when a slow plugin settles. */
@@ -303,6 +304,9 @@ function compileOperation(handler: FeatureOperationHandler) {
 }
 
 interface Activation {
+  readonly parseLegacyModels?: ReturnType<
+    typeof validateServerFeaturePluginIdentity
+  >["parseLegacyModels"];
   readonly releaseId: string;
   readonly generation: string;
   readonly scope: Scope.Closeable;
@@ -1009,6 +1013,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         generation,
         scope,
         operations,
+        parseLegacyModels: plugin.parseLegacyModels,
         bindingsForTools,
         openIssues: release.evidence?.version === "3" && release.evidence.openIssues === true,
         openPullRequests:
@@ -1298,6 +1303,21 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       return SubscriptionRef.getUnsafe(catalog);
     },
     catalogChanges: SubscriptionRef.changes(catalog),
+    parseLegacyModels(entry, text) {
+      const active = activations.get(entry.pluginId);
+      if (
+        !active ||
+        closed ||
+        active.scope.state._tag === "Closed" ||
+        active.releaseId !== entry.releaseId ||
+        active.generation !== entry.generation
+      )
+        return;
+      return active.parseLegacyModels?.(
+        text,
+        new Set(entry.modelRoles?.map((role) => role.localId)),
+      );
+    },
     retry,
     ...(distributionDefault && { distributionThreadPolicyDefault: distributionDefault }),
     distributionThreadPolicyDefaultAvailable,

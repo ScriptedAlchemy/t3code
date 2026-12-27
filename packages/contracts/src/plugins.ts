@@ -347,6 +347,10 @@ export const PluginSkillPack = Schema.Struct({
   /** Skills appear as `<prefix>:<name>`. */
   prefix: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/), Schema.isMaxLength(32)),
   operationId: PluginOperationDeclaration.fields.localId,
+  /** Only replaces a native plugin with the same name as this pack's prefix. */
+  replacesNative: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.Literals(["codex", "claude"])).check(Schema.isMaxLength(2)),
+  ),
 });
 export type PluginSkillPack = typeof PluginSkillPack.Type;
 
