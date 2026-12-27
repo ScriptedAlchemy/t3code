@@ -175,18 +175,87 @@ describe("workerQueryChannel", () => {
     }),
   );
 
-  it.effect("interrupts the worker on caller cancellation before admitting another query", () =>
+  it.effect("keeps the worker after a cancelled read and drops its late reply", () =>
     Effect.gen(function* () {
       const worker = yield* makeWorker();
-      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
-      const session = yield* worker.started;
-      const request = yield* worker.takeRequest;
+      const { session } = yield* answer(worker);
+      const caller = yield* worker.query("query", null, "left").pipe(Effect.forkChild);
+      const left = yield* worker.takeRequest;
       yield* Fiber.interrupt(caller);
-      expect(yield* Deferred.isDone(session.stopped)).toBe(true);
-      yield* Queue.offer(session.frames, { id: request.id + 1, value: "late" });
-      const relaunched = yield* answer(worker);
-      expect(relaunched.request.id).toBe(request.id + 1);
+
+      const cancelledInLine = yield* worker
+        .query("query", null, "never sent")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Fiber.interrupt(cancelledInLine);
+      const next = yield* worker
+        .query("query", null, "next")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      expect(yield* Queue.size(worker.requests)).toBe(0);
+      yield* Queue.offer(session.frames, { id: left.id, value: "late" });
+      const request = yield* worker.takeRequest;
+      expect(request.input).toBe("next");
+      yield* Queue.offer(session.frames, { id: request.id, value: "own reply" });
+      expect(yield* Fiber.join(next)).toBe("own reply");
+
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Deferred.isDone(session.stopped)).toBe(false);
+      expect(worker.launches()).toBe(1);
     }),
+  );
+
+  it.effect("ends a worker whose cancelled read does not finish in time", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const leave = Effect.gen(function* () {
+        const { session } = yield* answer(worker);
+        const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+        yield* worker.takeRequest;
+        yield* Fiber.interrupt(caller);
+        return session;
+      });
+      const waitedFor = yield* leave;
+      const next = yield* leave.pipe(Effect.forkChild({ startImmediately: true }));
+      expect(worker.launches()).toBe(1);
+      yield* TestClock.adjust("500 millis");
+      expect(yield* Deferred.isDone(waitedFor.stopped)).toBe(true);
+
+      const unattended = yield* Fiber.join(next);
+      yield* TestClock.adjust("500 millis");
+      expect(yield* Deferred.isDone(unattended.stopped)).toBe(false);
+      yield* TestClock.adjust("2500 millis");
+      expect(yield* Deferred.isDone(unattended.stopped)).toBe(true);
+      expect(worker.launches()).toBe(2);
+    }),
+  );
+
+  it.effect("replaces a worker whose cancelled read fails on its output limit", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const { session } = yield* answer(worker);
+      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      yield* worker.takeRequest;
+      yield* Fiber.interrupt(caller);
+      const next = yield* answer(worker).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Queue.fail(session.frames, new FeatureResourceError({ code: "output-limit" }));
+      yield* Fiber.join(next);
+      expect(worker.launches()).toBe(2);
+    }),
+  );
+
+  it.effect.each(["owner close", "another resource", "a query before any answer"] as const)(
+    "ends an abandoned read at once on %s",
+    (reason) =>
+      Effect.gen(function* () {
+        const worker = yield* makeWorker();
+        const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+        const session = yield* worker.started;
+        yield* worker.takeRequest;
+        yield* Fiber.interrupt(caller);
+        yield* reason === "owner close"
+          ? Scope.close(worker.owner, Exit.void)
+          : answer(worker, reason === "another resource" ? "other" : "query");
+        expect(yield* Deferred.isDone(session.stopped)).toBe(true);
+      }),
   );
 
   it.effect("preserves worker failures and reports a clean exit while pending as process", () =>

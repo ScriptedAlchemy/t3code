@@ -280,7 +280,8 @@ const observeEngines = Effect.fn("FeatureProjectWorkersTest.observeEngines")(fun
       Effect.map((child) => {
         if (command._tag !== "StandardCommand" || !command.options.cwd) return child;
         const script = command.args.at(-1);
-        if (typeof script !== "string" || path.basename(script) !== "engine.mjs") return child;
+        if (typeof script !== "string" || !/^(engine|scripted)\.mjs$/.test(path.basename(script)))
+          return child;
         processes.set(command.options.cwd, child);
         return onOutput
           ? ChildProcessSpawner.makeHandle({
@@ -466,9 +467,10 @@ describe.skipIf(
         const child = yield* Queue.take(held);
         yield* Fiber.interrupt(cancelled);
         assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(cancelled)));
-        assert.isFalse(yield* child.isRunning);
+        // The held reply never settles the abandoned read, so the host ends its process.
         const interrupted = yield* lookup.pipe(Effect.forkChild);
         const replacement = yield* Queue.take(held);
+        assert.isFalse(yield* child.isRunning);
         assert.notStrictEqual(replacement.pid, child.pid);
         assert.isTrue(yield* replacement.isRunning);
         yield* publishProject({
@@ -698,6 +700,28 @@ it.live("closing the registration mid-query fails typed unavailable and stops th
     assert.throws(() => process.kill(pid as number, 0));
     const after = yield* query(projectId, null, "project", "engine", "pid").pipe(Effect.flip);
     assert.strictEqual(after.reason, "unavailable");
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("closing the registration stops a read whose caller already left", () =>
+  Effect.gen(function* () {
+    const held = yield* Queue.unbounded<ChildProcessSpawner.ChildProcessHandle>();
+    let holdReplies = false;
+    const { record } = yield* observeEngines((child) =>
+      holdReplies ? Queue.offer(held, child).pipe(Effect.andThen(Effect.never)) : Effect.void,
+    );
+    const { query, registration } = yield* scriptedWorkers(4096).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, record),
+    );
+    const ask = query(projectId, null, "project", "engine", "pid");
+    yield* ask;
+    holdReplies = true;
+    const caller = yield* ask.pipe(Effect.forkChild);
+    const child = yield* Queue.take(held);
+    yield* Fiber.interrupt(caller);
+    assert.isTrue(yield* child.isRunning);
+    yield* Scope.close(registration, Exit.void);
+    assert.isFalse(yield* child.isRunning);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
