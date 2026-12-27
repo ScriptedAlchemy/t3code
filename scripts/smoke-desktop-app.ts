@@ -1020,7 +1020,8 @@ ${scoringSeed.resultText}
         await option.click();
         await dialog.getByRole("button", { name: "Next", exact: true }).click();
         if (checksFixture) {
-          await dialog.getByRole("button", { name: "Advanced", exact: true }).click();
+          // The wizard resizes around this button as the details step opens.
+          await dialog.getByRole("button", { name: "Advanced", exact: true }).press("Space");
           await dialog.getByRole("textbox", { name: fieldNames[0]!, exact: true }).waitFor();
         }
         await dialog.getByRole("button", { name: "Add provider", exact: true }).waitFor();
