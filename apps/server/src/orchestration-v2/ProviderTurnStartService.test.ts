@@ -4288,12 +4288,18 @@ effectIt.effect.each([
   Effect.gen(function* () {
     const enabled = mode !== false;
     const authoredByUser = mode !== "agent-authored";
-    const fixture = yield* makeFixture([claudeProvider]);
-    const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(`${fixture.stateDir}/pstack`, { recursive: true });
-    yield* fs.writeFileString(
-      `${fixture.stateDir}/pstack/models.md`,
-      "architect runners: claudeAgent/claude-opus-5-5 effort=xhigh fastMode=false",
+    const fixture = yield* makeFixture(
+      [claudeProvider],
+      ServerSettings.layerTest({
+        pluginModelRoles: {
+          "t3/pstack/architect-runners": [
+            {
+              kind: "model" as const,
+              selection: { instanceId: claudeProvider.instanceId, model: "claude-opus-5-5" },
+            },
+          ],
+        },
+      }),
     );
     if (!enabled) fixture.plugin.disable();
     if (mode === "pack-failure") fixture.plugin.failing = true;

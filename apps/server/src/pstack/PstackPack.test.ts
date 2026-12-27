@@ -22,8 +22,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
       const fixture = yield* makeFixture();
       const fs = yield* FileSystem.FileSystem;
       const packDir = `${fixture.stateDir}/plugin-skill-packs/pstack/pack-v${PSTACK_LAYOUT_VERSION}`;
-      const modelsPath = `${fixture.stateDir}/pstack/models.md`;
-      const choices = "# budget: large\narchitect runners: auto, inherit-parent\n";
       const input = {
         text: "$pstack:architect",
         records: [],
@@ -35,8 +33,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         yield* fs.writeFileString(`${packDir}/${name}`, text);
       }
       yield* fs.writeFileString(`${packDir}/.t3-pstack-hash`, fixture.plugin.hash());
-      yield* fs.makeDirectory(`${fixture.stateDir}/pstack`, { recursive: true });
-      yield* fs.writeFileString(modelsPath, choices);
       const installed = fixture.plugin.entry!;
       const { generation: _generation, ...stopped } = { ...installed, available: false };
       const startup = { phase: "load", canRetry: false } as const;
@@ -74,7 +70,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
         yield* fs.readFileString(`${packDir}/.t3-pstack-provider`),
         `${installed.pluginId} ${installed.releaseId}`,
       );
-      assert.equal(yield* fs.readFileString(modelsPath), choices);
     }),
   );
 
@@ -160,48 +155,43 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
       }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
     }),
   );
-  it.effect(
-    "keeps legacy servers' packs and saved choices while publishing the native layout",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* makeFixture();
-        const fs = yield* FileSystem.FileSystem;
-        const directory = `${fixture.stateDir}/pstack`;
-        const legacy = `${directory}/pack`;
-        const setup = "### 5. Write models\n```\narchitect runners: inherit-parent\n```\n";
-        const choices = "# budget: large\narchitect runners: auto, inherit-parent\n";
-        yield* fs.makeDirectory(`${legacy}/skills/setup-pstack`, { recursive: true });
-        yield* fs.writeFileString(`${legacy}/skills/setup-pstack/SKILL.md`, setup);
-        yield* fs.writeFileString(`${legacy}/.t3-pstack-hash`, "a".repeat(16));
-        yield* fs.writeFileString(`${legacy}/helper-state`, "installed-for-legacy-server");
-        yield* fs.writeFileString(`${directory}/models.md`, choices);
-        yield* Effect.gen(function* () {
-          const pack = yield* PstackPack.PstackPack;
-          const catalog = yield* pack.catalog;
-          assert.lengthOf(catalog!, 2);
-          assert.equal(
-            catalog![0]!.path,
-            `${fixture.stateDir}/plugin-skill-packs/pstack/pack-v${PSTACK_LAYOUT_VERSION}/skills/architect/SKILL.md`,
-          );
-          const expansion = yield* pack.expandComposer(
-            { text: "$pstack:architect", records: [], projectId: ProjectId.make("pack-test") },
-            { createdBy: "user" },
-          );
-          assert.include(
-            expansion.text,
-            "- architect runners: t3/pstack/architect-runners (panel, 2 seats)",
-          );
-          assert.equal(yield* fs.readFileString(`${legacy}/skills/setup-pstack/SKILL.md`), setup);
-          assert.equal(yield* fs.readFileString(`${legacy}/.t3-pstack-hash`), "a".repeat(16));
-          assert.equal(
-            yield* fs.readFileString(`${legacy}/helper-state`),
-            "installed-for-legacy-server",
-          );
-          assert.equal(yield* fs.readFileString(`${directory}/models.md`), choices);
-          yield* fs.writeFileString(`${legacy}/.t3-pstack-hash`, "b".repeat(16));
-          assert.deepEqual(yield* pack.catalog, catalog);
-        }).pipe(Effect.provide(fixture.layer));
-      }),
+  it.effect("leaves other packs in the directory alone while publishing the native layout", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const fs = yield* FileSystem.FileSystem;
+      const directory = `${fixture.stateDir}/pstack`;
+      const legacy = `${directory}/pack`;
+      const setup = "### 5. Write models\n```\narchitect runners: inherit-parent\n```\n";
+      yield* fs.makeDirectory(`${legacy}/skills/setup-pstack`, { recursive: true });
+      yield* fs.writeFileString(`${legacy}/skills/setup-pstack/SKILL.md`, setup);
+      yield* fs.writeFileString(`${legacy}/.t3-pstack-hash`, "a".repeat(16));
+      yield* fs.writeFileString(`${legacy}/helper-state`, "installed-for-legacy-server");
+      yield* Effect.gen(function* () {
+        const pack = yield* PstackPack.PstackPack;
+        const catalog = yield* pack.catalog;
+        assert.lengthOf(catalog!, 2);
+        assert.equal(
+          catalog![0]!.path,
+          `${fixture.stateDir}/plugin-skill-packs/pstack/pack-v${PSTACK_LAYOUT_VERSION}/skills/architect/SKILL.md`,
+        );
+        const expansion = yield* pack.expandComposer(
+          { text: "$pstack:architect", records: [], projectId: ProjectId.make("pack-test") },
+          { createdBy: "user" },
+        );
+        assert.include(
+          expansion.text,
+          "- architect runners: t3/pstack/architect-runners (panel, 2 seats)",
+        );
+        assert.equal(yield* fs.readFileString(`${legacy}/skills/setup-pstack/SKILL.md`), setup);
+        assert.equal(yield* fs.readFileString(`${legacy}/.t3-pstack-hash`), "a".repeat(16));
+        assert.equal(
+          yield* fs.readFileString(`${legacy}/helper-state`),
+          "installed-for-legacy-server",
+        );
+        yield* fs.writeFileString(`${legacy}/.t3-pstack-hash`, "b".repeat(16));
+        assert.deepEqual(yield* pack.catalog, catalog);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
   );
 
   it.effect(
@@ -390,12 +380,18 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
   it.effect("project-disabled instances fall back and other projects retain their targets", () =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("restricted");
-      const fixture = yield* makeFixture([claudeProvider]);
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.makeDirectory(`${fixture.stateDir}/pstack`, { recursive: true });
-      yield* fs.writeFileString(
-        `${fixture.stateDir}/pstack/models.md`,
-        "architect runners: claudeAgent/claude-opus-5-5 effort=xhigh fastMode=false",
+      const fixture = yield* makeFixture(
+        [claudeProvider],
+        ServerSettings.layerTest({
+          pluginModelRoles: {
+            "t3/pstack/architect-runners": [
+              {
+                kind: "model",
+                selection: { instanceId: claudeProvider.instanceId, model: "claude-opus-5-5" },
+              },
+            ],
+          },
+        }),
       );
       yield* Effect.gen(function* () {
         const pack = yield* PstackPack.PstackPack;
@@ -420,158 +416,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
       }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
     }),
   );
-  it.effect("retries a pack import without applying undeclared roles or partial preferences", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture();
-      fixture.plugin.release("pstack-2");
-      const fs = yield* FileSystem.FileSystem;
-      const directory = `${fixture.stateDir}/pstack`;
-      yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(`${directory}/models.md`, "custom pack data");
-      fixture.plugin.parse = () => ({
-        choices: { "other/plugin": [{ kind: "inherit" }] },
-        preferences: "invalid",
-      });
-      yield* Effect.gen(function* () {
-        const pack = yield* PstackPack.PstackPack;
-        const settings = yield* ServerSettings.ServerSettingsService;
-        yield* pack.catalog;
-        assert.isFalse(yield* fs.exists(`${directory}/.t3-models-imported`));
-        assert.isUndefined((yield* settings.getSettings).pluginModelPreferences["t3/pstack"]);
-        fixture.plugin.parse = (text) => ({
-          choices: {
-            "architect-runners": [
-              { kind: "model", selection: { instanceId: "pool_codex", model: "openai/gpt-6" } },
-            ],
-          },
-          preferences: text,
-        });
-        yield* pack.catalog;
-        const imported = yield* settings.getSettings;
-        assert.equal(imported.pluginModelPreferences["t3/pstack"], "custom pack data");
-        assert.deepEqual(imported.pluginModelRoles["t3/pstack/architect-runners"], [
-          {
-            kind: "model",
-            selection: { instanceId: ProviderInstanceId.make("codex"), model: "openai/gpt-6" },
-          },
-        ]);
-        assert.isTrue(yield* fs.exists(`${directory}/.t3-models-imported`));
-      }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
-    }),
-  );
-  it.effect("imports legacy roles and user rules once while preserving saved choices", () =>
-    Effect.gen(function* () {
-      const architect = "t3/pstack/architect-runners";
-      const reflect = "t3/pstack/reflect-judgment-divergent-synthesizer";
-      const feature = "t3/pstack/feature-refactoring";
-      const fixture = yield* makeFixture(
-        [claudeProvider],
-        ServerSettings.layerTest({
-          pluginModelRoles: { [feature]: [{ kind: "inherit" }] },
-        }),
-      );
-      const fs = yield* FileSystem.FileSystem;
-      const directory = `${fixture.stateDir}/pstack`;
-      const modelsPath = `${directory}/models.md`;
-      const preferences = [
-        "budget: medium (high)",
-        "Exclude a retired provider from every role, including swarm workers and reviews.",
-        "Keep Model X out of every role. Use only Model Y on the gateway.",
-        "Architect runners use Opus only. Never assign the gateway to architecture.",
-      ];
-      const legacy = [
-        "# pstack model choices for this T3 environment.",
-        "# Pools pick one model per task. Panels run every listed seat.",
-        ...preferences.map((rule) => `# ${rule}`),
-        "",
-        "feature, refactoring: claudeAgent/claude-opus-5-5 effort=high",
-        "architect runners: inference_claudeAgent_1ce3f6740fb26811/claude-opus-5-5 effort=high fastMode=false, auto, inherit-parent",
-        "Reflect Judgment, Divergent, Synthesizer: pool_codex/openai/gpt-6 effort=xhigh serviceTier=priority",
-        "",
-      ].join("\n");
-      yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(modelsPath, legacy);
-      const installed = fixture.plugin.entry!;
-      fixture.plugin.entry = { ...installed, available: false };
-      const run = Effect.gen(function* () {
-        const pack = yield* PstackPack.PstackPack;
-        const settings = yield* ServerSettings.ServerSettingsService;
-        yield* pack.catalog;
-        assert.deepEqual((yield* settings.getSettings).pluginModelRoles, {
-          [feature]: [{ kind: "inherit" }],
-        });
-        fixture.plugin.entry = {
-          ...installed,
-          modelRoles: [
-            ...installed.modelRoles!,
-            {
-              localId: "feature-refactoring",
-              title: "feature, refactoring",
-              kind: "pool",
-              defaults: [{ kind: "inherit" }],
-            },
-            {
-              localId: "reflect-judgment-divergent-synthesizer",
-              title: "reflect judgment, divergent, synthesizer",
-              kind: "pool",
-              defaults: [{ kind: "inherit" }],
-            },
-          ],
-        };
-        yield* pack.catalog;
-        const imported = yield* settings.getSettings;
-        assert.deepEqual(imported.pluginModelRoles, {
-          [feature]: [{ kind: "inherit" }],
-          [architect]: [
-            {
-              kind: "model",
-              selection: {
-                instanceId: ProviderInstanceId.make("claudeAgent"),
-                model: "claude-opus-5-5",
-                options: [
-                  { id: "effort", value: "high" },
-                  { id: "fastMode", value: false },
-                ],
-              },
-            },
-            { kind: "inherit" },
-            { kind: "inherit" },
-          ],
-          [reflect]: [
-            {
-              kind: "model",
-              selection: {
-                instanceId: ProviderInstanceId.make("codex"),
-                model: "openai/gpt-6",
-                options: [
-                  { id: "effort", value: "xhigh" },
-                  { id: "serviceTier", value: "priority" },
-                ],
-              },
-            },
-          ],
-        });
-        assert.equal(imported.pluginModelPreferences["t3/pstack"], preferences.join("\n"));
-        yield* settings.updateSettings({
-          setPluginModelRoles: { [architect]: null },
-          setPluginModelPreferences: { "t3/pstack": "Keep the updated preferences." },
-        });
-        yield* pack.catalog;
-        const reset = yield* settings.getSettings;
-        assert.isUndefined(reset.pluginModelRoles[architect]);
-        assert.equal(reset.pluginModelPreferences["t3/pstack"], "Keep the updated preferences.");
-      });
-      const layer = Layer.merge(fixture.layer, fixture.settingsLayer);
-      yield* run.pipe(Effect.provide(layer));
-      yield* Effect.gen(function* () {
-        yield* (yield* PstackPack.PstackPack).catalog;
-        const current = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
-        assert.isUndefined(current.pluginModelRoles[architect]);
-        assert.isUndefined(current.pluginModelPreferences["t3/pstack"]);
-      }).pipe(Effect.provide(layer));
-      assert.equal(yield* fs.readFileString(modelsPath), legacy);
-    }),
-  );
   it.effect.each(["disabled", "available"] as const)(
     "an explicit provider seat honors availability when %s",
     (scenario) =>
@@ -588,6 +432,11 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
             },
           ],
           ServerSettings.layerTest({
+            pluginModelRoles: {
+              "t3/pstack/architect-runners": [
+                { kind: "model", selection: { instanceId: route, model: "claude-opus-5-5" } },
+              ],
+            },
             providerInstances: {
               [route]: {
                 driver: claudeProvider.driver,
@@ -599,12 +448,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
               [projectId]: { providerInstances: { [route]: { enabled: scenario !== "disabled" } } },
             },
           }),
-        );
-        const fs = yield* FileSystem.FileSystem;
-        yield* fs.makeDirectory(`${fixture.stateDir}/pstack`, { recursive: true });
-        yield* fs.writeFileString(
-          `${fixture.stateDir}/pstack/models.md`,
-          `architect runners: ${route}/claude-opus-5-5`,
         );
         const expansion = yield* Effect.gen(function* () {
           return yield* (yield* PstackPack.PstackPack).expandComposer(

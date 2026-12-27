@@ -16,7 +16,8 @@ is installed and enabled in **Settings → Plugins**. With the plugin installed,
 `$pstack:architect` also tells you whether it is off, still starting, or failed to start.
 
 T3 Code used to include pstack. After you update from such a release, install the plugin once to get
-the skills back. Your model choices are kept.
+the skills back. Model choices saved in Settings are kept. To keep choices from
+`pstack/models.md`, copy them from the file on disk into the plugin's Settings page.
 
 ## Turn it off
 

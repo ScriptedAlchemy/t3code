@@ -73,7 +73,11 @@ const pluginEntry = (releaseId: string): ServerFeaturePlugin => ({
   available: true,
   generation: "gen-test",
   operations: [packOperation],
-  skillPack: { prefix: "pstack", operationId: packOperation.localId },
+  skillPack: {
+    prefix: "pstack",
+    operationId: packOperation.localId,
+    replacesNative: ["codex", "claude"],
+  },
   modelRoles: [
     {
       localId: "architect-runners",
@@ -100,12 +104,11 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
     files,
     additional,
     calls: [] as PluginOperationInput[],
-    entry: pluginEntry("pstack-0.16.0-t3code.1") as ServerFeaturePlugin | undefined,
+    entry: pluginEntry("pstack-0.16.0-t3code.5") as ServerFeaturePlugin | undefined,
     disable: () => {
       if (plugin.entry) plugin.entry = { ...plugin.entry, available: false };
     },
     failing: false,
-    parse: (_text: string): unknown => undefined,
     release: (releaseId: string) => {
       plugin.entry = pluginEntry(releaseId);
     },
@@ -116,7 +119,6 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
     anyProject: Effect.succeed(ProjectId.make("pack-test")),
     firstProject: Stream.empty,
     runtime: {
-      parseLegacyModels: (_, text) => plugin.parse(text),
       get catalog() {
         const other = SubscriptionRef.getUnsafe(additional);
         return plugin.entry === undefined ? other : [plugin.entry, ...other];

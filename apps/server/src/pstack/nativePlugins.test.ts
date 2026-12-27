@@ -28,15 +28,19 @@ describe("native skill pack plugins", () => {
     expect(
       codexNativePluginOverrideArgs(selected, '[plugins."review@local"]\n[plugins."pstack@local"]'),
     ).toEqual(["-c", "plugins.review@local.enabled=false"]);
-    const legacy = {
+    const undeclared = {
       ...pack,
       pluginId: "t3/pstack",
       releaseId: "pstack-0.16.0-t3code.1",
       skillPack: { prefix: "pstack", operationId: "pack" },
     };
-    expect(nativeReplacements([legacy], "claude")).toEqual(prefixes);
-    expect(nativeReplacements([{ ...legacy, available: false }], "codex")).toEqual(new Set());
-    expect(nativeReplacements([{ ...legacy, releaseId: "new" }], "codex")).toEqual(new Set());
+    expect(nativeReplacements([undeclared], "claude")).toEqual(new Set());
+    const declared = {
+      ...undeclared,
+      skillPack: { ...undeclared.skillPack, replacesNative: ["claude"] as const },
+    };
+    expect(nativeReplacements([declared], "claude")).toEqual(prefixes);
+    expect(nativeReplacements([{ ...declared, available: false }], "claude")).toEqual(new Set());
   });
 
   it("disables every addressable Codex pstack plugin and nothing else", () => {

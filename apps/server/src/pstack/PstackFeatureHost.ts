@@ -7,12 +7,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Stream from "effect/Stream";
 import type * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
-import { PSTACK_PLUGIN_ID, PSTACK_SKILL_PREFIX } from "./providerContract.ts";
 
 export interface PstackFeatureBinding {
   readonly runtime: Pick<
     FeatureRuntime.FeatureRuntime["Service"],
-    "catalog" | "catalogChanges" | "invoke" | "parseLegacyModels"
+    "catalog" | "catalogChanges" | "invoke"
   >;
   readonly environmentId: EnvironmentId;
   /** Plugin reads are project-scoped; the composer catalog has no project of its own. */
@@ -66,12 +65,7 @@ export function nativeReplacements(
     // The composer uses the first available pack for a duplicate prefix.
     seen.add(pack.prefix);
     if (!plugin.generation || !skillPackOperation(plugin)) continue;
-    // The first published skill pack predates the harness declaration.
-    const legacy =
-      plugin.pluginId === PSTACK_PLUGIN_ID &&
-      plugin.releaseId === "pstack-0.16.0-t3code.1" &&
-      pack.prefix === PSTACK_SKILL_PREFIX;
-    if (pack.replacesNative?.includes(harness) ?? legacy) prefixes.add(pack.prefix);
+    if (pack.replacesNative?.includes(harness)) prefixes.add(pack.prefix);
   }
   return prefixes;
 }
