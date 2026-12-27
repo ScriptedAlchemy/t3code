@@ -16,6 +16,7 @@ import type {
 } from "@ff-labs/fff-node";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,6 +36,10 @@ import type {
   ProjectSearchContentsResult,
   ProjectSearchEntriesResult,
 } from "@t3tools/contracts/project";
+import type {
+  FeatureCheckoutFilesPage,
+  FeatureCheckoutFilesQuery,
+} from "@t3tools/plugin-api/feature-project-workers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
@@ -47,6 +52,7 @@ import {
   globBytes,
   parseIgnoreFile,
 } from "./IgnorePatterns.ts";
+import { makeWorkspaceFileJournal, takePage } from "./workspaceFileJournal.ts";
 
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
@@ -71,6 +77,10 @@ const WORKSPACE_INDEX_MAX_ENTRIES = 25_000;
 const WORKSPACE_INDEX_PAGE_SIZE = WORKSPACE_INDEX_MAX_ENTRIES + 2;
 const WORKSPACE_INDEX_SCAN_TIMEOUT = "15 seconds";
 const WORKSPACE_INDEX_SCAN_TIMEOUT_MS = 15_000;
+const FILE_SNAPSHOT_MAX_FILES = 200_000;
+const FILE_SNAPSHOT_PAGE_SIZE = 10_000;
+/** A plugin's query waits this long for a snapshot, which goes on and serves its next query. */
+const FILE_SNAPSHOT_WAIT = "1 second";
 const PASSIVE_REFRESH_INTERVAL_MS = 60_000;
 export const WORKSPACE_INDEX_IDLE_TTL = "15 minutes";
 const CONTENT_SEARCH_TIME_BUDGET_MS = 250;
@@ -179,6 +189,11 @@ export class WorkspaceSearchIndex extends Context.Service<
       WorkspaceSearchIndexScanTimedOut | WorkspaceSearchIndexSearchFailed
     >;
     readonly refresh: (mode?: "passive") => Effect.Effect<void, WorkspaceSearchIndexRefreshFailed>;
+    /** Every indexed file in pages, or the paths changed since a revision. Not capped like `list`. */
+    readonly readFiles: (
+      query: FeatureCheckoutFilesQuery,
+      maxPageBytes: number,
+    ) => Effect.Effect<FeatureCheckoutFilesPage>;
   }
 >()("t3/workspace/WorkspaceSearchIndex") {}
 
@@ -2493,7 +2508,23 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     [cwd, root].some((base) =>
       knownLinkPaths.has(toPosixPath(path.relative(base, absolutePath), hostIsWindows)),
     );
+  const journal = makeWorkspaceFileJournal();
+  const journalEvents = (events: ReadonlyArray<WatchEvent>) => {
+    const changed: string[] = [];
+    for (const event of events) {
+      if (event.kind === "rescan" || IGNORE_FILE_PATH.test(event.path)) return journal.reset();
+      for (const absolutePath of [event.path, ...(event.from === undefined ? [] : [event.from])]) {
+        const relative = toPosixPath(path.relative(root, absolutePath), hostIsWindows);
+        if (!relative || relative.startsWith("../") || path.isAbsolute(relative)) {
+          return journal.reset();
+        }
+        changed.push(relative);
+      }
+    }
+    journal.record(changed);
+  };
   const onWatchBatch = (events: ReadonlyArray<WatchEvent>) => {
+    journalEvents(events);
     // fff answers an ignore-file edit by rescanning the folder, reported as one `rescan` event.
     if (events.some((event) => event.kind === "rescan" || IGNORE_FILE_PATH.test(event.path))) {
       ignoreFilesGeneration += 1;
@@ -2531,6 +2562,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           return false;
         }
         unwatch = result.value;
+        // Nothing reported what changed before now.
+        journal.reset();
         return true;
       })
       .catch(() => false)
@@ -2682,6 +2715,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       // Bounds how long a filesystem that does not keep folder times can hide a change.
       rereadEveryDirectory = true;
       invalidateSymlinkScan();
+      // The rescan can find files that no event named.
+      journal.reset();
     },
     (effect, mode) =>
       mode === "passive"
@@ -2713,6 +2748,167 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           incompleteBeforeQuery || mapped.truncated || entries.length < sortedEntries.length,
       };
     },
+  );
+
+  /** Leaves out files of a repository or worktree inside this one, which the index does not separate. */
+  const outsideNestedCheckouts = Effect.fn("WorkspaceSearchIndex.outsideNestedCheckouts")(
+    function* (files: ReadonlyArray<string>) {
+      const folders = new Set<string>();
+      for (const file of files) {
+        let folder = parentPathOf(file);
+        while (folder && !folders.has(folder)) {
+          folders.add(folder);
+          folder = parentPathOf(folder);
+        }
+      }
+      const nested = new Set<string>();
+      yield* Effect.forEach(
+        folders,
+        (folder) =>
+          Effect.promise(() =>
+            NodeFSP.lstat(path.join(root, folder, ".git")).then(
+              () => void nested.add(folder),
+              (error: NodeJS.ErrnoException) => {
+                // An unreadable folder is withheld, because it may be another checkout.
+                if (error.code !== "ENOENT" && error.code !== "ENOTDIR") nested.add(folder);
+              },
+            ),
+          ),
+        { concurrency: SYMLINK_SCAN_CONCURRENCY, discard: true },
+      );
+      if (nested.size === 0) return files;
+      return files.filter((file) => {
+        for (let folder = parentPathOf(file); folder; folder = parentPathOf(folder)) {
+          if (nested.has(folder)) return false;
+        }
+        return true;
+      });
+    },
+  );
+
+  interface FileSnapshot {
+    readonly id: number;
+    readonly files: ReadonlyArray<string>;
+    readonly revision: string | undefined;
+    readonly gaps: Extract<FeatureCheckoutFilesPage, { readonly state: "ready" }>["gaps"];
+    readonly observedAt: string;
+  }
+  let snapshotId = 0;
+  let snapshot: FileSnapshot | undefined;
+  let pendingSnapshot:
+    | Deferred.Deferred<FileSnapshot, WorkspaceSearchIndexSearchFailed>
+    | undefined;
+  const takeSnapshot = Effect.fn("WorkspaceSearchIndex.takeSnapshot")(function* () {
+    // The revision comes before the files, so a change during the read is reported after it.
+    const revision = (yield* ensureWatching()) ? journal.revision() : undefined;
+    const observedAt = DateTime.formatIso(yield* DateTime.now);
+    let scanning = yield* isScanning;
+    let overflow = false;
+    const seen = new Set<string>();
+    for (let read = 0; ;) {
+      const pageIndex = read;
+      const { items, totalMatched } = yield* runSearch(
+        "",
+        FILE_SNAPSHOT_PAGE_SIZE,
+        "fileSearch",
+        () => finder.fileSearchAsync("", { pageIndex, pageSize: FILE_SNAPSHOT_PAGE_SIZE }),
+      );
+      read += items.length;
+      for (const item of items) seen.add(toPosixPath(item.relativePath, hostIsWindows));
+      if (items.length < FILE_SNAPSHOT_PAGE_SIZE) {
+        // Files that moved between two pages show up as repeats or a different count.
+        scanning ||= seen.size !== totalMatched;
+        break;
+      }
+      if (read >= FILE_SNAPSHOT_MAX_FILES) {
+        overflow = totalMatched > read;
+        break;
+      }
+    }
+    const files = yield* outsideNestedCheckouts(
+      [...seen].filter((file) => !isIgnoredPath(ignoredPaths, file, hostIsWindows)),
+    );
+    return {
+      id: ++snapshotId,
+      files,
+      revision,
+      gaps: [
+        ...(revision === undefined ? (["unwatched"] as const) : []),
+        ...(scanning ? (["scanning"] as const) : []),
+        ...(overflow ? (["overflow"] as const) : []),
+      ],
+      observedAt,
+    } satisfies FileSnapshot;
+  });
+  const currentSnapshot = Effect.fn("WorkspaceSearchIndex.currentSnapshot")(function* () {
+    if (
+      snapshot?.revision !== undefined &&
+      !snapshot.gaps.includes("scanning") &&
+      journal.covers(snapshot.revision)
+    ) {
+      return Option.some(snapshot);
+    }
+    if (pendingSnapshot === undefined) {
+      const done = yield* Deferred.make<FileSnapshot, WorkspaceSearchIndexSearchFailed>();
+      pendingSnapshot = done;
+      yield* takeSnapshot().pipe(
+        Effect.tap((taken) =>
+          Effect.sync(() => {
+            snapshot = taken;
+          }),
+        ),
+        Effect.onExit((exit) => {
+          pendingSnapshot = undefined;
+          return Deferred.done(done, exit);
+        }),
+        Effect.forkIn(indexScope),
+      );
+      return yield* Deferred.await(done).pipe(Effect.timeoutOption(FILE_SNAPSHOT_WAIT));
+    }
+    return yield* Deferred.await(pendingSnapshot).pipe(Effect.timeoutOption(FILE_SNAPSHOT_WAIT));
+  });
+  const readFiles: WorkspaceSearchIndex["Service"]["readFiles"] = Effect.fn(
+    "WorkspaceSearchIndex.readFiles",
+  )(
+    function* (query, maxPageBytes) {
+      if (query.since !== undefined) {
+        const changes = unwatch ? journal.since(query.since, maxPageBytes) : undefined;
+        if (!changes) return { state: "rescan" as const };
+        return {
+          state: "ready" as const,
+          kind: "changes" as const,
+          files: yield* outsideNestedCheckouts(
+            changes.paths.filter((file) => !isIgnoredPath(ignoredPaths, file, hostIsWindows)),
+          ),
+          revision: changes.revision,
+          more: changes.more,
+          gaps: [],
+          observedAt: DateTime.formatIso(yield* DateTime.now),
+        };
+      }
+      const [id, start] = (query.cursor ?? "").split(":").map(Number);
+      const current =
+        query.cursor === undefined ? yield* currentSnapshot() : Option.fromNullishOr(snapshot);
+      if (Option.isNone(current)) return { state: "starting" as const };
+      const { files, revision, gaps, observedAt } = current.value;
+      const offset = query.cursor === undefined ? 0 : (start ?? Number.NaN);
+      if (query.cursor !== undefined && (id !== current.value.id || !files[offset])) {
+        return { state: "rescan" as const };
+      }
+      const { page, more } = takePage(files.slice(offset, offset + maxPageBytes / 3), maxPageBytes);
+      const next = offset + page.length;
+      return {
+        state: "ready" as const,
+        kind: "snapshot" as const,
+        files: page,
+        ...(revision === undefined ? {} : { revision }),
+        ...(more || next < files.length ? { cursor: `${current.value.id}:${next}` } : {}),
+        more: more || next < files.length,
+        gaps,
+        observedAt,
+      };
+    },
+    Effect.orElseSucceed(() => ({ state: "unavailable" as const })),
   );
 
   const searchNames = Effect.fn("WorkspaceSearchIndex.searchNames")(function* (
@@ -3057,7 +3253,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
   });
 
-  return WorkspaceSearchIndex.of({ list, refresh, search, searchContents });
+  return WorkspaceSearchIndex.of({ list, readFiles, refresh, search, searchContents });
 });
 
 export const WORKSPACE_SEARCH_INDEX_VARIANTS = ["paths", "content"] as const;

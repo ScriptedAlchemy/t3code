@@ -45,6 +45,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import type * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
@@ -134,6 +135,10 @@ const CacheRoot = Context.Reference<string | undefined>(
   "t3/plugins/FeatureProjectWorkers/CacheRoot",
   { defaultValue: () => undefined },
 );
+/** T3's file index by checkout root. Without it, every read is `unavailable`. */
+export const CheckoutFiles = Context.Reference<
+  WorkspaceEntries.WorkspaceEntries["Service"]["readIndexedFiles"] | undefined
+>("t3/plugins/FeatureProjectWorkers/CheckoutFiles", { defaultValue: () => undefined });
 const isProjectWorkersError = Schema.is(ProjectWorkersError);
 const isProjectWorkerError = Schema.is(FeatureProjectWorkerError);
 const normalizeError = (cause: unknown) =>
@@ -168,6 +173,7 @@ const make = Effect.gen(function* () {
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* identity.getEnvironmentId;
   const configuredRoot = yield* CacheRoot;
+  const checkoutFiles = yield* CheckoutFiles;
   const configuration = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const cacheRoot =
     configuredRoot ??
@@ -568,11 +574,6 @@ const make = Effect.gen(function* () {
                       Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
                     ),
                   );
-                  const channel = makeWorkerQueryChannel({
-                    owner: lifetime,
-                    start: bound.openQuery,
-                    limitFor: bound.queryInputLimit,
-                  });
                   const admitted = current.pipe(
                     Effect.tapError(logAdmissionError),
                     Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
@@ -580,6 +581,26 @@ const make = Effect.gen(function* () {
                       ok ? Effect.void : Effect.fail(new FeatureResourceError({ code: "stale" })),
                     ),
                   );
+                  const channel = makeWorkerQueryChannel({
+                    owner: lifetime,
+                    start: bound.openQuery,
+                    limitFor: bound.queryInputLimit,
+                    // The root is the one this query was authorized for. The worker never names it.
+                    readFilesFor: (resourceId) =>
+                      bound.queryReadsFiles(resourceId)
+                        ? (worktreePath, repositoryRoot, query, maxPageBytes) =>
+                            admitted.pipe(
+                              Effect.andThen(
+                                checkoutFiles?.(
+                                  repositoryRoot ?? worktreePath ?? project.workspaceRoot,
+                                  query,
+                                  maxPageBytes,
+                                ) ?? Effect.succeed({ state: "unavailable" as const }),
+                              ),
+                              Effect.orElseSucceed(() => ({ state: "unavailable" as const })),
+                            )
+                        : undefined,
+                  });
                   // The project must still be the one this generation bound, before and after.
                   entry.query = Effect.fn("FeatureProjectWorkers.queryCheckout")(
                     function* (resourceId, worktreePath, value, repositoryRoot) {

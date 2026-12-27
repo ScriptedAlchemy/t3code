@@ -1,4 +1,8 @@
 import { PluginOperationJson } from "@t3tools/contracts/plugins";
+import {
+  FeatureCheckoutFilesPage,
+  FeatureCheckoutFilesQuery,
+} from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
@@ -21,6 +25,19 @@ export type WorkerQuery = (
   repositoryRoot?: string,
 ) => Effect.Effect<Json, FeatureResourceError>;
 
+/** Reads the host's file index of the checkout that a request was authorized for. */
+export type ReadCheckoutFiles = (
+  worktreePath: string | null,
+  repositoryRoot: string | undefined,
+  query: FeatureCheckoutFilesQuery,
+  maxPageBytes: number,
+) => Effect.Effect<FeatureCheckoutFilesPage>;
+
+/** Reads one request may make. A page holds about 500 names, so this covers the largest snapshot. */
+const MAX_HOST_READS = 1_024;
+/** Room for the fields around the names on a page. */
+const PAGE_OVERHEAD_BYTES = 1_024;
+
 const encodeRequest = Schema.encodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -31,14 +48,28 @@ const encodeRequest = Schema.encodeSync(
     }),
   ),
 );
+const encodePage = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Int, read: FeatureCheckoutFilesPage })),
+);
 const decodeReply = Schema.decodeUnknownSync(
-  Schema.Struct({ id: Schema.Int, value: PluginOperationJson }),
+  Schema.Union([
+    Schema.Struct({ id: Schema.Int, value: PluginOperationJson }),
+    Schema.Struct({
+      id: Schema.Int,
+      read: Schema.Struct({ checkoutFiles: FeatureCheckoutFilesQuery }),
+    }),
+  ]),
   { onExcessProperty: "error" },
 );
 
 type Pending = {
   readonly id: number;
   readonly reply: Deferred.Deferred<Json>;
+  /** Bound to this request's checkout. Absent when its worker does not read files. */
+  readonly readFiles?: (query: FeatureCheckoutFilesQuery) => Effect.Effect<string>;
+  reads: number;
+  reading: boolean;
+  readFiber?: Fiber.Fiber<void>;
 };
 
 type Session = {
@@ -52,6 +83,7 @@ export const makeWorkerQueryChannel = ({
   owner,
   start,
   limitFor,
+  readFilesFor,
   idleTimeout = "15 minutes",
   abandonedTimeout = "3 seconds",
   abandonedWait = "500 millis",
@@ -62,6 +94,7 @@ export const makeWorkerQueryChannel = ({
     lines: Stream.Stream<string>,
   ) => Stream.Stream<Json, FeatureResourceError>;
   readonly limitFor: (resourceId: string) => number | undefined;
+  readonly readFilesFor?: (resourceId: string) => ReadCheckoutFiles | undefined;
   readonly idleTimeout?: Duration.Input;
   /** How long a read whose caller left may run on before its process is ended. */
   readonly abandonedTimeout?: Duration.Input;
@@ -74,24 +107,38 @@ export const makeWorkerQueryChannel = ({
   let session: Session | undefined;
 
   const launch = Effect.fn("WorkerQueryChannel.launch")(function* (resourceId: string) {
-    const lines = yield* Queue.bounded<string>(1);
+    // A request can follow a page that its worker no longer waits for.
+    const lines = yield* Queue.bounded<string>(2);
     const state: Session["state"] = { pending: undefined, closing: false, answered: false };
+    const refuse = () => {
+      state.closing = true;
+      return new FeatureResourceError({ code: "invalid-output" });
+    };
     const fiber = yield* Stream.suspend(() => start(resourceId, Stream.fromQueue(lines))).pipe(
       Stream.timeout(idleTimeout),
-      Stream.runForEach((frame) =>
-        Effect.try({
-          try: () => {
-            const { id, value } = decodeReply(frame);
-            const pending = state.pending;
-            if (pending?.id !== id) throw new FeatureResourceError({ code: "invalid-output" });
-            state.pending = undefined;
-            state.answered = true;
-            Deferred.doneUnsafe(pending.reply, Effect.succeed(value));
-          },
-          catch: () => {
-            state.closing = true;
-            return new FeatureResourceError({ code: "invalid-output" });
-          },
+      Stream.runForEach(
+        Effect.fnUntraced(function* (frame) {
+          const received = yield* Effect.try({ try: () => decodeReply(frame), catch: refuse });
+          const pending = state.pending;
+          if (pending?.id !== received.id) return yield* refuse();
+          if ("read" in received) {
+            if (!pending.readFiles || pending.reading || ++pending.reads > MAX_HOST_READS) {
+              return yield* refuse();
+            }
+            pending.reading = true;
+            pending.readFiber = yield* pending.readFiles(received.read.checkoutFiles).pipe(
+              Effect.map((line) => {
+                pending.reading = false;
+                if (state.pending === pending) Queue.offerUnsafe(lines, line);
+              }),
+              Effect.forkIn(owner),
+            );
+            return;
+          }
+          state.pending = undefined;
+          state.answered = true;
+          Deferred.doneUnsafe(pending.reply, Effect.succeed(received.value));
+          if (pending.readFiber) yield* Fiber.interrupt(pending.readFiber);
         }),
       ),
       Effect.forkIn(owner),
@@ -141,6 +188,10 @@ export const makeWorkerQueryChannel = ({
     if (encoder.encode(line).byteLength > limit) {
       return yield* new FeatureResourceError({ code: "invalid-input" });
     }
+    // Fork hook, keep when merging upstream. Without T3's file index, a code plugin has Git scan the
+    // whole checkout again for untracked files, over 10 seconds on a busy machine. Remove it only
+    // once upstream gives workers a file index or TraceDecay no longer declares `query-v2`.
+    const readFiles = readFilesFor?.(resourceId);
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Queries are serialized, so a request still pending here was abandoned. Wait only for a
@@ -178,7 +229,18 @@ export const makeWorkerQueryChannel = ({
               ),
             );
             if (current.state.closing || current.fiber.pollUnsafe()) return awaitExit;
-            current.state.pending = { id, reply };
+            current.state.pending = {
+              id,
+              reply,
+              reads: 0,
+              reading: false,
+              ...(readFiles && {
+                readFiles: (query: FeatureCheckoutFilesQuery) =>
+                  readFiles(worktreePath, repositoryRoot, query, limit - PAGE_OVERHEAD_BYTES).pipe(
+                    Effect.map((read) => encodePage({ id, read }) + "\n"),
+                  ),
+              }),
+            };
             if (!Queue.offerUnsafe(current.lines, line)) {
               return Fiber.interrupt(current.fiber).pipe(
                 Effect.andThen(new FeatureResourceError({ code: "invalid-output" })),

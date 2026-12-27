@@ -8,6 +8,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as DomainCommit from "./DomainCommit.ts";
@@ -103,6 +104,14 @@ export const layerProjects = FeatureProjectWorkers.layer.pipe(
       FeatureEvidenceHost.layer,
       FeatureProjectRepositories.layer,
       FeatureWorkerResources.layer,
+    ),
+  ),
+  // Fork hook, keep when merging upstream: workers share the app's one file index instead of
+  // scanning the checkout again. `workerQueryChannel.ts` says when it can go.
+  Layer.provide(
+    Layer.effect(
+      FeatureProjectWorkers.CheckoutFiles,
+      Effect.map(WorkspaceEntries.WorkspaceEntries, (entries) => entries.readIndexedFiles),
     ),
   ),
   Layer.provide(Layer.mergeAll(stores, TaskFolderStore.layer, OrchestrationEventStore.layer)),
