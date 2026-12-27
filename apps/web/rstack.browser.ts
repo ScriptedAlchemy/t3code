@@ -3,6 +3,7 @@ import * as NodeURL from "node:url";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
 import * as Hash from "effect/Hash";
+import { sharedTest } from "../../rstack.shared.ts";
 import { defineInlineProject } from "rstack/test";
 
 import {
@@ -21,6 +22,7 @@ const fromWeb = (path: string) => NodeURL.fileURLToPath(new URL(path, import.met
 
 export const browserProject = defineInlineProject({
   name: "browser",
+  clearMocks: sharedTest.clearMocks,
   root,
   include: ["src/**/*.browser.test.{ts,tsx}"],
   setupFiles: [fromWeb("./test/browserSetup.ts")],
