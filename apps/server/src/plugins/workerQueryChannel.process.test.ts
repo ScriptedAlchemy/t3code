@@ -61,6 +61,7 @@ const makeWorker = Effect.fnUntraced(function* () {
 
   const query = makeWorkerQueryChannel({
     owner,
+    abandonedTimeout: "10 millis",
     limitFor: () => 1024,
     start: (_resourceId, lines) =>
       Stream.unwrap(
@@ -145,16 +146,17 @@ describe("workerQueryChannel subprocess", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live("waits for the child to die when a caller cancels a scheduled late reply", () =>
+  it.live("kills a child whose cancelled read does not finish before serving the next", () =>
     Effect.gen(function* () {
       const worker = yield* makeWorker();
-      const caller = yield* worker.query("query", null, "late").pipe(Effect.forkChild);
+      yield* worker.query("query", null, "first");
       const first = yield* worker.started;
+      const caller = yield* worker.query("query", null, "late").pipe(Effect.forkChild);
       yield* Deferred.await(first.lateReplyScheduled);
       yield* Fiber.interrupt(caller);
-      expectExited(first.pid);
 
       const next = yield* worker.query("query", null, "fresh", "/repos/after-cancel");
+      expectExited(first.pid);
       const second = yield* worker.started;
       expect(next).toEqual({
         pid: second.pid,

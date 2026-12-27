@@ -45,7 +45,7 @@ type Session = {
   readonly resourceId: string;
   readonly lines: Queue.Queue<string>;
   readonly fiber: Fiber.Fiber<void, FeatureResourceError>;
-  readonly state: { pending: Pending | undefined; closing: boolean };
+  readonly state: { pending: Pending | undefined; closing: boolean; answered: boolean };
 };
 
 export const makeWorkerQueryChannel = ({
@@ -53,6 +53,8 @@ export const makeWorkerQueryChannel = ({
   start,
   limitFor,
   idleTimeout = "15 minutes",
+  abandonedTimeout = "3 seconds",
+  abandonedWait = "500 millis",
 }: {
   readonly owner: Scope.Scope;
   readonly start: (
@@ -61,6 +63,10 @@ export const makeWorkerQueryChannel = ({
   ) => Stream.Stream<Json, FeatureResourceError>;
   readonly limitFor: (resourceId: string) => number | undefined;
   readonly idleTimeout?: Duration.Input;
+  /** How long a read whose caller left may run on before its process is ended. */
+  readonly abandonedTimeout?: Duration.Input;
+  /** How long the next query waits for that read before it replaces the process. */
+  readonly abandonedWait?: Duration.Input;
 }): WorkerQuery => {
   const serial = Semaphore.makeUnsafe(1);
   const encoder = new TextEncoder();
@@ -69,7 +75,7 @@ export const makeWorkerQueryChannel = ({
 
   const launch = Effect.fn("WorkerQueryChannel.launch")(function* (resourceId: string) {
     const lines = yield* Queue.bounded<string>(1);
-    const state: Session["state"] = { pending: undefined, closing: false };
+    const state: Session["state"] = { pending: undefined, closing: false, answered: false };
     const fiber = yield* Stream.suspend(() => start(resourceId, Stream.fromQueue(lines))).pipe(
       Stream.timeout(idleTimeout),
       Stream.runForEach((frame) =>
@@ -79,6 +85,7 @@ export const makeWorkerQueryChannel = ({
             const pending = state.pending;
             if (pending?.id !== id) throw new FeatureResourceError({ code: "invalid-output" });
             state.pending = undefined;
+            state.answered = true;
             Deferred.doneUnsafe(pending.reply, Effect.succeed(value));
           },
           catch: () => {
@@ -91,6 +98,24 @@ export const makeWorkerQueryChannel = ({
     );
     return { resourceId, lines, fiber, state };
   });
+
+  const settled = (current: Session, pending: Pending) =>
+    Effect.raceFirst(Deferred.await(pending.reply), Fiber.await(current.fiber));
+
+  // The process holds indexes that are slow to rebuild, so an abandoned read may finish.
+  // Its reply reaches only its own Deferred, which nobody reads.
+  const abandon = (current: Session, pending: Pending) =>
+    settled(current, pending).pipe(
+      Effect.timeoutOrElse({
+        duration: abandonedTimeout,
+        orElse: () => {
+          if (current.state.pending !== pending) return Effect.void;
+          current.state.closing = true;
+          return Fiber.interrupt(current.fiber);
+        },
+      }),
+      Effect.forkIn(owner),
+    );
 
   return Effect.fn("WorkerQueryChannel.query")(function* (
     resourceId,
@@ -118,11 +143,17 @@ export const makeWorkerQueryChannel = ({
     }
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        // Queries are serialized, so a request still pending here was abandoned. Wait only for a
+        // process that has answered: a new one has no index to lose and starts just as fast.
+        const abandoned = session?.state.pending;
+        if (session?.state.answered && session.resourceId === resourceId && abandoned) {
+          yield* restore(settled(session, abandoned).pipe(Effect.timeoutOption(abandonedWait)));
+        }
         if (session && (session.state.closing || session.fiber.pollUnsafe())) {
           yield* Fiber.await(session.fiber);
           session = undefined;
         }
-        if (session && session.resourceId !== resourceId) {
+        if (session && (session.resourceId !== resourceId || session.state.pending)) {
           yield* Fiber.interrupt(session.fiber);
           session = undefined;
         }
@@ -157,9 +188,8 @@ export const makeWorkerQueryChannel = ({
           }),
         ).pipe(
           Effect.onInterrupt(() => {
-            current.state.closing = true;
-            current.state.pending = undefined;
-            return Fiber.interrupt(current.fiber);
+            const { pending } = current.state;
+            return pending ? abandon(current, pending) : Effect.void;
           }),
         );
       }),
