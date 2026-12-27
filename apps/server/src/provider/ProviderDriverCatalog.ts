@@ -38,7 +38,7 @@ export class ProviderDriverCatalog extends Context.Reference<{
     AnyProviderDriver<BuiltInDriversEnv, BuiltInUsageReadersEnv>
   >;
   readonly preparedInputs?: PreparedProviderInputs;
-  /** Usage source kinds a selected plugin reads instead of the bundled reader. */
+  /** Usage sources claimed by selected plugins, including those waiting for permission. */
   readonly usageLimitSources?: ReadonlyMap<"cliproxy", UsageLimitSourceClaim>;
   readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
   readonly held?: HeldProviders;

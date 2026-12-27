@@ -9,7 +9,7 @@ import type * as Digest from "effect/crypto/Digest";
 import type * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
-/** Usage limit source kinds a provider plugin can implement in place of the bundled reader. */
+/** Usage limit source kinds a provider plugin can implement. */
 export type UsageLimitSourceKind = "cliproxy";
 
 /** The host has already read the management key from wherever the setting keeps it. */
