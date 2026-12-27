@@ -29,7 +29,7 @@ step() {
   status=$?
   set -e
   if (( status != 0 )); then
-    tail -n 100 "$RUNNER_TEMP/$label.log"
+    tail -n 100 "$RUNNER_TEMP/$label.log" | sed 's/^/  /'
     echo "FAIL $label ($((SECONDS - began))s, exit $status)"
   else
     echo "PASS $label ($((SECONDS - began))s)"
@@ -53,10 +53,15 @@ GITHUB_SHA=$(git rev-parse HEAD)
 changes() {
   python3 -B .github/scripts/check-runner-labels.test.py
   python3 -B .github/scripts/check-runner-labels.py
+  # The trusted detector reads the proposed checkout's workspace manifests.
+  local entry
+  for entry in "$GITHUB_WORKSPACE"/*; do
+    ln -s -- "$entry" "$trusted/"
+  done
   if git diff --name-only --no-renames -z "$base" HEAD >"$RUNNER_TEMP/changed-paths"; then
-    node .github/scripts/ci-changes.cjs --paths "$RUNNER_TEMP/changed-paths" >"$RUNNER_TEMP/gates"
+    node "$trusted/.github/scripts/ci-changes.cjs" --paths "$RUNNER_TEMP/changed-paths" >"$RUNNER_TEMP/gates"
   else
-    node .github/scripts/ci-changes.cjs >"$RUNNER_TEMP/gates"
+    node "$trusted/.github/scripts/ci-changes.cjs" >"$RUNNER_TEMP/gates"
   fi
 }
 gate() { ! grep -Fxq "$1=false" "$RUNNER_TEMP/gates"; }

@@ -19,6 +19,6 @@ mkdir -p "${mirror%/*}"
 trusted=$(mktemp -d)
 trap 'rm -rf -- "$trusted"' EXIT
 git -C "$mirror" archive refs/heads/main .github/scriptedalchemy/xyops | tar -x -C "$trusted"
-git -C "$mirror" archive refs/heads/main .github/workflows/fork-ci.yml | tar -x -C "$trusted"
+git -C "$mirror" archive refs/heads/main .github/workflows/fork-ci.yml .github/scripts/ci-changes.cjs | tar -x -C "$trusted"
 bash "$trusted/.github/scriptedalchemy/xyops/linux.sh" "$mirror" "$trusted"
 BOOTSTRAP
