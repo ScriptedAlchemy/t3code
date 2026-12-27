@@ -121,7 +121,7 @@ function ScreenBody(props: {
     setOutcome(result.value);
     if (result.value.status === "failed") return;
     setInputs({});
-    if (result.value.close && navigation.canGoBack()) navigation.goBack();
+    if (result.value.close && navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
   };
   const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
