@@ -20,8 +20,10 @@ it("rejects malformed retry keys before delegation or thread sends encode comman
     OrchestratorToolkit.tools.delegate_task.parametersSchema,
   );
   const send = Schema.decodeUnknownExit(OrchestratorToolkit.tools.t3_thread_send.parametersSchema);
+  const list = Schema.decodeUnknownExit(OrchestratorToolkit.tools.t3_thread_list.parametersSchema);
   for (const clientRequestId of ["retry-\ud800", "retry-\udc00", "retry-🐦"]) {
     const valid = clientRequestId === "retry-🐦";
+    expect(Exit.isSuccess(list({ clientRequestId }))).toBe(true);
     expect(Exit.isSuccess(delegate({ task: "Review", clientRequestId }))).toBe(valid);
     expect(Exit.isSuccess(send({ threadId: "child", message: "Review", clientRequestId }))).toBe(
       valid,
