@@ -16,7 +16,8 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { draftHistory } from "../composerDraftHistory";
-import { type DraftVersionStorage, isSentMessage } from "../composerDraftVersions";
+import type { DraftVersionStorage } from "@t3tools/plugin-saved-drafts/src/versions.ts";
+import { isSentMessage } from "../composerDraftVersions";
 import { createMemoryStorage } from "../lib/storage";
 import { pluginCommandForKeyDown } from "./uiCommands";
 import { getUiComposition, getWebServiceContainer } from "./uiComposition";
