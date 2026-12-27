@@ -141,16 +141,14 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
-import { draftHistory } from "./composerDraftHistory";
-import { createDraftSync, type SavedDraftVersion, useDraftVersionStore } from "./composerDraftSync";
 import {
   type DraftVersionStorage,
   isDraftVersionStorageKey,
-  isSentMessage,
   newId,
-  type SendDelivery,
-  SentMessage,
-} from "./composerDraftVersions";
+} from "@t3tools/plugin-saved-drafts/src/versions.ts";
+import { draftHistory } from "./composerDraftHistory";
+import { createDraftSync, type SavedDraftVersion, useDraftVersionStore } from "./composerDraftSync";
+import { isSentMessage, type SendDelivery, SentMessage } from "./composerDraftVersions";
 import { createComposerDraftImageStorage } from "./lib/composerDraftImageStorage";
 import { getDefaultServerModel } from "./providerModels";
 import {
