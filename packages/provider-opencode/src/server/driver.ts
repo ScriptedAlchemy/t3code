@@ -16,7 +16,6 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -632,15 +631,6 @@ export const OpenCodeDriver: ProviderDriver<
                 () => import("./v2/featureGeneration.ts"),
               );
               const route = (yield* readFeatureRoutes(connection)).get(input.modelSelection.model);
-              if (
-                route === undefined ||
-                input.route === undefined ||
-                Redacted.value(route.identity) !== Redacted.value(input.route)
-              )
-                return yield* new TextGenerationError({
-                  operation: "generateFeature",
-                  detail: "The OpenCode model's route changed. Choose the model again.",
-                });
               return yield* generateFeature(route, input);
             }),
           )
@@ -682,7 +672,6 @@ export const OpenCodeDriver: ProviderDriver<
     );
     const textGeneration: ProviderTextGenerationRuntime = {
       ...commonTextGeneration,
-      // An external server's environment, and so its key, is not T3's to read.
       ...(ownsServer ? featureGeneration : {}),
     };
 

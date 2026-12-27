@@ -8,6 +8,7 @@ import { expect } from "@rstest/core";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -69,7 +70,11 @@ const startGateway = (respond: (response: NodeHttp.ServerResponse) => void) =>
       }),
   );
 
-const generate = (baseURL: string, beforeDispatch: Effect.Effect<void, TextGenerationError>) =>
+const generate = (
+  baseURL: string,
+  beforeDispatch: Effect.Effect<void, TextGenerationError>,
+  approved = "route",
+) =>
   generateFeature(
     {
       providerID: "gateway",
@@ -81,6 +86,7 @@ const generate = (baseURL: string, beforeDispatch: Effect.Effect<void, TextGener
     },
     {
       cwd: "/unused",
+      route: Redacted.make(approved),
       modelSelection: {
         instanceId: ProviderInstanceId.make("opencode"),
         model: "gateway/configured",
@@ -180,6 +186,23 @@ it.live.each<{
   }).pipe(Effect.scoped),
 );
 
+it.live("rejects a changed account before reserving or sending a request", () =>
+  Effect.gen(function* () {
+    const { baseURL, received } = yield* startGateway((response) => response.end());
+    let reserved = false;
+    const error = yield* generate(
+      baseURL,
+      Effect.sync(() => {
+        reserved = true;
+      }),
+      "previous-account",
+    ).pipe(Effect.asVoid, Effect.flip);
+    expect(error.message).toContain("route changed");
+    expect(reserved).toBe(false);
+    expect(received).toHaveLength(0);
+  }).pipe(Effect.scoped),
+);
+
 it.live("sends nothing when the host's last check fails", () =>
   Effect.gen(function* () {
     const { baseURL, received } = yield* startGateway((response) => response.end());
@@ -226,6 +249,7 @@ const readRoute = (changed: Partial<typeof catalog> = {}, coldReads = 0) => {
     ],
   };
   return readFeatureRoutes("/project", { environment: state.environment, external: false }).pipe(
+    Effect.provideService(HostProcess.Environment, {}),
     Effect.provide(NodeServices.layer),
     Effect.map((routes) => routes.get("gateway/configured")),
     Effect.provideService(
@@ -311,6 +335,11 @@ it.effect("pins the active saved account even when two accounts use the same key
     expect(yield* route("first")).toBeUndefined();
     const next = yield* route("next");
     expect(Redacted.value(next!.identity)).not.toBe(Redacted.value(first!.identity));
+    db.prepare("UPDATE credential SET value = ? WHERE id = 'next'").run(
+      JSON.stringify({ type: "key", key: "replacement" }),
+    );
+    const rotated = yield* route("next");
+    expect(Redacted.value(rotated!.identity)).not.toBe(Redacted.value(next!.identity));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -327,6 +356,10 @@ it.effect.each<{ readonly name: string } & Partial<typeof catalog>>([
   { name: "no active connection", connections: [] },
   { name: "a connection that needs sign-in", connections: [{ ...env, status: {} }] },
   { name: "an unset key", environment: {} },
+  ...["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"].map((name) => ({
+    name: `an OpenCode-only certificate setting in ${name}`,
+    environment: { ...catalog.environment, [name]: "/opencode/custom" },
+  })),
   ...["HTTPS_PROXY", "http_proxy", "ALL_PROXY"].map((name) => ({
     name: `a required proxy in ${name}`,
     environment: { ...catalog.environment, [name]: "https://proxy.invalid" },

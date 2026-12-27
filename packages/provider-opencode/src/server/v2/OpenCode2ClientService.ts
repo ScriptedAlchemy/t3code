@@ -108,7 +108,6 @@ export interface OpenCode2Api {
   readonly usageLimits: (
     directory: string | undefined,
   ) => Effect.Effect<ServerProviderUsageLimits | undefined>;
-  /** Models plugin generation can call directly, by slug. */
   readonly featureRoutes: (
     directory: string,
     connection: FeatureConnection,

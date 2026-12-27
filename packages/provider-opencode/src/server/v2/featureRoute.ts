@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -14,12 +15,11 @@ export type FeatureConnection = Pick<OpenCode2Connection, "environment" | "exter
 
 export interface FeatureRoute {
   readonly providerID: string;
-  /** The model name on the wire, which a config entry can differ from its own ID. */
   readonly wireModel: string;
   readonly baseURL: string;
   readonly reasoningField: string | undefined;
   readonly apiKey: Redacted.Redacted<string>;
-  /** Everything above; the host signs it into the user's consent. */
+  /** T3 signs this binding of model, transport and active account into the consent revision. */
   readonly identity: Redacted.Redacted<string>;
 }
 
@@ -116,7 +116,11 @@ export const readFeatureRoutes = Effect.fn("OpenCode2Client.featureRoutes")(func
 ) {
   const routes = new Map<string, FeatureRoute>();
   if (connection.external) return routes;
-  // The SDK runs in T3, where fetch cannot inherit OpenCode's proxy settings.
+  // T3's fetch cannot inherit OpenCode-specific transport settings.
+  const hostEnvironment = yield* HostProcess.Environment;
+  for (const name of ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {
+    if (connection.environment[name] !== hostEnvironment[name]) return routes;
+  }
   if (
     Object.entries(connection.environment).some(
       ([name, value]) => value && /^(?:https?|all)_proxy$/i.test(name),

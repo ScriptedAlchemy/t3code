@@ -28,7 +28,7 @@ const failure = (detail: string, kind?: TextGenerationError["kind"]) =>
     ...(kind === undefined ? {} : { kind }),
   });
 
-/** Node resends a byte body after HTTP 421 and follows redirects; a streamed body rules out both. */
+// Node can resend a byte body after HTTP 421. A stream cannot be replayed.
 const makeSingleSendFetch = (url: string, model: string): typeof globalThis.fetch => {
   let sent = false;
   return async (input, init) => {
@@ -53,11 +53,13 @@ const makeSingleSendFetch = (url: string, model: string): typeof globalThis.fetc
   };
 };
 
-/** One tool-less request to `route`, which the caller has matched to the user's consent. */
 export const generateFeature = Effect.fn("OpenCode2FeatureGeneration.generateFeature")(function* (
-  route: FeatureRoute,
+  route: FeatureRoute | undefined,
   input: FeatureGenerationInput,
 ) {
+  if (!route || !input.route || Redacted.value(route.identity) !== Redacted.value(input.route))
+    return yield* failure("The OpenCode model's route changed. Choose the model again.");
+
   const url = new URL(`${route.baseURL.replace(/\/+$/, "")}/chat/completions`).href;
   const model = openaiCompatible({
     provider: route.providerID,
