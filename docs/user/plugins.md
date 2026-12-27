@@ -151,5 +151,5 @@ t3 plugins registry add <address>
 
 ## On your phone
 
-The mobile app can't manage plugins or choose their models. Use the web or desktop app. Your choices
-also apply to threads you start on your phone.
+Choose a plugin's models in the web or desktop app. Your choices also apply to threads you start on
+your phone.
