@@ -21,7 +21,6 @@ export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject;
   readonly cwd: string | null;
-  readonly draftKey: string | null | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
