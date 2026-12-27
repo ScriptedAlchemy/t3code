@@ -14,3 +14,17 @@ it("refuses a t3_thread_update whose fields do not fit its action", () => {
     true,
   );
 });
+
+it("rejects malformed retry keys before delegation or thread sends encode command IDs", () => {
+  const delegate = Schema.decodeUnknownExit(
+    OrchestratorToolkit.tools.delegate_task.parametersSchema,
+  );
+  const send = Schema.decodeUnknownExit(OrchestratorToolkit.tools.t3_thread_send.parametersSchema);
+  for (const clientRequestId of ["retry-\ud800", "retry-\udc00", "retry-🐦"]) {
+    const valid = clientRequestId === "retry-🐦";
+    expect(Exit.isSuccess(delegate({ task: "Review", clientRequestId }))).toBe(valid);
+    expect(Exit.isSuccess(send({ threadId: "child", message: "Review", clientRequestId }))).toBe(
+      valid,
+    );
+  }
+});

@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   clampedPositiveInt,
-  OrchestratorMcpClientRequestId,
+  ThreadLaunchClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
@@ -233,7 +233,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
         description: "As in `t3_thread_send`. Needs `message`.",
       }),
     ),
-    clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    clientRequestId: Schema.optional(ThreadLaunchClientRequestId),
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
         description:
