@@ -395,6 +395,8 @@ jobs:
           - **Linux:** make the \`.AppImage\` executable, then run it.
           - **CLI / headless server:** extract the \`t3\` archive for your platform.
 
+          For code navigation and agent code queries, open **Settings → Plugins** on the environment that holds your project. Install and enable **TraceDecay**, then turn on **Code search in drafts and threads** under **Project intelligence**. Wait for running agents to finish before restarting that server. Repeat for each linked environment that hosts projects.
+
           To verify a downloaded file's build provenance, run \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/fork-release.yml --source-ref refs/heads/main --source-digest $GITHUB_SHA\`.
 
           Older preview/source builds have no update feed. Install this release once; subsequent nightly releases are available through the app's Update control.
