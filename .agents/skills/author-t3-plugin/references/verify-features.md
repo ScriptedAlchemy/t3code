@@ -9,7 +9,7 @@ vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tool
 node apps/server/scripts/check-feature-federation.ts
 ```
 
-The [federation check](../../../../apps/server/scripts/check-feature-federation.ts) installs a pinned TLA-ts build over HTTPS and loads the local host fixtures. Look for the TLA-ts counterexample and the Thread Context state and recovery checks. The missing-manifest case deliberately exercises failure. Check the command’s exit status.
+The [federation check](../../../../apps/server/scripts/check-feature-federation.ts) loads the local host fixtures. Look for the Thread Context state and recovery checks. To install the pinned TLA-ts build over HTTPS and verify its counterexample, run the command again with `--release-cli apps/server/dist/bin.mjs` after building the CLI. The missing-manifest case deliberately exercises failure. Check the command’s exit status.
 
 ## Install a server-only companion
 

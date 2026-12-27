@@ -444,6 +444,7 @@ jobs:
         run: >-
           vp exec rs test run --pool.maxWorkers=2
           src/providerClients.test.ts
+          src/providerStatus.test.ts
           src/providerPlugins.test.ts
           src/secretRequest.test.ts
           src/rpc/featureOperations.test.ts
@@ -468,7 +469,6 @@ jobs:
           src/federation/hostThreadPolicyClient.test.ts
           src/federation/webServices.test.ts
           src/components/chat/composerSubmission.test.ts
-          src/components/settings/providerStatus.test.ts
           src/components/settings/SecretProviderDialog.logic.test.ts
           src/bootstrap.test.ts
           src/main.test.ts
@@ -546,13 +546,14 @@ jobs:
       - name: Call a scoped feature from an independent browser artifact
         working-directory: apps/web
         timeout-minutes: 5
-        run: |
-          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-ui.browser.test.tsx
-          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-layout.browser.test.tsx
-          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-defaults.browser.test.tsx
-          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-transaction.browser.test.tsx
-          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-index.browser.test.tsx
-          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-scoring.browser.test.tsx
+        run: >-
+          vp exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1
+          test/feature-ui.browser.test.tsx
+          test/feature-layout.browser.test.tsx
+          test/feature-defaults.browser.test.tsx
+          test/feature-transaction.browser.test.tsx
+          test/feature-index.browser.test.tsx
+          test/feature-scoring.browser.test.tsx
 
       - name: Verify the transaction release, command replay, and durable task recovery
         timeout-minutes: 3
