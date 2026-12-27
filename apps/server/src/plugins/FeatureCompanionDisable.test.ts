@@ -154,6 +154,45 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
       );
 
+      it.effect("moves a saved pstack opt-out to the plugin selection once", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const otherSource = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const settingsPath = path.join(stateDir, "settings.json");
+          const pstack = yield* writeCompanion(source, { hosted: true, pluginId: "t3/pstack" });
+          const other = yield* writeCompanion(otherSource, { hosted: true });
+          const service = yield* installer(stateDir);
+          yield* service.enable(source, pstack.pin);
+          yield* service.enable(otherSource, other.pin);
+          yield* fs.writeFileString(
+            settingsPath,
+            JSON.stringify({ pstackEnabled: false, defaultAutoPull: true }),
+          );
+
+          const migrated = yield* service.migratePstackOptOut(settingsPath);
+          const installation = yield* onHost(readFeatureInstallation(stateDir, migrated));
+          expect(
+            installation?.selection.plugins.map(({ enabled, release }) => [
+              release.pluginId,
+              enabled,
+            ]),
+          ).toEqual([
+            ["t3/pstack", false],
+            [other.pluginId, true],
+          ]);
+          expect(JSON.parse(yield* fs.readFileString(settingsPath))).toEqual({
+            defaultAutoPull: true,
+          });
+
+          yield* service.enableInstalled(pstack.pluginId);
+          expect(yield* service.migratePstackOptOut(settingsPath)).toBeUndefined();
+          expect((yield* service.status())?.plugins.every(({ enabled }) => enabled)).toBe(true);
+        }).pipe(Effect.scoped),
+      );
+
       it.effect("is idempotent and never overwrites the restoration pointer", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;

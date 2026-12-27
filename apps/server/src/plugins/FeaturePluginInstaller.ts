@@ -61,6 +61,8 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { readSettingsObject, updateSettingsFile } from "../cli/theme.ts";
+import { PSTACK_PLUGIN_ID } from "../pstack/providerContract.ts";
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { forgetPluginPermissions, PluginSettingsLock } from "./pluginPermissions.ts";
@@ -226,6 +228,9 @@ export class FeaturePluginInstaller extends Context.Service<
   {
     /** An environment variable replaces the saved selection, so every change is refused. */
     readonly overridden: boolean;
+    readonly migratePstackOptOut: (
+      settingsPath: string,
+    ) => Effect.Effect<FeatureInstallPointer | undefined, ProviderInstallationError>;
     readonly stage: (
       source: string,
       pin: string,
@@ -852,6 +857,33 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       : yield* report(current, canRollback);
   }, Effect.provide(context));
 
+  const withEnabled = Effect.fn("FeaturePluginInstaller.withEnabled")(function* (
+    current: Verified,
+    enabled: boolean,
+    pluginId?: string,
+  ) {
+    const plugins = current.requestedSelection.plugins;
+    const entries = yield* Effect.forEach(current.entries, (entry, index) => {
+      const plugin = plugins[index]!;
+      if (
+        plugin.enabled === enabled ||
+        (pluginId !== undefined && plugin.release.pluginId !== pluginId)
+      ) {
+        return Effect.succeed(entry);
+      }
+      if (entry.format === 2) return Effect.succeed({ ...entry, enabled });
+      return encodeSelection({ format: 1, plugins: [{ ...plugin, enabled }] }).pipe(
+        Effect.map((selection) => ({
+          ...entry,
+          environment: { T3CODE_FEATURE_PLUGINS: selection },
+        })),
+      );
+    });
+    return entries.every((entry, index) => entry === current.entries[index])
+      ? current
+      : yield* inspect(selectionPointer(entries, savedComposer(current)));
+  });
+
   const setEnabled = Effect.fn("FeaturePluginInstaller.setEnabled")(function* (
     target: {
       readonly pluginId?: string;
@@ -884,33 +916,53 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             problem: `Feature plugin '${pluginId}' is not installed.`,
           });
         }
-        const entries = yield* Effect.forEach(current.entries, (entry, index) => {
-          const plugin = plugins[index]!;
-          if (
-            plugin.enabled === enabled ||
-            (pluginId !== undefined && plugin.release.pluginId !== pluginId)
-          ) {
-            return Effect.succeed(entry);
-          }
-          if (entry.format === 2) return Effect.succeed({ ...entry, enabled });
-          return encodeSelection({ format: 1, plugins: [{ ...plugin, enabled }] }).pipe(
-            Effect.map((selection) => ({
-              ...entry,
-              environment: { T3CODE_FEATURE_PLUGINS: selection },
-            })),
-          );
-        });
-        if (entries.every((entry, index) => entry === current.entries[index])) {
-          if (enabled) yield* requireActivatable(current, current, pluginId);
-          return yield* report(current, activation.previous !== undefined);
-        }
-        const changed = yield* inspect(selectionPointer(entries, savedComposer(current)));
+        const changed = yield* withEnabled(current, enabled, pluginId);
         if (enabled) yield* requireActivatable(changed, current, pluginId);
+        if (changed === current) return yield* report(current, activation.previous !== undefined);
         yield* select(changed, changed.pointer, current.pointer, current);
         return yield* report(changed, true);
       }),
     );
   }, Effect.provide(context));
+
+  const migratePstackOptOut = Effect.fn("FeaturePluginInstaller.migratePstackOptOut")(
+    function* (settingsPath: string) {
+      if (overridden) return undefined;
+      const saved = yield* readSettingsObject(settingsPath).pipe(Effect.option);
+      if (Option.isNone(saved) || !Object.hasOwn(saved.value.settings, "pstackEnabled"))
+        return undefined;
+
+      return yield* exclusive(
+        "migrate pstack enablement",
+        Effect.gen(function* () {
+          const { settings } = yield* readSettingsObject(settingsPath);
+          if (!Object.hasOwn(settings, "pstackEnabled")) return undefined;
+          let pointer: FeatureInstallPointer | undefined;
+          if (settings.pstackEnabled === false) {
+            const activation = yield* readFeatureActivation(root);
+            if (activation) {
+              const current = yield* inspect(activation.active);
+              const disabled = yield* withEnabled(current, false, PSTACK_PLUGIN_ID);
+              if (disabled !== current)
+                yield* select(disabled, disabled.pointer, activation.previous, current);
+              pointer = disabled.pointer;
+            }
+          }
+          // Clear the old setting only after the plugin selection has been saved.
+          yield* updateSettingsFile(
+            settingsPath,
+            ({ pstackEnabled: _retired, ...settings }) => settings,
+          );
+          return pointer;
+        }),
+      );
+    },
+    Effect.mapError(
+      (cause) =>
+        new ProviderInstallationError({ problem: "Could not migrate pstack enablement.", cause }),
+    ),
+    Effect.provide(context),
+  );
 
   const companionInventory = Effect.fn("FeaturePluginInstaller.companionInventory")(function* (
     pin: string,
@@ -1166,6 +1218,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
 
   return FeaturePluginInstaller.of({
     overridden,
+    migratePstackOptOut,
     stage,
     install,
     add,

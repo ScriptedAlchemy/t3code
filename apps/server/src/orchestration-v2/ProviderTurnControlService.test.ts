@@ -583,20 +583,17 @@ it.effect.each([
         ),
       ),
     );
+    if (!enabled) fixture.plugin.disable();
     yield* Effect.gen(function* () {
-      if (mode !== "settings-failure")
+      if (mode === "project-disabled") {
         yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
-          pstackEnabled: enabled,
-          ...(mode === "project-disabled"
-            ? {
-                projectSettingsOverrides: {
-                  [projection.thread.projectId]: {
-                    providerInstances: { [claudeProvider.instanceId]: { enabled: false } },
-                  },
-                },
-              }
-            : {}),
+          projectSettingsOverrides: {
+            [projection.thread.projectId]: {
+              providerInstances: { [claudeProvider.instanceId]: { enabled: false } },
+            },
+          },
         });
+      }
       yield* (yield* ProviderTurnControlService.ProviderTurnControlServiceV2).steer({
         threadId,
         providerSessionId,

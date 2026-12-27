@@ -134,8 +134,7 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
           combinedPrompt,
           "- architect runners: t3/pstack/architect-runners (panel, 2 seats)",
         );
-        const settings = yield* ServerSettings.ServerSettingsService;
-        yield* settings.updateSettings({ pstackEnabled: false });
+        fixture.plugin.disable();
         yield* SubscriptionRef.set(fixture.plugin.additional, [duplicate]);
         const changed = yield* Queue.take(updates);
         assert.deepEqual(
@@ -280,13 +279,12 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
     }),
   );
   it.effect(
-    "catalog uses native roles independently of setup Markdown; disabling hides catalog and expansion",
+    "catalog uses native roles independently of setup Markdown; disabling withdraws skills",
     () =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture();
         yield* Effect.gen(function* () {
           const pack = yield* PstackPack.PstackPack;
-          const settings = yield* ServerSettings.ServerSettingsService;
           yield* pack.catalog;
           const directory = `${fixture.stateDir}/pstack/pack-v${PSTACK_LAYOUT_VERSION}`;
           assert.deepEqual(yield* pack.catalog, [
@@ -339,9 +337,12 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
           // Codex stores a goal's text as its objective.
           const goal = { ...input, text: "/goal use pstack principles" };
           assert.strictEqual(yield* pack.expandComposer(goal, { createdBy: "user" }), goal);
-          yield* settings.updateSettings({ pstackEnabled: false });
+          fixture.plugin.disable();
           assert.equal(yield* pack.catalog, undefined);
-          assert.strictEqual(yield* pack.expandComposer(input, { createdBy: "user" }), input);
+          assert.include(
+            (yield* pack.expandComposer(input, { createdBy: "user" })).text,
+            "Enable pstack in Settings → Plugins",
+          );
           assert.strictEqual(yield* pack.expandComposer(mention, { createdBy: "user" }), mention);
         }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
       }),
@@ -350,16 +351,12 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
       const fs = yield* FileSystem.FileSystem;
-      fixture.plugin.failing = true;
+      fixture.plugin.disable();
       yield* Effect.gen(function* () {
-        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
-          pstackEnabled: false,
-        });
-        yield* Effect.gen(function* () {
-          const pack = yield* PstackPack.PstackPack;
-          assert.equal(yield* pack.catalog, undefined);
-        }).pipe(Effect.provide(fixture.layer));
-      }).pipe(Effect.provide(fixture.settingsLayer));
+        const pack = yield* PstackPack.PstackPack;
+        assert.equal(yield* pack.catalog, undefined);
+      }).pipe(Effect.provide(fixture.layer));
+      assert.isEmpty(fixture.plugin.calls);
       assert.isFalse(yield* fs.exists(`${fixture.stateDir}/pstack`));
     }),
   );
@@ -455,7 +452,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
       const fixture = yield* makeFixture(
         [claudeProvider],
         ServerSettings.layerTest({
-          pstackEnabled: true,
           pluginModelRoles: { [feature]: [{ kind: "inherit" }] },
         }),
       );
@@ -577,7 +573,6 @@ it.layer(NodeServices.layer)("PstackPack", (it) => {
             },
           ],
           ServerSettings.layerTest({
-            pstackEnabled: true,
             providerInstances: {
               [route]: {
                 driver: claudeProvider.driver,

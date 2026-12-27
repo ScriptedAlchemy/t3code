@@ -1076,12 +1076,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("command menu dollar $ slash /")],
   },
   {
-    id: "pstack",
-    title: "pstack",
-    to: "/settings/plugins",
-    searchTerms: ["lauren tan skills workflows plugin pack architect setup models"],
-  },
-  {
     id: "composer-rich-text",
     title: msg("Rich text composer"),
     to: "/settings/chat",

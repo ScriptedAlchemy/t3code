@@ -538,9 +538,6 @@ const make = Effect.fn("PstackPack.make")(function* () {
       const plugins = binding.runtime.catalog;
       yield* importLegacyModels(binding.runtime, plugins);
       const packs = yield* activePacks(plugins);
-      if (packs.has(PSTACK_SKILL_PREFIX) && !(yield* settings.getSettings).pstackEnabled) {
-        packs.delete(PSTACK_SKILL_PREFIX);
-      }
       const skills = (yield* Effect.forEach(
         [...packs],
         ([prefix, plugin]) =>
@@ -619,7 +616,6 @@ const make = Effect.fn("PstackPack.make")(function* () {
       const consumed = new Set<string>();
       const expansions: string[] = [];
       for (const [prefix, requested] of namesByPrefix) {
-        if (prefix === PSTACK_SKILL_PREFIX && !currentSettings.pstackEnabled) continue;
         const plugin =
           active.get(prefix) ??
           plugins.find((entry) => entry.skillPack?.prefix === prefix) ??

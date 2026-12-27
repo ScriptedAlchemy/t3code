@@ -112,6 +112,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
+import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { EvaluationPlugin } from "../modelEvaluations/EvaluationPlugin.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
@@ -2466,11 +2467,15 @@ const layerInstalledSelection = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
-    const { stateDir, featureActivation, packagedPluginDefaults } =
+    const { stateDir, settingsPath, featureActivation, packagedPluginDefaults } =
       yield* ServerConfig.ServerConfig;
+    const migrated = yield* Effect.flatMap(
+      FeaturePluginInstaller.FeaturePluginInstaller,
+      (installer) => installer.migratePstackOptOut(settingsPath),
+    ).pipe(Effect.provide(FeaturePluginInstaller.layer(stateDir)));
     const installed = yield* readFeatureInstallation(
       stateDir,
-      featureActivation,
+      migrated ?? featureActivation,
       packagedPluginDefaults,
     ).pipe(
       Effect.catch((error) =>

@@ -21,10 +21,10 @@ describe("native skill pack plugins", () => {
       pluginId: "other/review",
       skillPack: { prefix: "review", operationId: "pack" },
     };
-    expect(nativeReplacements([other, pack], "codex", true)).toEqual(new Set());
-    expect(nativeReplacements([pack], "claude", true)).toEqual(new Set());
-    expect(nativeReplacements([{ ...pack, operations: [] }], "codex", true)).toEqual(new Set());
-    const selected = nativeReplacements([{ ...other, available: false }, pack], "codex", false);
+    expect(nativeReplacements([other, pack], "codex")).toEqual(new Set());
+    expect(nativeReplacements([pack], "claude")).toEqual(new Set());
+    expect(nativeReplacements([{ ...pack, operations: [] }], "codex")).toEqual(new Set());
+    const selected = nativeReplacements([{ ...other, available: false }, pack], "codex");
     expect(
       codexNativePluginOverrideArgs(selected, '[plugins."review@local"]\n[plugins."pstack@local"]'),
     ).toEqual(["-c", "plugins.review@local.enabled=false"]);
@@ -34,9 +34,9 @@ describe("native skill pack plugins", () => {
       releaseId: "pstack-0.16.0-t3code.1",
       skillPack: { prefix: "pstack", operationId: "pack" },
     };
-    expect(nativeReplacements([legacy], "claude", true)).toEqual(prefixes);
-    expect(nativeReplacements([legacy], "codex", false)).toEqual(new Set());
-    expect(nativeReplacements([{ ...legacy, releaseId: "new" }], "codex", true)).toEqual(new Set());
+    expect(nativeReplacements([legacy], "claude")).toEqual(prefixes);
+    expect(nativeReplacements([{ ...legacy, available: false }], "codex")).toEqual(new Set());
+    expect(nativeReplacements([{ ...legacy, releaseId: "new" }], "codex")).toEqual(new Set());
   });
 
   it("disables every addressable Codex pstack plugin and nothing else", () => {
