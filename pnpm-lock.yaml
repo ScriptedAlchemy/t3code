@@ -1427,9 +1427,6 @@ importers:
       '@t3tools/tailscale':
         specifier: workspace:*
         version: link:../../packages/tailscale
-      '@t3tools/usage-source-cliproxy':
-        specifier: workspace:*
-        version: link:../../packages/usage-source-cliproxy
       '@t3tools/web':
         specifier: workspace:*
         version: link:../web
@@ -3379,22 +3376,6 @@ importers:
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../shared
-
-  packages/usage-source-cliproxy:
-    dependencies:
-      '@t3tools/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@t3tools/plugin-api':
-        specifier: workspace:*
-        version: link:../plugin-api
-      effect:
-        specifier: 4.2.0
-        version: 4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea)
-    devDependencies:
-      '@types/node':
-        specifier: 24.12.4
-        version: 24.12.4
 
   scripts:
     dependencies:

@@ -16,7 +16,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import type { usePluginCatalog } from "./pluginCatalog";
-import { isProviderReleaseUrl, pluginDisplayText } from "./pluginCatalog.logic";
+import { isProviderReleaseUrl, pluginDisplayText } from "@t3tools/client-runtime/pluginCatalog";
 
 type Step =
   | { readonly kind: "url" }

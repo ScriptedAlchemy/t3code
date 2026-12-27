@@ -1,8 +1,8 @@
 # Search conversations outside T3
 
-Install **External history** from **Settings → Plugins** on the server that holds the conversations. Restart that server and reload connected clients. If you previously enabled external history, the server keeps your setting.
+In **Settings → Plugins**, select the environment that holds the conversations and [install **External history**](plugins.md#install-a-plugin). Restart that server and reload connected clients. If you previously enabled external history, the server keeps your setting.
 
-Open **Settings → Labs → Zack → External history** and turn on **Allow external history search** for the selected environment. Web, desktop, and mobile search the selected T3 server's sources, including when you connect remotely.
+Return to **Settings → Plugins**. Under **LCM (lossless context management)**, select the environment name beside **External history**. On mobile, select the environment under **LCM: external history**. Turn on **Allow external history search**. Web, desktop, and mobile search the selected server's sources, including when you connect remotely.
 
 External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a ready source, enter text, and search. **Refresh sources** checks for newly available stores.
 

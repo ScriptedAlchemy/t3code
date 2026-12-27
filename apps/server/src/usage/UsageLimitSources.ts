@@ -25,7 +25,6 @@ import {
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { cliproxyUsageLimitSource } from "@t3tools/usage-source-cliproxy/server";
 import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -83,7 +82,7 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
 });
 
 /** Lets a hub reader show the same bars as the provider's own probe. */
-export const usageLimitSourceHost: UsageLimitSourceHost = {
+const usageLimitSourceHost: UsageLimitSourceHost = {
   usageLimits: makeUsageLimits,
   unreadableUsageLimits: ({ checkedAt, message }) =>
     makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message }),
@@ -277,14 +276,13 @@ export const make = Effect.gen(function* () {
   const claim = (yield* ProviderDriverCatalog.ProviderDriverCatalog).usageLimitSources?.get(
     "cliproxy",
   );
-  // A selected plugin owns hub reads even while it cannot load; nothing falls back silently.
   const unavailable = unavailableReader(
     claim
       ? (claim.heldReason ??
           `The selected hub reader plugin '${claim.pluginId}' is unavailable on this device.`)
-      : "The hub reader could not start.",
+      : "Install or enable a CLIProxyAPI usage plugin and restart T3 Code.",
   );
-  const implementation = claim ? claim.implementation : cliproxyUsageLimitSource;
+  const implementation = claim?.implementation;
   const hubReader = implementation
     ? yield* Effect.suspend(() => implementation.make(usageLimitSourceHost)).pipe(
         Effect.provideService(HttpClient.HttpClient, hubHttp),

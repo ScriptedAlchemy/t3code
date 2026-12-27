@@ -176,10 +176,9 @@ export function SettingsScopeSentence() {
   );
 }
 
-/** Plugins are installed on a machine. Only a plugin's own settings pages can vary by project. */
+/** A plugin is installed on a machine. Its own settings pages, and the list's settings, can vary by project. */
 function useIsEnvironmentOnlyPage(pathname: string) {
   const pages = useSettingsPages();
-  if (pathname === "/settings/plugins") return true;
   return (
     pathname.startsWith("/settings/plugins/") &&
     !pages.some((page) => pathname === `/settings/plugins/${page.pluginId}`)

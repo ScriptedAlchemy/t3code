@@ -5,7 +5,7 @@ import {
   type ResolvedSettingsScope,
   type SettingsScopeSearch,
 } from "./settingsScope";
-import { PEEKABOO_PLUGIN_ID } from "./pluginCatalog.logic";
+import { PEEKABOO_PLUGIN_ID } from "@t3tools/client-runtime/pluginCatalog";
 import { movedSettingsPath } from "./settingsSearch";
 
 export function validateSettingsRouteSearch(raw: Record<string, unknown>) {

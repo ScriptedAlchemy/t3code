@@ -41,7 +41,6 @@ import {
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { LegacyFeaturesSection } from "./SettingsPanels";
-import { ZackSettings } from "./ZackSettings";
 import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 import { useNotificationMode } from "./useNotificationMode";
@@ -50,7 +49,6 @@ export function LabsSettingsPanel() {
   const gt = useGT();
   return (
     <SettingsPageContainer banner={<LabsNotice />}>
-      <ZackSettings />
       <LegacyFeaturesSection />
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />

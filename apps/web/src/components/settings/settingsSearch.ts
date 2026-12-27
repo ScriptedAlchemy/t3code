@@ -18,7 +18,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
-import { PEEKABOO_PLUGIN_ID } from "./pluginCatalog.logic";
+import { PEEKABOO_PLUGIN_ID } from "@t3tools/client-runtime/pluginCatalog";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -607,7 +607,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "plugin-model-use",
     title: msg("Pause plugin model use"),
-    to: "/settings/labs",
+    to: "/settings/plugins",
     scope: "environment-defaults",
     searchTerms: [
       msg("plugins background generation model calls daily limit tokens usage spending turn off"),
@@ -616,18 +616,16 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "blind-model-evaluations",
     title: msg("Blind model evaluations"),
-    to: "/settings/labs",
+    to: "/settings/plugins",
     scope: "environment",
-    searchTerms: [
-      "zack judge score task outcome orchestration learning strengths weaknesses guidance",
-    ],
+    searchTerms: ["judge score task outcome orchestration learning strengths weaknesses guidance"],
   },
   {
     id: "model-evaluation-judge",
     title: msg("Judge model"),
-    to: "/settings/labs",
+    to: "/settings/plugins",
     scope: "environment",
-    searchTerms: ["zack blind evaluation evaluate scorer assessor model provider"],
+    searchTerms: ["blind evaluation evaluate scorer assessor model provider"],
   },
   {
     id: "thread-groups",
@@ -1076,8 +1074,8 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "pstack",
     title: "pstack",
-    to: "/settings/labs",
-    searchTerms: ["zack lauren tan skills workflows plugin pack architect setup models"],
+    to: "/settings/plugins",
+    searchTerms: ["lauren tan skills workflows plugin pack architect setup models"],
   },
   {
     id: "composer-rich-text",
@@ -1185,20 +1183,18 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "context-restart",
     title: msg("Restart large threads from summaries"),
-    to: "/settings/labs",
+    to: "/settings/plugins",
     scope: "project-defaults",
     searchTerms: [
-      "zack lcm lossless context codex restart tokens cost cache fresh conversation summaries",
+      "lcm lossless context codex restart tokens cost cache fresh conversation summaries",
     ],
   },
   {
     id: "external-history",
     title: msg("External history"),
-    to: "/settings/labs",
+    to: "/settings/plugins",
     scope: "environment",
-    searchTerms: [
-      "zack lcm lossless context codex native cli app vscode conversation search history",
-    ],
+    searchTerms: ["lcm lossless context codex native cli app vscode conversation search history"],
   },
   {
     id: "start-from-origin",
@@ -1470,10 +1466,10 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "skills-library",
     title: msg("Skills library"),
-    to: "/settings/labs",
+    to: "/settings/plugins",
     scope: "environment-defaults",
     searchTerms: [
-      "zack shared skills folder agents .agents/skills link claude codex antigravity cursor opencode one set",
+      "shared skills folder agents .agents/skills link claude codex antigravity cursor opencode one set",
     ],
   },
   {
@@ -1694,10 +1690,10 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "agent-github-reads",
     title: msg("Send agents' GitHub reads through T3"),
-    to: "/settings/labs",
+    to: "/settings/plugins",
     scope: "environment-defaults",
     searchTerms: [
-      "zack source control gh cli claude codex agents pull request status checks failures feedback rate limit gate block T3_GH_DIRECT",
+      "source control gh cli claude codex agents pull request status checks failures feedback rate limit gate block T3_GH_DIRECT",
     ],
   },
   {
@@ -2053,6 +2049,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/connections",
   "/settings/threads",
   "/settings/chat",
+  "/settings/labs",
   ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
 // Section anchors that moved but are not search results themselves.
@@ -2060,11 +2057,13 @@ const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
   ["authorized-clients", "/settings/access"],
   ["text-generation", "/settings/threads"],
   ["about", "/settings/about"],
+  ["zack", "/settings/plugins"],
+  ["model-evaluations", "/settings/plugins"],
 ]);
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */
 export function movedSettingsPath(pathname: string, hash: string): SettingsPath | null {
-  if (pathname === "/settings/providers" && hash === "skills-library") return "/settings/labs";
+  if (pathname === "/settings/providers" && hash === "skills-library") return "/settings/plugins";
   if (!SPLIT_SETTINGS_PATHS.has(pathname)) return null;
   const items: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;
   const anchored = hash
