@@ -87,14 +87,14 @@ describe("managed GitHub CLI environment", () => {
           expect(run(["pr", "checks", "12"])).rejects.toMatchObject({
             code: 1,
             stdout: "",
-            stderr: expect.stringContaining("pull_request_status"),
+            stderr: expect.stringContaining("pull_request_read"),
           }),
         );
         yield* Effect.promise(() =>
           expect(run(["api", "repos/acme/app/pulls/12/reviews"])).rejects.toMatchObject({
             code: 1,
             stdout: "",
-            stderr: expect.stringContaining("pull_request_feedback"),
+            stderr: expect.stringContaining("pull_request_read"),
           }),
         );
         expect(yield* fs.exists(calls)).toBe(false);

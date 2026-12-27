@@ -1228,7 +1228,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.strictEqual(output?.["permissionDecision"], "deny");
     assert.include(
       String(output?.["permissionDecisionReason"]),
-      'Call pull_request_status with {"pullRequests":[{"number":123}]}',
+      'Call pull_request_read with {"number":123,"include":["checks"]}',
     );
     assert.deepEqual(await bash({ mcp: true }, "gh pr merge 123 --squash"), [{}]);
     assert.deepEqual(await bash({ mcp: false }, "gh pr checks 123"), []);
