@@ -1,7 +1,6 @@
-import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import { pluginModelRoleId, type ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ServerSettingsPatch, type PluginModelRoleSeat } from "@t3tools/contracts/settings";
+import { ServerSettingsPatch, PluginModelRoleSeat } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -11,35 +10,16 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { PSTACK_PLUGIN_ID } from "./providerContract.ts";
 
-const decodeChoices = Schema.decodeUnknownEffect(ServerSettingsPatch);
+import { parseLegacyModels } from "./legacyPackV1.ts";
+import type { PstackFeatureBinding } from "./PstackFeatureHost.ts";
 
-function parseSeat(raw: string): PluginModelRoleSeat | undefined {
-  const [target = "", ...tokens] = raw.trim().split(/\s+/);
-  if (target === "inherit-parent" || target === "auto") return { kind: "inherit" };
-  const slash = target.indexOf("/");
-  if (slash <= 0 || slash === target.length - 1) return undefined;
-  const instance = target.slice(0, slash);
-  const options: ProviderOptionSelection[] = [];
-  for (const token of tokens) {
-    const equal = token.indexOf("=");
-    if (equal <= 0 || equal === token.length - 1) return undefined;
-    const value = token.slice(equal + 1);
-    options.push({
-      id: token.slice(0, equal),
-      value: value === "true" ? true : value === "false" ? false : value,
-    });
-  }
-  return {
-    kind: "model",
-    selection: {
-      instanceId: ProviderInstanceId.make(
-        ServerSettings.retiredInstanceSuccessor(instance) ?? instance,
-      ),
-      model: target.slice(slash + 1),
-      ...(options.length === 0 ? {} : { options }),
-    },
-  };
-}
+const decodeImport = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    choices: Schema.Record(Schema.String, Schema.NonEmptyArray(PluginModelRoleSeat)),
+    preferences: Schema.String,
+  }),
+);
+const decodeChoices = Schema.decodeUnknownEffect(ServerSettingsPatch);
 
 export const makeLegacyModelsImport = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -52,11 +32,16 @@ export const makeLegacyModelsImport = Effect.gen(function* () {
   let complete = false;
 
   return Effect.fn("PstackPack.importLegacyModels")(
-    function* (catalog: ReadonlyArray<ServerFeaturePlugin>) {
+    function* (
+      runtime: PstackFeatureBinding["runtime"],
+      catalog: ReadonlyArray<ServerFeaturePlugin>,
+    ) {
       if (complete) return;
-      const roles = catalog.find(
+      const plugin = catalog.find(
         (entry) => entry.pluginId === PSTACK_PLUGIN_ID && entry.available,
-      )?.modelRoles;
+      );
+      if (!plugin) return;
+      const roles = plugin.modelRoles;
       if (roles === undefined || roles.length === 0) return;
       if (yield* fs.exists(markerPath)) {
         complete = true;
@@ -73,48 +58,29 @@ export const makeLegacyModelsImport = Effect.gen(function* () {
         return;
       }
       const declared = new Set(roles.map(({ localId }) => localId));
+      const parsed =
+        plugin.releaseId === "pstack-0.16.0-t3code.1"
+          ? parseLegacyModels(text, declared)
+          : runtime.parseLegacyModels?.(plugin, text);
+      if (!parsed) return;
+      const { choices: imported, preferences } = yield* decodeImport(parsed);
       const choices: Record<string, ReadonlyArray<PluginModelRoleSeat>> = {};
-      const preferences: string[] = [];
-      for (const [index, raw] of text.split(/\r?\n/).entries()) {
-        const hash = raw.indexOf("#");
-        const line = hash < 0 ? raw : raw.slice(0, hash);
-        const comment = hash < 0 ? "" : raw.slice(hash + 1).trim();
-        if (
-          comment &&
-          comment !== "pstack model choices for this T3 environment." &&
-          comment !== "Pools pick one model per task. Panels run every listed seat."
-        ) {
-          preferences.push(comment);
-        }
-        const colon = line.indexOf(":");
-        if (colon <= 0) continue;
-        const localId = line
-          .slice(0, colon)
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-");
-        if (!declared.has(localId)) continue;
-        const id = pluginModelRoleId(PSTACK_PLUGIN_ID, localId);
-        const values = line
-          .slice(colon + 1)
-          .split(",")
-          .filter((value) => value.trim() !== "");
-        if (values.length === 0) {
-          delete choices[id];
-          continue;
-        }
-        const seats = values.map(parseSeat);
-        if (seats.some((seat) => seat === undefined)) {
-          yield* Effect.logWarning("Could not import malformed pstack model choices", {
-            line: index + 1,
-          });
-          return;
-        }
-        choices[id] = seats.filter((seat) => seat !== undefined);
+      for (const [localId, seats] of Object.entries(imported)) {
+        if (!declared.has(localId)) return;
+        choices[pluginModelRoleId(PSTACK_PLUGIN_ID, localId)] = seats.map((seat) => {
+          if (seat.kind !== "model") return seat;
+          const successor = ServerSettings.retiredInstanceSuccessor(seat.selection.instanceId);
+          return successor
+            ? {
+                ...seat,
+                selection: { ...seat.selection, instanceId: ProviderInstanceId.make(successor) },
+              }
+            : seat;
+        });
       }
       const patch = yield* decodeChoices({
         setPluginModelRoles: choices,
-        setPluginModelPreferences: { [PSTACK_PLUGIN_ID]: preferences.join("\n") },
+        setPluginModelPreferences: { [PSTACK_PLUGIN_ID]: preferences },
       });
       yield* Effect.uninterruptible(
         settings

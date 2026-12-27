@@ -13,7 +13,7 @@ import { PSTACK_PLUGIN_ID, PSTACK_SKILL_PREFIX } from "./providerContract.ts";
 export interface PstackFeatureBinding {
   readonly runtime: Pick<
     FeatureRuntime.FeatureRuntime["Service"],
-    "catalog" | "catalogChanges" | "invoke"
+    "catalog" | "catalogChanges" | "invoke" | "parseLegacyModels"
   >;
   readonly environmentId: EnvironmentId;
   /** Plugin reads are project-scoped; the composer catalog has no project of its own. */
