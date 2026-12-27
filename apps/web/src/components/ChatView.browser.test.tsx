@@ -76,7 +76,6 @@ import {
 } from "~/composerDraftStore";
 import { draftSendState } from "~/components/chat/chatViewSend";
 import { askAboutDelivery } from "~/components/chat/savedSends";
-import { visibleDraftVersions } from "~/composerDraftRules";
 import { draftHistory } from "~/composerDraftHistory";
 import { isSentMessage } from "~/composerDraftVersions";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -1559,7 +1558,7 @@ it("a desktop relaunch keeps the page, its pop-outs and text typed just before i
     window.history.replaceState(null, "", "#/settings/plugins");
     useComposerDraftStore.getState().setPrompt(threadRef, "typed just before");
     window.dispatchEvent(new Event(DESKTOP_RELAUNCH_EVENT));
-    const drafts = visibleDraftVersions(
+    const drafts = draftHistory().visibleDraftVersions(
       draftHistory().readDraftVersions(localStorage, isSentMessage),
       scopedThreadKey(threadRef),
     );
@@ -1761,7 +1760,7 @@ it("a reload keeps a /side message beside what the user typed after it, still th
   await insertText("Next draft");
   await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
   await rs.waitFor(() => {
-    const versions = visibleDraftVersions(
+    const versions = draftHistory().visibleDraftVersions(
       draftHistory().readDraftVersions(localStorage, isSentMessage),
       scopedThreadKey(draft.threadRef),
     );

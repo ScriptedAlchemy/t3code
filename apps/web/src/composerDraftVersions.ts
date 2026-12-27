@@ -37,8 +37,8 @@ export type DraftVersionStorage = Pick<
 // Not from lib/utils, which imports the draft store.
 export const newId = () => crypto.getRandomValues(new Uint32Array(4)).join("-");
 
-export const VERSION_PREFIX = "t3code:composer-draft:v1:";
-export const ERASED_PREFIX = "t3code:composer-draft-erased:";
+const VERSION_PREFIX = "t3code:composer-draft:v1:";
+const ERASED_PREFIX = "t3code:composer-draft-erased:";
 
 export const isDraftVersionStorageKey = (key: string) =>
   key.startsWith(VERSION_PREFIX) || key.startsWith(ERASED_PREFIX);

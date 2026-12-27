@@ -3,7 +3,6 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, rs } from "@rstest/core";
 
 import { openDraftTab } from "../test/draftTab";
-import { visibleDraftVersions } from "./composerDraftRules";
 import { draftHistory } from "./composerDraftHistory";
 import { isSentMessage } from "./composerDraftVersions";
 
@@ -49,9 +48,9 @@ it("two real tabs that type in the same threads at once lose none of 200 changes
   await rs.waitFor(() => {
     const versions = draftHistory().readDraftVersions(localStorage, isSentMessage);
     const texts = threads.map((threadId) =>
-      visibleDraftVersions(versions, scopedThreadKey({ environmentId, threadId })).map(
-        ({ content }) => (content as { prompt: string }).prompt,
-      ),
+      draftHistory()
+        .visibleDraftVersions(versions, scopedThreadKey({ environmentId, threadId }))
+        .map(({ content }) => (content as { prompt: string }).prompt),
     );
     const changes = Array.from({ length: ROUNDS }, (_, round) => [`A${round}.`, `B${round}.`]);
     const lost = changes.flatMap((words, round) =>

@@ -5,7 +5,6 @@ import { page } from "@rstest/browser";
 
 import { openDraftTab } from "../../../test/draftTab";
 import { render } from "../../../test/render";
-import { visibleDraftVersions } from "../../composerDraftRules";
 import { saveComposerDrafts, useComposerDraftStore } from "../../composerDraftStore";
 import { draftHistory } from "../../composerDraftHistory";
 import { isSentMessage } from "../../composerDraftVersions";
@@ -16,10 +15,11 @@ const ref = {
   threadId: ThreadId.make("thread"),
 };
 const saved = () =>
-  visibleDraftVersions(
-    draftHistory().readDraftVersions(localStorage, isSentMessage),
-    scopedThreadKey(ref),
-  )
+  draftHistory()
+    .visibleDraftVersions(
+      draftHistory().readDraftVersions(localStorage, isSentMessage),
+      scopedThreadKey(ref),
+    )
     .map(({ content }) => (content as { prompt: string }).prompt)
     .toSorted();
 

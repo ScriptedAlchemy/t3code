@@ -15,7 +15,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";
 
-import { builtInDraftHistory } from "../builtInDraftHistory";
 import { draftHistory } from "../composerDraftHistory";
 import { type DraftVersionStorage, isSentMessage } from "../composerDraftVersions";
 import { createMemoryStorage } from "../lib/storage";
@@ -106,6 +105,7 @@ describe("UI release startup", () => {
         return version;
       },
     } satisfies ComposerDraftHistory;
+    const bundled = draftHistory();
     const loading = initializeFederatedUiPlugins(selection(selected), async () => {
       await ready.promise;
       return {
@@ -115,7 +115,6 @@ describe("UI release startup", () => {
         },
       };
     });
-    expect(draftHistory()).toBe(builtInDraftHistory);
     draftHistory().saveDraftVersion(storage, isSentMessage, {
       draftKey: "thread",
       content: "before activation",
@@ -134,7 +133,7 @@ describe("UI release startup", () => {
     } finally {
       loaded.dispose();
     }
-    expect(draftHistory()).toBe(builtInDraftHistory);
+    expect(draftHistory()).toBe(bundled);
     expect(
       draftHistory()
         .readDraftVersions(storage, isSentMessage)
