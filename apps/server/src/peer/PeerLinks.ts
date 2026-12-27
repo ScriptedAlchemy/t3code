@@ -803,7 +803,11 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catchTags({ SqlError: failStorage }));
       if (Option.isSome(landed)) {
         // It may be encrypted, and this link's other addresses never saw the token.
-        yield* revokeAtPeer(peer.environmentId, landed.value.urls_json, issued.access_token);
+        yield* revokeAtPeer(
+          peer.environmentId,
+          yield* decodeUrls(landed.value.urls_json).pipe(Effect.orElseSucceed(() => [])),
+          issued.access_token,
+        );
         return yield* new PeerLinkError({
           reason: "pairing_rejected",
           message: `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`,
@@ -820,11 +824,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => Option.none()));
       yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
       if (Option.isSome(token)) {
-        yield* revokeAtPeer(
-          peer.environmentId,
-          yield* encodeUrls([route]).pipe(Effect.catch(failStorage)),
-          new TextDecoder().decode(token.value),
-        );
+        yield* revokeAtPeer(peer.environmentId, [route], new TextDecoder().decode(token.value));
       }
     }
     return { link: linked, alreadyLinked: false };
@@ -913,8 +913,7 @@ const make = Effect.gen(function* () {
 
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
-    function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
-      const urls = yield* decodeUrls(urlsJson);
+    function* (environmentId: EnvironmentId, urls: ReadonlyArray<string>, token: string) {
       // A race over no addresses never settles.
       if (urls.length === 0) return false;
       yield* Effect.raceAll(
@@ -942,7 +941,6 @@ const make = Effect.gen(function* () {
 
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
     function* (environmentId) {
-      const previous = yield* get(environmentId);
       const deleted = yield* sql<{ secret_name: string; urls_json: string }>`
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
         RETURNING secret_name, urls_json
@@ -960,17 +958,16 @@ const make = Effect.gen(function* () {
             ),
           );
         yield* secrets.remove(row.secret_name).pipe(Effect.catch(failStorage));
+        const urls = yield* decodeUrls(row.urls_json).pipe(Effect.orElseSucceed(() => []));
         if (Option.isSome(token)) {
           endedThere = yield* revokeAtPeer(
             environmentId,
-            row.urls_json,
+            urls,
             new TextDecoder().decode(token.value),
           );
         }
-      }
-      if (Option.isSome(previous)) {
         yield* Effect.forEach(
-          previous.value.urls.filter((url) => url.startsWith("ssh:")),
+          urls.filter((url) => url.startsWith("ssh:")),
           (url) =>
             ssh
               .disconnectEnvironment(sshTarget(url))
