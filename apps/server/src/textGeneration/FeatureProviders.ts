@@ -132,10 +132,11 @@ export const make = Effect.gen(function* () {
       usageAccess: undefined,
     };
     const account = auth.email ?? auth.profileId;
-    const pinnedRoute =
-      entry?.driver === instance.driverKind
-        ? instance.textGeneration.featureGenerationRoute
-        : undefined;
+    const saved = entry?.driver === instance.driverKind;
+    const pinnedRoute = saved ? instance.textGeneration.featureGenerationRoute : undefined;
+    const routes = instance.textGeneration.featureGenerationRoutes
+      ? yield* instance.textGeneration.featureGenerationRoutes.pipe(Effect.mapError(unavailable))
+      : undefined;
     // A saved, pinned route can identify its credentials even when the endpoint reports no account.
     // For unproven routes, an absent account still binds consent to this live instance.
     const binding = [
@@ -149,7 +150,7 @@ export const make = Effect.gen(function* () {
       auth.workspaceId,
       auth.endpoint,
       auth.subscriptionSharing,
-      account === undefined && pinnedRoute === undefined
+      account === undefined && pinnedRoute === undefined && !(saved && routes)
         ? yield* liveInstanceNonce(instance)
         : null,
       ...(pinnedRoute === undefined ? [] : [Redacted.value(pinnedRoute)]),
@@ -161,18 +162,24 @@ export const make = Effect.gen(function* () {
           supportsTextGeneration !== false &&
           isProviderModel(slug) &&
           instance.textGeneration.supportsFeatureGeneration?.(slug, auth) !== false &&
+          routes?.has(slug) !== false &&
           !exhaustedUsageWindow(snapshot, now, slug),
       ),
-      ({ slug }) =>
-        encodeRevisionInput([...binding, slug]).pipe(
+      ({ slug }) => {
+        const modelRoute = routes?.get(slug);
+        return encodeRevisionInput([
+          ...binding,
+          slug,
+          ...(modelRoute === undefined ? [] : [Redacted.value(modelRoute)]),
+        ]).pipe(
           Effect.flatMap(signer.sign),
           Effect.mapError(unavailable),
-          Effect.map((revision): FeatureProviderSelection => ({
-            instanceId,
-            model: slug,
-            revision,
+          Effect.map((revision) => ({
+            choice: { instanceId, model: slug, revision } satisfies FeatureProviderSelection,
+            route: modelRoute,
           })),
-        ),
+        );
+      },
     );
   });
 
@@ -181,8 +188,8 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     model: string,
   ) {
-    const choices = yield* eligible(instance, projectId, yield* readSettings);
-    return choices.find((choice) => choice.model === model);
+    const offered = yield* eligible(instance, projectId, yield* readSettings);
+    return offered.find(({ choice }) => choice.model === model);
   });
 
   const dispatch = Effect.fn("FeatureProviders.dispatch")(function* (
@@ -194,8 +201,9 @@ export const make = Effect.gen(function* () {
     const generateFeature = instance?.textGeneration.generateFeature;
     if (!instance || instance.instanceId !== modelSelection.instanceId || !generateFeature)
       return yield* unsupported();
-    const choice = yield* choiceFor(instance, projectId, modelSelection.model);
-    if (!choice) return yield* unsupported();
+    const offered = yield* choiceFor(instance, projectId, modelSelection.model);
+    if (!offered) return yield* unsupported();
+    const { choice, route } = offered;
     if (choice.revision !== revision) return yield* stale();
     const cwd = yield* fs
       .makeTempDirectoryScoped({ prefix: "t3-feature-" })
@@ -203,8 +211,8 @@ export const make = Effect.gen(function* () {
     // Runs immediately before the paid call: the account, config, model and admission must
     // all still match the user's consent, on the same live instance.
     const preflight = Effect.gen(function* () {
-      if ((yield* choiceFor(instance, projectId, modelSelection.model))?.revision !== revision)
-        return yield* stale();
+      const current = yield* choiceFor(instance, projectId, modelSelection.model);
+      if (current?.choice.revision !== revision) return yield* stale();
       yield* assertCurrent();
       if ((yield* registry.getInstance(modelSelection.instanceId)) !== instance)
         return yield* unavailable();
@@ -215,6 +223,7 @@ export const make = Effect.gen(function* () {
         modelSelection: { instanceId: choice.instanceId, model: choice.model },
         prompt,
         outputSchema,
+        ...(route === undefined ? {} : { route }),
         beforeDispatch: gate(
           preflight.pipe(Effect.andThen(request.beforeDispatch ?? Effect.void)),
           // The account can change while the plugin reads storage or the ledger writes.
@@ -238,9 +247,15 @@ export const make = Effect.gen(function* () {
     models: Effect.fn("FeatureProviders.models")(function* (projectId) {
       const config = yield* readSettings;
       const instances = yield* registry.listInstances;
-      return (yield* Effect.forEach(instances, (instance) =>
-        eligible(instance, projectId, config),
-      )).flat();
+      return (yield* Effect.forEach(instances, (instance) => {
+        const offered = eligible(instance, projectId, config);
+        // One provider's unreadable routes must not hide every other provider.
+        return instance.textGeneration.featureGenerationRoutes
+          ? offered.pipe(Effect.orElseSucceed(() => []))
+          : offered;
+      }))
+        .flat()
+        .map(({ choice }) => choice);
     }),
     generate: Effect.fn("FeatureProviders.generate")((request: FeatureProviderDispatch) =>
       gate.execute(request.modelSelection.instanceId, Effect.scoped(dispatch(request))),

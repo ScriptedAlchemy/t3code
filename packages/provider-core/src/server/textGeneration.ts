@@ -168,6 +168,8 @@ export interface FeatureGenerationInput {
   readonly modelSelection: ModelSelection;
   readonly prompt: string;
   readonly outputSchema: Schema.Codec<unknown, unknown>;
+  /** The `featureGenerationRoutes` entry the user consented to; send to no other route. */
+  readonly route?: Redacted.Redacted<string>;
   readonly beforeDispatch: Effect.Effect<void, TextGenerationError>;
 }
 
@@ -179,6 +181,12 @@ export interface ProviderTextGenerationRuntime extends ProviderTextGeneration {
   /** Effective route and credential material, only when the driver can pin both at dispatch.
    * The host signs this server-only value before including it in a consent revision. */
   readonly featureGenerationRoute?: Redacted.Redacted<string>;
+  /** The same material per model slug, for routes that can change while the instance lives. The
+   * host reads it for each listing and dispatch check, and offers no model it leaves out. */
+  readonly featureGenerationRoutes?: Effect.Effect<
+    ReadonlyMap<string, Redacted.Redacted<string>>,
+    TextGenerationError
+  >;
   /** Opt in only when one fresh, noninteractive, tool-less invocation runs the exact selected
    * model on this instance's own login, without model fallback or transport retries. Feature
    * providers call it directly; the application text generation facade never routes to it. */

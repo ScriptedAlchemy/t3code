@@ -6,12 +6,14 @@ import * as Effect from "effect/Effect";
 import type * as Sse from "effect/encoding/Sse";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
+import type * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import type { FeatureConnection, FeatureRoute } from "./featureRoute.ts";
 
 export const EXECUTION_ENDS = [
   "session.execution.succeeded",
@@ -106,6 +108,14 @@ export interface OpenCode2Api {
   readonly usageLimits: (
     directory: string | undefined,
   ) => Effect.Effect<ServerProviderUsageLimits | undefined>;
+  readonly featureRoutes: (
+    directory: string,
+    connection: FeatureConnection,
+  ) => Effect.Effect<
+    ReadonlyMap<string, FeatureRoute>,
+    HttpClientError.HttpClientError | Schema.SchemaError,
+    Path.Path
+  >;
   readonly shellJobs?: (
     sessionID: string,
   ) => Effect.Effect<typeof ShellJobs.Type, HttpClientError.HttpClientError | Schema.SchemaError>;

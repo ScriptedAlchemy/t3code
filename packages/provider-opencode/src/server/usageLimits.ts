@@ -1,5 +1,3 @@
-import * as NodeSqlite from "node:sqlite";
-
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -7,7 +5,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Hex from "effect/encoding/Hex";
 import * as HttpClient from "effect/http/HttpClient";
@@ -19,7 +16,7 @@ import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { accountPaths, readCredential } from "./accountStore.ts";
 
 const AuthFile = Schema.Struct({ "opencode-go": Schema.optionalKey(Schema.Unknown) });
 const ApiAuth = Schema.Struct({ type: Schema.Literal("api"), key: Schema.String });
@@ -44,46 +41,28 @@ const UsageResponse = Schema.Struct({
 
 // Select before decoding so an OAuth or self-hosted connection cannot fall
 // through to another stored account. NULL-active rows predate the selection flag.
-class OpenCodeCredentialReadError extends Schema.TaggedError<OpenCodeCredentialReadError>()(
-  "OpenCodeCredentialReadError",
-  { databasePath: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Could not read OpenCode credentials from ${this.databasePath}.`;
-  }
-}
-
 // Returns "" for a row without a usable key, so callers can tell it from no row.
 const readStoredApiKey = (databasePath: string, integrationId: "opencode" | "opencode-go") =>
-  Effect.try({
-    try: () => {
-      const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
-      try {
-        database.exec("PRAGMA busy_timeout = 100");
-        const row = database
-          .prepare(
-            `SELECT value, active FROM credential
+  readCredential(databasePath, (database) => {
+    const row = database
+      .prepare(
+        `SELECT value, active FROM credential
              WHERE integration_id = ?
              ORDER BY active IS NOT 0 DESC, active DESC, time_created DESC, id DESC LIMIT 1`,
-          )
-          .get(integrationId);
-        if (!row) return undefined;
-        const stored =
-          row.active !== 0 && typeof row.value === "string"
-            ? Option.getOrUndefined(decodeStoredKey(row.value))
-            : undefined;
-        const server = stored?.metadata?.server;
-        if (typeof server === "string") {
-          const url = new URL(server);
-          if (`${url.origin}${url.pathname.replace(/\/+$/, "")}` !== "https://opencode.ai/console")
-            return "";
-        }
-        return stored?.key.trim() ?? "";
-      } finally {
-        database.close();
-      }
-    },
-    catch: (cause) => new OpenCodeCredentialReadError({ databasePath, cause }),
+      )
+      .get(integrationId);
+    if (!row) return undefined;
+    const stored =
+      row.active !== 0 && typeof row.value === "string"
+        ? Option.getOrUndefined(decodeStoredKey(row.value))
+        : undefined;
+    const server = stored?.metadata?.server;
+    if (typeof server === "string") {
+      const url = new URL(server);
+      if (`${url.origin}${url.pathname.replace(/\/+$/, "")}` !== "https://opencode.ai/console")
+        return "";
+    }
+    return stored?.key.trim() ?? "";
   }).pipe(Effect.orElseSucceed(() => ""));
 
 /** External OpenCode servers own their credentials; never read the host's account for them. */
@@ -100,16 +79,8 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
 
   return yield* Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const env = input.environment;
-    const dataHome =
-      env.XDG_DATA_HOME ||
-      path.join(
-        env.HOME || env.USERPROFILE || (yield* HostProcess.HomeDirectory),
-        ".local",
-        "share",
-      );
-    const authPath = path.join(dataHome, "opencode", "auth.json");
+    const { authPath, databasePath } = yield* accountPaths(env);
     const contents =
       env.OPENCODE_AUTH_CONTENT ||
       (yield* fs.readFileString(authPath).pipe(
@@ -124,12 +95,9 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
     const goKey = (Option.isSome(apiAuth) ? apiAuth.value.key : env.OPENCODE_API_KEY)?.trim();
     // Console supplies Go credentials in OpenCode 2. Inline auth explicitly
     // overrides local credentials, including the Console connection.
-    const databaseFile = env.OPENCODE_DB ?? "opencode.db";
-    const databasePath = path.resolve(dataHome, "opencode", databaseFile);
-    const readsDatabase = !env.OPENCODE_AUTH_CONTENT && databaseFile !== ":memory:";
-    const consoleKey = readsDatabase ? yield* readStoredApiKey(databasePath, "opencode") : "";
+    const consoleKey = databasePath ? yield* readStoredApiKey(databasePath, "opencode") : "";
     // OpenCode 2 imports auth.json once, so a replaced Go key only exists here.
-    const storedGoKey = readsDatabase ? yield* readStoredApiKey(databasePath, "opencode-go") : "";
+    const storedGoKey = databasePath ? yield* readStoredApiKey(databasePath, "opencode-go") : "";
     // OpenCode 2 connects Go through Console when the environment key has Go, which
     // puts that key ahead of a stored Go key. Any Console row, even an inactive or
     // rejected one, stops OpenCode from using the environment key there.
