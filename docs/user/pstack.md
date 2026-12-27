@@ -8,7 +8,7 @@ your thread uses.
 
 ## Install it
 
-1. On web or desktop, open **Settings → Plugins** and pick the environment that runs your threads.
+1. Open **Settings → Plugins** and pick the environment that runs your threads.
 2. Select **Install** next to **pstack**, then **Restart**. This stops running agents there.
 
 The `pstack:` skills then appear in the composer, on your phone too. If they don't, type
@@ -19,7 +19,7 @@ the skills back. Your model choices are kept.
 
 ## Turn it off
 
-Open **Settings → Labs → Zack** and turn off **pstack**. The setting applies to one environment, takes
+Open **Settings → Plugins** and turn off **pstack** under **Skills**. The setting applies to one environment, takes
 effect without a restart, and keeps your model choices. You can also disable or uninstall the plugin in
 **Settings → Plugins**.
 

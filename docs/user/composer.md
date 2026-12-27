@@ -213,7 +213,7 @@ and your next message starts the agent again with the new setup.
 
 ### One skills library for every provider
 
-Turn on **Settings → Labs → Zack → Skills library** to keep one set of
+Turn on **Settings → Plugins → Skills library** to keep one set of
 skills for every provider and account on that environment. T3 Code moves each skill
 folder from `~/.claude/skills`, `~/.codex/skills`, and Antigravity's user skill folders
 into `~/.agents/skills` and links it back, and links every skill there into Claude's

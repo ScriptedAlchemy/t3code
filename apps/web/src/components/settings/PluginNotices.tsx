@@ -15,7 +15,7 @@ import { serverEnvironment } from "../../state/server";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { leftoverPlugins } from "./pluginCatalog.logic";
+import { leftoverPlugins } from "@t3tools/client-runtime/pluginCatalog";
 import { PluginRestartNotice } from "./PluginRestartNotice";
 import { waitWhile, type PluginActions } from "./usePluginActions";
 

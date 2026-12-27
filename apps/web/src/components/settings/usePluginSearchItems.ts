@@ -2,7 +2,7 @@ import { msg } from "gt-react";
 
 import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
 import { usePluginSearchEntries } from "./pluginCatalog";
-import { PEEKABOO_PLUGIN_ID } from "./pluginCatalog.logic";
+import { PEEKABOO_PLUGIN_ID } from "@t3tools/client-runtime/pluginCatalog";
 import { pluginWithModelRoles } from "./PluginModelRoles.logic";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { SettingsSearchItem } from "./settingsSearch";

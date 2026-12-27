@@ -224,12 +224,7 @@ describe("searchSettings", () => {
       )
       .map((item) => item.id);
 
-    expect(blockedInAllScope).toEqual([
-      "blind-model-evaluations",
-      "model-evaluation-judge",
-      "worktree-fast-checkout",
-      "external-history",
-    ]);
+    expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
     expect(labsItems.some((item) => item.id === "thread-groups")).toBe(true);
   });
 

@@ -21,6 +21,8 @@ import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
 import { FeatureStartupSection } from "./FeatureStartupRows";
+import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
+import { PluginGenerationSettings } from "./PluginGenerationSettings";
 import {
   OfficialBadge,
   PluginIcon,
@@ -35,7 +37,8 @@ import {
   pluginLists,
   pluginOrigin,
   pluginSource,
-} from "./pluginCatalog.logic";
+} from "@t3tools/client-runtime/pluginCatalog";
+import { PluginSkillsSettings } from "./PluginSkillsSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { installKey, usePluginActions, waitWhile, type PluginActions } from "./usePluginActions";
 
@@ -60,6 +63,9 @@ export function PluginsSettingsPanel() {
       ) : (
         <UnmanagedPlugins environmentLabel={environment.label} />
       )}
+      <PluginSkillsSettings />
+      <PluginGenerationSettings />
+      <ModelEvaluationSettings />
     </SettingsPageContainer>
   );
 }

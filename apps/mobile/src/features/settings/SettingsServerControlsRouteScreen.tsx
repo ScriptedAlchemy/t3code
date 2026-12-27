@@ -57,6 +57,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
+import { PluginCatalogSettings } from "./PluginCatalogSettings";
 import { PluginGenerationSettings } from "./PluginGenerationSettings";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
@@ -70,14 +71,14 @@ import {
 import { useHomeListOptions } from "../home/home-list-options";
 import { useEnvironments } from "../../state/environments";
 
-type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance" | "zack";
+type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance" | "plugins";
 
 const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
   "source-control": msg("Source control & issues"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
-  zack: msg("Zack"),
+  plugins: msg("Plugins"),
 };
 
 const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettingKey[]> = {
@@ -89,6 +90,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
+    "contextRestartAboveTokens",
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
@@ -99,7 +101,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "branchNameInstructions",
   ],
   maintenance: ["continueThreadsAfterServerUpdate"],
-  zack: ["contextRestartAboveTokens"],
+  plugins: [],
 };
 
 const SUBMODULE_CHOICES: ReadonlyArray<{
@@ -218,8 +220,8 @@ export function SettingsEnvironmentMaintenanceRouteScreen() {
   return <ServerSettingsDetail page="maintenance" />;
 }
 
-export function SettingsZackRouteScreen() {
-  return <ServerSettingsDetail page="zack" />;
+export function SettingsPluginsRouteScreen() {
+  return <ServerSettingsDetail page="plugins" />;
 }
 
 function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
@@ -366,8 +368,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {props.page === "zack" ? (
-          <SettingsSection title={gt`Threads`}>
+        {props.page === "threads" ? (
+          <SettingsSection title={gt`Thread list`}>
             <SettingsSwitchRow
               icon="wifi.slash"
               label={gt`Hide offline environments`}
@@ -377,6 +379,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             />
           </SettingsSection>
         ) : null}
+        {props.page === "plugins" ? <PluginCatalogSettings targets={selectedTargets} /> : null}
         {!hasConnectedSelection || reference === null ? (
           <Text className="px-2 text-base text-foreground-muted">
             {scopeConfigPending
@@ -619,11 +622,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ) : null}
                   </SettingsSection>
                 ) : null}
-              </>
-            ) : null}
-
-            {props.page === "zack" ? (
-              <>
                 <SettingsSection
                   title={gt`LCM: restart large threads`}
                   footer={gt`When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs a plugin that supplies summaries.`}
@@ -684,6 +682,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       ))}
                   </SettingsSection>
                 ) : null}
+              </>
+            ) : null}
+
+            {props.page === "plugins" ? (
+              <>
                 <SettingsSection title={gt`Skills`}>
                   <SettingsSwitchRow
                     icon="square.grid.2x2"
@@ -691,7 +694,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     subtitle={
                       projectSelected
                         ? gt`Environment-wide setting. Select All projects to change it.`
-                        : gt`Offer the pstack plugin's workflows as skills in every provider. Install pstack and choose its models in Settings → Plugins on web or desktop.`
+                        : gt`Offer the pstack plugin's workflows as skills in every provider. Choose its models in Settings → Plugins on web or desktop.`
                     }
                     value={uniform("pstackEnabled")}
                     disabled={disabledFor("pstackEnabled")}

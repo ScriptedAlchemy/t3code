@@ -99,6 +99,9 @@ describe("settings scope navigation", () => {
   it.each([
     ["/settings/tools", "feature-companions", "/settings/plugins", undefined],
     ["/settings/providers", "provider-plugins", "/settings/plugins", undefined],
+    ["/settings/labs", "zack", "/settings/plugins", undefined],
+    ["/settings/labs", "plugin-model-use", "/settings/plugins", undefined],
+    ["/settings/labs", "context-restart", "/settings/threads", undefined],
     ["/settings/tools", "peekaboo-access", "/settings/plugins/$", { _splat: "t3/peekaboo" }],
   ])("sends the old plugin link %s#%s to %s", (pathname, hash, to, params) => {
     const location = { pathname, hash } as ParsedLocation;

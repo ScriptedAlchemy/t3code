@@ -28,7 +28,7 @@ const SECTIONS = [
       { id: "SettingsEnvironmentSourceControl", label: "Source control & issues" },
     ],
   },
-  { title: "More", rows: [{ id: "SettingsLabs", label: "Labs" }] },
+  { title: "Agents", rows: [{ id: "SettingsPlugins", label: "Plugins" }] },
 ];
 
 function visible(query: string) {
@@ -49,8 +49,7 @@ describe("filterSettingsSections", () => {
     },
     { query: "appear", expected: [["Interface", ["Appearance"]]] },
     { query: "dark mode", expected: [["Interface", ["Appearance"]]] },
-    { query: "skills library", expected: [["More", ["Labs"]]] },
-    { query: "zack", expected: [["More", ["Labs"]]] },
+    { query: "skills library", expected: [["Agents", ["Plugins"]]] },
     { query: "vibration", expected: [["Interface", ["Chat"]]] },
     { query: "haptics", expected: [["Interface", ["Chat"]]] },
     { query: "opening threads", expected: [["Interface", ["Chat"]]] },

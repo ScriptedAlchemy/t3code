@@ -137,6 +137,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "Plugins":
+    case "Plugin":
+      return "plugins";
     case "Tools":
     case "ToolsServer":
     case "McpServer":
@@ -452,6 +455,19 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`models`,
           ],
           open: openPage("Providers"),
+        },
+        {
+          id: "plugins",
+          icon: "cable.connector",
+          title: m(msg("Plugins")),
+          disabled: noServer,
+          terms: [
+            msg({ context: "settings search keyword" })`extensions`,
+            msg({ context: "settings search keyword" })`install`,
+            msg({ context: "settings search keyword" })`uninstall`,
+            msg({ context: "settings search keyword" })`plugin updates`,
+          ],
+          open: openPage("Plugins"),
         },
         {
           id: "threads",

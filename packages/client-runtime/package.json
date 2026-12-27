@@ -319,6 +319,8 @@
     "./skills-library-issues": "./src/skillsLibraryIssues.ts",
     "./modelEvaluations": "./src/modelEvaluations/index.ts",
     "./pluginGeneration": "./src/pluginGeneration/index.ts",
+    "./pluginCatalog": "./src/pluginCatalog/index.ts",
+    "./pluginCatalog/actions": "./src/pluginCatalog/actions.ts",
     "./externalHistory": "./src/externalHistory/index.ts",
     "./projectCode": "./src/projectCode/index.ts",
     "./composerModelMentions": "./src/composerModelMentions.ts",
