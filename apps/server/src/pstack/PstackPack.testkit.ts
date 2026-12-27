@@ -19,7 +19,14 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as PstackFeatureHost from "./PstackFeatureHost.ts";
 import * as PstackPack from "./PstackPack.ts";
-import { PSTACK_PLUGIN_ID, PSTACK_PROVIDER_OPERATION, pstackHash } from "./providerContract.ts";
+import { PSTACK_PLUGIN_ID, pstackHash } from "./providerContract.ts";
+
+export const packOperation = {
+  localId: "pstack-pack",
+  version: "1",
+  scope: "project",
+  access: "read",
+} as const;
 
 export const claudeProvider: ServerProvider = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -64,8 +71,8 @@ const pluginEntry = (releaseId: string): ServerFeaturePlugin => ({
   hostApiVersion: "1",
   available: true,
   generation: "gen-test",
-  operations: [{ ...PSTACK_PROVIDER_OPERATION, scope: "project", access: "read" }],
-  skillPack: { prefix: "pstack", operationId: PSTACK_PROVIDER_OPERATION.localId },
+  operations: [packOperation],
+  skillPack: { prefix: "pstack", operationId: packOperation.localId },
   modelRoles: [
     {
       localId: "architect-runners",

@@ -29,13 +29,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as PstackFeatureHost from "./PstackFeatureHost.ts";
 import * as PstackPack from "./PstackPack.ts";
-import {
-  PSTACK_PROVIDER_OPERATION,
-  PstackProviderRequest,
-  PstackProviderResponse,
-  pstackHash,
-} from "./providerContract.ts";
-import { claudeProvider, dependencies } from "./PstackPack.testkit.ts";
+import { PstackProviderResponse, pstackHash } from "./providerContract.ts";
+import { claudeProvider, dependencies, packOperation } from "./PstackPack.testkit.ts";
 
 const environmentId = EnvironmentId.make("environment:pstack-provider");
 const projectId = ProjectId.make("project:pstack-provider");
@@ -43,10 +38,10 @@ const generation = "gen-pstack";
 
 // A minimal provider for the contract; the distributable one lives in t3-plugins.
 const readPack = defineFeatureOperation({
-  ...PSTACK_PROVIDER_OPERATION,
-  scope: "project",
-  access: "read",
-  input: PstackProviderRequest,
+  ...packOperation,
+  input: Schema.Struct({
+    offset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
   output: PstackProviderResponse,
   error: Schema.Literal("out-of-range"),
 });
@@ -60,7 +55,7 @@ const release = decodeFeaturePluginSelection({
         ...featureHostCompatibility,
         pluginId: "t3/pstack",
         releaseId: "pstack-test",
-        operations: [{ ...PSTACK_PROVIDER_OPERATION, scope: "project", access: "read" }],
+        operations: [packOperation],
         contributions: [],
         artifacts: {
           node: { entry: "https://example.test/mf-manifest.json", expose: "./feature" },
@@ -166,7 +161,7 @@ const makeProvider = Effect.fn("makeProvider")(function* (
     available: true,
     generation,
     operations: [...release.operations],
-    skillPack: { prefix: "pstack", operationId: PSTACK_PROVIDER_OPERATION.localId },
+    skillPack: { prefix: "pstack", operationId: packOperation.localId },
     modelRoles: [
       {
         localId: "architect-runners",
