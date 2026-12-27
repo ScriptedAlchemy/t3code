@@ -206,7 +206,7 @@ describe("SidebarUpdatePill install", () => {
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
 
     await expect.element(page.getByRole("button", { name: "Confirm" })).toBeFocused();
-    const notes = () => within(document.body).queryAllByText("Faster sidebar scrolling.");
+    const notes = page.getByText("Faster sidebar scrolling.", { exact: true });
     await expect
       .element(
         page
@@ -214,7 +214,8 @@ describe("SidebarUpdatePill install", () => {
           .getByText("Faster sidebar scrolling."),
       )
       .toBeVisible();
-    expect(notes()).toHaveLength(1);
+    // The popover stays mounted until its exit transition ends.
+    await expect.element(notes).toHaveCount(1);
   });
 });
 
