@@ -1279,22 +1279,22 @@ const make = Effect.gen(function* () {
         args: [
           "rev-parse",
           "--git-path",
-          "rebase-merge",
-          "--git-path",
-          "rebase-apply",
-          "--git-path",
-          "MERGE_HEAD",
-          "--git-path",
-          "MERGE_AUTOSTASH",
-          "--git-path",
-          "BISECT_LOG",
+          "reftable",
+          ...PAUSED_OPERATION_STATES.flatMap((name) => ["--git-path", name]),
         ],
       });
       if (operations.stdoutTruncated || operations.stderrTruncated)
         return "Git operation state exceeds the inspection limit";
-      for (const state of operations.stdout.trimEnd().split(/\r?\n/)) {
+      const [reftable, ...states] = operations.stdout.trimEnd().split(/\r?\n/);
+      for (const state of states) {
         if (yield* fs.exists(path.resolve(cwd, state))) return "a Git operation is in progress";
       }
+      if (
+        reftable &&
+        (yield* fs.exists(path.resolve(cwd, reftable))) &&
+        (yield* pausedOperationRef(cwd))
+      )
+        return "a Git operation is in progress";
     }
     const reflog = yield* git.execute({
       operation: "StorageCleanup.checkoutBlocker",

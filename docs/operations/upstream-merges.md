@@ -58,5 +58,7 @@ A file without conflicts can still be wrong. Look at these every time:
 - An import path upstream picks for a declaration the fork moved. When a later merge or sync brings in root imports or a wrong subpath, run `node scripts/migrate-contracts-imports.ts <files>`, then format and type check.
 - A cleanup upstream adds that trusts a store the fork replaced. In the eighth step, restoring a stash began deleting uploads that no saved draft names, but the fork saves drafts as separate versions, so the check would have missed them.
 - A component upstream splits up. The eighth step replaced the provider card with a list and a detail page. The fork's plugin connections and unavailable-plugin state had to be added to the new parts.
+- Something upstream sends in place of the prompt. In the ninth step a grouped slash command can run without the prepared prompt, so the fork must leave plugin context out of that turn. Otherwise it is recorded as sent and never arrives.
+- A version check that assumes stable releases. The ninth step's installer compared plain `X.Y.Z` versions, but the fork publishes only nightlies of one `X.Y.Z`.
 
 To find such losses, list the lines the fork added since the merge base that are in neither the base nor the merged file. Explain each one, in clean and conflicted files alike.

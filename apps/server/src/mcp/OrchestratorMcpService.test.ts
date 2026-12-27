@@ -3532,7 +3532,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         }).pipe(
           Effect.provide(
             layerOrchestratorMcp({
-              settings: { agentUsageLimitsVisible },
+              settings: {
+                agentUsageLimitsVisible,
+                providerInstances: {
+                  [altInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+                },
+              },
               providers: [
                 providerSnapshot({
                   instanceId: codexInstanceId,

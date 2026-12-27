@@ -410,7 +410,8 @@ describe("an agent's request key", () => {
       });
       const cancelled = yield* queue("known");
       accepted(cancelled);
-      assert.deepEqual(cancelled.value, { ...known.value, status: "cancelled" });
+      const { next: _next, ...sent } = known.value;
+      assert.deepEqual(cancelled.value, { ...sent, status: "cancelled" });
 
       const terminal = call("t3_thread_interrupt", { runId: known.value.runId });
       assert.equal((yield* terminal).value.status, "cancelled");

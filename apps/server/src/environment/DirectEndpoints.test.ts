@@ -582,7 +582,6 @@ describe("DirectEndpoints Bonjour name", () => {
             Layer.mergeAll(
               layerServeConfig("0.0.0.0", 3773),
               layerConnect(),
-              Layer.succeed(HostProcess.Platform, "darwin"),
               // Without a Tailscale IPv6 address only `tailscale status` identifies the tunnel.
               Layer.succeed(HostProcess.NetworkInterfaces, () => ({
                 en0: INTERFACES.en0,
@@ -608,19 +607,25 @@ describe("DirectEndpoints Bonjour name", () => {
           ),
         );
         const lan = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+        const bonjour = { kind: "lan", httpBaseUrl: "http://bb-1.local:3773/" };
 
         expect(yield* service.resolve()).toEqual([
           lan,
+          bonjour,
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
         ]);
         yield* Ref.set(probeStatus, 502);
-        expect(yield* service.resolve()).toEqual([lan]);
+        expect(yield* service.resolve()).toEqual([lan, bonjour]);
         yield* Ref.set(probeStatus, "refused");
         expect(yield* service.resolve()).toEqual([
           lan,
           { kind: "lan", httpBaseUrl: "http://100.64.1.2:3773/" },
+          bonjour,
         ]);
-      }),
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Hostname, "bb-1"),
+      ),
   );
 });
 

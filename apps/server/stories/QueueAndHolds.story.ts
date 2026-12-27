@@ -332,7 +332,7 @@ describe("Spec: Queue and Holds", () => {
       Story.advance("61 minutes"),
       // The automatic continuation is an agent's message, which releases no hold on a user's.
       Story.when(Thread.send(t1, "continue", { createdBy: "agent", creationSource: "server" })),
-      Story.turnStarts(t1, "continue"),
+      Story.turnStarts(t1, /continue$/),
       Story.emit(Provider.turnCompleted(t1)),
       ...(stopped
         ? [Story.runs(t1, ["failed", "queued:held", "completed"])]

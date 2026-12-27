@@ -1150,7 +1150,7 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
       expect(failed.reason).toBe("unreachable");
       expect(failed.answeredAs).toBe("Impostor");
       expect(failed.message).toBe(
-        `This environment could not reach Box: ${new URL(impostor.url).origin} answered as another environment, Impostor. http://192.168.1.20:3773 is plain http, which would send the link's credentials unencrypted. Use its https or Tailscale address, or ssh://user@host for an encrypted LAN connection.`,
+        `This environment could not reach Box: ${new URL(impostor.url).origin} answered as another environment, Impostor. Refused to fall back to plain http (http://192.168.1.20:3773) while an encrypted address is configured. Enter the LAN address explicitly if you intend to link over plain http.`,
       );
       expect(yield* a.links.list).toEqual([]);
       expect(yield* linkedSessions(impostor)).toEqual([]);
@@ -1158,7 +1158,7 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
       // Every address refused: the message says why.
       const refused = yield* a.links
         .link({
-          url: "http://192.168.1.20:3773",
+          url: "http://203.0.113.20:3773",
           pairingCode: "unused",
           access: "auto",
           expectedEnvironmentId: box.environmentId,

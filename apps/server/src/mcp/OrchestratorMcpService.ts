@@ -5298,6 +5298,25 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
+      const queueSendNext = (
+        delivery: string,
+        run: { readonly id: RunId; readonly status: string },
+      ) =>
+        input.mode === "queue" &&
+        // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
+        !input.freshContext &&
+        input.outputSchema === undefined &&
+        input.threadId !== parent?.thread.id &&
+        // A retry can find the queued run already sent or cancelled.
+        (delivery !== "queued" || run.status === "queued")
+          ? {
+              next: orchestratorMcpQueueSendNext(delivery, {
+                ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
+                threadId: input.threadId,
+                queuedRunId: run.id,
+              }),
+            }
+          : {};
       const previous = yield* AgentRequest.previous;
       if (previous?.messageId && previous.runId && previous.delivery) {
         const { runs } = yield* loadThreadRecords(input.threadId, ["runs"]);
@@ -5312,6 +5331,7 @@ const make = Effect.gen(function* () {
           status: run.status,
           delivery: previous.delivery,
           ...(previous.taskId ? { taskId: NodeId.make(previous.taskId) } : {}),
+          ...queueSendNext(previous.delivery, run),
         };
       }
       const mode = input.mode ?? "auto";
@@ -5402,19 +5422,7 @@ const make = Effect.gen(function* () {
         status: run.status,
         delivery,
         ...(result.read === undefined || movedTo !== undefined ? {} : { read: result.read }),
-        // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
-        ...(input.mode === "queue" &&
-        !input.freshContext &&
-        input.outputSchema === undefined &&
-        input.threadId !== parent?.thread.id
-          ? {
-              next: orchestratorMcpQueueSendNext(delivery, {
-                ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
-                threadId: input.threadId,
-                queuedRunId: run.id,
-              }),
-            }
-          : {}),
+        ...queueSendNext(delivery, run),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

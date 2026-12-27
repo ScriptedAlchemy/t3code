@@ -88,6 +88,7 @@ describe("layer", () => {
         return visibilityState;
       },
       hasFocus: () => focused,
+      querySelector: () => null,
     });
     rs.stubGlobal("window", {
       document,
