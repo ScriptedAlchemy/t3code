@@ -264,7 +264,6 @@ export const make = Effect.gen(function* () {
       deleteOldToolCalls: true,
       databaseStorage: true,
       otlpEndpointCheck: true,
-      skillsLibrary: true,
       providerPluginManagement: true,
       featureCompanionManagement: true,
       pluginCatalog: true,

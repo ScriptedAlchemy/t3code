@@ -127,7 +127,7 @@ type LinkState =
 const IGNORED_CONTENT_NAMES = new Set([".DS_Store"]);
 
 /** Where a directory Move parks an equal source while deleting it. */
-export const discardPath = (path: Path.Path, source: string) =>
+const discardPath = (path: Path.Path, source: string) =>
   path.join(path.dirname(source), `.${path.basename(source)}.t3-discard`);
 
 /** True when both paths hold the same tree: equal names, bytes, executable bits, and link targets. */

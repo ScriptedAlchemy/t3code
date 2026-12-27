@@ -671,6 +671,13 @@ const withLateConfigDiscovery = <E, R>(
               return [current, []];
             const next = {
               ...rest,
+              environment: {
+                ...current.environment,
+                capabilities: {
+                  ...current.environment.capabilities,
+                  skillsLibrary: SkillsLibrary.available(event.featurePlugins),
+                },
+              },
               featurePlugins: event.featurePlugins,
               ...(event.distributionDefaultAvailable !== undefined && {
                 distributionThreadPolicyDefaultAvailable: event.distributionDefaultAvailable,
@@ -2652,6 +2659,7 @@ export const layerServerConfigWsRpc = (options: {
             ...environment,
             capabilities: {
               ...environment.capabilities,
+              skillsLibrary: SkillsLibrary.available(featureRuntime.catalog),
               ...(!canReadFiles && {
                 projectCode: false,
                 projectCodeFreshness: false,
