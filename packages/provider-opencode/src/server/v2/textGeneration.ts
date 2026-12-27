@@ -1,7 +1,6 @@
 // Generate endpoints return 403 on the free tier; use and remove a temporary prompt session.
 import { AbsolutePath, Location, Model, Provider, Session } from "@opencode/client/effect";
 import { TextGenerationError } from "@t3tools/contracts/git";
-import * as NodeURL from "node:url";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -12,6 +11,7 @@ import * as Stream from "effect/Stream";
 import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
+import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
@@ -226,7 +226,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
         .remove({ sessionID: session.id })
         .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
     );
-    const images: Array<{ uri: string; name: string }> = [];
+    const images: Array<PromptImages.PromptImage> = [];
     // As in the adapter: an external server may not share T3's attachment directory, and
     // OpenCode rejects the whole prompt if an attached file is missing.
     for (const attachment of connection.external ? [] : (input.attachments ?? [])) {
@@ -234,13 +234,15 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
       const path = resolveAttachmentPath(attachment);
       if (path === null) continue;
       const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
-      if (exists) images.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
+      if (exists) images.push({ path, name: attachment.name });
     }
-    yield* client.session.prompt({
-      sessionID: session.id,
-      text: input.prompt,
-      ...(images.length === 0 ? {} : { files: images }),
-    });
+    yield* PromptImages.promptWithoutDamagedImages(images, ({ images }) =>
+      client.session.prompt({
+        sessionID: session.id,
+        text: input.prompt,
+        ...PromptImages.promptImageFiles(images),
+      }),
+    );
     return yield* Deferred.await(outcome);
   });
   const result = yield* generate.pipe(

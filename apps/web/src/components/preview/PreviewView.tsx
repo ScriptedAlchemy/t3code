@@ -137,6 +137,7 @@ import {
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -389,7 +390,11 @@ export function PreviewView({
       recordVisitForThread(threadRef, historyUrl);
   };
 
-  const navigateToResolvedUrl = async (resolvedUrl: string, historyUrl = resolvedUrl) => {
+  const navigateToResolvedUrl = async (
+    resolvedUrl: string,
+    historyUrl = resolvedUrl,
+    keepEditableFocus = false,
+  ) => {
     if (getUiComposition().deniesPreviewNavigation(resolvedUrl)) {
       toastManager.add({ type: "error", title: <PreviewNavigationBlockedMessage /> });
       return;
@@ -403,7 +408,9 @@ export function PreviewView({
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
       onNavigate(resolvedUrl, historyUrl);
-      focusPreviewPage(runtimeTabId);
+      // A clicked card unmounts and focus recovery lands in the address field, so there a
+      // focused field does not mean the user is typing.
+      if (!keepEditableFocus || !isEditableFocused()) focusPreviewPage(runtimeTabId);
       return;
     }
     const openPanel = startPanelOpen();
@@ -442,7 +449,7 @@ export function PreviewView({
   const handleSubmitUrl = async (next: string) => {
     try {
       const resolved = resolveAddressBarInput(next, resolveSearchUrlTemplate(getClientSettings()));
-      await navigateToResolvedUrl(resolved);
+      await navigateToResolvedUrl(resolved, resolved, true);
     } catch (error) {
       toastManager.add({
         type: "error",

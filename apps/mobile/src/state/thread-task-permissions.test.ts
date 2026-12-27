@@ -185,8 +185,6 @@ rs.mock("./use-thread-selection", () => ({
   }),
 }));
 rs.mock("./use-thread-detail", () => ({
-  useSelectedThreadProjection: () =>
-    state.projection === null ? null : { projection: state.projection },
   useSelectedThreadOutline: () =>
     state.projection === null ? null : { projection: state.projection },
   useQuietThreadStructure: (ref: unknown) =>

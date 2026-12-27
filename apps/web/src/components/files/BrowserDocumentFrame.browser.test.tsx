@@ -56,9 +56,19 @@ const sizeChanged = (height: number) => ({
 
 describe("HtmlRenderDocument", () => {
   it("offers the same selection toolbar for preview text as for replies", async () => {
-    const html = injectHtmlRenderBootstrap(
-      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
-    );
+    const html =
+      injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span><script>
+      addEventListener("message", ({ data }) => {
+        const shortcuts = data.params?.shortcuts;
+        if (shortcuts) parent.postMessage({ canCite: shortcuts.some(({ key }) => key === "u") }, "*");
+      });
+    </script></body></html>`);
+    let canCite: boolean | undefined;
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", ({ data }) => (canCite = data?.canCite ?? canCite), {
+      signal: listener.signal,
+    });
     const src = URL.createObjectURL(
       new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
     );
@@ -81,6 +91,13 @@ describe("HtmlRenderDocument", () => {
     const revenue = page.frameLocator('iframe[title="Chart"]').getByText("Revenue");
     await revenue.dblclick();
     const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    // The page forwards the Cite shortcut only once it has heard of it, which can be after the menu shows.
+    const selectRevenue = async () => {
+      await rs.waitFor(() => expect(canCite).toBe(false));
+      await revenue.dblclick();
+      await expect.element(cite).toBeVisible();
+      await rs.waitFor(() => expect(canCite).toBe(true));
+    };
     await expect.element(cite).toBeVisible();
     const menu = screen.getByRole("toolbar", { name: "Selection actions" });
     const visible = within(document.body);
@@ -100,8 +117,7 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledWith("Revenue");
     await expect.element(cite).not.toBeAttached();
 
-    await revenue.dblclick();
-    await expect.element(cite).toBeVisible();
+    await selectRevenue();
     const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
     await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toBeFocused();
@@ -110,22 +126,45 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledTimes(1);
 
     await revenue.click();
-    await revenue.dblclick();
-    await expect.element(cite).toBeVisible();
+    await selectRevenue();
     await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toBeFocused();
     await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
     await rs.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeAttached();
 
-    await revenue.dblclick();
-    await expect.element(cite).toBeVisible();
+    await selectRevenue();
     await pressKeys("{Control>}{Shift>}{u>}");
     await expect.element(menu).toBeFocused();
     await pressKeys("{/Shift}{/Control}");
     expect(onCite).toHaveBeenCalledTimes(2);
     await pressKeys("{/u}");
     await rs.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
+  });
+
+  it("closes the selection toolbar of an inline preview on Escape", async () => {
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><span>Revenue</span><script>
+      addEventListener("keydown", ({ key }) => parent.postMessage({ pressed: key }, "*"));
+    </script></body></html>`);
+    const pressed = rs.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", ({ data }) => data?.pressed && pressed(data.pressed), {
+      signal: listener.signal,
+    });
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Chart" onCite={() => true} />,
+    );
+    await page.frameLocator('iframe[title="Chart"]').getByText("Revenue").dblclick();
+    const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    await pressKeys("{Escape}");
+    await rs.waitFor(() => expect(pressed).toHaveBeenCalledWith("Escape"));
+    await expect.element(cite).not.toBeAttached();
   });
 
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {

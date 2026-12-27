@@ -149,6 +149,7 @@ import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
+import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import { createPreparedProviderInputs } from "./plugins/providerPreparation.ts";
@@ -447,6 +448,7 @@ const makeLayerConfigSources = () => {
   const platform = Layer.mergeAll(
     FeatureRuntime.layerEmpty,
     FeatureFlags.layer,
+    ServerSelfUpdate.layerRefusedUpdates,
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
     Keybindings.layer,
@@ -530,7 +532,7 @@ const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics(
           label: id,
           platform: { os: "linux", arch: "x64" },
           serverVersion: "1.0.0",
-          capabilities: { repositoryIdentity: false },
+          capabilities: { repositoryIdentity: false, serverUpdateStaging: true },
         }),
       }),
     ),
@@ -2242,9 +2244,8 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           }),
       );
       client.stdin.write("\n");
-      assert.equal(yield* Queue.take(pongs), "plain");
-      const compressed = yield* Queue.take(pongs).pipe(Effect.timeoutOption("2 seconds"));
-      assert.equal(Option.getOrUndefined(compressed), "permessage-deflate");
+      const blocked = yield* takePongs.pipe(Effect.timeoutOption("2 seconds"));
+      assert.deepEqual(Option.getOrUndefined(blocked), ["permessage-deflate", "plain"]);
     }).pipe(Effect.scoped),
 );
 
@@ -2712,6 +2713,15 @@ it.effect(
       assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
       assert.deepEqual(recovered.config.observability.telemetry, off);
       assert.isFalse(recovered.config.observability.relayTracingAllowed);
+      yield* acknowledge;
+
+      const refusedUpdates = [{ targetVersion: "1.1.0", reason: "old launcher" }];
+      yield* SubscriptionRef.set(yield* ServerSelfUpdate.RefusedUpdates, refusedUpdates);
+      assert.deepEqual(yield* Queue.take(responses), {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { refusedUpdates },
+      });
       yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });

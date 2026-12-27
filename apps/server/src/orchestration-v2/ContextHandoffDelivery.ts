@@ -257,6 +257,10 @@ function withHandoffReceipt(summaryText: string, line: string): string {
   return base === "" ? line : `${base}\n${line}`;
 }
 
+/** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check the name against the provider's commands. */
+export const groupedCommandName = (text: string): string | undefined =>
+  /^\s*\/([^\s/]+\/\S+)/u.exec(text)?.[1];
+
 /** The provider prompt for a turn that carries inline context ahead of its incoming message. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nCurrent message:\n${userText}`;

@@ -45,10 +45,15 @@ export const compileCacheState = () => {
 };
 
 function openCompileCacheDirectory(): string | undefined {
+  const xdgCacheHome = process.env.XDG_CACHE_HOME;
   const cacheRoot =
-    process.env.XDG_CACHE_HOME ||
-    // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs before the CLI's Effect runtime loads.
-    (process.platform === "linux" ? NodePath.join(NodeOS.homedir(), ".cache") : NodeOS.tmpdir());
+    // The XDG spec ignores relative paths.
+    xdgCacheHome && NodePath.isAbsolute(xdgCacheHome)
+      ? xdgCacheHome
+      : // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs before the CLI's Effect runtime loads.
+        process.platform === "linux"
+        ? NodePath.join(NodeOS.homedir(), ".cache")
+        : NodeOS.tmpdir();
   const directory = NodePath.join(cacheRoot, "t3code", "compile-cache");
   // An AppImage's clean-up, also in older versions, removes only engine folders directly in
   // `directory`, so other installs cache one level down.

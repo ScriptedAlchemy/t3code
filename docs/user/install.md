@@ -29,7 +29,9 @@ This installs the `t3` command to `~/.local/bin`. If that folder is not on your
 a command to add it. On Windows, `t3` works in the same PowerShell window right
 away; add the folder to your `PATH` for new windows. If a `t3` that the
 installer or the desktop app did not create is already there, it leaves that
-one alone and stops. This fork defaults to Nightly. Set `T3CODE_VERSION` to pin a release.
+one alone and stops. On macOS and Linux, if the desktop app already set up a
+newer `t3`, the script keeps it unless you set `T3CODE_CHANNEL` or
+`T3CODE_VERSION`. This fork defaults to Nightly. Set `T3CODE_VERSION` to pin a release.
 
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |

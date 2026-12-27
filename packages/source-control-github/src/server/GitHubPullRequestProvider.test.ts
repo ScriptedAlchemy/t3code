@@ -741,10 +741,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
         getPullRequestChecks: () =>
           Effect.succeed({
-            state: "open",
-            headSha: openDetail.headSha,
-            headBranch: "feature",
-            headRepositoryOwner: "acme",
+            ...openDetail,
             isCrossRepository: false,
             checks: sameRepositoryChecks,
             workflowRuns: { awaitingApproval: false, unfinished: [] },
