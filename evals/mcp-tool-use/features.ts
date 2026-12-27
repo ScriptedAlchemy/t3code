@@ -14,7 +14,14 @@ import {
 } from "../../examples/plugin-thread-context/src/transactionMetadata.ts";
 import { implementFeatureDomainCommand } from "../../packages/plugin-api/src/featureDomain.ts";
 import { implementFeatureOperation } from "../../packages/plugin-api/src/featureServer.ts";
-import { resultsOperation, tlaRelease } from "../../apps/server/testkit/FeatureTools.ts";
+import {
+  factsDomain,
+  factsRelease,
+  resultsOperation,
+  saveFact,
+  searchFacts,
+  tlaRelease,
+} from "../../apps/server/testkit/FeatureTools.ts";
 import type { SampleRun } from "./run.ts";
 
 const entry = "file:///fixture/mf-manifest.json";
@@ -62,8 +69,26 @@ export const featureTools = {
       () => true,
     ),
   ),
+  "project-facts": advertise(
+    compileFeatureTools(
+      factsRelease,
+      "eval",
+      compileFeatureOperations([implementFeatureOperation(searchFacts, offline)], factsRelease),
+      [
+        {
+          declaration: factsDomain,
+          state: Schema.Unknown,
+          initialState: {},
+          commands: [implementFeatureDomainCommand(saveFact, neverDecide)],
+          events: [],
+          tasks: [],
+        },
+      ],
+      () => true,
+    ),
+  ),
 } as const;
-export const FeatureFixture = Schema.Literals(["tla-ts", "project-note"]);
+export const FeatureFixture = Schema.Literals(["tla-ts", "project-note", "project-facts"]);
 export type FeatureFixture = typeof FeatureFixture.Type;
 
 export const featureToolCodecs = new Map(
