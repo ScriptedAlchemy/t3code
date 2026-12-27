@@ -56,7 +56,7 @@ it.each([
     const unplugged = page.getByText("That microphone is unplugged. Pick another one.");
 
     await expect.element(picker).toBeDisabled();
-    await expect.element(picker).toContainText(pendingLabel);
+    await expect.element(picker).toHaveText(pendingLabel);
     await expect.element(unplugged).not.toBeAttached();
 
     await act(async () => {
@@ -65,7 +65,7 @@ it.each([
       ]);
     });
     await expect.element(picker).toBeEnabled();
-    await expect.element(picker).toContainText(pendingLabel);
+    await expect.element(picker).toHaveText(pendingLabel);
     await expect.element(unplugged).not.toBeAttached();
 
     await picker.click();
@@ -74,7 +74,7 @@ it.each([
     await expect.element(savedOption).toHaveAttribute("aria-selected", "true");
     await savedOption.click();
     await expect.element(savedOption).not.toBeAttached();
-    await expect.element(picker).toContainText(pendingLabel);
+    await expect.element(picker).toHaveText(pendingLabel);
 
     enumeration.mockResolvedValueOnce([
       {
@@ -87,7 +87,7 @@ it.each([
     await act(async () => {
       mediaDevices.dispatchEvent(new Event("devicechange"));
     });
-    await expect.element(picker).toContainText("USB Mic (Live)");
+    await expect.element(picker).toHaveText("USB Mic (Live)");
     await expect.element(unplugged).not.toBeAttached();
 
     enumeration.mockResolvedValueOnce([
@@ -101,7 +101,7 @@ it.each([
     await act(async () => {
       mediaDevices.dispatchEvent(new Event("devicechange"));
     });
-    await expect.element(picker).toContainText("System default");
+    await expect.element(picker).toHaveText("System default");
     await expect.element(unplugged).not.toBeAttached();
   },
 );

@@ -123,7 +123,7 @@ const browserMatcherNames: Readonly<Record<string, string>> = {
   toBeInTheDocument: "toBeAttached",
   toHaveFocus: "toBeFocused",
   toBeEmptyDOMElement: "toBeEmpty",
-  toHaveTextContent: "toContainText",
+  toHaveTextContent: "toHaveText",
 };
 const browserActions: Readonly<Record<string, number>> = {
   click: 1,

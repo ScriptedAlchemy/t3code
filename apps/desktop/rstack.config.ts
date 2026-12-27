@@ -8,6 +8,7 @@ const shared = {
   // The Windows lane runs workspace suites concurrently; filesystem-heavy
   // desktop integration tests can exceed the default timeout there.
   testTimeout: 15_000,
+  clearMocks: sharedTest.clearMocks,
   tools: {
     ...sharedTest.tools,
     // The app's Vite build embeds `?raw` files; Rsbuild's rule covers only its known asset types.

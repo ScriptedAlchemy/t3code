@@ -107,13 +107,13 @@ it("cancelling a provider's setup keeps the current destination and writes nothi
     },
     async (screen) => {
       const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await expect.element(destination).toContainText("Laptop");
+      await expect.element(destination).toHaveText("Laptop");
       await destination.click();
       await page.getByRole("option", { name: "OpenAI via Laptop" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await expect.element(dialog).not.toBeAttached();
-      await expect.element(destination).toContainText("Laptop");
+      await expect.element(destination).toHaveText("Laptop");
       expect(writes).toEqual([]);
     },
   );
@@ -152,7 +152,7 @@ it("enables the chosen provider only after a successful setup", async () => {
       await dialog.getByLabel("OpenAI API key reference").click();
       await pressKeys("{Enter}");
       await expect.element(dialog).not.toBeAttached();
-      await expect.element(destination).toContainText("OpenAI via Laptop");
+      await expect.element(destination).toHaveText("OpenAI via Laptop");
       expect(writes).toEqual([{ key: { provider: "work", reference: "op://Work/Voice/key" } }]);
     },
   );
@@ -173,10 +173,10 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
         .getByRole("dialog")
         .getByRole("button", { name: "Use Grok Voice Transcribe" })
         .click();
-      await expect.element(destination).toContainText("Grok Voice Transcribe via Laptop");
+      await expect.element(destination).toHaveText("Grok Voice Transcribe via Laptop");
       await destination.click();
       await page.getByRole("option", { name: "Off", exact: true }).click();
-      await expect.element(destination).toContainText("Off");
+      await expect.element(destination).toHaveText("Off");
     },
   );
 });
@@ -212,7 +212,7 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
       await dialog.getByRole("button", { name: "Finish" }).click();
       await expect.element(dialog).not.toBeAttached();
       expect(codes).toEqual([{ state: "test-state", code: "test-code" }]);
-      await expect.element(destination).toContainText("OpenRouter via Laptop");
+      await expect.element(destination).toHaveText("OpenRouter via Laptop");
     },
     // OpenRouter asks for a pasted code only when it can't return to an https or localhost server.
     "http://192.0.2.1",
@@ -256,7 +256,7 @@ it("confirms a read-aloud provider in its key dialog, after the key lookup", asy
         await page.getByRole("option", { name: "Grok TTS via Laptop" }).click();
         await dialog.getByRole("button", { name: "Cancel" }).click();
         await expect.element(dialog).not.toBeAttached();
-        await expect.element(provider).toContainText("Off");
+        await expect.element(provider).toHaveText("Off");
         await provider.click();
         await page.getByRole("option", { name: "Grok TTS via Laptop" }).click();
         await expect.element(dialog.getByText(/Checking for an API key/)).toBeVisible();
@@ -266,7 +266,7 @@ it("confirms a read-aloud provider in its key dialog, after the key lookup", asy
         await dialog.getByRole("button", { name: "Save and enable" }).click();
         await expect.element(dialog).not.toBeAttached();
         expect(writes).toEqual([{ key: "test-speech-key" }]);
-        await expect.element(provider).toContainText("Grok TTS via Laptop");
+        await expect.element(provider).toHaveText("Grok TTS via Laptop");
         await expect
           .element(screen.getByRole("combobox", { name: "Read-aloud model" }))
           .toHaveValue("Server default");

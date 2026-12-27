@@ -195,5 +195,5 @@ it("shows a listed model mention in a stashed prompt as its slug and leaves othe
   );
   await expect
     .element(stash().getByRole("button", { name: /Compare/ }))
-    .toContainText("Compare gpt-6.1 with (anthropic/opus). on data model:a/b");
+    .toHaveText("Compare gpt-6.1 with (anthropic/opus). on data model:a/b");
 });

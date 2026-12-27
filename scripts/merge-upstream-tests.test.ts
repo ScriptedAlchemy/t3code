@@ -42,6 +42,7 @@ function unrelated(vi: { fn(): void }) { vi.fn(); }
 import { page, userEvent } from "vite-plus/test/browser";
 await userEvent.click(page.getByLabelText("Run"));
 await expect.element(page.getByText("Complete"), { timeout: 200 }).toBeInTheDocument();
+await expect.element(page.getByRole("status")).toHaveTextContent("");
 `;
     const result = convertUpstreamTest("apps/web/src/ui.browser.test.ts", source);
     expect(result).toEqual({
@@ -49,6 +50,7 @@ await expect.element(page.getByText("Complete"), { timeout: 200 }).toBeInTheDocu
 import { page } from "@rstest/browser";
 await page.getByLabel("Run").click();
 await expect.element(page.getByText("Complete")).toBeAttached({ timeout: 200 });
+await expect.element(page.getByRole("status")).toHaveText("");
 `,
       diagnostics: [],
     });

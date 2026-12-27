@@ -64,13 +64,13 @@ describe("ProviderEnvironmentSection failed saves", () => {
 
     await screen.getByLabel("Environment variable value 1").fill("new");
     await pressKeys("{Enter}");
-    await expect.element(status).toContainText("Not saved");
+    await expect.element(status).toHaveText("Not saved");
     await expect.element(screen.getByLabel("Environment variable value 1")).toHaveValue("new");
 
     onChange.mockResolvedValue(true);
     await screen.getByRole("button", { name: "Try again" }).click();
     expect(onChange).toHaveBeenLastCalledWith([{ ...saved, value: "new", valueRedacted: false }]);
-    await expect.element(status).toContainText("Saved");
+    await expect.element(status).toHaveText("Saved");
   });
 });
 

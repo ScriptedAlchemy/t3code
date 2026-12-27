@@ -83,15 +83,13 @@ it("keeps composition keys out of model selection and dismissal", async () => {
       await expect.element(search).toBeVisible();
       await expect
         .element(screen.getByRole("status", { name: "Selected model" }))
-        .toContainText("original");
+        .toHaveText("original");
     }
   }
 
   await pressKeys("{Enter}");
   await expect.element(search).not.toBeAttached();
-  await expect
-    .element(screen.getByRole("status", { name: "Selected model" }))
-    .toContainText("target");
+  await expect.element(screen.getByRole("status", { name: "Selected model" })).toHaveText("target");
   await page.getByRole("button", { name: "Choose model" }).click();
   await expect.element(search).toBeVisible();
   await pressKeys("{Escape}");

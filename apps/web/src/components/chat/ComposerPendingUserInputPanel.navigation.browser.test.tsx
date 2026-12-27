@@ -198,7 +198,7 @@ it("stays on an unanswered question or one with pending draft work when the comp
   );
   const submit = screen.getByRole("button", { name: "Submit" });
   await asLocator(submit).click();
-  await expect.element(screen.getByRole("status")).toContainText("Question 1");
+  await expect.element(screen.getByRole("status")).toHaveText("Question 1");
 
   await screen.getByRole("button", { name: "Choose Incremental" }).click();
   const questionKey = questionAttachmentDraftId(
@@ -210,13 +210,13 @@ it("stays on an unanswered question or one with pending draft work when the comp
   pendingDraftWork.begin(questionKey);
   try {
     await asLocator(submit).click();
-    await expect.element(screen.getByRole("status")).toContainText("Question 1");
+    await expect.element(screen.getByRole("status")).toHaveText("Question 1");
   } finally {
     pendingDraftWork.end(questionKey);
   }
 
   await asLocator(submit).click();
-  await expect.element(screen.getByRole("status")).toContainText("Question 2");
+  await expect.element(screen.getByRole("status")).toHaveText("Question 2");
 });
 
 function PanelProbe(props: ProbeProps) {

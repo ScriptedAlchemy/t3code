@@ -74,6 +74,8 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 
 ## Connect a CLIProxyAPI hub
 
+Reading a hub needs the **CLIProxyAPI** plugin, version 3.1.3 or later. Install or update it in **Settings → Plugins** on the environment that has the hub, then restart T3 Code. If you update it with `t3 plugins add <url>`, allow it under **Settings → Plugins** before you restart. Hubs you already added keep their settings and start reading again once the plugin runs.
+
 Open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub** (**Add usage source** on mobile), choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
 
 If Claude threads run through the hub, also [set it up to keep Claude's prompt cache](./providers-claude.md#openrouter-and-local-routers).

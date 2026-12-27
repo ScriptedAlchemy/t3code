@@ -58,21 +58,21 @@ describe("useShownThreadRouteTarget", () => {
     // The hook reads thread params and modal paths from real routes, which the default router lacks.
     await using screen = await render(<RouterProvider router={router} />, { router: false });
     const shown = screen.getByRole("status");
-    await expect.element(shown).toContainText("thread-a");
+    await expect.element(shown).toHaveText("thread-a");
 
     await act(() => router.navigate({ to: "/settings/general" }));
-    await expect.element(shown).toContainText("thread-a");
+    await expect.element(shown).toHaveText("thread-a");
 
     await act(() => router.navigate({ to: "/usage" }));
-    await expect.element(shown).toContainText("thread-a");
+    await expect.element(shown).toHaveText("thread-a");
 
     await act(() => router.navigate({ href: "/env-1/thread-b" }));
-    await expect.element(shown).toContainText("thread-b");
+    await expect.element(shown).toHaveText("thread-b");
 
     await act(() => router.navigate({ to: "/new" }));
-    await expect.element(shown).toContainText("none");
+    await expect.element(shown).toHaveText("none");
 
     await act(() => router.navigate({ to: "/settings/general" }));
-    await expect.element(shown).toContainText("none");
+    await expect.element(shown).toHaveText("none");
   });
 });

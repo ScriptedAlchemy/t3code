@@ -98,7 +98,7 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   expect(
     within(screen.container).getByRole("status").querySelector("[data-composer-effort-glyph]"),
   ).not.toBeNull();
-  await expect.element(status).toContainText("");
+  await expect.element(status).toHaveText("");
 
   const levels = screen.getByRole("radiogroup", { name: "Thinking" });
   await expect.element(levels.getByRole("radio")).toHaveCount(3);
