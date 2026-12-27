@@ -52,7 +52,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as PstackFeatureHost from "../pstack/PstackFeatureHost.ts";
+import * as SkillPackHost from "../skillPacks/SkillPackHost.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -242,7 +242,7 @@ describe("orchestrator MCP toolkit", () => {
       const layerAdapterRegistry = CodexOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(
         transcript,
       ).pipe(Layer.provide(McpProviderSessions.layer));
-      const binding: PstackFeatureHost.PstackFeatureBinding = {
+      const binding: SkillPackHost.SkillPackBinding = {
         environmentId,
         anyProject: Effect.succeed(projectId),
         firstProject: Stream.empty,
@@ -276,7 +276,7 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provide(layerAdapterRegistry),
         Layer.provide(layerProviderRegistry),
         Layer.provide(
-          Layer.succeed(PstackFeatureHost.PstackFeatureHost, {
+          Layer.succeed(SkillPackHost.SkillPackHost, {
             bound: Effect.succeed(binding),
             current: () => binding,
             bind: () => Effect.void,

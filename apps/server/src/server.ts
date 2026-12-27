@@ -1,6 +1,6 @@
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
-import * as PstackFeatureHost from "./pstack/PstackFeatureHost.ts";
-import * as PstackPack from "./pstack/PstackPack.ts";
+import * as SkillPackHost from "./skillPacks/SkillPackHost.ts";
+import * as SkillPacks from "./skillPacks/SkillPacks.ts";
 import * as EvaluationPlugin from "./modelEvaluations/EvaluationPlugin.ts";
 import * as ModelEvaluationSubagentRefresh from "./modelEvaluations/ModelEvaluationSubagentRefresh.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
@@ -881,7 +881,7 @@ const layerFeatureRuntime = FeatureRuntime.layer.pipe(
   Layer.provide(layerPullRequestService),
   Layer.provide(ProjectionStoreV2.layer),
   Layer.tap((context) =>
-    PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+    SkillPacks.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
   ),
 );
 
@@ -980,7 +980,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(MilestoneHub.layer),
     Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
     Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
-    Layer.provideMerge(PstackPack.layer),
+    Layer.provideMerge(SkillPacks.layer),
     Layer.provideMerge(
       ModelEvaluations.layer.pipe(
         Layer.provide(EvaluationPlugin.layer),
@@ -1046,8 +1046,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(SecretResolver.layer.pipe(Layer.provide(layerServerSettings))),
     // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
     // reference, so the runtime layer shares it.
-    // The adapters ask the host whether the pstack plugin replaces a harness's own install.
-    Layer.provideMerge(Layer.merge(ProviderInstallationGate.layer, PstackFeatureHost.layer)),
+    // The adapters ask the host whether a plugin's skill pack replaces a harness's own install.
+    Layer.provideMerge(Layer.merge(ProviderInstallationGate.layer, SkillPackHost.layer)),
     // Provider hydration builds the Claude runner, which reports agents to the same scanner the
     // terminal and preview layers share.
     Layer.provideMerge(layerPortScanner),

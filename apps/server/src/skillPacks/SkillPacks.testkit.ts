@@ -17,9 +17,9 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as PstackFeatureHost from "./PstackFeatureHost.ts";
-import * as PstackPack from "./PstackPack.ts";
-import { PSTACK_PLUGIN_ID, pstackHash } from "./providerContract.ts";
+import * as SkillPackHost from "./SkillPackHost.ts";
+import * as SkillPacks from "./SkillPacks.ts";
+import { skillPackHash } from "./providerContract.ts";
 
 export const packOperation = {
   localId: "pstack-pack",
@@ -42,7 +42,7 @@ export const claudeProvider: ServerProvider = {
   models: BUNDLED_CLAUDE_MODEL_CATALOG.models.map(({ model }) => model),
 };
 
-export const disabledLayer = Layer.mock(PstackPack.PstackPack)({
+export const disabledLayer = Layer.mock(SkillPacks.SkillPacks)({
   catalog: Effect.undefined,
   catalogUpdates: Stream.empty,
   references: () => false,
@@ -67,7 +67,7 @@ export const dependencies = (
   );
 
 const pluginEntry = (releaseId: string): ServerFeaturePlugin => ({
-  pluginId: PSTACK_PLUGIN_ID,
+  pluginId: "t3/pstack",
   releaseId,
   hostApiVersion: "1",
   available: true,
@@ -92,7 +92,7 @@ const pluginEntry = (releaseId: string): ServerFeaturePlugin => ({
 });
 
 /** An installed pstack plugin. Tests edit `files` and `entry` as an update or a user would. */
-const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<string, string>) {
+const makePlugin = Effect.fn("SkillPacksTest.makePlugin")(function* (files: Map<string, string>) {
   const entries = () =>
     [...files].map(([packPath, text]) => ({
       packPath,
@@ -112,9 +112,9 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
     release: (releaseId: string) => {
       plugin.entry = pluginEntry(releaseId);
     },
-    hash: () => pstackHash(entries()),
+    hash: () => skillPackHash(entries()),
   };
-  const binding: PstackFeatureHost.PstackFeatureBinding = {
+  const binding: SkillPackHost.SkillPackBinding = {
     environmentId: EnvironmentId.make("environment:pstack-test"),
     anyProject: Effect.succeed(ProjectId.make("pack-test")),
     firstProject: Stream.empty,
@@ -144,7 +144,7 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
               offset === null
                 ? {
                     version: "test",
-                    hash: pstackHash(pack),
+                    hash: skillPackHash(pack),
                     files: pack.map((entry) => ({
                       path: entry.packPath,
                       executable: entry.executable,
@@ -163,7 +163,7 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
   return { plugin, binding };
 });
 
-export const makeFixture = Effect.fn("PstackPackTest.makeFixture")(function* (
+export const makeFixture = Effect.fn("SkillPacksTest.makeFixture")(function* (
   providers: ReadonlyArray<ServerProvider> = [],
   settingsLayer: ReturnType<typeof ServerSettings.layerTest> = ServerSettings.layerTest(),
 ) {
@@ -183,9 +183,9 @@ export const makeFixture = Effect.fn("PstackPackTest.makeFixture")(function* (
       ],
     ]),
   );
-  const layer = PstackPack.layer.pipe(
+  const layer = SkillPacks.layer.pipe(
     Layer.provide(
-      Layer.succeed(PstackFeatureHost.PstackFeatureHost, {
+      Layer.succeed(SkillPackHost.SkillPackHost, {
         bound: Effect.succeed(binding),
         current: () => binding,
         bind: () => Effect.void,

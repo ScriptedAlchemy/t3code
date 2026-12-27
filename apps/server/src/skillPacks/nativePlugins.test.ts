@@ -1,6 +1,6 @@
 import { describe, expect, it } from "effect-rstest";
 
-import { nativeReplacements } from "./PstackFeatureHost.ts";
+import { nativeReplacements } from "./SkillPackHost.ts";
 import { claudeNativePluginOverrides, codexNativePluginOverrideArgs } from "./nativePlugins.ts";
 
 const prefixes = new Set(["pstack"]);

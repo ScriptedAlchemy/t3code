@@ -2,12 +2,11 @@
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 
-export const PSTACK_PLUGIN_ID = "t3/pstack";
-export const PSTACK_LAYOUT_VERSION = 4;
+export const SKILL_PACK_LAYOUT_VERSION = 4;
 
 const Size = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-const PstackProviderIndex = Schema.Struct({
+const SkillPackProviderIndex = Schema.Struct({
   version: Schema.String,
   hash: Schema.String.check(Schema.isPattern(/^[a-f0-9]{16}$/)),
   /** In pack order. Their bytes, concatenated, are what offsets address. */
@@ -17,19 +16,22 @@ const PstackProviderIndex = Schema.Struct({
 });
 
 /** Base64 of a non-empty slice of the concatenated file bytes. */
-const PstackProviderChunk = Schema.Struct({ data: Schema.String });
+const SkillPackProviderChunk = Schema.Struct({ data: Schema.String });
 
-export const PstackProviderResponse = Schema.Union([PstackProviderIndex, PstackProviderChunk]);
+export const SkillPackProviderResponse = Schema.Union([
+  SkillPackProviderIndex,
+  SkillPackProviderChunk,
+]);
 
 /** The pack identity: paths, executable flags and bytes, in pack order. */
-export function pstackHash(
+export function skillPackHash(
   entries: Iterable<{
     readonly packPath: string;
     readonly executable: boolean;
     readonly bytes: Uint8Array;
   }>,
 ): string {
-  const hash = NodeCrypto.createHash("sha256").update(`${PSTACK_LAYOUT_VERSION}:`);
+  const hash = NodeCrypto.createHash("sha256").update(`${SKILL_PACK_LAYOUT_VERSION}:`);
   for (const entry of entries) {
     hash.update(JSON.stringify([entry.packPath, entry.executable, entry.bytes.length]));
     hash.update(entry.bytes);

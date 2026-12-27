@@ -1,4 +1,4 @@
-import * as PstackPack from "../pstack/PstackPack.ts";
+import * as SkillPacks from "../skillPacks/SkillPacks.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -183,12 +183,12 @@ export const layer: Layer.Layer<
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
-  | PstackPack.PstackPack
+  | SkillPacks.SkillPacks
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
-    const pstack = yield* PstackPack.PstackPack;
+    const skillPacks = yield* SkillPacks.SkillPacks;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
@@ -870,9 +870,9 @@ export const layer: Layer.Layer<
               : yield* getThread,
           );
           let composer = { text: message.text, records: message.context?.records ?? [] };
-          if (pstack.references(composer, message)) {
+          if (skillPacks.references(composer, message)) {
             const thread = yield* getThread;
-            composer = yield* pstack.expandComposer(
+            composer = yield* skillPacks.expandComposer(
               {
                 ...composer,
                 projectId: thread.projectId,
