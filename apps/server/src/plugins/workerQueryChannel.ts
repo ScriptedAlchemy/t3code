@@ -188,9 +188,9 @@ export const makeWorkerQueryChannel = ({
     if (encoder.encode(line).byteLength > limit) {
       return yield* new FeatureResourceError({ code: "invalid-input" });
     }
-    // Fork hook, keep when merging upstream. Without T3's file index, a code plugin has Git scan the
-    // whole checkout again for untracked files, over 10 seconds on a busy machine. Remove it only
-    // once upstream gives workers a file index or TraceDecay no longer declares `query-v2`.
+    // Fork hook, keep when merging upstream. When a disk is too slow for a code plugin to read the
+    // checkout's folders, T3's file index is all it can answer from without another scan. Remove it
+    // only once upstream gives workers a file index or TraceDecay no longer declares `query-v2`.
     const readFiles = readFilesFor?.(resourceId);
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {

@@ -106,8 +106,8 @@ export const layerProjects = FeatureProjectWorkers.layer.pipe(
       FeatureWorkerResources.layer,
     ),
   ),
-  // Fork hook, keep when merging upstream: workers share the app's one file index instead of
-  // scanning the checkout again. `workerQueryChannel.ts` says when it can go.
+  // Fork hook, keep when merging upstream: workers share the app's one file index and
+  // watcher instead of adding their own. `workerQueryChannel.ts` says when it can go.
   Layer.provide(
     Layer.effect(
       FeatureProjectWorkers.CheckoutFiles,
