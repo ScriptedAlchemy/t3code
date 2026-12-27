@@ -91,7 +91,8 @@ ones you haven't installed, and the options of installed ones.
 - **Models** appears if the plugin's agents run on models you can choose. See
   [Choose a plugin's models](#choose-a-plugins-models).
 - **Model use** appears if a plugin can call a model in the background. Turn that on or off, or set a
-  daily limit.
+  daily limit. Both apply to every project on the environment. If a project is selected, select
+  **Change for all projects** first.
 - **Always allowed tools** lists the plugin's tools that agents use without asking you. Select
   **Revoke** to be asked again.
 - **Update** switches to the version the source offers. Check the version shown beside yours

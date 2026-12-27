@@ -58,6 +58,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { followLauncherSymlinks, hostShellWord } from "./invocation.ts";
+import { reportModelEvaluationsPlugin } from "./modelEvaluationsNotice.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
 
@@ -394,7 +395,7 @@ export const updateCommand = Command.make("update", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
-      return yield* runUpdate({
+      yield* runUpdate({
         baseDir: config.baseDir,
         logsDir: config.logsDir,
         databasePath: config.dbPath,
@@ -409,6 +410,7 @@ export const updateCommand = Command.make("update", {
           Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
         ),
       );
+      yield* reportModelEvaluationsPlugin(config, flags.baseDir);
     }),
   ),
 );

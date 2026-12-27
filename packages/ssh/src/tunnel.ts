@@ -5,8 +5,8 @@ import {
 import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentEnsureOptions,
+  DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
 import {

@@ -18,6 +18,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { EvaluationsPluginSection } from "./EvaluationsPluginSection.tsx";
 import { ActionRow, Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { usePlugins, useServerRestart } from "./plugins.ts";
@@ -50,6 +51,13 @@ export function PluginsScreen() {
             {m(msg("Use the filter above to select a connected environment."))}
           </Note>
         ) : null}
+        {selectedTargets.map(({ environmentId, label }) => (
+          <EvaluationsPluginSection
+            key={`evaluations:${environmentId}`}
+            environmentId={environmentId}
+            label={label}
+          />
+        ))}
         {selectedTargets.map(({ environmentId, label, serverConfig }) =>
           serverConfig.environment.capabilities.pluginCatalog === true ? (
             <EnvironmentPlugins

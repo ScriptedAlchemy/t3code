@@ -1,6 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsResult } from "@t3tools/contracts/git";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import type {
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadDetailSnapshot,

@@ -1,12 +1,12 @@
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type DesktopBridge,
-  type DesktopSshEnvironmentBootstrap,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  type DesktopBridge,
   type DesktopEnvironmentBootstrap,
+  type DesktopSshEnvironmentBootstrap,
+  type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
 import { describe, expect, it } from "effect-rstest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

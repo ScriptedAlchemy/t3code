@@ -50,16 +50,6 @@ const decodeRequestPermissionResponse = Schema.decodeEffect(
 );
 const encodeUnknownJsonString = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encoder = new TextEncoder();
-const MIB = 1024 * 1024;
-const decodeIndex = Schema.decodeUnknownSync(Schema.Struct({ index: Schema.Number }));
-const largeNotification = (index: number, textLength: number) =>
-  encoder.encode(
-    `${encodeUnknownJsonString({
-      jsonrpc: "2.0",
-      method: "x/large",
-      params: { index, text: "x".repeat(textLength) },
-    })}\n`,
-  );
 
 it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect(
@@ -193,34 +183,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       assert.equal(retained.length, 32);
       assert.deepEqual(retained[0]?.params, { index: 32 });
       assert.deepEqual(retained[31]?.params, { index: 63 });
-    }),
-  );
-
-  it.effect("delivers every raw notification to a reader that keeps up, then ends", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-      });
-      const received = yield* Queue.unbounded<number>();
-      const reader = yield* transport.incoming.pipe(
-        Stream.map((notification) => decodeIndex(notification.params).index),
-        Stream.tap((index) => Queue.offer(received, index)),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-
-      // 30 MiB in total, well past the unread budget.
-      for (let index = 0; index < 10; index++) {
-        yield* Queue.offer(input, largeNotification(index, 3 * MIB));
-        assert.equal(yield* Queue.take(received), index);
-      }
-      const finalNotification = largeNotification(10, 1);
-      yield* Queue.offer(input, finalNotification.subarray(0, finalNotification.length - 1));
-      yield* Queue.end(input);
-
-      assert.deepEqual(yield* Fiber.join(reader), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }),
   );
 

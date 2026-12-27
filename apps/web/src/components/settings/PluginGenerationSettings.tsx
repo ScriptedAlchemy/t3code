@@ -23,7 +23,12 @@ import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-fi
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingResetButton,
+  SettingsRow,
+  SettingsSection,
+  useSettingsControlLock,
+} from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useUpdateScopedSettings } from "./useScopedSettings";
 
@@ -52,6 +57,7 @@ export function PluginGenerationSettings() {
       title={gt`Plugin model use`}
       description={gt`Plugins call models on their own only when you turn them on here. Agent runs they start in threads are not paused, limited or counted.`}
     >
+      <ModelUseLockNotice targetId="plugin-model-use" />
       <SettingsRow
         serverScoped
         settingKeys={["pausePluginGeneration"]}
@@ -108,12 +114,47 @@ export function PluginModelUse({
         </Button>
       }
     >
+      <ModelUseLockNotice targetId="plugin-models" />
       <PluginGenerationRow
         pluginId={pluginId}
         title={gt`Background model calls`}
         pausedLabel={gt`Paused for all plugins.`}
       />
     </SettingsSection>
+  );
+}
+
+/** Says on the page why these controls are locked: touch screens can't show the rows' tooltips. */
+function ModelUseLockNotice({ targetId }: { readonly targetId: string }) {
+  const { reason, needsAllProjects } = useSettingsControlLock({
+    serverScoped: true,
+    settingKeys: ["pluginGeneration"],
+  });
+  const { environment } = useSettingsScope();
+  if (reason === undefined) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-3 text-xs text-muted-foreground sm:px-4">
+      <p>{reason}</p>
+      {needsAllProjects && environment ? (
+        <Button
+          size="xs"
+          variant="outline"
+          render={
+            <Link
+              to="."
+              search={{
+                machine: environment.environmentId,
+                project: undefined,
+                checkout: undefined,
+              }}
+              hash={targetId}
+            />
+          }
+        >
+          <T>Change for all projects</T>
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
