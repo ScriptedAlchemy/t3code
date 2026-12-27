@@ -2310,7 +2310,7 @@ it.effect.each([
       let resolveAvailableCalls = 0;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       let editorDiscoveryCalls = 0;
-      const pstackUpdates = yield* Queue.unbounded<
+      const pluginSkillUpdates = yield* Queue.unbounded<
         ReadonlyArray<ServerProviderSkill> | undefined
       >();
       const configRpcServices = Layer.mergeAll(
@@ -2324,7 +2324,7 @@ it.effect.each([
               enabled: true,
             },
           ]),
-          catalogUpdates: Stream.fromQueue(pstackUpdates),
+          catalogUpdates: Stream.fromQueue(pluginSkillUpdates),
         }),
 
         overrideService(ExternalLauncher.ExternalLauncher, {
@@ -2511,12 +2511,12 @@ it.effect.each([
         { name: "pstack:late", path: "/pack/SKILL.md", scope: "t3", enabled: true },
       ];
       for (const skills of [undefined, lateSkills]) {
-        yield* Queue.offer(pstackUpdates, skills);
+        yield* Queue.offer(pluginSkillUpdates, skills);
         // An unchanged pack sends nothing, so the next event is the next change.
-        yield* Queue.offer(pstackUpdates, skills);
+        yield* Queue.offer(pluginSkillUpdates, skills);
         const event = yield* Queue.take(responses);
         if (event.type !== "snapshot") return yield* Effect.die("Late skills were not published");
-        assert.deepEqual(event.config.pstackSkills, skills);
+        assert.deepEqual(event.config.pluginSkills, skills);
         assert.equal(editorDiscoveryCalls, callsBeforeToggle);
         yield* acknowledge;
       }

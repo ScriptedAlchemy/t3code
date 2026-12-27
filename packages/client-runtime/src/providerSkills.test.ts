@@ -179,7 +179,7 @@ describe("workspace provider snapshots", () => {
   });
 });
 
-describe("pstack skills", () => {
+describe("plugin skills", () => {
   const architect = {
     name: "pstack:architect",
     path: "/t3/pstack/pack-1/skills/architect/SKILL.md",

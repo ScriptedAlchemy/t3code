@@ -1390,7 +1390,7 @@ export const ServerConfig = Schema.Struct({
   /** Stream-only and opt-in; the source stream emits the current set on subscribe. */
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
   /** Skills from running skill-pack plugins, offered by every provider. */
-  pstackSkills: Schema.optionalKey(Schema.Array(ServerProviderSkill)),
+  pluginSkills: Schema.optionalKey(Schema.Array(ServerProviderSkill)),
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),
 });
