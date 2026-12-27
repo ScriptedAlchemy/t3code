@@ -57,8 +57,6 @@ import { ContextRegistry } from "./ContextRegistry.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import { registerFeatureContributions } from "./FeatureContributions.ts";
-import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
-import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as FeatureHostLayers from "./FeatureHostLayers.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
@@ -113,12 +111,7 @@ const makeLayer = (
         ),
       ),
     ),
-    Layer.provideMerge(
-      FeatureHostLayers.layerProjects.pipe(
-        Layer.provide(WorkspaceEntries.layer),
-        Layer.provide(WorkspacePaths.layer),
-      ),
-    ),
+    Layer.provideMerge(FeatureHostLayers.layerProjects),
     Layer.provideMerge(events),
     Layer.provide(PeekabooAccess.layerTest(undefined)),
     Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
