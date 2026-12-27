@@ -176,7 +176,11 @@ start checks checks
 if gate test; then start clients clients; fi
 if gate test_web; then
   for shard in {1..4}; do
-    start "web-$shard" vp run --filter @t3tools/web test --shard "$shard/4" --pool.maxWorkers 2
+    # Rstest selects its browser port from the checkout path. Give each shard
+    # an independent loopback interface so they can share the same checkout.
+    start "web-$shard" unshare --user --map-current-user --keep-caps --net --fork --kill-child \
+      bash -ec 'ip link set lo up; exec "$@"' bash \
+      vp run --filter @t3tools/web test --shard "$shard/4" --pool.maxWorkers 2
   done
 fi
 if gate test_server; then
