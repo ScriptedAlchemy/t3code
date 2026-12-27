@@ -139,6 +139,8 @@ const upstreamHistory = [
     "LatestAuthoredMessageIndex",
     "FewerEventIndexWrites",
     "ResumingMessageIndex",
+    "RunningNativeSubagentIndex",
+    "RefreshMultilineInlineCodeSearchText",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -217,7 +219,9 @@ const seedUserRows = Effect.gen(function* () {
     VALUES ('kept', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01', '{"text":"keep me"}'),
       ('kept-cjk', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01', '{"text":"部署到生产环境"}'),
       ('kept-escape', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01',
-        ${JSON.stringify({ text: "keep snake\\_case" })})`;
+        ${JSON.stringify({ text: "keep snake\\_case" })}),
+      ('kept-inline-code', 'thread-1', 'user', 0, '2026-12-01', '2026-12-01',
+        ${JSON.stringify({ text: "keep `code` snake\\_case" })})`;
   yield* sql`INSERT INTO orchestration_v2_projection_turn_items
     (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
     VALUES ('item', 'thread-1', 2048, 'dynamic_tool', 'completed', '2026-12-01', '{}')`;
@@ -496,6 +500,8 @@ describe("V2 preview upgrade", () => {
         [208, "LatestAuthoredMessageIndex"],
         [209, "FewerEventIndexWrites"],
         [210, "ResumingMessageIndex"],
+        [211, "RunningNativeSubagentIndex"],
+        [212, "RefreshMultilineInlineCodeSearchText"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -509,7 +515,7 @@ describe("V2 preview upgrade", () => {
         for (const through of [
           102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
           161, 162, 163, 165, 168, 169, 170, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183,
-          184, 185, 186,
+          184, 185, 186, 187, 188,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -570,6 +576,8 @@ describe("V2 preview upgrade", () => {
     { source: "upstream", through: 181 },
     { source: "upstream", through: 183 },
     { source: "upstream", through: 186 },
+    { source: "upstream", through: 187 },
+    { source: "upstream", through: 188 },
     { source: "fork", through: 173 },
     { source: "fork", through: 184 },
     { source: "fork", through: 186 },
@@ -578,6 +586,8 @@ describe("V2 preview upgrade", () => {
     { source: "fork", through: 202 },
     { source: "fork", through: 205 },
     { source: "fork", through: 207 },
+    { source: "fork", through: 210 },
+    { source: "fork", through: 211 },
   ] as const)(
     "gives a $source database at $through the schema of a new one and keeps its rows on reopen",
     ({ source, through }) =>
@@ -621,6 +631,8 @@ describe("V2 preview upgrade", () => {
               WHERE cjk_bigrams IS NOT NULL`,
             escaped: yield* sql`SELECT search_text FROM orchestration_v2_projection_messages
               WHERE message_id = 'kept-escape'`,
+            inlineCode: yield* sql`SELECT search_text FROM orchestration_v2_projection_messages
+              WHERE message_id = 'kept-inline-code'`,
             buckets: yield* sql`SELECT level, bucket, item_count
               FROM orchestration_v2_projection_turn_item_ordinal_buckets ORDER BY level`,
             history: yield* sql<{
@@ -651,6 +663,13 @@ describe("V2 preview upgrade", () => {
         assert.deepStrictEqual(upgraded.escaped, [
           { search_text: through >= (source === "fork" ? 205 : 181) ? null : "keep snake_case" },
         ]);
+        // Upstream's 188, 212 here, rereads the messages with inline code stored before it ran.
+        assert.deepStrictEqual(upgraded.inlineCode, [
+          {
+            search_text:
+              through >= (source === "fork" ? 212 : 188) ? null : "keep `code` snake_case",
+          },
+        ]);
         const appliedAt = new Map(upgraded.history.map((row) => [row.name, row.created_at]));
         for (const { name, created_at } of receipts) {
           if (appliedAt.has(name)) assert.strictEqual(appliedAt.get(name), created_at, name);
@@ -662,11 +681,11 @@ describe("V2 preview upgrade", () => {
   );
 
   it("refuses an upstream database newer than the last reconciled migration", () => {
-    const next = [...upstreamHistory, { id: 187, name: "NotReconciledYet" }];
+    const next = [...upstreamHistory, { id: 189, name: "NotReconciledYet" }];
     assert.isDefined(checkMigrationHistory(next).reason);
   });
 
-  it.effect.each([121, 128, 143, 159, 173, 184, 186, 193, 197, 202, 205])(
+  it.effect.each([121, 128, 143, 159, 173, 184, 186, 193, 197, 202, 205, 210])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {

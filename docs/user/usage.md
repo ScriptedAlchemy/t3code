@@ -59,6 +59,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop).
+- **Agents**: Agents cannot see your limits by default. Turn on **Settings → Threads → Agents see usage limits** to let them check how much each provider has left before they delegate work. They also get a warning when a task goes to a used-up account on the same machine. The task still starts.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Shared logins**: Instances signed into the same account, such as two Claude instances with one email, share one segment. Its details list them under **Signed in on**.
 - **Provider notes**:

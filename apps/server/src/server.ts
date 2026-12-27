@@ -1281,6 +1281,7 @@ const layerMakeRoutes = Layer.mergeAll(
       ServerSelfUpdate.layer.pipe(
         Layer.provide(layerDesktopAppUpdate),
         Layer.provide(ServerSecretStore.layer),
+        Layer.provideMerge(ServerSelfUpdate.layerRefusedUpdates),
       ),
       ServerRestart.layer.pipe(Layer.provide(layerServerRestart)),
     ),

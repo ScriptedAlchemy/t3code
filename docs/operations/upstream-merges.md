@@ -4,14 +4,20 @@ This fork takes changes from `pingdotgg/t3code` in steps. Each step merges a pre
 
 ## Pick a step
 
-Upstream's history is linear. Conflicts grow with the length of the prefix, so measure before choosing:
+Review upstream weekly and sooner for urgent fixes. If there are new commits, start with the first 400 or the tip if fewer are available. Reduce the batch if the conflicts are hard to review. After landing a step, check the remaining backlog again.
+
+Run this from the fork with `upstream` pointing to `pingdotgg/t3code`.
 
 ```sh
 git fetch origin main && git fetch upstream main
 base=$(git merge-base origin/main upstream/main)
-git rev-list --first-parent --reverse "$base..upstream/main" > "$TMPDIR/upstream.txt"
-commit=$(sed -n 400p "$TMPDIR/upstream.txt")
-git merge-tree --write-tree --name-only --no-messages origin/main "$commit" | tail -n +2 | sort -u
+commit=$(git rev-list --first-parent --reverse "$base..upstream/main" | sed -n '1,400p' | tail -n 1)
+if [ -n "$commit" ]; then
+  echo "Candidate $commit"
+  git merge-tree --write-tree --name-only --no-messages origin/main "$commit" | tail -n +2 | sort -u
+else
+  echo "Already caught up"
+fi
 ```
 
 About 80 conflicts is a reviewable step. Merge one step before starting the next: a later step needs the merge base the earlier one sets.
@@ -40,6 +46,12 @@ The two ledgers differ from migration 68. Released ids never change, so an upstr
 
 A database from an upstream build newer than the last merged step is refused without being changed.
 
+### Rehearse the upgrade and rollback
+
+Use a consistent SQLite backup of `statev2.sqlite` from each affected release. Keep the backup untouched and run the candidate against a separate copy in an isolated data directory. Record the migration receipts and compare thread and run IDs, message payloads and their links before and after the upgrade. Reopen the upgraded copy and confirm that no migration repeats.
+
+For rollback, restore the pre-upgrade backup into a fresh directory and reopen it with the previous build. Keep the upgraded copy separate, including its WAL and shared-memory files. A restore loses writes made since the backup, so drain active runs before taking the final backup for a rollout.
+
 ## Check what merged cleanly
 
 A file without conflicts can still be wrong. Look at these every time:
@@ -58,5 +70,7 @@ A file without conflicts can still be wrong. Look at these every time:
 - An import path upstream picks for a declaration the fork moved. When a later merge or sync brings in root imports or a wrong subpath, run `node scripts/migrate-contracts-imports.ts <files>`, then format and type check.
 - A cleanup upstream adds that trusts a store the fork replaced. In the eighth step, restoring a stash began deleting uploads that no saved draft names, but the fork saves drafts as separate versions, so the check would have missed them.
 - A component upstream splits up. The eighth step replaced the provider card with a list and a detail page. The fork's plugin connections and unavailable-plugin state had to be added to the new parts.
+- Something upstream sends in place of the prompt. In the ninth step a grouped slash command can run without the prepared prompt, so the fork must leave plugin context out of that turn. Otherwise it is recorded as sent and never arrives.
+- A version check that assumes stable releases. The ninth step's installer compared plain `X.Y.Z` versions, but the fork publishes only nightlies of one `X.Y.Z`.
 
 To find such losses, list the lines the fork added since the merge base that are in neither the base nor the merged file. Explain each one, in clean and conflicted files alike.

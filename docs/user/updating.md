@@ -15,7 +15,7 @@ On a machine that is always on (up about 22 hours a day for two of the last thre
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
 - Hover to preview what will update; click while running to view per-machine progress or retry failures.
-- Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads will pause/resume.
+- Confirmation dialogs show which machines are skipped (offline, manual-only, or already refused by the server's own check) and how many active threads will pause/resume.
 - Choose **Later** on the desktop restart countdown to restart when ready.
 
 ## Switch between Stable and Nightly
@@ -181,18 +181,18 @@ Then follow these steps in order:
    Replace `~/.t3` / `$HOME\.t3` with your `<T3 home>` so an outside shell's `T3CODE_HOME` cannot redirect the update. Pass `--channel nightly` if this host tracks Nightly, or pass an exact release (`t3 update <version> --yes --base-dir <T3 home>`).
 6. **Check and repair the service**: With the updated `t3` CLI and the same `--base-dir`, check `t3 service status --base-dir <T3 home>`. If the service is stopped, disabled, or missing (including on Windows after disabling the Task Scheduler task), run `t3 service install --base-dir <T3 home>`. Once the service is running again, you can reconnect the T3 Code SSH environments from step 1.
 
-### macOS app does not reopen after an Alpha update
+### macOS app does not reopen after an update
 
-Updating an older **T3 Code (Alpha)** installation can replace it with
-**T3 Code (Beta)** without reopening the app. Open **T3 Code (Beta)** from
-Applications, or run:
+Older versions renamed the app when its label or track changed, such as from
+**T3 Code (Alpha)** to **T3 Code (Beta)**, without reopening it. Open T3 Code
+from Applications. For the Beta app you can also run:
 
 ```sh
 open "/Applications/T3 Code (Beta).app"
 ```
 
-If an old Dock shortcut no longer opens the app, remove it and add the Beta app
-from Applications again.
+If an old Dock shortcut no longer opens the app, remove it and add the app from
+Applications again.
 
 ## If the desktop app does not start
 

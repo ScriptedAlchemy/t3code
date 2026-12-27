@@ -841,7 +841,10 @@ export function installFakeEnvironment(
     readonly permissions?: ReadonlyArray<AuthEnvironmentScope>;
     readonly cloudSpeechKeys?: CloudSpeechKeys;
     readonly keybindings?: ResolvedKeybindingsConfig;
-    readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
+    readonly extraProjects?: ReadonlyArray<
+      Pick<OrchestrationProjectShell, "id" | "title"> &
+        Partial<Pick<OrchestrationProjectShell, "repositoryIdentity">>
+    >;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     /** Runs as each connection opens its session, e.g. to hold a reconnect. */

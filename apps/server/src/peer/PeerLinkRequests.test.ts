@@ -496,7 +496,18 @@ it.effect("a link answer holds only the follow-up that requested it", () =>
         timeoutMs: 1_000,
       });
     const earlier = yield* wait(runId).pipe(Effect.forkChild);
-    const owner = yield* wait(askingRun.id).pipe(Effect.forkChild);
+    // The wait's timeout starts after its first read, so the clock moves only once it is set.
+    const clock = yield* Clock.Clock;
+    const timeoutSet = yield* Deferred.make<void>();
+    const owner = yield* wait(askingRun.id).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        sleep: (duration) =>
+          Deferred.succeed(timeoutSet, undefined).pipe(Effect.andThen(clock.sleep(duration))),
+      }),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(timeoutSet);
     yield* TestClock.adjust("1 second");
     expect(yield* Fiber.join(earlier)).toMatchObject({
       timedOut: false,
