@@ -1,7 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- only a real socket shows Node resending a request
 import * as NodeHttp from "node:http";
+import * as NodeSqlite from "node:sqlite";
 import type * as NodeNet from "node:net";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect } from "@rstest/core";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -9,6 +11,7 @@ import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperati
 import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -208,7 +211,7 @@ const catalog = {
   } as object,
   connections: [{ type: "env", name: "GATEWAY_KEY" }] as ReadonlyArray<object>,
   configured: configured as object,
-  environment: { GATEWAY_KEY: SECRET } as NodeJS.ProcessEnv,
+  environment: { GATEWAY_KEY: SECRET, OPENCODE_DB: ":memory:" } as NodeJS.ProcessEnv,
 };
 const readRoute = (changed: Partial<typeof catalog> = {}, coldReads = 0) => {
   const state = { ...catalog, ...changed };
@@ -222,7 +225,8 @@ const readRoute = (changed: Partial<typeof catalog> = {}, coldReads = 0) => {
       { type: "directory", path: "/config" },
     ],
   };
-  return readFeatureRoutes("/project", state.environment).pipe(
+  return readFeatureRoutes("/project", { environment: state.environment, external: false }).pipe(
+    Effect.provide(NodeServices.layer),
     Effect.map((routes) => routes.get("gateway/configured")),
     Effect.provideService(
       HttpClient.HttpClient,
@@ -280,11 +284,46 @@ it.effect("waits for a cold server to list the configured provider", () =>
 );
 
 const env = catalog.connections[0]!;
+it.effect("pins the active saved account even when two accounts use the same key", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(`${home}/opencode`);
+    const db = yield* Effect.acquireRelease(
+      Effect.sync(() => new NodeSqlite.DatabaseSync(`${home}/opencode/opencode.db`)),
+      (db) => Effect.sync(() => db.close()),
+    );
+    db.exec(
+      "CREATE TABLE credential (id text PRIMARY KEY, integration_id text, value text, active integer)",
+    );
+    const insert = db.prepare("INSERT INTO credential VALUES (?, 'gateway', ?, ?)");
+    const saved = JSON.stringify({ type: "key", key: "saved-key" });
+    insert.run("first", saved, 1);
+    insert.run("next", saved, 0);
+    const route = (id: string) =>
+      readRoute({
+        environment: { XDG_DATA_HOME: home, GATEWAY_KEY: SECRET },
+        connections: [{ type: "credential", method: "key", id }, env],
+      });
+    const first = yield* route("first");
+    expect(Redacted.value(first!.apiKey)).toBe("saved-key");
+    db.exec("UPDATE credential SET active = 1 - active");
+    expect(yield* route("first")).toBeUndefined();
+    const next = yield* route("next");
+    expect(Redacted.value(next!.identity)).not.toBe(Redacted.value(first!.identity));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.each<{ readonly name: string } & Partial<typeof catalog>>([
   {
-    name: "a saved credential ahead of the env key",
+    name: "an unavailable saved credential ahead of the env key",
     connections: [{ type: "credential", id: "cred_1", label: "Saved", method: "key" }, env],
   },
+  {
+    name: "an inline key omitted from the listing",
+    configured: { ...configured, settings: { baseURL, apiKey: "override" } },
+  },
+  { name: "a separate integration", provider: { ...catalog.provider, integrationID: "other" } },
   { name: "no active connection", connections: [] },
   { name: "a connection that needs sign-in", connections: [{ ...env, status: {} }] },
   { name: "an unset key", environment: {} },

@@ -7,6 +7,11 @@ import * as Struct from "effect/Struct";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { readFeatureAccount } from "../featureAccount.ts";
+import type { OpenCode2Connection } from "./OpenCode2Server.ts";
+
+export type FeatureConnection = Pick<OpenCode2Connection, "environment" | "external">;
+
 export interface FeatureRoute {
   readonly providerID: string;
   /** The model name on the wire, which a config entry can differ from its own ID. */
@@ -71,6 +76,8 @@ const ActiveIntegration = Schema.Struct({
       Schema.Struct({
         type: Schema.String,
         name: Schema.optional(Schema.String),
+        id: Schema.optional(Schema.String),
+        method: Schema.optional(Schema.String),
         status: Schema.optional(Schema.Unknown),
       }),
     ),
@@ -79,7 +86,7 @@ const ActiveIntegration = Schema.Struct({
 const ConfiguredProvider = Schema.Struct({
   package: Schema.optional(Schema.Unknown),
   env: Schema.optional(Schema.Array(Schema.String)),
-  settings: Schema.optional(Schema.Struct({ baseURL: Schema.optional(Schema.Unknown) })),
+  settings: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   models: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   identity: Schema.optional(Schema.Unknown),
 });
@@ -103,11 +110,12 @@ const isPlainHttpUrl = (value: string) => {
   );
 };
 
-/** Models OpenCode would send with one env key to one configured endpoint. Others are left out. */
 export const readFeatureRoutes = Effect.fn("OpenCode2Client.featureRoutes")(function* (
   directory: string,
-  environment: NodeJS.ProcessEnv,
+  connection: FeatureConnection,
 ) {
+  const routes = new Map<string, FeatureRoute>();
+  if (connection.external) return routes;
   const read = <S extends Schema.Top>(path: string, schema: S) =>
     HttpClient.get(path, { urlParams: { "location[directory]": directory } }).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -141,7 +149,6 @@ export const readFeatureRoutes = Effect.fn("OpenCode2Client.featureRoutes")(func
   );
   const models = yield* read("/api/model", Models);
 
-  const routes = new Map<string, FeatureRoute>();
   for (const provider of providers.data) {
     const declared = configuration.flatMap(({ info }) => info?.providers?.[provider.id] ?? []);
     const baseURL = transportOf(provider)?.settings.baseURL;
@@ -149,18 +156,36 @@ export const readFeatureRoutes = Effect.fn("OpenCode2Client.featureRoutes")(func
       baseURL === undefined ||
       !isPlainHttpUrl(baseURL) ||
       !declared.some(({ settings }) => settings?.baseURL === baseURL) ||
-      declared.some(({ identity }) => identity !== undefined)
+      declared.some(
+        ({ identity, settings }) =>
+          identity !== undefined || Object.keys(settings ?? {}).some((key) => key !== "baseURL"),
+      )
     )
       continue;
-    const integrationID = encodeURIComponent(provider.integrationID ?? provider.id);
-    const integration = yield* read(`/api/integration/${integrationID}`, ActiveIntegration);
+    const integrationId = provider.integrationID ?? provider.id;
+    if (integrationId !== provider.id) continue;
+    const integration = yield* read(
+      `/api/integration/${encodeURIComponent(integrationId)}`,
+      ActiveIntegration,
+    );
     // OpenCode signs in with the first connection, and lists saved credentials before env keys.
     const active = integration.data.connections[0];
-    if (active?.type !== "env" || active.name === undefined || active.status !== undefined)
-      continue;
-    const envName = active.name;
-    const apiKey = environment[envName];
-    if (!apiKey || !declared.some(({ env }) => env?.includes(envName))) continue;
+    if (!active || active.status !== undefined) continue;
+    let apiKey: Redacted.Redacted<string>;
+    if (active.type === "env" && active.name) {
+      const name = active.name;
+      const key = connection.environment[name];
+      if (!key || !declared.some(({ env }) => env?.includes(name))) continue;
+      apiKey = Redacted.make(key, { label: "OpenCode provider key" });
+    } else if (active.type === "credential" && active.method === "key" && active.id) {
+      const saved = yield* readFeatureAccount({
+        connection,
+        integrationId,
+        credentialId: active.id,
+      });
+      if (!saved) continue;
+      apiKey = saved;
+    } else continue;
 
     for (const model of models.data) {
       const transport = transportOf(model);
@@ -178,13 +203,22 @@ export const readFeatureRoutes = Effect.fn("OpenCode2Client.featureRoutes")(func
         wireModel: model.modelID,
         baseURL,
         reasoningField,
-        apiKey: Redacted.make(apiKey, { label: "OpenCode provider key" }),
+        apiKey,
         identity: Redacted.make(
-          encodeJson([slug, model.modelID, baseURL, reasoningField ?? null, envName, apiKey]),
+          encodeJson([
+            slug,
+            model.modelID,
+            baseURL,
+            reasoningField ?? null,
+            integrationId,
+            active.type,
+            active.type === "credential" ? active.id : active.name,
+            Redacted.value(apiKey),
+          ]),
           { label: "OpenCode feature route" },
         ),
       });
     }
   }
-  return routes as ReadonlyMap<string, FeatureRoute>;
+  return routes;
 });

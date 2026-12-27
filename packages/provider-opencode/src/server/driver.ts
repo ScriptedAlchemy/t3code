@@ -598,10 +598,18 @@ export const OpenCodeDriver: ProviderDriver<
             operation: "generateFeature",
             detail: "OpenCode could not report its model routes.",
           });
+    // A checkout's opencode.jsonc must never redirect a background request.
+    const featureDirectory = yield* Effect.cached(
+      fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-opencode-feature-" })
+        .pipe(Effect.provideService(Scope.Scope, driverScope)),
+    );
     const readFeatureRoutes = (connection: OpenCode2Server.OpenCode2Connection) =>
-      connection
-        .featureRoutes(host.paths.cwd, connection.environment)
-        .pipe(Effect.timeout(resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv)));
+      featureDirectory.pipe(
+        Effect.flatMap((directory) => connection.featureRoutes(directory, connection)),
+        Effect.provideService(Path.Path, pathService),
+        Effect.timeout(resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv)),
+      );
     const featureGeneration: Pick<
       ProviderTextGenerationRuntime,
       "featureGenerationRoutes" | "generateFeature"

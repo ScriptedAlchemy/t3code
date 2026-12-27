@@ -285,8 +285,8 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
                   HttpClient.mapRequest(authenticated, HttpClientRequest.prependUrl(baseUrl)),
                 ),
               ),
-            featureRoutes: (directory, environment) =>
-              readFeatureRoutes(directory, environment).pipe(
+            featureRoutes: (directory, connection) =>
+              readFeatureRoutes(directory, connection).pipe(
                 Effect.provideService(
                   HttpClient.HttpClient,
                   HttpClient.mapRequest(authenticated, HttpClientRequest.prependUrl(baseUrl)),
