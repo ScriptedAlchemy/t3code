@@ -223,6 +223,7 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
         >;
         readonly preferences: string;
       }
+    | { readonly invalidLine: number }
     | undefined;
   readonly state?: FeatureStateImplementation;
   readonly projectStorage?: ReadonlyArray<FeatureProjectCollectionImplementation>;

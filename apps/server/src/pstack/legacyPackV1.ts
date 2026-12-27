@@ -28,7 +28,7 @@ function parseSeat(raw: string) {
 export function parseLegacyModels(text: string, declared: ReadonlySet<string>) {
   const choices: Record<string, ReadonlyArray<NonNullable<ReturnType<typeof parseSeat>>>> = {};
   const preferences: string[] = [];
-  for (const raw of text.split(/\r?\n/)) {
+  for (const [index, raw] of text.split(/\r?\n/).entries()) {
     const hash = raw.indexOf("#");
     const line = hash < 0 ? raw : raw.slice(0, hash);
     const comment = hash < 0 ? "" : raw.slice(hash + 1).trim();
@@ -57,7 +57,7 @@ export function parseLegacyModels(text: string, declared: ReadonlySet<string>) {
     }
     const seats = values.map(parseSeat);
     if (seats.some((seat) => seat === undefined)) {
-      return undefined;
+      return { invalidLine: index + 1 };
     }
     choices[localId] = seats.filter((seat) => seat !== undefined);
   }

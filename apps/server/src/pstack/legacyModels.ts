@@ -13,6 +13,9 @@ import { PSTACK_PLUGIN_ID } from "./providerContract.ts";
 import { parseLegacyModels } from "./legacyPackV1.ts";
 import type { PstackFeatureBinding } from "./PstackFeatureHost.ts";
 
+const isInvalidLine = Schema.is(
+  Schema.Struct({ invalidLine: Schema.Int.check(Schema.isGreaterThan(0)) }),
+);
 const decodeImport = Schema.decodeUnknownEffect(
   Schema.Struct({
     choices: Schema.Record(Schema.String, Schema.NonEmptyArray(PluginModelRoleSeat)),
@@ -63,6 +66,12 @@ export const makeLegacyModelsImport = Effect.gen(function* () {
           ? parseLegacyModels(text, declared)
           : runtime.parseLegacyModels?.(plugin, text);
       if (!parsed) return;
+      if (isInvalidLine(parsed)) {
+        yield* Effect.logWarning("Could not import malformed pstack model choices", {
+          line: parsed.invalidLine,
+        });
+        return;
+      }
       const { choices: imported, preferences } = yield* decodeImport(parsed);
       const choices: Record<string, ReadonlyArray<PluginModelRoleSeat>> = {};
       for (const [localId, seats] of Object.entries(imported)) {
