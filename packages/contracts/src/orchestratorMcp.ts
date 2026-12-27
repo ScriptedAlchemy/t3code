@@ -36,6 +36,7 @@ import {
   ThreadPullRequestLinkSource,
 } from "./threadPullRequest.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
+import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
   OrchestrationV2Actor,
@@ -64,9 +65,18 @@ import { ModelEvaluationGuidance } from "./modelEvaluation.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
-export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(
+// Launch hashes the JSON key directly. Other commands put the key through encodeURIComponent.
+export const ThreadLaunchClientRequestId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(256),
 ).annotate({ description: "Reuse it to retry the same call. A new call gets a new key." });
+
+export const OrchestratorMcpClientRequestId = ThreadLaunchClientRequestId.check(
+  Schema.makeFilter((value) =>
+    hasOnlyPairedSurrogates(value)
+      ? true
+      : "clientRequestId must contain valid paired Unicode surrogates.",
+  ),
+);
 
 // OpenCode 1.15 serializes nested MCP union objects as JSON strings; decode that form at the boundary.
 const OrchestratorMcpScheduleFromJsonString = Schema.fromJsonString(
