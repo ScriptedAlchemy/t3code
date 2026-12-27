@@ -97,6 +97,24 @@ them directly. Each batch that changes evidence reserves a sequence in the event
 a thread invalidation in the same transaction. Evidence cursors include these gaps even when the
 application event stream is idle.
 
+### Agent request keys
+
+A `clientRequestId` on a tool call that changes something names one request for good within the
+calling environment, thread, and tool. It outlives the provider session, so
+[request identity](../../apps/server/src/mcp/requestIdentity.ts) must never include provider
+credentials. New work needs a new key, even after a restart.
+
+- A retry with the same arguments returns the original IDs and starts nothing new, except that it
+  resumes unfinished worktree setup for an empty launch. It never undoes later edits or restores a
+  deleted schedule. Changed arguments are refused, apart from those that do not change the work,
+  such as how long to wait for a delegated task.
+- The [receipt](../../apps/server/src/mcp/AgentRequests.ts) commits with the command it describes. It
+  holds identifiers and a fingerprint signed with a key from the server secret store, never prompts
+  or tool output. Keep the secret store with the database when moving or restoring either: without
+  the original key, a retry cannot be compared and is refused.
+- Outside MCP clients and calls without a key get no receipt. Secret requests check their own cards.
+  Writes to a linked environment have [one more rule](./05_remote.md#peer-links).
+
 ## Turn completion and checkpoints
 
 A provider turn ending and follow-up work settling (checkpoints, diffs, PR sync) are separate

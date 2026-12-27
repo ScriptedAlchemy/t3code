@@ -16,6 +16,11 @@ execution model.
   to loopback when a shareable endpoint is unavailable (loopback names the client's own machine).
   Verify a direct or learned route answers as the expected environment before sending credentials,
   and never let a token paired over HTTPS downgrade to plain HTTP.
+- **A `.local` name is a LAN route, not a safer one.** The server
+  [reports its `.local` name](../../apps/server/src/environment/DirectEndpoints.ts) beside its LAN
+  addresses because an IPv4 address does not survive a subnet change. The name follows the same
+  plain HTTP token rule and route order as an address. A route that uses a LAN credential cannot
+  use the name, because its proof binds the socket's IPv4 address.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 
@@ -41,6 +46,12 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
+- **Never resend a linked write whose answer was lost.** The linking side reserves the
+  [request key](./01_architecture.md#agent-request-keys) just before
+  [sending](../../apps/server/src/peer/PeerMcpClient.ts) and frees it only when the write provably
+  did not happen, such as an offline machine or a refusal before writing. Otherwise it cannot tell
+  whether the peer acted, so a retry is refused until someone checks the linked machine and uses a
+  new key.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
