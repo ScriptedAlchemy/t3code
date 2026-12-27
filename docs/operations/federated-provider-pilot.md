@@ -1069,6 +1069,8 @@ The author checks the hash and extracts the tarball with `tar -xzf`. `npm instal
 
 An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope, and can read the environment's own part of the declared `projectStorage` collections. It has no evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, and linked environments and delegated reads cannot, so return only what any of this environment's clients may see. An operation only reads. Make changes with a command.
 
+One release has a further read. An environment operation of a release that declares `historySearch` gets `FeatureHistory`, which answers like the client's own history request, with the same opt-in, ownership and digest checks. It works only until the operation ends, and its source labels carry no paths.
+
 Phones cannot load a plugin's web code, and a desktop has only the web code of the plugins on its own machine. T3 therefore draws two things itself on web, desktop, `apps/mobile` and `apps/mobile-nitro`:
 
 - The `fields` of a `settings.page`. Web and desktop show the page's own component where it is loaded.

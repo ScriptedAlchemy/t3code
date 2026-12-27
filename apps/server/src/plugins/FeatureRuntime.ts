@@ -50,6 +50,7 @@ import {
   FeatureCompanion,
   type FeatureCompanionFiles,
   FeatureDomainReadError,
+  FeatureHistory,
   FeatureInvocation,
   validateFeatureOperationHandlers,
   type HistorySearch,
@@ -219,10 +220,14 @@ class FeatureHandlerError extends Schema.TaggedError<FeatureHandlerError>()("Fea
   cause: Schema.Defect(),
 }) {}
 
+type HistoryQueryRunner = NonNullable<Context.Service.Shape<typeof FeatureHistory>>;
+
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
     readonly historySearch?: () => HistorySearch | undefined;
+    /** The history service depends on this runtime, so it supplies its reader once it has started. */
+    readonly bindHistory?: (query: HistoryQueryRunner) => void;
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
     /** For server-owned callers only. The plugin and service are fixed by the caller, never RPC input. */
     readonly invokeEnvironmentService?: <I, O, E>(
@@ -1180,7 +1185,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     yield* waitForPhase(start, yield* activate(start, start.definition, services));
   }
 
+  let queryHistory: HistoryQueryRunner | undefined;
   const dispatch = yield* makeFeatureDispatch(activations, () => closed, tools, {
+    history: () => queryHistory,
     issues: Option.getOrUndefined(yield* Effect.serviceOption(IssueService)),
     pullRequests: Option.getOrUndefined(yield* Effect.serviceOption(PullRequestService)),
     providers: Option.getOrUndefined(yield* Effect.serviceOption(FeatureProviders)),
@@ -1370,6 +1377,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   return FeatureRuntime.of({
     ...dispatch,
     invokeEnvironmentService,
+    bindHistory: (query) => {
+      queryHistory = query;
+    },
     historySearch: () => {
       const active = activations.get("t3/external-history");
       return closed || active?.scope.state._tag === "Closed" ? undefined : active?.historySearch;
@@ -1497,6 +1507,7 @@ interface DescendantCall {
 }
 
 interface HostReads {
+  readonly history?: (() => HistoryQueryRunner | undefined) | undefined;
   readonly issues?: Pick<IssueService["Service"], "list"> | undefined;
   readonly pullRequests?:
     | Pick<PullRequestService["Service"], "list" | "repositoryFolders">
@@ -1509,7 +1520,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   activations: ReadonlyMap<string, Activation>,
   isClosed: () => boolean,
   bindings: ReadonlyArray<FeatureToolBinding>,
-  { issues, pullRequests, providers, previews }: HostReads = {},
+  { issues, pullRequests, providers, previews, history }: HostReads = {},
 ) {
   // Read live: a plugin that starts late adds its tools here.
   const tools = bindings;
@@ -1847,9 +1858,26 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       const handle = operation.handle as (
         input: unknown,
       ) => Effect.Effect<unknown, unknown, FeatureOperationServices<"environment">>;
+      const queryHistory = activation.historySearch && history?.();
+      let open = true;
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
       const value = yield* Effect.suspend(() => handle(decoded)).pipe(
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
+        Effect.provideService(
+          FeatureHistory,
+          queryHistory &&
+            ((query) =>
+              Effect.suspend(() =>
+                open && isCurrent()
+                  ? queryHistory(query)
+                  : Effect.fail({ reason: "unavailable" as const }),
+              )),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            open = false;
+          }),
+        ),
         Effect.provideService(FeatureServiceInvocation, {
           scope: Object.freeze({ type: "environment" as const, environmentId }),
           principal: Object.freeze({ sessionId: principal.sessionId }),

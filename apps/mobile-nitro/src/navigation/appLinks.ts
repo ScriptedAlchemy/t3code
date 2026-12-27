@@ -1,4 +1,8 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
+import {
+  EXTERNAL_HISTORY_PLUGIN_ID,
+  EXTERNAL_HISTORY_SCREEN_ID,
+} from "@t3tools/client-runtime/externalHistory";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
@@ -88,6 +92,12 @@ export type SettingsLinkScreen =
   | { readonly name: "Settings" }
   | { readonly name: "Environments" }
   | { readonly name: "Environment"; readonly environmentId: string }
+  | {
+      readonly name: "PluginView";
+      readonly environmentId: string;
+      readonly pluginId: string;
+      readonly screenId: string;
+    }
   | {
       readonly name: "AccessClient";
       readonly clientKey: string;
@@ -369,6 +379,23 @@ export function parseAppLink(href: string): AppLink | null {
         const environmentId = decode(segments[2]);
         return environmentId
           ? { kind: "settings", screen: { name: "Environment", environmentId } }
+          : null;
+      } else if (
+        segments[1] === "environments" &&
+        segments[3] === "external-history" &&
+        segments.length === 4
+      ) {
+        const environmentId = decode(segments[2]);
+        return environmentId
+          ? {
+              kind: "settings",
+              screen: {
+                name: "PluginView",
+                environmentId,
+                pluginId: EXTERNAL_HISTORY_PLUGIN_ID,
+                screenId: EXTERNAL_HISTORY_SCREEN_ID,
+              },
+            }
           : null;
       } else if (segments[1] === "voice" && segments[2] === "advanced" && segments.length === 3) {
         return { kind: "settings", screen: { name: "VoiceAdvanced" } };

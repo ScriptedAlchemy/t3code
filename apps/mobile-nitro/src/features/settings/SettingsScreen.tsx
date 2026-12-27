@@ -471,6 +471,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`install`,
             msg({ context: "settings search keyword" })`uninstall`,
             msg({ context: "settings search keyword" })`plugin updates`,
+            msg({ context: "settings search keyword" })`external history`,
           ],
           open: openPage("Plugins"),
         },

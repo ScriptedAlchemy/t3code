@@ -248,6 +248,16 @@ export interface HistorySearch {
   ) => Effect.Effect<HistoryPage, HistoryFailure>;
 }
 
+/**
+ * Reads the saved histories as an authorized client does, with the same opt-in, ownership and digest
+ * checks. Source labels carry no paths. Set only for an environment operation of a release that
+ * declares `historySearch`, and only until that operation ends.
+ */
+export class FeatureHistory extends Context.Reference<
+  | ((request: ExternalHistoryRequest) => Effect.Effect<ExternalHistoryResponse, HistoryFailure>)
+  | undefined
+>("@t3tools/plugin-api/featureServer/FeatureHistory", { defaultValue: () => undefined }) {}
+
 const Evaluation = Schema.Struct({
   rubricVersion: Schema.NonEmptyString.check(Schema.isMaxLength(64)),
   rubric: Schema.NonEmptyString.check(Schema.isMaxLength(16_384)),
