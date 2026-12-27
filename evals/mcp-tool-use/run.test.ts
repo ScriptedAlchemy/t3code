@@ -438,11 +438,8 @@ it("applies native and PATH GitHub gates before shell mocks without claiming abs
     "gh pr checks 123",
     "git status && gh pr view 123 --json headRefOid,statusCheckRollup",
   ]) {
-    assert.match(cannedOutput(claude, command) ?? "", /^<tool_use_error>.*pull_request_status/s);
-    assert.match(
-      cannedOutput(codex, command) ?? "",
-      /^T3 already reads this.*pull_request_status/s,
-    );
+    assert.match(cannedOutput(claude, command) ?? "", /^<tool_use_error>.*pull_request_read/s);
+    assert.match(cannedOutput(codex, command) ?? "", /^T3 already reads this.*pull_request_read/s);
   }
   assert.match(
     cannedOutput(claude, "T3_GH_DIRECT=1 gh pr checks 123 --watch") ?? "",
@@ -458,7 +455,7 @@ it("applies native and PATH GitHub gates before shell mocks without claiming abs
     assert.equal(cannedOutput(codex, command), "command executed");
   }
   assert.equal(cannedOutput(codex, "/usr/bin/gh pr checks 123"), "command executed");
-  assert.match(cannedOutput(claude, "/usr/bin/gh pr checks 123") ?? "", /pull_request_status/);
+  assert.match(cannedOutput(claude, "/usr/bin/gh pr checks 123") ?? "", /pull_request_read/);
   assert.match(
     cannedOutput(codex, "T3_GH_DIRECT=1 gh pr checks 123 --watch") ?? "",
     /Do not poll GitHub/,

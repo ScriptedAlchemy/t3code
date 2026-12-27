@@ -1010,6 +1010,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       baseBranch: GitRefName.make("main"),
       headSha: "abc123",
       mergeability: "mergeable",
+      reviewDecision: "review-required",
       additions: 1,
       deletions: 0,
       changedFiles: 1,
@@ -1123,6 +1124,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const compact = yield* harness.call("pull_request_read", {});
         expect(compact).toMatchObject({
           visibility: "private",
+          reviewDecision: "review-required",
           headSha: "abc123",
           checks: {
             passed: 1,

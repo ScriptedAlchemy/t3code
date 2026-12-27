@@ -713,6 +713,7 @@ export const ReadPullRequestResult = Schema.Struct({
   baseBranch: Schema.String,
   headSha: Schema.NullOr(Schema.String),
   mergeability: PullRequestMergeability,
+  reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   behindBy: Schema.NullOr(Schema.Int),
   autoMergeEnabled: Schema.NullOr(Schema.Boolean),
   checks: Schema.Struct({

@@ -9,23 +9,22 @@ import { classifyAgentShellCommands } from "./agentShellCommands.ts";
 
 /** The T3 MCP tool that answers each read intent; a new intent without a tool fails to compile. */
 export const PULL_REQUEST_READ_TOOLS = {
-  status: "pull_request_status",
-  failures: "pull_request_failures",
-  feedback: "pull_request_feedback",
+  status: "pull_request_read",
+  failures: "ci_logs",
+  feedback: "pull_request_read",
 } as const satisfies Record<ForgeReadIntent, string>;
 
-/** The tools' input for a command's target; empty when the command meant the current branch's PR. */
-export function pullRequestReadArguments(target: ForgeCommandTarget) {
-  if (target.url !== undefined) return { pullRequests: [{ url: target.url }] };
-  if (target.number === undefined) return {};
-  return {
-    pullRequests: [
-      {
-        ...(target.repository === undefined ? {} : { repository: target.repository }),
-        number: target.number,
-      },
-    ],
-  };
+export function pullRequestReadArguments(intent: ForgeReadIntent, target: ForgeCommandTarget) {
+  const selector =
+    target.url !== undefined ? { url: target.url } : target.number === undefined ? {} : target;
+  switch (intent) {
+    case "status":
+      return { ...selector, include: ["checks"] as const };
+    case "feedback":
+      return { ...selector, include: ["threads", "comments"] as const, includeResolved: true };
+    case "failures":
+      return selector;
+  }
 }
 
 export type GitHubCommandDecision =
@@ -33,7 +32,7 @@ export type GitHubCommandDecision =
   | { readonly allow: false; readonly reason: string };
 
 export const POLL_DENIED_REASON =
-  "Do not poll GitHub from a shell. A parent calls watch_pull_request and ends its turn; a subagent reads pull_request_status once and reports.";
+  "Do not poll GitHub from a shell. A parent calls watch_pull_request and ends its turn; a subagent reads pull_request_read once and reports.";
 
 /**
  * Whether an agent's shell command may run. Reads a T3 tool answers are refused with the exact call
@@ -56,7 +55,7 @@ function denyRead(
   bypassCommand: string,
 ): GitHubCommandDecision {
   const tool = PULL_REQUEST_READ_TOOLS[command.intent];
-  const args = JSON.stringify(pullRequestReadArguments(command.target));
+  const args = JSON.stringify(pullRequestReadArguments(command.intent, command.target));
   const bypassHint = `rerun as \`${bypassCommand.trim()}\`.`;
   const reason =
     command.intent === "failures"
