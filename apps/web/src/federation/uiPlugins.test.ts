@@ -18,6 +18,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { draftHistory } from "../composerDraftHistory";
 import { type DraftVersionStorage, isSentMessage } from "../composerDraftVersions";
 import { createMemoryStorage } from "../lib/storage";
+import { pluginCommandForKeyDown } from "./uiCommands";
 import { getUiComposition, getWebServiceContainer } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
 
@@ -482,4 +483,33 @@ it("never acquires a service added to an ordinary remote during activation", asy
   await container.whenAcquired(owner);
   expect(installed.registry.getSnapshot().toolbar).toHaveLength(1);
   expect(acquired).not.toHaveBeenCalled();
+});
+
+it("runs no plugin command when a shortcut matches several available ones", () => {
+  rs.stubGlobal("Element", Object);
+  rs.stubGlobal("window", {});
+  using _globals = { [Symbol.dispose]: () => rs.unstubAllGlobals() };
+  const command = (id: string, available: boolean) => ({
+    id,
+    scope: "environment",
+    shortcut: { code: "KeyK", shift: true, alt: false },
+    available: () => available,
+  });
+  const match = (...commands: ReturnType<typeof command>[]) =>
+    pluginCommandForKeyDown(
+      { getSnapshot: () => ({ commands }) } as never,
+      { environmentId: EnvironmentId.make("environment") },
+      {
+        code: "KeyK",
+        ctrlKey: true,
+        metaKey: false,
+        shiftKey: true,
+        altKey: false,
+        getModifierState: () => false,
+      } as never,
+      false,
+    )?.id;
+
+  expect(match(command("a", true), command("b", true))).toBeUndefined();
+  expect(match(command("a", false), command("b", true))).toBe("b");
 });
