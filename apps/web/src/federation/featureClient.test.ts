@@ -486,7 +486,7 @@ describe("host feature client", () => {
     });
   });
 
-  it("searches a draft's symbols and says when a code plugin is missing", async () => {
+  it("binds symbol search to the draft or saved checkout and reports missing plugins", async () => {
     const environmentId = EnvironmentId.make(projectScope.environmentId);
     const draftConfig = {
       ...config(),
@@ -601,9 +601,24 @@ describe("host feature client", () => {
       });
     }
 
-    // Revoking the client abandons an in-flight search.
-    const abandoned = search();
+    const saved = createHostFeatureClient(
+      threadScope,
+      session,
+      draftConfig,
+      true,
+      true,
+      lifetime,
+      false,
+      mSource,
+    );
+    const abandoned = saved.projectSymbolSearch?.search("needle", new AbortController().signal);
+    expect(abandoned).toBeDefined();
     await inFlight.promise;
+    expect(query).toHaveBeenLastCalledWith(session, WS_METHODS.projectCodeQuery, {
+      projectId: threadScope.projectId,
+      threadId: threadScope.threadId,
+      query: { operation: "search", text: "needle", limit: 10 },
+    });
     lifetime.dispose();
     await interrupted.promise;
     await expect(abandoned).resolves.toBeNull();

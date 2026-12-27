@@ -373,13 +373,15 @@ export function createHostFeatureClient(
   };
   const projectSymbolSearch: FeatureClient["projectSymbolSearch"] =
     projectId !== null &&
-    threadId === null &&
     session !== null &&
     canReadFiles &&
     m !== undefined &&
     supportsProjectCode(config, environmentId, pluginId)
       ? {
-          checkoutDescription: m(msg("Search the project's current checkout.")),
+          checkoutDescription:
+            threadId === null
+              ? m(msg("Search the project's current checkout."))
+              : m(msg("Current worktree")),
           search: async (text, signal) => {
             const query = text.trim();
             const readConfig = () =>
@@ -389,6 +391,7 @@ export function createHostFeatureClient(
             const method = WS_METHODS.projectCodeQuery;
             const input = {
               projectId: ProjectId.make(projectId),
+              ...(threadId === null ? {} : { threadId: ThreadId.make(threadId) }),
               query: { operation: "search", text: query, limit: 10 },
             } satisfies ProjectCodeQueryInput;
             const pending = lifetime.begin(signal);
@@ -562,10 +565,7 @@ export function HostFeatureClientProvider(props: {
   const canOperate = useEnvironmentScope(environmentId, pluginsCommandScope);
   const container = useWebServiceContainer();
   const projectSearchLocale =
-    projectId !== null &&
-    threadId === null &&
-    canReadFiles &&
-    supportsProjectCode(config, environmentId, pluginId)
+    projectId !== null && canReadFiles && supportsProjectCode(config, environmentId, pluginId)
       ? locale
       : null;
   const bind = () => {
