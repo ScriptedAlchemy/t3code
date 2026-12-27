@@ -2234,12 +2234,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
     },
     [
-      navigation,
       gt,
       m,
       onNewThreadOnBranch,
       onStartMultiSelect,
       thread,
+      navigation,
       handleArchive,
       handleDelete,
       handleRegenerateTitle,
