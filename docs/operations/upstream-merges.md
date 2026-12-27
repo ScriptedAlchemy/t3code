@@ -4,14 +4,20 @@ This fork takes changes from `pingdotgg/t3code` in steps. Each step merges a pre
 
 ## Pick a step
 
-Upstream's history is linear. Conflicts grow with the length of the prefix, so measure before choosing:
+Review upstream weekly and sooner for urgent fixes. If there are new commits, start with the first 400 or the tip if fewer are available. Reduce the batch if the conflicts are hard to review. After landing a step, check the remaining backlog again.
+
+Run this from the fork with `upstream` pointing to `pingdotgg/t3code`.
 
 ```sh
 git fetch origin main && git fetch upstream main
 base=$(git merge-base origin/main upstream/main)
-git rev-list --first-parent --reverse "$base..upstream/main" > "$TMPDIR/upstream.txt"
-commit=$(sed -n 400p "$TMPDIR/upstream.txt")
-git merge-tree --write-tree --name-only --no-messages origin/main "$commit" | tail -n +2 | sort -u
+commit=$(git rev-list --first-parent --reverse "$base..upstream/main" | sed -n '1,400p' | tail -n 1)
+if [ -n "$commit" ]; then
+  echo "Candidate $commit"
+  git merge-tree --write-tree --name-only --no-messages origin/main "$commit" | tail -n +2 | sort -u
+else
+  echo "Already caught up"
+fi
 ```
 
 About 80 conflicts is a reviewable step. Merge one step before starting the next: a later step needs the merge base the earlier one sets.
@@ -39,6 +45,12 @@ The two ledgers differ from migration 68. Released ids never change, so an upstr
 5. Search upstream's diff for bare numbers. Tests and comments that name a migration by id merge cleanly and then point at a different migration.
 
 A database from an upstream build newer than the last merged step is refused without being changed.
+
+### Rehearse the upgrade and rollback
+
+Use a consistent SQLite backup of `statev2.sqlite` from each affected release. Keep the backup untouched and run the candidate against a separate copy in an isolated data directory. Record the migration receipts and compare thread and run IDs, message payloads and their links before and after the upgrade. Reopen the upgraded copy and confirm that no migration repeats.
+
+For rollback, restore the pre-upgrade backup into a fresh directory and reopen it with the previous build. Keep the upgraded copy separate, including its WAL and shared-memory files. A restore loses writes made since the backup, so drain active runs before taking the final backup for a rollout.
 
 ## Check what merged cleanly
 
