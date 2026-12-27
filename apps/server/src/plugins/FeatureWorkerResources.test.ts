@@ -19,6 +19,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -60,6 +61,11 @@ const printsOwnPath = [
   "",
 ].join("\n");
 const pidFromFrame = Schema.decodeUnknownSync(Schema.Int);
+const noSpace = PlatformError.systemError({
+  _tag: "WriteZero",
+  module: "FileSystem",
+  method: "open",
+});
 const signalExistence = (pid: number) => process.kill(pid, 0);
 
 const setup = Effect.fn("FeatureWorkerResources.test.setup")(function* () {
@@ -184,6 +190,7 @@ describe("verified project worker resources", () => {
             expect(yield* Effect.scoped(start(resource))).toBe(file);
             expect(yield* fs.readFileString(file)).toBe(text);
             expect((yield* fs.stat(file)).mode & 0o7777).toBe(0o400);
+            expect((yield* fs.stat(kept)).mode & 0o7777).toBe(0o700);
             expect(yield* fs.readDirectory(path.dirname(file))).toEqual(["engine.node"]);
             return (yield* fs.stat(file)).ino;
           });
@@ -202,6 +209,7 @@ describe("verified project worker resources", () => {
             fs.chmod(file, 0o600),
             // A crash while writing leaves a short file.
             fs.remove(file).pipe(Effect.andThen(fs.writeFileString(file, "eng", { mode: 0o400 }))),
+            fs.remove(file),
             fs.remove(file).pipe(Effect.andThen(fs.symlink(outside, file))),
             fs.writeFileString(path.join(path.dirname(file), "package.json"), "{}"),
           ];
@@ -217,27 +225,70 @@ describe("verified project worker resources", () => {
       ),
     );
 
-    it.live("never touches an engine that a running server uses", () =>
+    it.live.each(["full disk", "unwritable folder"] as const)(
+      "stages as before on a %s",
+      (problem) =>
+        live(
+          Effect.gen(function* () {
+            const { fs, path, staging, kept, engine, start } = yield* setupEngine();
+            const resource = yield* engine("engine one");
+            yield* fs.makeDirectory(kept, { recursive: true, mode: 0o700 });
+            if (problem === "unwritable folder") yield* fs.chmod(kept, 0o500);
+            const file = yield* start(resource).pipe(
+              Effect.provideService(FileSystem.FileSystem, {
+                ...fs,
+                // The disk fills up after the first bytes of the engine.
+                open: (filename, options) =>
+                  problem === "full disk" && filename.startsWith(kept)
+                    ? fs.writeFileString(filename, "eng").pipe(Effect.andThen(Effect.fail(noSpace)))
+                    : fs.open(filename, options),
+              }),
+            );
+            expect(file.startsWith(staging + path.sep)).toBe(true);
+            expect(yield* fs.readFileString(file)).toBe("engine one");
+            const left = yield* fs.readDirectory(kept, { recursive: true });
+            expect(left.filter((name) => name.includes("engine"))).toEqual([]);
+            yield* fs.chmod(kept, 0o700);
+          }),
+        ),
+    );
+
+    it.live("removes an unused engine but never one that a running server uses", () =>
       live(
         Effect.gen(function* () {
           const { fs, path, staging, kept, engine, start } = yield* setupEngine();
+          // The real `tmutil` takes ten seconds.
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const commands: ChildProcess.Command[] = [];
+          const maintain = Staging.maintainKeptStages(kept).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
+              ...spawner,
+              exitCode: (command) => {
+                commands.push(command);
+                return Effect.succeed(ChildProcessSpawner.ExitCode(0));
+              },
+            }),
+          );
           const running = yield* Scope.fork(yield* Effect.scope);
           const file = yield* start(yield* engine("engine one")).pipe(Scope.provide(running));
           const stage = path.dirname(path.dirname(file));
-          // Old enough to belong to an uninstalled plugin.
-          yield* fs.utimes(stage, 0, 0);
           const updated = yield* engine("engine two");
           const other = yield* start(updated);
           expect(other.startsWith(staging + path.sep)).toBe(true);
           expect(yield* fs.readFileString(other)).toBe("engine two");
+          yield* maintain;
           expect(yield* fs.readFileString(file)).toBe("engine one");
 
           yield* Scope.close(running, Exit.void);
-          // The next start no longer has that plugin.
-          const { gzip: _gzip, ...plain } = updated;
-          yield* start(plain);
-          expect(yield* fs.readDirectory(kept)).toEqual([path.basename(stage)]);
+          yield* maintain;
           expect(yield* fs.readDirectory(stage)).toEqual([]);
+          // A plugin that starts after the cleanup gets its engine back.
+          expect(yield* start(updated)).toBe(file);
+          expect(yield* fs.readFileString(file)).toBe("engine two");
+          expect(commands[0]).toMatchObject({
+            command: "/usr/bin/tmutil",
+            args: ["addexclusion", kept],
+          });
         }),
       ),
     );
