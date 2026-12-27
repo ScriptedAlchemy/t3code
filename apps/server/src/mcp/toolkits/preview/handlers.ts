@@ -83,12 +83,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(tabId === undefined ? {} : { tabId }),
   });
-  // The broker's request target survives operations with no tab in their result. Evaluated page
-  // values are untrusted data, so their fields can never supply this presentation identity.
-  const returnedTabId =
-    operation !== "evaluate" && typeof result === "object" && result !== null
-      ? (result as { tabId?: PreviewTabId | null }).tabId
-      : undefined;
+  const returnedTabId = PreviewAutomationBroker.readResultTabId(operation, result);
   const resolvedTabId = returnedTabId === null ? undefined : (returnedTabId ?? targetTabId);
   const presentation =
     typeof resolvedTabId === "string"
@@ -126,11 +121,7 @@ const invokeTargeted = <A extends object>(
 ) => {
   const { tabId, ...operationInput } = input;
   return invoke<A>(operation, operationInput, timeoutMs, tabId).pipe(
-    Effect.map(({ result, toolIcon, activityTargets }) => ({
-      ...result,
-      ...(toolIcon ? { toolIcon } : {}),
-      ...(activityTargets ? { activityTargets } : {}),
-    })),
+    Effect.map(({ result, ...presentation }) => ({ ...result, ...presentation })),
   );
 };
 
@@ -358,11 +349,7 @@ const handlers = {
   ),
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
     invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-      Effect.map(({ result, toolIcon, activityTargets }) => ({
-        value: result ?? null,
-        ...(toolIcon ? { toolIcon } : {}),
-        ...(activityTargets ? { activityTargets } : {}),
-      })),
+      Effect.map(({ result, ...presentation }) => ({ value: result ?? null, ...presentation })),
     ),
   ),
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>
@@ -377,18 +364,14 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
       const { tabId, ...operationInput } = input;
-      const response = yield* invoke<unknown>(
+      const { result, ...presentation } = yield* invoke<unknown>(
         "recordingStop",
         { ...operationInput, transferToEnvironment: true },
         PREVIEW_RECORDING_STOP_TIMEOUT_MS,
         tabId,
       );
-      const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
-      return {
-        ...artifact,
-        ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}),
-        ...(response.activityTargets ? { activityTargets: response.activityTargets } : {}),
-      };
+      const artifact = yield* claimPreviewRecording(scope.thread.threadId, result);
+      return { ...artifact, ...presentation };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
