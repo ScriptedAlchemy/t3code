@@ -123,7 +123,19 @@ test(
     await expect(
       screen.getByText("The fixture judge received the task evidence.", { exact: true }),
     ).toBeVisible();
+    await expect(
+      screen.getByText("No plugin on your connected environments calls a model in the background."),
+    ).toHaveCount(0);
     await app.screenshot("judge-api-evaluation");
+    const pause = screen.getByRole("switch", "Pause plugin model use");
+    const paused = screen.getByText("Paused by the switch above.", { exact: true });
+    await pause.tap();
+    await expect(pause).toBeChecked();
+    await expect(paused.first()).toBeVisible();
+    await expect(enabled).toBeChecked();
+    await pause.tap();
+    await expect(paused).toHaveCount(0);
+    await expect(enabled).toBeChecked();
     await screen.getByRole("button", "Use default", { exact: true }).tap();
     await expect(judge).toHaveText(/gpt-6-luna$/);
   },
