@@ -2652,6 +2652,8 @@ export const layerServerConfigWsRpc = (options: {
             ...environment,
             capabilities: {
               ...environment.capabilities,
+              ...(canReadThreads &&
+                featureRuntime.historySearch?.() && { externalHistory: 1 as const }),
               ...(!canReadFiles && {
                 projectCode: false,
                 projectCodeFreshness: false,

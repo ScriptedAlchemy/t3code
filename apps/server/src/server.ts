@@ -873,15 +873,19 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerFeatureRuntime = FeatureRuntime.layer.pipe(
+  Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
+  Layer.provide(layerIssueService),
+  Layer.provide(layerPullRequestService),
+  Layer.provide(ProjectionStoreV2.layer),
+  Layer.tap((context) =>
+    PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+  ),
+);
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  FeatureRuntime.layer.pipe(
-    Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
-    Layer.provide(layerIssueService),
-    Layer.provide(layerPullRequestService),
+  ExternalHistory.layer.pipe(
     Layer.provide(ProjectionStoreV2.layer),
-    Layer.tap((context) =>
-      PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
-    ),
+    Layer.provideMerge(layerFeatureRuntime),
   ),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -980,7 +984,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         ),
       ),
     ),
-    Layer.provideMerge(ExternalHistory.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
     // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
     Layer.provideMerge(
       Layer.mergeAll(

@@ -1,3 +1,9 @@
+import type {
+  ExternalHistoryError,
+  ExternalHistoryRequest,
+  ExternalHistoryResponse,
+} from "@t3tools/contracts/externalHistory";
+import type { ProviderNativeHistory } from "@t3tools/provider-core/server/nativeHistory";
 import type { PluginPreviewError } from "@t3tools/contracts/pluginPreview";
 import {
   FeatureOperationDeclaration,
@@ -194,8 +200,52 @@ export function implementFeatureOperation<
   });
 }
 
+export type HistoryQuery = Extract<ExternalHistoryRequest, { operation: "search" }>;
+export type HistoryPage = Extract<ExternalHistoryResponse, { operation: "search" }>;
+export type HistoryFailure = Pick<ExternalHistoryError, "reason">;
+
+/** One invocation, one authorized provider home. No paths, provider configuration or raw files. */
+export interface HistoryTranscript {
+  readonly key: string;
+  readonly mightMention: Effect.Effect<boolean>;
+  readonly load: Effect.Effect<
+    | {
+        readonly title: string;
+        readonly version: string;
+        readonly items: ReadonlyArray<{
+          readonly id: string;
+          readonly role: "user" | "assistant" | "tool";
+          readonly text: string;
+        }>;
+      }
+    | undefined,
+    HistoryFailure
+  >;
+}
+
+export interface HistorySearch {
+  readonly local: (
+    input: HistoryQuery,
+    transcripts: ReadonlyArray<HistoryTranscript>,
+  ) => Effect.Effect<HistoryPage, HistoryFailure>;
+  readonly native: (
+    input: HistoryQuery,
+    reader: {
+      readonly list: (
+        archived: boolean,
+        cursor: string | null,
+      ) => ReturnType<ProviderNativeHistory["list"]>;
+      readonly items: (
+        threadId: string,
+        cursor: string | null,
+      ) => ReturnType<ProviderNativeHistory["items"]>;
+    },
+  ) => Effect.Effect<HistoryPage, HistoryFailure>;
+}
+
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
+  readonly historySearch?: HistorySearch;
   readonly state?: FeatureStateImplementation;
   readonly projectStorage?: ReadonlyArray<FeatureProjectCollectionImplementation>;
   readonly projectWorkers?: ReadonlyArray<FeatureProjectWorkerImplementation>;
@@ -217,6 +267,16 @@ const ServerFeatureModule = Schema.Struct({
     releaseId: ProviderPluginRelease.fields.releaseId,
     hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
+    historySearch: Schema.optionalKey(
+      Schema.Struct({
+        local: Schema.declare(
+          (value): value is HistorySearch["local"] => typeof value === "function",
+        ),
+        native: Schema.declare(
+          (value): value is HistorySearch["native"] => typeof value === "function",
+        ),
+      }),
+    ),
     state: Schema.optionalKey(Schema.Unknown),
     projectStorage: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     projectWorkers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
@@ -269,6 +329,9 @@ export function validateServerFeaturePluginIdentity(
     featurePlugin.hostApiVersion !== release.hostApiVersion
   ) {
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
+  }
+  if ((release.historySearch !== undefined) !== (featurePlugin.historySearch !== undefined)) {
+    throw new Error("Feature history search does not match its declaration.");
   }
   if (release.state === undefined && state !== undefined) {
     throw new Error("A stateless release exported an undeclared state implementation.");

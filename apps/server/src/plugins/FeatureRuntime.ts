@@ -50,6 +50,7 @@ import {
   FeatureDomainReadError,
   FeatureInvocation,
   validateFeatureOperationHandlers,
+  type HistorySearch,
   validateServerFeaturePluginIdentity,
   type FeatureOperationHandler,
   type FeatureOperationServices,
@@ -215,6 +216,7 @@ class FeatureHandlerError extends Schema.TaggedError<FeatureHandlerError>()("Fea
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
+    readonly historySearch?: () => HistorySearch | undefined;
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
     /** Declared by the selection, whether or not its code could load. */
     readonly distributionThreadPolicyDefault?: ThreadKindIdentity;
@@ -301,6 +303,7 @@ function compileOperation(handler: FeatureOperationHandler) {
 }
 
 interface Activation {
+  readonly historySearch?: HistorySearch;
   readonly releaseId: string;
   readonly generation: string;
   readonly scope: Scope.Closeable;
@@ -992,6 +995,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         generation,
         scope,
         operations,
+        ...(plugin.historySearch && { historySearch: plugin.historySearch }),
         bindingsForTools,
         openIssues: release.evidence?.version === "3" && release.evidence.openIssues === true,
         openPullRequests:
@@ -1275,6 +1279,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
   return FeatureRuntime.of({
     ...dispatch,
+    historySearch: () => {
+      const active = activations.get("t3/external-history");
+      return closed || active?.scope.state._tag === "Closed" ? undefined : active?.historySearch;
+    },
     get catalog() {
       return SubscriptionRef.getUnsafe(catalog);
     },

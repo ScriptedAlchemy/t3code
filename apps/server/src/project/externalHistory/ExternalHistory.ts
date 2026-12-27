@@ -5,8 +5,8 @@ import {
   type ExternalHistorySource,
 } from "@t3tools/contracts/externalHistory";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type {
-  ProviderNativeHistory,
+import {
+  type ProviderNativeHistory,
   ProviderNativeHistoryError,
 } from "@t3tools/provider-core/server/nativeHistory";
 import * as Context from "effect/Context";
@@ -29,7 +29,9 @@ import { ProviderDriverCatalog } from "../../provider/ProviderDriverCatalog.ts";
 import { providerHistoryProfiles } from "../providerHistoryProfiles.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { makeLocalHistory, type OwnedNativeIds } from "./LocalHistory.ts";
+import { hostTracingContext } from "../../plugins/FeatureServiceBindings.ts";
+import { FeatureRuntime } from "../../plugins/FeatureRuntime.ts";
+import { makeLocalHistory, scopedTranscripts } from "./LocalHistory.ts";
 import { makeHistorySupport } from "./historySupport.ts";
 import { makeClaudeHistoryStore, makePiHistoryStore } from "./JsonlHistoryStore.ts";
 import { makeOpenCodeHistoryStore } from "./OpenCodeHistoryStore.ts";
@@ -44,26 +46,6 @@ export class ExternalHistory extends Context.Service<
   }
 >()("t3/project/externalHistory/ExternalHistory") {}
 
-const NativeCursor = Schema.Struct({
-  version: Schema.Literal(1),
-  sourceId: Schema.String,
-  query: Schema.String,
-  filterCwd: Schema.NullOr(Schema.String),
-  includeArchived: Schema.Boolean,
-  archived: Schema.Boolean,
-  listCursor: Schema.NullOr(Schema.String),
-  threadId: Schema.NullOr(Schema.String),
-  itemCursor: Schema.NullOr(Schema.String),
-});
-const decodeCursor = Schema.decodeUnknownEffect(Schema.fromJsonString(NativeCursor));
-const encodeCursorValue = Schema.encodeSync(Schema.fromJsonString(NativeCursor));
-const encodeCursor = (cursor: typeof NativeCursor.Type) =>
-  Effect.suspend(() => {
-    const encoded = encodeCursorValue(cursor);
-    return encoded.length <= 16_384
-      ? Effect.succeed(encoded)
-      : Effect.fail(new ExternalHistoryError({ reason: "limit_exceeded" }));
-  });
 const encodeFingerprint = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeIdentity = Schema.encodeSync(
   Schema.fromJsonString(
@@ -104,6 +86,7 @@ function alternateNativeReader(
 }
 
 const make = Effect.gen(function* () {
+  const features = yield* FeatureRuntime;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const { preparedInputs } = yield* ProviderDriverCatalog;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -280,120 +263,15 @@ const make = Effect.gen(function* () {
     return { enabled: true, sources: [...result.values()] };
   }, catalogLock.withPermit);
 
-  const nativeSearch = Effect.fn("ExternalHistory.nativeSearch")(function* (
-    source: Extract<Source, { _tag: "native" }>,
-    input: Extract<ExternalHistoryRequest, { operation: "search" }>,
-  ) {
-    const decoded =
-      input.cursor === undefined
-        ? undefined
-        : yield* decodeCursor(input.cursor).pipe(
-            // oxlint-disable-next-line t3code/require-error-cause -- The cursor is client input and the wire error only reports the invalid cursor.
-            Effect.mapError(() => new ExternalHistoryError({ reason: "invalid_cursor" })),
-          );
-    let cursor: typeof NativeCursor.Type = decoded ?? {
-      version: 1,
-      sourceId: source.info.id,
-      query: input.query,
-      filterCwd: input.filterCwd ?? null,
-      includeArchived: input.includeArchived ?? false,
-      archived: false,
-      listCursor: null,
-      threadId: null,
-      itemCursor: null,
-    };
-    if (
-      cursor.sourceId !== source.info.id ||
-      cursor.query !== input.query ||
-      cursor.filterCwd !== (input.filterCwd ?? null) ||
-      cursor.includeArchived !== (input.includeArchived ?? false) ||
-      (cursor.archived && !cursor.includeArchived)
-    )
-      return yield* new ExternalHistoryError({ reason: "invalid_cursor" });
-    const afterPhase = () =>
-      cursor.includeArchived && !cursor.archived
-        ? encodeCursor({
-            ...cursor,
-            archived: true,
-            listCursor: null,
-            threadId: null,
-            itemCursor: null,
-          })
-        : Effect.succeed(null);
-    if (cursor.threadId === null) {
-      const page = yield* source.native
-        .list({
-          cwd: config.cwd,
-          archived: cursor.archived,
-          limit: 1,
-          ...(cursor.filterCwd === null ? {} : { filterCwd: cursor.filterCwd }),
-          ...(cursor.listCursor === null ? {} : { cursor: cursor.listCursor }),
-        })
-        .pipe(
-          Effect.mapError((cause) => new ExternalHistoryError({ reason: cause.reason, cause })),
-        );
-      if (page.threads.length > 1)
-        return yield* new ExternalHistoryError({ reason: "unsupported" });
-      const thread = page.threads[0];
-      if (!thread)
-        return {
-          operation: "search",
-          matches: [],
-          examinedItems: 0,
-          nextCursor: yield* page.nextCursor === null
-            ? afterPhase()
-            : encodeCursor({ ...cursor, listCursor: page.nextCursor }),
-        } satisfies ExternalHistoryResponse;
-      if (thread.originator === "T3 Code")
-        return {
-          operation: "search",
-          matches: [],
-          examinedItems: 0,
-          nextCursor: yield* page.nextCursor === null
-            ? afterPhase()
-            : encodeCursor({ ...cursor, listCursor: page.nextCursor }),
-        } satisfies ExternalHistoryResponse;
-      cursor = { ...cursor, threadId: thread.nativeThreadId, listCursor: page.nextCursor };
-    }
-    const page = yield* source.native
-      .items({
-        cwd: config.cwd,
-        nativeThreadId: cursor.threadId!,
-        query: input.query,
-        limit: 20,
-        maxCharsPerItem: 2_000,
-        ...(cursor.itemCursor === null ? {} : { cursor: cursor.itemCursor }),
-      })
-      .pipe(Effect.mapError((cause) => new ExternalHistoryError({ reason: cause.reason, cause })));
-    const nextCursor = yield* page.nextCursor !== null
-      ? encodeCursor({ ...cursor, itemCursor: page.nextCursor })
-      : cursor.listCursor !== null
-        ? encodeCursor({ ...cursor, threadId: null, itemCursor: null })
-        : afterPhase();
-    return {
-      operation: "search",
-      examinedItems: page.examinedItems,
-      nextCursor,
-      matches: page.items.map((item) => ({
-        ref: {
-          sourceId: source.info.id,
-          threadId: page.thread.nativeThreadId,
-          readCursor: item.readCursor,
-          digest: item.digest,
-        },
-        threadTitle: page.thread.title,
-        itemId: item.nativeItemId,
-        role: item.role,
-        excerpt: item.text,
-        textOffset: item.textOffset,
-        totalChars: item.totalChars,
-      })),
-    } satisfies ExternalHistoryResponse;
-  });
-
   const query = Effect.fn("ExternalHistory.query")(function* (
     input: ExternalHistoryRequest,
   ): Effect.fn.Return<ExternalHistoryResponse, ExternalHistoryError> {
+    const plugin = features.historySearch?.();
+    if (!plugin) {
+      if (input.operation === "sources")
+        return { operation: "sources", enabled: false, sources: [], unsupported: [] };
+      return yield* new ExternalHistoryError({ reason: "disabled" });
+    }
     let current = yield* sources(input.operation === "sources");
     const requestedId =
       input.operation === "read"
@@ -442,19 +320,99 @@ const make = Effect.gen(function* () {
         (input.includeArchived && !source.info.capabilities.archived))
     )
       return yield* new ExternalHistoryError({ reason: "unsupported" });
+    if (input.operation === "search") {
+      // Keep the reader bound to this request, including late calls from a retained callback.
+      let open = true;
+      const active = () => open && features.historySearch?.() === plugin;
+      const run = Effect.gen(function* () {
+        if (source._tag === "local") {
+          const { store } = source;
+          const driver = source.info.provider;
+          if (!driver) return yield* new ExternalHistoryError({ reason: "unavailable" });
+          const transcripts = yield* scopedTranscripts(
+            store,
+            input,
+            (ids) =>
+              projection
+                .findOwnedNativeThreadIds(driver, ids)
+                .pipe(
+                  Effect.mapError(
+                    (cause) => new ExternalHistoryError({ reason: "unavailable", cause }),
+                  ),
+                ),
+            active,
+          );
+          return yield* plugin.local(input, transcripts);
+        }
+        return yield* plugin.native(input, {
+          list: Effect.fn("ExternalHistory.list")(function* (archived, cursor) {
+            if (!active() || (archived && !input.includeArchived))
+              return yield* new ProviderNativeHistoryError({
+                operation: "list",
+                reason: "unavailable",
+              });
+            const page = yield* source.native.list({
+              cwd: config.cwd,
+              archived,
+              limit: 1,
+              ...(input.filterCwd === undefined ? {} : { filterCwd: input.filterCwd }),
+              ...(cursor === null ? {} : { cursor }),
+            });
+            return {
+              ...page,
+              threads: page.threads.filter((thread) => thread.originator !== "T3 Code"),
+            };
+          }),
+          items: Effect.fn("ExternalHistory.items")(function* (nativeThreadId, cursor) {
+            if (!active())
+              return yield* new ProviderNativeHistoryError({
+                operation: "items",
+                reason: "unavailable",
+              });
+            const page = yield* source.native.items({
+              cwd: config.cwd,
+              nativeThreadId,
+              query: input.query,
+              limit: 20,
+              maxCharsPerItem: 2000,
+              ...(cursor === null ? {} : { cursor }),
+            });
+            if (page.thread.originator === "T3 Code")
+              return yield* new ProviderNativeHistoryError({
+                operation: "items",
+                reason: "missing",
+              });
+            return page;
+          }),
+        });
+      });
+      return yield* run.pipe(
+        Effect.updateContext<never, never>(hostTracingContext),
+        Effect.ensuring(
+          Effect.sync(() => {
+            open = false;
+          }),
+        ),
+        Effect.mapError((cause) => new ExternalHistoryError({ reason: cause.reason, cause })),
+      );
+    }
     if (source._tag === "local") {
-      if (input.operation === "read") return yield* local.read(source.store, input);
       const driver = source.info.provider;
-      if (driver === undefined) return yield* new ExternalHistoryError({ reason: "unavailable" });
-      const ownedNativeIds: OwnedNativeIds = (nativeIds) =>
-        projection
-          .findOwnedNativeThreadIds(driver, nativeIds)
+      const id = source.store.nativeSessionId?.({
+        key: input.ref.threadId,
+        version: "",
+        updatedAt: 0,
+      });
+      if (driver && id !== undefined) {
+        const owned = yield* projection
+          .findOwnedNativeThreadIds(driver, [id])
           .pipe(
             Effect.mapError((cause) => new ExternalHistoryError({ reason: "unavailable", cause })),
           );
-      return yield* local.search(source.store, input, ownedNativeIds);
+        if (owned.has(id)) return yield* new ExternalHistoryError({ reason: "missing" });
+      }
+      return yield* local.read(source.store, input);
     }
-    if (input.operation === "search") return yield* nativeSearch(source, input);
     const result = yield* source.native
       .readSource({
         cwd: config.cwd,

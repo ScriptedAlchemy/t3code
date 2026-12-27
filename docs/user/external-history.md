@@ -1,5 +1,7 @@
 # Search conversations outside T3
 
+Install **External history** from **Settings → Plugins** on the server that holds the conversations. Restart that server and reload connected clients. If you previously enabled external history, the server keeps your setting.
+
 Open **Settings → Labs → Zack → External history** and turn on **Allow external history search** for the selected environment. Web, desktop, and mobile search the selected T3 server's sources, including when you connect remotely.
 
 External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a ready source, enter text, and search. **Refresh sources** checks for newly available stores.
@@ -19,3 +21,5 @@ Search matches literal text without regard to case across complete visible messa
 Open a match to read its original visible evidence in pages. A digest binds the result to the complete evidence. Changed or missing sources require a new search. Appending to a local transcript can invalidate an earlier result. Pages preserve Unicode boundaries. Oversized evidence produces an explicit capacity error.
 
 Connected agents can use `t3_external_history` to discover sources, search, and verify original text. Delegated subagents cannot use it. Search does not import or resume a conversation, generate summaries, or create a disk index. Turning it off refuses subsequent searches and agent reads without deleting the original history.
+
+Disable the plugin and restart the server to remove its settings entry and agent tool. Turn off search before disabling the plugin if you want it to stay off when you reinstall.
