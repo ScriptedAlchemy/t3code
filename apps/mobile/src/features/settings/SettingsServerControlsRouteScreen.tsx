@@ -4,6 +4,7 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import {
+  EXTERNAL_HISTORY_PLUGIN_ID,
   externalHistoryNeedsPlugin,
   externalHistoryPluginNotice,
 } from "@t3tools/client-runtime/externalHistory";
@@ -682,7 +683,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                           label={target.label}
                           value={m(externalHistoryPluginNotice)}
                           valuePosition="below"
-                          onPress={() => navigation.navigate("SettingsPlugins")}
+                          onPress={() =>
+                            navigation.navigate("SettingsPlugin", {
+                              environmentId: target.environmentId,
+                              pluginId: EXTERNAL_HISTORY_PLUGIN_ID,
+                            })
+                          }
                         />
                       ))}
                     {selectedTargets
