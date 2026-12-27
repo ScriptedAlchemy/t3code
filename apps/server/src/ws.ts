@@ -1403,6 +1403,23 @@ function toProjectCodeError(
       } as const;
     case "WorkspacePathOutsideRootError":
       return { _tag: "path-outside-checkout", path: error.relativePath } as const;
+    // Clients cannot send a repositoryId, so tell the user what to open instead.
+    case "CodeIntelligenceRepositoryRequired":
+    case "CodeIntelligenceRepositoriesUnavailable": {
+      const names =
+        error._tag === "CodeIntelligenceRepositoryRequired"
+          ? error.repositories.slice(0, 8).map(({ name }) => name)
+          : [];
+      return {
+        _tag: "analysis-failed",
+        path: "",
+        reason: "worker-failed",
+        settingsProblem:
+          names.length === 0
+            ? error.message
+            : `${error.message} Open one of its repositories as a project to search it: ${names.join(", ")}${names.length < 8 ? "" : "…"}.`,
+      } as const;
+    }
     case "CodeIntelligenceInvalidResult":
       return { _tag: "analysis-failed", path: error.path, reason: "invalid-result" } as const;
     case "ProjectStoreV2Error":
@@ -1424,7 +1441,7 @@ export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.Authenticate
     Effect.gen(function* () {
       const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
       const reader = yield* selectedThreadCodeReader;
-      const readThread = reader.bind(
+      const codeReader = reader.bind(
         yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId,
         currentSession,
       );
@@ -1441,7 +1458,7 @@ export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.Authenticate
               ),
             ),
         [WS_METHODS.projectCodeQuery]: (input) =>
-          codeIntelligence.query(input, readThread).pipe(Effect.mapError(toProjectCodeError)),
+          codeIntelligence.query(input, codeReader).pipe(Effect.mapError(toProjectCodeError)),
       };
     }),
   );

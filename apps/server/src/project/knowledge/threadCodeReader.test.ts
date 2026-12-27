@@ -20,16 +20,20 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
-import { implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
+import { FeatureInvocation, implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -55,8 +59,14 @@ import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import migrateFeatureState from "../../persistence/FederationMigrations/134_FeaturePluginState.ts";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
+import * as FeatureCheckoutIdentity from "../../plugins/FeatureCheckoutIdentity.ts";
+import * as FeatureProjectRepositories from "../../plugins/FeatureProjectRepositories.ts";
+import * as FeatureProjectWorkers from "../../plugins/FeatureProjectWorkers.ts";
+import type { QueryProjectWorker } from "../../plugins/FeatureProjectWorkers.ts";
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../../plugins/FeatureStateStore.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { layerProjectCodeRpc } from "../../ws.ts";
 import * as CodeIntelligence from "./CodeIntelligence.ts";
@@ -102,6 +112,8 @@ const answer = (cited: number): ProjectCodeQueryResult => ({
   },
 });
 
+const workerDeclaration = { localId: "project", version: 1 };
+
 /** Holds the fake plugin in its activation until `resume`. */
 interface HeldStart {
   readonly reached: Deferred.Deferred<void>;
@@ -110,7 +122,11 @@ interface HeldStart {
 
 /** The search text picks how the fake plugin behaves. */
 const fakePlugin = Effect.fnUntraced(function* (
-  options: { readonly tool?: boolean; readonly held?: HeldStart } = {},
+  options: {
+    readonly tool?: boolean;
+    readonly held?: HeldStart;
+    readonly worker?: QueryProjectWorker;
+  } = {},
 ) {
   const started = yield* Deferred.make<void>();
   const answerSlow = yield* Deferred.make<void>();
@@ -123,6 +139,7 @@ const fakePlugin = Effect.fnUntraced(function* (
     output: ProjectCodeQueryResult,
     error: Schema.Union([
       Schema.Struct({ code: Schema.String }),
+      Schema.Struct({ reason: Schema.String }),
       Schema.Struct({
         state: Schema.Literal("unavailable"),
         cause: Schema.String,
@@ -150,6 +167,13 @@ const fakePlugin = Effect.fnUntraced(function* (
             cause: "stale",
             retryable: true,
           });
+        case "checkout": {
+          const { queryProjectWorker } = yield* FeatureInvocation;
+          const value = yield* queryProjectWorker!("project", "engine", { projectCode: {} }).pipe(
+            Effect.mapError(({ reason }) => ({ reason })),
+          );
+          return value as unknown as ProjectCodeQueryResult;
+        }
         case "broken":
           return yield* Effect.fail({ code: "index-corrupt" });
         case "worker-large":
@@ -170,6 +194,7 @@ const fakePlugin = Effect.fnUntraced(function* (
     reactVersion: "19.2.4",
     operations: [{ localId: "code-query", version: "1", scope: "thread", access: "read" }],
     contributions: [],
+    ...(options.worker && { projectWorkers: [workerDeclaration] }),
     artifacts: {
       node: { entry: "https://plugins.example.test/mf-manifest.json", expose: "./feature" },
     },
@@ -192,6 +217,9 @@ const fakePlugin = Effect.fnUntraced(function* (
         releaseId: release.releaseId,
         hostApiVersion: release.hostApiVersion,
         target: "node",
+        ...(options.worker && {
+          projectWorkers: [{ declaration: workerDeclaration, run: Effect.never }],
+        }),
         activate: Effect.gen(function* () {
           if (options.held) {
             yield* Deferred.succeed(options.held.reached, undefined);
@@ -204,14 +232,23 @@ const fakePlugin = Effect.fnUntraced(function* (
   return { release, load, started, answerSlow };
 });
 
-const seedThread = Effect.gen(function* () {
+const seedThread = Effect.fnUntraced(function* (
+  workspaceRoot = checkoutPath,
+  projectId = ProjectId.make("project:code"),
+  threadId = ThreadId.make("thread:code"),
+  sequence = 1,
+  options: {
+    readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+    readonly worktreePath?: string;
+  } = {},
+) {
   const at = DateTime.formatIso(now);
   yield* (yield* ProjectStore.ProjectStoreV2).apply({
     aggregateKind: "project",
     aggregateId: projectId,
     occurredAt: at,
-    sequence: 1,
-    eventId: EventId.make("event:project"),
+    sequence,
+    eventId: EventId.make(`event:${projectId}`),
     commandId: null,
     causationEventId: null,
     correlationId: null,
@@ -220,15 +257,23 @@ const seedThread = Effect.gen(function* () {
     payload: {
       projectId,
       title: "Code",
-      workspaceRoot: checkoutPath,
+      workspaceRoot,
       defaultModelSelection: null,
       scripts: [],
+      ...(options.trackedFolders && { trackedFolders: options.trackedFolders }),
       createdAt: at,
       updatedAt: at,
     },
   });
   yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
-    threadCreatedEvent("event:thread", makeThread(threadId, now, { projectId, title: "Code" })),
+    threadCreatedEvent(
+      `event:${threadId}`,
+      makeThread(threadId, now, {
+        projectId,
+        title: "Code",
+        ...(options.worktreePath && { worktreePath: options.worktreePath }),
+      }),
+    ),
   );
 });
 
@@ -240,6 +285,10 @@ interface Selected {
   readonly enabled?: boolean;
   readonly tool?: boolean;
   readonly held?: HeldStart;
+  /** Runs the host's own repository and checkout checks around this worker. */
+  readonly worker?: QueryProjectWorker;
+  readonly workspaceRoot?: string;
+  readonly seed?: Parameters<typeof seedThread>[4];
 }
 
 const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
@@ -251,7 +300,9 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
         T3CODE_PROJECT_CODE_PLUGIN: selected.configured ?? pluginId,
       }),
   });
-  const base = Layer.effectDiscard(seedThread).pipe(
+  const base = Layer.effectDiscard(
+    seedThread(selected.workspaceRoot, undefined, undefined, undefined, selected.seed),
+  ).pipe(
     Layer.provideMerge(
       McpToolkitSupport.makeMcpTestBaseLayer({
         environmentDescriptor: {
@@ -281,10 +332,25 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
     Layer.provideMerge(WorkspacePaths.layer),
     Layer.provideMerge(base),
   );
-  const features = FeatureRuntime.layerFromSelection(
+  const selection = FeatureRuntime.layerFromSelection(
     { format: 1, plugins: [{ enabled: selected.enabled ?? true, release: plugin.release }] },
     plugin.load,
   );
+  const { worker } = selected;
+  const features = worker
+    ? selection.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(FeatureProjectWorkers.FeatureProjectWorkers, {
+              register: () => Effect.succeed(worker),
+              statuses: () => [],
+            }),
+            FeatureProjectRepositories.layer,
+            FeatureCheckoutIdentity.layer,
+          ),
+        ),
+      )
+    : selection;
   const { projectWorker, beforeThreadDispatch } = selected;
   const runtime =
     projectWorker || beforeThreadDispatch
@@ -314,9 +380,19 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
     query: { operation: "search" as const, text },
   });
 
-  const mcp = (text: string, scopes: ReadonlyArray<AuthEnvironmentScope> = bothScopes) =>
+  const mcp = (
+    text: string,
+    scopes: ReadonlyArray<AuthEnvironmentScope> = bothScopes,
+    args: Record<string, unknown> = {},
+  ) =>
     Context.get(context, McpServer.McpServer)
-      .callTool({ name: "t3_project_code_query", arguments: input(text) })
+      .callTool({
+        name: "t3_project_code_query",
+        // A client leaves an undefined argument out.
+        arguments: Object.fromEntries(
+          Object.entries({ ...input(text), ...args }).filter(([, value]) => value !== undefined),
+        ),
+      })
       .pipe(
         Effect.map(({ content }) =>
           content.map((part) => (part.type === "text" ? part.text : "")).join(""),
@@ -353,6 +429,7 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
   const ws = Effect.fnUntraced(function* (
     text: string,
     scopes: ReadonlyArray<AuthEnvironmentScope> = bothScopes,
+    target: { readonly threadId?: ThreadId | undefined } = {},
   ) {
     const session = {
       sessionId: AuthSessionId.make("session:code"),
@@ -372,7 +449,7 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
         ).pipe(Layer.provide(Layer.succeedContext(context))),
       ),
     );
-    return yield* client[WS_METHODS.projectCodeQuery](input(text));
+    return yield* client[WS_METHODS.projectCodeQuery]({ ...input(text), ...target });
   });
   return {
     mcp,
@@ -381,6 +458,7 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
     started: plugin.started,
     answerSlow: plugin.answerSlow,
     runtime: Context.get(context, FeatureRuntime.FeatureRuntime),
+    context,
   };
 });
 
@@ -626,3 +704,217 @@ it.effect.each(["draft", "thread"] as const)(
       });
     }).pipe(Effect.scoped),
 );
+
+describe("a project folder that only holds repositories", () => {
+  const ids = (text: string) =>
+    Object.fromEntries(
+      [...text.matchAll(/^- (.+): ([a-f0-9]{64}\.[a-f0-9]{64})$/gm)].map(([, name, id]) => [
+        name!,
+        id!,
+      ]),
+    );
+  /** `alpha` and `beta` sit in the folder, `sibling` is registered from outside it. */
+  const folder = Effect.fnUntraced(function* (inTask = false) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcs = yield* VcsProcess.VcsProcess;
+    const tmp = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-code-repository-" }),
+    );
+    const root = path.join(tmp, "workspace");
+    const taskRoot = path.join(tmp, "tasks", "one");
+    const taskProject = path.join(taskRoot, "workspace");
+    const sibling = path.join(tmp, "elsewhere", "sibling");
+    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+      vcs.run({
+        operation: "test.codeRepository",
+        command: "git",
+        cwd,
+        args: ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args],
+      });
+    for (const cwd of [
+      ...["alpha", "beta", "theirs"].map((name) => path.join(root, name)),
+      sibling,
+    ]) {
+      yield* fs.makeDirectory(cwd, { recursive: true });
+      yield* git(cwd, "init", "--template=", "-b", "main");
+    }
+    const theirs = ProjectId.make("project:theirs");
+    const reads: Array<string> = [];
+    const code = yield* setup({
+      workspaceRoot: root,
+      seed: {
+        trackedFolders: [{ path: sibling, name: "sibling" }],
+        ...(inTask && { worktreePath: taskProject }),
+      },
+      worker: (project, worktreePath, workerId, resourceId, _input, repositoryRoot) =>
+        Effect.sync(() => {
+          expect([workerId, resourceId]).toEqual(["project", "engine"]);
+          const read =
+            repositoryRoot ??
+            worktreePath ??
+            (project === theirs ? path.join(root, "theirs") : root);
+          reads.push(read);
+          return { ...answer(1), checkoutPath: read } as unknown as Schema.Json;
+        }),
+    });
+    const theirThread = ThreadId.make("thread:theirs");
+    yield* seedThread(path.join(root, "theirs"), theirs, theirThread, 2).pipe(
+      Effect.provide(code.context),
+    );
+    const checkouts: Record<string, string> = {
+      alpha: path.join(root, "alpha"),
+      beta: path.join(root, "beta"),
+      sibling,
+    };
+    if (inTask) {
+      yield* fs.makeDirectory(taskProject, { recursive: true });
+      const repositories = [];
+      for (const [name, worktreePath] of [
+        ["alpha", path.join(taskProject, "alpha")],
+        ["sibling", path.join(taskRoot, "sibling")],
+      ] as const) {
+        const repositoryPath = checkouts[name]!;
+        yield* git(repositoryPath, "commit", "--allow-empty", "-m", "initial");
+        yield* git(repositoryPath, "worktree", "add", "-b", "task", worktreePath);
+        repositories.push({ repositoryPath, worktreePath, name });
+      }
+      yield* Context.get(code.context, TaskFolderStore.TaskFolderStore).put({
+        root: taskRoot,
+        projectId,
+        projectRoot: root,
+        anchor: path.dirname(taskRoot),
+        projectPath: taskProject,
+        projectIsWorktree: false,
+        repositories,
+      });
+    }
+    const query = (args: Record<string, unknown>, text = "checkout") =>
+      code.mcp(text, bothScopes, args);
+    return { checkouts, code, query, reads, root, taskRoot, theirs, theirThread, tmp };
+  });
+  const layer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
+
+  it.live.each([
+    ["project", undefined],
+    ["thread", threadId],
+  ] as const)("asks which repository a %s query means, then reads only that one", ([owner, id]) =>
+    Effect.gen(function* () {
+      const { checkouts, code, query, reads, tmp } = yield* folder();
+      const ambiguous = yield* query({ threadId: id });
+      expect(JSON.parse(ambiguous).code).toBe("invalid_request");
+      const { message } = JSON.parse(ambiguous);
+      expect(message).toContain(`The ${owner} folder is not a Git repository`);
+      const listed = ids(message);
+      expect(Object.keys(listed).toSorted()).toEqual(["alpha", "beta", "sibling"]);
+      expect(message).not.toContain(tmp);
+      // The app cannot send an id, so its users read which repositories to open instead.
+      const shown = yield* Effect.flip(code.ws("checkout", bothScopes, { threadId: id }));
+      expect(shown).toMatchObject({
+        _tag: "analysis-failed",
+        settingsProblem: expect.stringMatching(/not a Git repository.*alpha.*beta/),
+      });
+      expect(JSON.stringify(shown)).not.toContain(tmp);
+      // Neither the plugin nor its worker ever hears about a folder that is no checkout.
+      expect(yield* Deferred.isDone(code.started)).toBe(false);
+      expect(reads).toEqual([]);
+
+      for (const [name, checkout] of Object.entries(checkouts)) {
+        const result = yield* query({ threadId: id, repositoryId: listed[name] });
+        expect(JSON.parse(result).checkoutPath).toBe(checkout);
+      }
+      expect(reads).toEqual(Object.values(checkouts));
+      const outside = {
+        operation: "symbols",
+        filePath: "../beta/index.ts",
+      };
+      expect(yield* query({ threadId: id, repositoryId: listed.alpha, query: outside })).toContain(
+        "outside the registered project checkout",
+      );
+      expect(reads).toHaveLength(3);
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  );
+
+  it.live("reads nothing for a path or an id from another project or scope", () =>
+    Effect.gen(function* () {
+      const { checkouts, code, query, reads, theirs, theirThread } = yield* folder();
+      const message = (text: string): string => JSON.parse(text).message;
+      const project = ids(message(yield* query({ threadId: undefined })));
+      const thread = ids(message(yield* query({})));
+      const foreign = ids(
+        message(yield* query({ projectId: theirs, threadId: undefined, repositoryId: "unknown" })),
+      );
+      const [foreignId] = Object.values(foreign);
+      expect(foreignId).toBeDefined();
+      // Withholding other projects' repositories only ever takes away from what plugins may read.
+      const repositories = Option.getOrThrow(
+        Context.getOption(code.context, FeatureProjectRepositories.FeatureProjectRepositories),
+      );
+      const granted = (projectFolder: boolean) =>
+        repositories
+          .threadRepositories({
+            scope: { environmentId, projectId, threadId },
+            threadCheckoutOnly: false,
+            projectFolder,
+          })
+          .pipe(Effect.map((rows) => rows.map(({ id }) => id)));
+      const wide = yield* granted(false);
+      const narrow = yield* granted(true);
+      expect(wide).toEqual(expect.arrayContaining(narrow));
+      expect(narrow.toSorted()).toEqual(Object.values(thread).toSorted());
+      for (const args of [
+        { threadId: undefined, repositoryId: checkouts.alpha },
+        { threadId: undefined, repositoryId: "alpha" },
+        { threadId: undefined, repositoryId: foreignId },
+        { threadId: undefined, repositoryId: thread.alpha },
+        { repositoryId: project.alpha },
+        { repositoryId: foreignId },
+      ]) {
+        const refused = yield* query(args);
+        expect(refused).toContain("Nothing was queried");
+        expect(Object.keys(ids(message(refused))).toSorted()).toEqual(["alpha", "beta", "sibling"]);
+      }
+      // A thread of another project never lends its own scope.
+      const mismatch = yield* query({ threadId: theirThread, repositoryId: project.alpha });
+      expect(JSON.parse(mismatch).code).not.toBeUndefined();
+      expect(ids(message(mismatch))).toEqual({});
+      expect(reads).toEqual([]);
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  );
+
+  it.live("reads a task's own worktrees, never the checkouts they came from", () =>
+    Effect.gen(function* () {
+      const { query, reads, taskRoot } = yield* folder(true);
+      const { message } = JSON.parse(yield* query({}));
+      expect(message).toContain("The thread folder is not a Git repository");
+      // The task never included beta, so its original checkout is not offered instead.
+      const listed = ids(message);
+      expect(Object.keys(listed).toSorted()).toEqual(["alpha", "sibling"]);
+      const worktrees = {
+        alpha: `${taskRoot}/workspace/alpha`,
+        sibling: `${taskRoot}/sibling`,
+      };
+      for (const [name, worktree] of Object.entries(worktrees)) {
+        const result = yield* query({ repositoryId: listed[name] });
+        expect(JSON.parse(result).checkoutPath).toBe(worktree);
+      }
+      expect(reads).toEqual(Object.values(worktrees));
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  );
+
+  it.live("keeps the default checkout for a project that is one repository", () =>
+    Effect.gen(function* () {
+      const { query, reads, root, theirs, theirThread } = yield* folder();
+      const own = `${root}/theirs`;
+      for (const id of [undefined, theirThread]) {
+        const result = yield* query({ projectId: theirs, threadId: id });
+        expect(JSON.parse(result).checkoutPath).toBe(own);
+      }
+      expect(reads).toEqual([own, own]);
+      // Its own failure is not mistaken for an ambiguous folder.
+      expect(yield* query({ projectId: theirs, threadId: theirThread }, "broken")).toContain(
+        "failed to answer",
+      );
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  );
+});

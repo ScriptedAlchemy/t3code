@@ -33,7 +33,7 @@ export interface ThreadWorkerQueryInput extends WorkerDiagnostics {
   readonly workspaceRoot: string;
   readonly worktreePath: string | null;
   /** Fails unless the project and thread rows still name the checkout this invocation admitted. */
-  readonly verifyScope: Effect.Effect<void, PluginOperationError>;
+  readonly verifyScope: Effect.Effect<void, PluginOperationError | FeatureServiceError>;
   readonly checkouts: CheckoutIdentity.FeatureCheckoutIdentity["Service"];
   readonly repositories: ProjectRepositories.FeatureProjectRepositories["Service"];
 }
