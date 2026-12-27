@@ -16,12 +16,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Digest from "effect/crypto/Digest";
 
@@ -70,6 +72,8 @@ const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 const encoder = new TextEncoder();
 const STAGE_WRITE_BYTES = 1 << 20;
 const isResourceError = Schema.is(FeatureResourceError);
+const resourceError = (cause: unknown) =>
+  isResourceError(cause) ? cause : new FeatureResourceError({ code: "internal" });
 const invalidInput = () => new FeatureResourceError({ code: "invalid-input" });
 const integrity = () => new FeatureResourceError({ code: "integrity" });
 
@@ -281,145 +285,169 @@ const make = Effect.gen(function* () {
     return resources;
   });
 
-  const prepare = Effect.fn("FeatureWorkerResources.prepare")(
-    function* (
-      release: FeaturePluginIdentity,
-      declaration: FeatureProjectWorkerDeclaration,
-      resourceRoot: string,
-    ) {
-      const incompatible = () => new FeatureResourceError({ code: "incompatible" });
-      yield* Effect.try({
-        try: () => validateFeatureProjectWorkerDeclaration(declaration),
-        catch: incompatible,
-      });
-      const localIds = new Set<string>();
-      const selected = new Map<string, FeatureProjectWorkerResource>();
-      for (const entry of declaration.resources ?? []) {
-        localIds.add(entry.localId);
-        if (
-          !entry.platforms.some((target) => target === platform) ||
-          !entry.architectures.some((target) => target === architecture)
-        ) {
-          continue;
-        }
-        if (
-          selected.has(entry.localId) ||
-          (platform === "win32" && entry.kind === "native-worker")
-        ) {
-          return yield* incompatible();
-        }
-        selected.set(entry.localId, entry);
+  const prepare = Effect.fn("FeatureWorkerResources.prepare")(function* (
+    release: FeaturePluginIdentity,
+    declaration: FeatureProjectWorkerDeclaration,
+    resourceRoot: string,
+  ) {
+    const incompatible = () => new FeatureResourceError({ code: "incompatible" });
+    yield* Effect.try({
+      try: () => validateFeatureProjectWorkerDeclaration(declaration),
+      catch: incompatible,
+    });
+    const localIds = new Set<string>();
+    const selected = new Map<string, FeatureProjectWorkerResource>();
+    for (const entry of declaration.resources ?? []) {
+      localIds.add(entry.localId);
+      if (
+        !entry.platforms.some((target) => target === platform) ||
+        !entry.architectures.some((target) => target === architecture)
+      ) {
+        continue;
       }
-      if (selected.size !== localIds.size) return yield* incompatible();
-      const stageScope = yield* Scope.fork(yield* Effect.scope);
-      const resources = yield* stageResources(
-        resourceRoot,
-        release,
-        declaration.localId,
-        selected,
-      ).pipe(
-        Scope.provide(stageScope),
-        Effect.onError((cause) => Scope.close(stageScope, Exit.failCause(cause))),
+      if (selected.has(entry.localId) || (platform === "win32" && entry.kind === "native-worker")) {
+        return yield* incompatible();
+      }
+      selected.set(entry.localId, entry);
+    }
+    if (selected.size !== localIds.size) return yield* incompatible();
+    const stageScope = yield* Scope.fork(yield* Effect.scope);
+    const stages = yield* Scope.fork(stageScope);
+    // Closes before `stages`, so a restage stops writing before its files are removed.
+    const restages = yield* Scope.fork(stageScope);
+    const temporaryDirectory = yield* WorkerStaging.TemporaryDirectory;
+    const stage = Effect.gen(function* () {
+      const scope = yield* Scope.fork(stages);
+      return yield* stageResources(resourceRoot, release, declaration.localId, selected).pipe(
+        Scope.provide(scope),
+        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
       );
-      return {
-        bind: (worker, isCurrent, owner, verify = Effect.void) => {
-          const current = () =>
-            owner.state._tag !== "Closed" && stageScope.state._tag !== "Closed" && isCurrent();
-          let active = 0;
-          const open = (localId: string, input: Json, followup?: Stream.Stream<string>) =>
-            Stream.unwrap(
-              Effect.gen(function* () {
-                if (!current()) return yield* new FeatureResourceError({ code: "stale" });
-                const resource = resources.get(localId);
-                if (
-                  resource === undefined ||
-                  resource.declaration.kind === "data" ||
-                  resource.declaration.protocol !==
-                    (followup === undefined ? undefined : "query-v1")
-                ) {
-                  return yield* new FeatureResourceError({ code: "unavailable" });
-                }
-                const { maxInputBytes, maxFrameBytes, kind } = resource.declaration;
-                const value = yield* decodeInput(input).pipe(Effect.mapError(invalidInput));
-                const encoded = yield* encodeInput(value).pipe(Effect.mapError(invalidInput));
-                if (encoder.encode(encoded).length > maxInputBytes) return yield* invalidInput();
-                yield* verify;
-                if (!current()) return yield* new FeatureResourceError({ code: "stale" });
-                const { environmentId, projectId, title, workspaceRoot, archived } = worker.project;
-                const envelope = yield* encodeEnvelope({
-                  format: 1,
-                  project: { environmentId, projectId, title, workspaceRoot, archived },
-                  workerId: worker.workerId,
-                  generation: worker.generation,
-                  cache: worker.cache,
-                  input: value,
-                }).pipe(Effect.mapError(invalidInput));
-                const stdin = envelope + "\n";
-                if (encoder.encode(stdin).length > maxInputBytes + 16_384)
-                  return yield* invalidInput();
-                yield* Effect.acquireRelease(
-                  Effect.suspend(() => {
-                    if (!current()) return Effect.fail(new FeatureResourceError({ code: "stale" }));
-                    if (active >= 2)
-                      return Effect.fail(new FeatureResourceError({ code: "unavailable" }));
-                    active += 1;
-                    return Effect.void;
-                  }),
-                  () =>
-                    Effect.sync(() => {
-                      active -= 1;
-                    }),
-                );
-                const output = processes.open(
-                  {
-                    command: kind === "node-worker" ? node.command : resource.path,
-                    args: kind === "node-worker" ? [...node.args, resource.path] : [],
-                    cwd: workspaceRoot,
-                    env: {
-                      ...(kind === "node-worker" ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
-                      ...(platform === "win32" && environment.SystemRoot !== undefined
-                        ? { SystemRoot: environment.SystemRoot }
-                        : {}),
-                    },
-                    stdin,
-                    ...(followup === undefined ? {} : { followup }),
-                  },
-                  owner,
-                );
-                return frames(output, maxFrameBytes).pipe(
-                  Stream.mapEffect((value) =>
-                    current()
-                      ? Effect.succeed(value)
-                      : Effect.fail(new FeatureResourceError({ code: "stale" })),
-                  ),
-                );
-              }),
-            );
-          return {
-            open: (localId, input) => open(localId, input),
-            openQuery: (localId, lines) => open(localId, null, lines),
-            queryInputLimit: (localId) => {
-              const resource = resources.get(localId)?.declaration;
-              return current() && resource?.protocol === "query-v1"
-                ? resource.maxInputBytes
-                : undefined;
-            },
-            dataPath: Effect.fn("FeatureWorkerResources.dataPath")(function* (localId) {
+    }).pipe(
+      Effect.provideService(WorkerStaging.TemporaryDirectory, temporaryDirectory),
+      Effect.mapError(resourceError),
+    );
+    let resources = yield* stage;
+    const present = Effect.suspend(() =>
+      Effect.forEach(resources.values(), (resource) => fs.exists(resource.path)),
+    ).pipe(
+      Effect.map((found) => found.every(Boolean)),
+      Effect.orElseSucceed(() => true),
+    );
+    const restaging = yield* Semaphore.make(1);
+    const restage = Effect.gen(function* () {
+      if (yield* present) return;
+      yield* Effect.logWarning("Staged plugin worker files are missing; staging them again", {
+        pluginId: release.pluginId,
+        workerId: declaration.localId,
+      });
+      resources = yield* stage;
+    }).pipe(restaging.withPermit);
+    // System cleaners delete old temporary files while the server still runs.
+    const ensureStaged = Effect.gen(function* () {
+      if (yield* present) return;
+      const exit = yield* Effect.forkIn(restage, restages).pipe(Effect.flatMap(Fiber.await));
+      if (stageScope.state._tag === "Closed") {
+        return yield* new FeatureResourceError({ code: "stale" });
+      }
+      yield* exit;
+    });
+    return {
+      bind: (worker, isCurrent, owner, verify = Effect.void) => {
+        const current = () =>
+          owner.state._tag !== "Closed" && stageScope.state._tag !== "Closed" && isCurrent();
+        let active = 0;
+        const open = (localId: string, input: Json, followup?: Stream.Stream<string>) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
               if (!current()) return yield* new FeatureResourceError({ code: "stale" });
               const resource = resources.get(localId);
-              if (resource?.declaration.kind !== "data") {
+              if (
+                resource === undefined ||
+                resource.declaration.kind === "data" ||
+                resource.declaration.protocol !== (followup === undefined ? undefined : "query-v1")
+              ) {
                 return yield* new FeatureResourceError({ code: "unavailable" });
               }
-              return resource.path;
+              const { maxInputBytes, maxFrameBytes, kind } = resource.declaration;
+              const value = yield* decodeInput(input).pipe(Effect.mapError(invalidInput));
+              const encoded = yield* encodeInput(value).pipe(Effect.mapError(invalidInput));
+              if (encoder.encode(encoded).length > maxInputBytes) return yield* invalidInput();
+              yield* ensureStaged;
+              yield* verify;
+              if (!current()) return yield* new FeatureResourceError({ code: "stale" });
+              const { environmentId, projectId, title, workspaceRoot, archived } = worker.project;
+              const envelope = yield* encodeEnvelope({
+                format: 1,
+                project: { environmentId, projectId, title, workspaceRoot, archived },
+                workerId: worker.workerId,
+                generation: worker.generation,
+                cache: worker.cache,
+                input: value,
+              }).pipe(Effect.mapError(invalidInput));
+              const stdin = envelope + "\n";
+              if (encoder.encode(stdin).length > maxInputBytes + 16_384)
+                return yield* invalidInput();
+              yield* Effect.acquireRelease(
+                Effect.suspend(() => {
+                  if (!current()) return Effect.fail(new FeatureResourceError({ code: "stale" }));
+                  if (active >= 2)
+                    return Effect.fail(new FeatureResourceError({ code: "unavailable" }));
+                  active += 1;
+                  return Effect.void;
+                }),
+                () =>
+                  Effect.sync(() => {
+                    active -= 1;
+                  }),
+              );
+              const staged = resources.get(localId)!.path;
+              const output = processes.open(
+                {
+                  command: kind === "node-worker" ? node.command : staged,
+                  args: kind === "node-worker" ? [...node.args, staged] : [],
+                  cwd: workspaceRoot,
+                  env: {
+                    ...(kind === "node-worker" ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+                    ...(platform === "win32" && environment.SystemRoot !== undefined
+                      ? { SystemRoot: environment.SystemRoot }
+                      : {}),
+                  },
+                  stdin,
+                  ...(followup === undefined ? {} : { followup }),
+                },
+                owner,
+              );
+              return frames(output, maxFrameBytes).pipe(
+                Stream.mapEffect((value) =>
+                  current()
+                    ? Effect.succeed(value)
+                    : Effect.fail(new FeatureResourceError({ code: "stale" })),
+                ),
+              );
             }),
-          };
-        },
-      } satisfies PreparedWorkerResources;
-    },
-    Effect.mapError((cause) =>
-      isResourceError(cause) ? cause : new FeatureResourceError({ code: "internal" }),
-    ),
-  );
+          );
+        return {
+          open: (localId, input) => open(localId, input),
+          openQuery: (localId, lines) => open(localId, null, lines),
+          queryInputLimit: (localId) => {
+            const resource = resources.get(localId)?.declaration;
+            return current() && resource?.protocol === "query-v1"
+              ? resource.maxInputBytes
+              : undefined;
+          },
+          dataPath: Effect.fn("FeatureWorkerResources.dataPath")(function* (localId) {
+            if (!current()) return yield* new FeatureResourceError({ code: "stale" });
+            if (resources.get(localId)?.declaration.kind !== "data") {
+              return yield* new FeatureResourceError({ code: "unavailable" });
+            }
+            yield* ensureStaged;
+            if (!current()) return yield* new FeatureResourceError({ code: "stale" });
+            return resources.get(localId)!.path;
+          }),
+        };
+      },
+    } satisfies PreparedWorkerResources;
+  }, Effect.mapError(resourceError));
   return FeatureWorkerResources.of({ prepare });
 });
 
