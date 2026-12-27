@@ -217,10 +217,17 @@ describe("context delivery against the host's project and thread writers", () =>
         const survivor = scopeOf(survivorId);
         const source = yield* threadSource(scope);
         const survivorSource = yield* threadSource(survivor);
+        // The thread cited the same source ids before a move, and for another plugin.
+        const earlier = request(scopeOf(threadId, projectB), "before-move");
+        yield* projectContextTurn(earlier);
+        yield* journal.settle(yield* journal.begin(earlier, plan(source.revision)), "accepted");
         for (const key of ["delivered", "reserved", "after-delete"])
           yield* projectContextTurn(request(scope, key));
         yield* projectContextTurn(request(survivor, "survivor"));
-        const delivered = yield* journal.begin(request(scope, "delivered"), plan(source.revision));
+        const delivered = yield* journal.begin(request(scope, "delivered"), [
+          ...plan(source.revision),
+          ...plan(source.revision).map((entry) => ({ ...entry, pluginId: "example/neighbour" })),
+        ]);
         yield* journal.settle(delivered, "accepted");
         const reserved = yield* journal.begin(request(scope, "reserved"), plan(source.revision));
         const kept = yield* journal.begin(
