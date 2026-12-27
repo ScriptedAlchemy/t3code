@@ -2,7 +2,11 @@ import {
   MAX_CONTEXT_RESTART_ABOVE_TOKENS,
   MIN_CONTEXT_RESTART_ABOVE_TOKENS,
 } from "@t3tools/contracts/settings";
-import { useGT } from "gt-react";
+import {
+  externalHistoryNeedsPlugin,
+  externalHistoryPluginNotice,
+} from "@t3tools/client-runtime/externalHistory";
+import { useGT, useMessages } from "gt-react";
 
 import { ExternalHistoryButton } from "../externalHistory/ExternalHistoryDialog";
 import { Input } from "../ui/input";
@@ -81,15 +85,20 @@ function ContextRestartRow() {
 
 function ExternalHistoryRow() {
   const gt = useGT();
+  const m = useMessages();
   const setting = useSearchableSetting();
   const { connectedEnvironments, scope } = useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
 
+  const missing = connectedEnvironments.filter(({ serverConfig }) =>
+    externalHistoryNeedsPlugin(serverConfig),
+  );
   if (
     isProjectScope ||
-    !connectedEnvironments.some(
-      (environment) => environment.serverConfig?.environment.capabilities.externalHistory === 1,
-    )
+    (missing.length === 0 &&
+      !connectedEnvironments.some(
+        (environment) => environment.serverConfig?.environment.capabilities.externalHistory === 1,
+      ))
   ) {
     return null;
   }
@@ -97,6 +106,11 @@ function ExternalHistoryRow() {
     <SettingsRow
       {...setting("external-history")}
       description={gt`Automatically find and search agent conversations on an environment. Sources stay in place.`}
+      status={
+        missing.length === 0
+          ? null
+          : `${missing.map(({ label }) => label).join(", ")}: ${m(externalHistoryPluginNotice)}`
+      }
       control={
         <div className="flex flex-wrap gap-2">
           {connectedEnvironments.map((environment) => (

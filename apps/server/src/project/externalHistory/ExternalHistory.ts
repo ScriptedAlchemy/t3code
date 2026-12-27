@@ -46,6 +46,7 @@ export class ExternalHistory extends Context.Service<
   }
 >()("t3/project/externalHistory/ExternalHistory") {}
 
+const LABEL_SEPARATOR = " · ";
 const encodeFingerprint = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeIdentity = Schema.encodeSync(
   Schema.fromJsonString(
@@ -82,6 +83,21 @@ function alternateNativeReader(
     list: (input) => fallback(first.list(input), () => second.list(input)),
     items: (input) => fallback(first.items(input), () => second.items(input)),
     readSource: (input) => fallback(first.readSource(input), () => second.readSource(input)),
+  };
+}
+
+/** Local labels end in the store's path, which tells one home from another. Numbers do that here. */
+function withoutPaths(response: Extract<ExternalHistoryResponse, { operation: "sources" }>) {
+  const seen = new Map<string, number>();
+  return {
+    ...response,
+    sources: response.sources.map((source) => {
+      if (source.kind !== "local_transcript") return source;
+      const name = source.label.split(LABEL_SEPARATOR, 1)[0]!;
+      const count = (seen.get(name) ?? 0) + 1;
+      seen.set(name, count);
+      return { ...source, label: count === 1 ? name : `${name} ${count}` };
+    }),
   };
 }
 
@@ -235,7 +251,7 @@ const make = Effect.gen(function* () {
             if (opened._tag === "Failure" && opened.failure.reason === "missing") continue;
             const info: ExternalHistorySource = {
               id,
-              label: `${support.label} · ${canonical.value}`,
+              label: `${support.label}${LABEL_SEPARATOR}${canonical.value}`,
               kind: "local_transcript",
               provider: ProviderDriverKind.make(driver),
               capabilities: { cwdFilter: true, archived: false },
@@ -436,6 +452,15 @@ const make = Effect.gen(function* () {
       nextTextOffset: result.nextTextOffset,
     };
   });
+  features.bindHistory?.((input) =>
+    query(input).pipe(
+      Effect.map((response) =>
+        response.operation === "sources" ? withoutPaths(response) : response,
+      ),
+      // The cause can name the user's files.
+      Effect.mapError(({ reason }) => ({ reason })),
+    ),
+  );
   return { query };
 });
 

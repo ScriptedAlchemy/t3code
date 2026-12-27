@@ -4,6 +4,10 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import {
+  externalHistoryNeedsPlugin,
+  externalHistoryPluginNotice,
+} from "@t3tools/client-runtime/externalHistory";
+import {
   threadPolicyDefaultChoice,
   threadPolicyDefaultRows,
 } from "@t3tools/client-runtime/thread-policy-default";
@@ -664,9 +668,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 {!projectSelected &&
                 selectedTargets.some(
-                  (target) => target.serverConfig.environment.capabilities.externalHistory === 1,
+                  (target) =>
+                    target.serverConfig.environment.capabilities.externalHistory === 1 ||
+                    externalHistoryNeedsPlugin(target.serverConfig),
                 ) ? (
                   <SettingsSection title={gt`LCM: external history`}>
+                    {selectedTargets
+                      .filter((target) => externalHistoryNeedsPlugin(target.serverConfig))
+                      .map((target) => (
+                        <SettingsRow
+                          key={target.environmentId}
+                          icon="exclamationmark.triangle"
+                          label={target.label}
+                          value={m(externalHistoryPluginNotice)}
+                          valuePosition="below"
+                          onPress={() => navigation.navigate("SettingsPlugins")}
+                        />
+                      ))}
                     {selectedTargets
                       .filter(
                         (target) =>

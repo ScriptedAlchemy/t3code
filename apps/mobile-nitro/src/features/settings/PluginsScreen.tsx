@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  externalHistoryNeedsPlugin,
+  externalHistoryPluginNotice,
+} from "@t3tools/client-runtime/externalHistory";
 import { pluginLists } from "@t3tools/client-runtime/pluginCatalog";
 import { pluginStatus } from "@t3tools/client-runtime/pluginCatalog/actions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -121,6 +125,10 @@ function EnvironmentPlugins(props: {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
+  const historyNeedsPlugin = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    externalHistoryNeedsPlugin,
+  );
   const installedTitle = named
     ? m(msg`Installed on ${{ environment: label }}`)
     : m(msg("Installed"));
@@ -166,6 +174,7 @@ function EnvironmentPlugins(props: {
       {catalog.restartRequired ? (
         <RestartSection environmentId={environmentId} label={label} disabled={pending !== null} />
       ) : null}
+      {historyNeedsPlugin ? <Note>{m(externalHistoryPluginNotice)}</Note> : null}
       <GroupedSection separated title={installedTitle}>
         {installed.length === 0 ? (
           <GroupedRow key="empty" title={m(msg("No plugins installed."))} disabled />

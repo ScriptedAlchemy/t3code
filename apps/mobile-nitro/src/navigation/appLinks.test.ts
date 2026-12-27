@@ -44,6 +44,15 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "Environment", environmentId: "env" },
     });
+    expect(parseAppLink("t3code://settings/environments/env/external-history")).toEqual({
+      kind: "settings",
+      screen: {
+        name: "PluginView",
+        environmentId: "env",
+        pluginId: "t3/external-history",
+        screenId: "search",
+      },
+    });
     expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
     expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({
       kind: "workflow-run",

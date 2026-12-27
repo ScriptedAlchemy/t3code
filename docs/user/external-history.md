@@ -1,8 +1,10 @@
 # Search conversations outside T3
 
-In **Settings → Plugins**, select the environment that holds the conversations and [install **External history**](plugins.md#install-a-plugin). Restart that server and reload connected clients. If you previously enabled external history, the server keeps your setting.
+In **Settings → Plugins**, select the environment that holds the conversations and [install **External history**](plugins.md#install-a-plugin). Restart that server and reload connected clients.
 
-Return to **Settings → Plugins**. Under **LCM (lossless context management)**, select the environment name beside **External history**. On mobile, select the environment under **LCM: external history**. Turn on **Allow external history search**. Web, desktop, and mobile search the selected server's sources, including when you connect remotely.
+This search was built in before it became a plugin. If you had turned it on, the server keeps your setting, and Settings tells you to install the plugin.
+
+Return to **Settings → Plugins**. Under **LCM (lossless context management)**, select the environment name beside **External history**. On mobile, select the environment under **LCM: external history**. Turn on **Allow external history search**. Web, desktop, and mobile search the selected server's sources, including when you connect remotely. You can also open **External history** in **Settings → Plugins** and choose **Search external history** on any client. This screen is in English.
 
 External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a ready source, enter text, and search. **Refresh sources** checks for newly available stores.
 

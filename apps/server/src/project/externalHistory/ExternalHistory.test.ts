@@ -139,6 +139,9 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
     settings: { enabled: true } as ExternalHistorySettings,
     registryReads: 0,
     installed: true,
+    pluginQuery: undefined as
+      | Parameters<NonNullable<FeatureRuntime["Service"]["bindHistory"]>>[0]
+      | undefined,
     providerInstances: DEFAULT_SERVER_SETTINGS.providerInstances,
   };
   const fs = yield* FileSystem.FileSystem;
@@ -160,6 +163,9 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
               catalog: [],
               tools: [],
               historySearch: () => (state.installed ? plugin : undefined),
+              bindHistory: (query) => {
+                state.pluginQuery = query;
+              },
             }),
             Layer.succeed(HostProcess.HomeDirectory, home),
             Layer.succeed(HostProcess.Environment, { HOME: home }),
@@ -369,6 +375,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
         .pipe(Effect.flip);
       expect(failure.reason).toBe("disabled");
       expect(state.registryReads).toBe(0);
+    }),
+  );
+
+  it.effect("gives the plugin sources without paths, and failures without their cause", () =>
+    Effect.gen(function* () {
+      const { state, home } = yield* makeFixture();
+      const fs = yield* FileSystem.FileSystem;
+      for (const root of [`${home}/.claude`, `${home}/work`])
+        yield* fs.makeDirectory(`${root}/projects/p`, { recursive: true });
+      state.providerInstances = {
+        [ProviderInstanceId.make("work")]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { homePath: `${home}/work` },
+        },
+      };
+      const query = state.pluginQuery!;
+      const catalog = yield* query({ operation: "sources", catalogVersion: 2 });
+      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
+      expect(catalog.sources.map(({ label }) => label)).toEqual([
+        "Shared Codex",
+        "Claude Code",
+        "Claude Code 2",
+      ]);
+      expect(JSON.stringify(catalog)).not.toContain(home);
+      state.settings = { enabled: false };
+      expect(
+        yield* query({ operation: "search", sourceId: catalog.sources[0]!.id, query: "x" }).pipe(
+          Effect.flip,
+        ),
+      ).toEqual({ reason: "disabled" });
     }),
   );
 
