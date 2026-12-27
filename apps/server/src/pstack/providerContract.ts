@@ -6,16 +6,7 @@ export const PSTACK_PLUGIN_ID = "t3/pstack";
 export const PSTACK_SKILL_PREFIX = "pstack";
 export const PSTACK_LAYOUT_VERSION = 4;
 
-/**
- * What a plugin skill pack operation answers. It only reads its own pack: T3 picks the directory, writes the
- * files, and checks them against the declared hash before publishing.
- */
-export const PSTACK_PROVIDER_OPERATION = { localId: "pstack-pack", version: "1" } as const;
-
 const Size = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-
-/** `null` asks for the index; a number asks for the file bytes from that offset. */
-export const PstackProviderRequest = Schema.Struct({ offset: Schema.NullOr(Size) });
 
 const PstackProviderIndex = Schema.Struct({
   version: Schema.String,
