@@ -51,7 +51,7 @@ const ProviderReleaseMetadata = Schema.Struct({
   preparations: Schema.optionalKey(
     Schema.NonEmptyArray(ProviderPreparationDeclaration).check(Schema.isMaxLength(32)),
   ),
-  /** Usage limit source kinds the Node artifact reads in place of the host's bundled reader. */
+  /** Usage limit source kinds the Node artifact reads. */
   usageLimitSources: Schema.optionalKey(
     Schema.NonEmptyArray(Schema.Literal("cliproxy")).check(Schema.isMaxLength(1)),
   ),
