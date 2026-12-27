@@ -928,7 +928,7 @@ describe("workspace document previews", () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
     const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toContainText("/assets/report.docx?mint=1");
+    await expect.element(preview).toHaveText("/assets/report.docx?mint=1");
     const loaded = within(screen.container).getByTestId("office-preview");
 
     await screen.rerender(documentPreview("mutation-2", "revision-1"));
@@ -941,11 +941,11 @@ describe("workspace document previews", () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
     const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toContainText("/assets/report.docx?mint=1");
+    await expect.element(preview).toHaveText("/assets/report.docx?mint=1");
 
     await screen.rerender(documentPreview("mutation-2", "revision-2"));
 
-    await expect.element(preview).toContainText("/assets/report.docx?mint=2");
+    await expect.element(preview).toHaveText("/assets/report.docx?mint=2");
   });
 });
 

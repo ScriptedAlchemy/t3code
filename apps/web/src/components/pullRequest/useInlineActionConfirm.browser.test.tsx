@@ -36,14 +36,14 @@ it("confirms on the second click and disarms on Escape", async () => {
   const button = screen.getByRole("button");
 
   await asLocator(button).click();
-  await expect.element(button).toContainText("Confirm merge?");
+  await expect.element(button).toHaveText("Confirm merge?");
   expect(pressEscape().defaultPrevented).toBe(true);
-  await expect.element(button).toContainText("Merge");
+  await expect.element(button).toHaveText("Merge");
 
   await asLocator(button).click();
   await clickAgain();
   expect(onConfirm).toHaveBeenCalledTimes(1);
-  await expect.element(button).toContainText("Merge");
+  await expect.element(button).toHaveText("Merge");
 });
 
 it("stops swallowing Escape once the scope changes", async () => {
@@ -52,13 +52,13 @@ it("stops swallowing Escape once the scope changes", async () => {
   const button = screen.getByRole("button");
 
   await asLocator(button).click();
-  await expect.element(button).toContainText("Confirm merge?");
+  await expect.element(button).toHaveText("Confirm merge?");
   await screen.rerender(<MergeButton scopeKey="b" onConfirm={onConfirm} />);
-  await expect.element(button).toContainText("Merge");
+  await expect.element(button).toHaveText("Merge");
   expect(pressEscape().defaultPrevented).toBe(false);
 
   await screen.rerender(<MergeButton scopeKey="a" onConfirm={onConfirm} />);
-  await expect.element(button).toContainText("Merge");
+  await expect.element(button).toHaveText("Merge");
 });
 
 it.each(["merge", "enable-auto-merge"] as const)(

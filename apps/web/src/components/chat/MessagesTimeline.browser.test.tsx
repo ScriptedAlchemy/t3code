@@ -2672,7 +2672,7 @@ it("shows T3 Code's push hooks approval as its own question and another server's
   const other = screen.getByRole("group", { name: "App access approval" });
   await expect
     .element(other.getByLabel("App access request", { exact: true }))
-    .toContainText("Deploy web to production?");
+    .toHaveText("Deploy web to production?");
   await expect.element(other.getByText("t3-code", { exact: true })).toBeVisible();
   expect(
     within(screen.container)
@@ -2888,7 +2888,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   );
   await expect
     .element(screen.getByLabel("Command", { exact: true }))
-    .toContainText("Command approval");
+    .toHaveText("Command approval");
   await screen.rerender(ui({ canOperateThread: false }));
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   await rs.waitFor(() =>

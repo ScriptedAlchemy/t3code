@@ -62,7 +62,7 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
   await expect.element(page.getByRole("menuitemradio", { name: "Supervised" })).toBeFocused();
 
   await pressKeys("{ArrowDown}{Enter}");
-  await expect.element(screen.getByRole("status")).toContainText("auto-accept-edits");
+  await expect.element(screen.getByRole("status")).toHaveText("auto-accept-edits");
   await expect.element(page.getByRole("menuitemradio", { name: "Supervised" })).not.toBeAttached();
   await expect.element(trigger).toBeFocused();
 });

@@ -20,7 +20,7 @@ describe("useSnoozeWakeClock", () => {
       // A bare hook host; nothing here links or navigates.
       router: false,
     });
-    await expect.element(screen.getByRole("status")).toContainText(String(MOUNTED_AT_MS));
+    await expect.element(screen.getByRole("status")).toHaveText(String(MOUNTED_AT_MS));
 
     // The machine resumes after every wake has passed; the first wake's timer fires late.
     const resumedAtMs = MOUNTED_AT_MS + 24 * 60 * 60_000;
@@ -28,6 +28,6 @@ describe("useSnoozeWakeClock", () => {
 
     // The clock lands on the last elapsed wake, so every woken thread has left the shelf.
     const lastWakeMs = MOUNTED_AT_MS + 1 + 39 * 60_000;
-    await expect.element(screen.getByRole("status")).toContainText(String(lastWakeMs));
+    await expect.element(screen.getByRole("status")).toHaveText(String(lastWakeMs));
   });
 });

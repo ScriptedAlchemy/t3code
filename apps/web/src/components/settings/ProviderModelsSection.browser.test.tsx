@@ -83,7 +83,7 @@ it("names the custom model field and links its error for screen readers", async 
   await expect.element(input).not.toHaveAttribute("aria-invalid", "true");
 
   await typeKeys(input, "{Enter}");
-  await expect.element(screen.getByRole("alert")).toContainText("Enter a model ID.");
+  await expect.element(screen.getByRole("alert")).toHaveText("Enter a model ID.");
   await expect.element(input).toHaveAttribute("aria-invalid", "true");
   await expect.element(input).toHaveAccessibleDescription("Enter a model ID.");
 });

@@ -250,7 +250,7 @@ it.each([true])(
           name: canList ? "Project for ACP sessions" : "Project for ACP providers",
         }),
       )
-      .toContainText("Second");
+      .toHaveText("Second");
     await expect
       .element(screen.getByRole("textbox", { name: "google base URL" }))
       .toHaveValue("https://draft.test");
@@ -290,7 +290,7 @@ it.each([true])(
           name: canList ? "Project for ACP sessions" : "Project for ACP providers",
         }),
       )
-      .toContainText("Antigravity");
+      .toHaveText("Antigravity");
     await expect
       .element(screen.getByRole("textbox", { name: "google base URL" }))
       .toHaveValue("https://api.example.test/v1");

@@ -405,6 +405,6 @@ describe("ScheduledTasksSettings", () => {
     await act(() => registry.set(permissions.get(secondaryId)!, true));
     await expect.element(create).toBeEnabled();
     await create.click();
-    await expect.element(page.getByLabel("Runs on")).toContainText("Secondary");
+    await expect.element(page.getByLabel("Runs on")).toHaveText("Secondary");
   });
 });

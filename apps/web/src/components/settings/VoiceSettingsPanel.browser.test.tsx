@@ -372,7 +372,7 @@ it("tests the selected model after download and preserves its transcript across 
           ).toBeNull();
           await asLocator(testModel).click();
           const result = screen.getByRole("status", { name: "Test transcript" });
-          await expect.element(result).toContainText(transcript);
+          await expect.element(result).toHaveText(transcript);
 
           const search = screen.getByRole("searchbox", { name: "Search transcription models" });
           await asLocator(search).fill("no matching model");
@@ -687,13 +687,13 @@ it("records from the first connected microphone in the saved order", async () =>
   const list = screen.getByRole("list", { name: "Microphones, preferred first" });
   await expect.poll(saved).toEqual(["Blue Yeti", "System default", "AirPods Pro"]);
   const row = (index: number) => list.getByRole("listitem").nth(index);
-  await expect.element(row(0)).toContainText("1Blue YetiIn use");
+  await expect.element(row(0)).toHaveText("1Blue YetiIn use");
   expect(await chooseRecordingMicrophone()).toBe("yeti");
 
   devices.mockResolvedValue([airpods]);
   await screen.getByRole("button", { name: "Refresh microphones" }).click();
-  await expect.element(row(0)).toContainText("1Blue YetiNot connected");
-  await expect.element(row(1)).toContainText("2System defaultIn use");
+  await expect.element(row(0)).toHaveText("1Blue YetiNot connected");
+  await expect.element(row(1)).toHaveText("2System defaultIn use");
   expect(await chooseRecordingMicrophone()).toBe("");
 
   await screen.getByRole("button", { name: "Move AirPods Pro up" }).click();

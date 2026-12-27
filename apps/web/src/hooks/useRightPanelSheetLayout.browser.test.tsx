@@ -28,7 +28,7 @@ it("keeps the sheet layout while an element is fullscreen and the viewport grows
   };
   await using screen = await render(<Layout />);
   const output = screen.getByRole("status");
-  await expect.element(output).toContainText("sheet");
+  await expect.element(output).toHaveText("sheet");
 
   await act(() => {
     fullscreenElement = document.body;
@@ -46,5 +46,5 @@ it("keeps the sheet layout while an element is fullscreen and the viewport grows
     fullscreenElement = null;
     document.dispatchEvent(new Event("fullscreenchange"));
   });
-  await expect.element(output).toContainText("inline");
+  await expect.element(output).toHaveText("inline");
 });

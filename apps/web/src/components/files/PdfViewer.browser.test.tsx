@@ -101,7 +101,7 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
     await expect.element(find).toBeFocused();
     await find.fill("quarterly outlook");
-    await expect.element(screen.getByRole("status")).toContainText("1/1");
+    await expect.element(screen.getByRole("status")).toHaveText("1/1");
     await rs.waitFor(() =>
       expect(
         Array.from(region.querySelectorAll(".pdf-find-match"), (span) => span.textContent),
@@ -111,7 +111,7 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
     await find.fill("budget");
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
-    await expect.element(screen.getByRole("status")).toContainText("1/1");
+    await expect.element(screen.getByRole("status")).toHaveText("1/1");
     // Refining the query reuses each page's text from the first search.
     expect(textReads.count).toBe(2);
     const rotated = await rs.waitFor(() => {
@@ -170,14 +170,14 @@ it("uses Shift+Enter to go backward through matching PDF pages", async () => {
     const find = screen.getByRole("searchbox", { name: "Find in PDF" });
     await find.fill("budget");
     const status = screen.getByRole("status");
-    await expect.element(status).toContainText("1/3");
+    await expect.element(status).toHaveText("1/3");
     await pressKeys("{Shift>}{Enter}{/Shift}");
-    await expect.element(status).toContainText("3/3");
+    await expect.element(status).toHaveText("3/3");
     await expect.element(screen.getByText("3 / 3 pages")).toBeVisible();
     await pressKeys("{Enter}");
-    await expect.element(status).toContainText("1/3");
+    await expect.element(status).toHaveText("1/3");
     await pressKeys("{Enter}");
-    await expect.element(status).toContainText("2/3");
+    await expect.element(status).toHaveText("2/3");
   } finally {
     URL.revokeObjectURL(url);
   }
