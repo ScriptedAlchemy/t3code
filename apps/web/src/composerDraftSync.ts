@@ -1,27 +1,13 @@
 import { EnvironmentId, type MessageId } from "@t3tools/contracts/baseSchemas";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { DraftVersion, ShownDraft } from "@t3tools/plugin-api/ui";
 import * as Arr from "effect/Array";
 import * as Hash from "effect/Hash";
 import { create } from "zustand";
 
 import { isComposerInUse } from "./components/chat/composerInUse";
-import {
-  type DraftVersion,
-  nextStep,
-  type ShownDraft,
-  versionToOffer,
-  visibleDraftVersions,
-} from "./composerDraftRules";
-import {
-  draftHistory,
-  isSentMessage,
-  type DraftVersionStorage,
-  markDraftsErased,
-  readDraftVersions,
-  readErasedMarks,
-  removeDraftVersion,
-  saveDraftVersion,
-} from "./composerDraftVersions";
+import { draftHistory } from "./composerDraftHistory";
+import { type DraftVersionStorage, isSentMessage } from "./composerDraftVersions";
 import type {
   PersistedComposerThreadDraftState,
   PersistedDraftThreadState,
@@ -132,14 +118,17 @@ export function createDraftSync(host: {
   let seenMarks = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const readVersions = () => readDraftVersions(storage) as SavedDraftVersion[];
+  const readVersions = () =>
+    draftHistory().readDraftVersions(storage, isSentMessage) as SavedDraftVersion[];
+  const removeVersion = (id: string) =>
+    draftHistory().removeDraftVersion(storage, isSentMessage, id);
   /** The versions this page can show: of the sent messages only those that did not arrive. */
   const visibleIn = (
     versions: ReadonlyArray<SavedDraftVersion>,
     key: string,
     sent = sentVersions(versions),
   ) => {
-    const visible = (draftHistory()?.visibleDraftVersions ?? visibleDraftVersions)(versions, key);
+    const visible = draftHistory().visibleDraftVersions(versions, key);
     if (sent.size === 0) return visible;
     const sends = host.readSends();
     return visible.flatMap((version) => {
@@ -207,7 +196,7 @@ export function createDraftSync(host: {
   ) => {
     const old = versionsOf(content.sent?.deliveries[0].messageId);
     const session = host.readSessions()[key];
-    return saveDraftVersion(storage, {
+    return draftHistory().saveDraftVersion(storage, isSentMessage, {
       draftKey: key,
       content,
       startedAt: options.startedAt,
@@ -295,44 +284,18 @@ export function createDraftSync(host: {
    * Turns content in the shared record, where pages of an older version of the app keep it, into
    * versions. Returns the drafts that have to stay there because they could not be saved.
    */
-  const importOld = (old: Drafts): Drafts => {
-    const kept: Record<string, Content> = {};
-    const sessions = host.readSessions();
-    const provider = draftHistory();
-    if (provider)
-      return provider.importDrafts({
-        storage,
-        isSentMessage,
-        hash: Hash.string,
-        drafts: old,
-        sessions,
-      });
-    for (const [draftKey, content] of Object.entries(old)) {
-      const text = JSON.stringify(content);
-      const id = `old-${Hash.string(draftKey)}-${Hash.string(text)}-${text.length}`;
-      const versions = readVersions();
-      if (versions.some((version) => version.id === id || version.replaces.includes(id))) continue;
-      const session = sessions[draftKey];
-      const after = visibleDraftVersions(versions, draftKey).filter((version) => version.old);
-      try {
-        saveDraftVersion(storage, {
-          id,
-          draftKey,
-          content,
-          old: true,
-          ...(session && { session }),
-          after: after.map((version) => version.id),
-        });
-      } catch {
-        kept[draftKey] = content;
-      }
-    }
-    return kept;
-  };
+  const importOld = (drafts: Drafts): Drafts =>
+    draftHistory().importDrafts({
+      storage,
+      isSentMessage,
+      hash: Hash.string,
+      drafts,
+      sessions: host.readSessions(),
+    });
 
   /** Drops what this page has of drafts that another page erased while this one slept. */
   const forgetErased = () => {
-    const marks = readErasedMarks(storage);
+    const marks = draftHistory().readErasedMarks(storage);
     const erased = [...marks].filter(([scope, mark]) => seenMarks.get(scope) !== mark);
     seenMarks = marks;
     if (erased.length === 0) return;
@@ -347,7 +310,7 @@ export function createDraftSync(host: {
       if (!isErased) continue;
       // Hearing of the removal before the mark, this page may have saved its text again.
       const id = shownDrafts.get(key)?.id;
-      if (id) removeDraftVersion(storage, id);
+      if (id) removeVersion(id);
       host.show(key, undefined);
       shownDrafts.delete(key);
     }
@@ -358,7 +321,7 @@ export function createDraftSync(host: {
     const sent = sentVersions(versions);
     const offered: Record<string, SavedDraftVersion> = {};
     for (const [key, own] of Object.entries(byDraft(versions))) {
-      const version = (draftHistory()?.versionToOffer ?? versionToOffer)(
+      const version = draftHistory().versionToOffer(
         visibleIn(own, key, sent),
         shownDrafts.get(key)?.id,
         Date.now(),
@@ -414,7 +377,7 @@ export function createDraftSync(host: {
     ])) {
       const content = contents[key];
       const visible = visibleIn(versionsByDraft[key] ?? [], key, sent);
-      const step = (draftHistory()?.nextStep ?? nextStep)({
+      const step = draftHistory().nextStep({
         shown: shownDrafts.get(key) ?? { id: null },
         content,
         visible,
@@ -428,7 +391,7 @@ export function createDraftSync(host: {
           setShown(key, { id: null, startedAt: Date.now(), ...shownDrafts.get(key) });
         }
       } else if (step.type === "remove") {
-        for (const id of replacedIn(key)) removeDraftVersion(storage, id);
+        for (const id of replacedIn(key)) removeVersion(id);
         setNothingShown(key);
       } else if (step.type === "show") {
         if (isInUse && key !== sending) later();
@@ -448,7 +411,7 @@ export function createDraftSync(host: {
   /** Removes a sent message that arrived or needs nothing more, for every page. */
   const settleSent = (id: MessageId) => {
     try {
-      for (const version of versionsOf(id)) removeDraftVersion(storage, version.id);
+      for (const version of versionsOf(id)) removeVersion(version.id);
     } catch {
       // Then it is asked about again.
     }
@@ -477,7 +440,7 @@ export function createDraftSync(host: {
       shownDrafts.clear();
       knownSent.clear();
       try {
-        seenMarks = readErasedMarks(storage);
+        seenMarks = draftHistory().readErasedMarks(storage);
         const kept = importOld(loaded);
         for (const key of Object.keys(loaded)) if (!kept[key]) host.show(key, undefined);
         const own = JSON.parse(sessionStorage.getItem(SHOWN_VERSIONS_KEY) ?? "{}") as object;
@@ -513,7 +476,7 @@ export function createDraftSync(host: {
         knownSent.set(id, write(key, content, replaced).id);
       } catch {
         knownSent.delete(id);
-        for (const each of replaced) removeDraftVersion(storage, each);
+        for (const each of replaced) removeVersion(each);
       }
       nextIds.delete(key);
       setNothingShown(key);
@@ -556,11 +519,11 @@ export function createDraftSync(host: {
               (session?.environmentId === environmentId ||
                 host.belongsToEnvironment(draftKey, environmentId))),
         );
-        for (const { id } of erased) removeDraftVersion(storage, id);
+        for (const { id } of erased) removeVersion(id);
         for (const key of [...keys, ...keysOf(erased)]) shownDrafts.delete(key);
         const scopes = environmentId ? [environmentScope(environmentId)] : keys;
-        for (const scope of new Set(scopes)) markDraftsErased(storage, scope);
-        seenMarks = readErasedMarks(storage);
+        for (const scope of new Set(scopes)) draftHistory().markDraftsErased(storage, scope);
+        seenMarks = draftHistory().readErasedMarks(storage);
       } catch {
         // Nothing is saved there either.
       }
@@ -592,7 +555,7 @@ export function createDraftSync(host: {
       return null;
     },
     discard: (key: string, id: string) => {
-      if (visibleOf(key).some((version) => version.id === id)) removeDraftVersion(storage, id);
+      if (visibleOf(key).some((version) => version.id === id)) removeVersion(id);
       sync();
     },
     /** Whether a version other than those shown here has this uploaded file. */

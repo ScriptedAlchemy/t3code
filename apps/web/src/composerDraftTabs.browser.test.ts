@@ -4,7 +4,8 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 import { closeDraftTabs, duplicateDraftTab, type DraftTab, openDraftTab } from "../test/draftTab";
 import { visibleDraftVersions } from "./composerDraftRules";
-import { readDraftVersions } from "./composerDraftVersions";
+import { draftHistory } from "./composerDraftHistory";
+import { isSentMessage } from "./composerDraftVersions";
 
 // Real tabs of one browser, each with the real draft store. Only sending is stood in for.
 const threadRef = {
@@ -17,7 +18,7 @@ const open = () => openDraftTab(threadRef);
 /** The texts a user can still reach, whatever tabs are open, once the writes of `tabs` are here. */
 const saved = async (...tabs: ReadonlyArray<DraftTab>) => {
   await Promise.all(tabs.map((tab) => tab.writesArrived()));
-  return visibleDraftVersions(readDraftVersions(localStorage), key)
+  return visibleDraftVersions(draftHistory().readDraftVersions(localStorage, isSentMessage), key)
     .map(({ content }) => (content as { prompt: string }).prompt)
     .toSorted();
 };
@@ -51,7 +52,7 @@ describe("two real tabs", () => {
     expect([await a.offered(), await b.offered()]).toEqual([null, null]);
     expect(await saved(a, b)).toEqual(["Fix the build and the tests"]);
     // Nothing of the earlier saves is left behind.
-    expect(readDraftVersions(localStorage)).toHaveLength(1);
+    expect(draftHistory().readDraftVersions(localStorage, isSentMessage)).toHaveLength(1);
   });
 
   it("keep both texts when both type, and each tab its own after a reload", async () => {

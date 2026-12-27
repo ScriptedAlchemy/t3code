@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { type ComponentProps, useState } from "react";
 
+import { useDraftHistory } from "../../composerDraftHistory";
 import {
   removeRewindCopy,
   type RewindCopy,
@@ -18,7 +19,6 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { useUiCompositionValue } from "../../federation/uiComposition";
 import { HeldMessage } from "./HeldMessage";
 
 /** Text that is in no composer: to use, or to discard after a question. */
@@ -115,13 +115,10 @@ export function RewindCopyCard(props: {
 }) {
   const { copy, onPutBack } = props;
   const gt = useGT();
-  const provider = useUiCompositionValue((state) => state.draftHistory);
+  const history = useDraftHistory();
   const discard = (item: RewindCopy) => removeRewindCopy(item.commandId);
   const error = () => gt`The message could not be discarded. Try again.`;
-  const actions = provider?.rewindActions(copy, onPutBack, discard, error) ?? {
-    onUse: onPutBack && (() => onPutBack(copy)),
-    onDiscard: () => discard(copy).then(() => null, error),
-  };
+  const actions = history.rewindActions(copy, onPutBack, discard, error);
   return (
     <KeptMessageCard
       title={gt`Message from a rewind`}
@@ -139,18 +136,10 @@ export function RewindCopyCards(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onPutBack: (copy: RewindCopy) => Promise<string | null>;
 }) {
-  const { environmentId, threadId } = props.threadRef;
   const copies = useRewindCopies();
   const inHand = useRewindCopyStore((state) => state.inHand);
-  const provider = useUiCompositionValue((state) => state.draftHistory);
-  const shown =
-    provider?.rewindCards(copies, inHand, props.threadRef) ??
-    copies.filter(
-      (copy) =>
-        copy.environmentId === environmentId &&
-        copy.threadId === threadId &&
-        !inHand.has(copy.commandId),
-    );
+  const history = useDraftHistory();
+  const shown = history.rewindCards(copies, inHand, props.threadRef);
   if (shown.length === 0) return null;
   return (
     <div className="mb-2 flex max-h-[60vh] flex-col gap-2 overflow-y-auto">

@@ -141,12 +141,13 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
+import { draftHistory } from "./composerDraftHistory";
 import { createDraftSync, type SavedDraftVersion, useDraftVersionStore } from "./composerDraftSync";
 import {
   type DraftVersionStorage,
   isDraftVersionStorageKey,
+  isSentMessage,
   newId,
-  readDraftVersions,
   type SendDelivery,
   SentMessage,
 } from "./composerDraftVersions";
@@ -218,9 +219,9 @@ export function readStoredComposerDrafts(): ReadonlyArray<
 > {
   return [
     ...Object.values(readStoredComposerDraftState()?.draftsByThreadKey ?? {}),
-    ...readDraftVersions(composerDraftBaseStorage as DraftVersionStorage).map(
-      ({ content }) => content as Pick<PersistedComposerThreadDraftState, "files">,
-    ),
+    ...draftHistory()
+      .readDraftVersions(composerDraftBaseStorage as DraftVersionStorage, isSentMessage)
+      .map(({ content }) => content as Pick<PersistedComposerThreadDraftState, "files">),
   ];
 }
 

@@ -1,11 +1,10 @@
 import { describe, expect, it } from "@rstest/core";
+import type { DraftVersion, ShownDraft } from "@t3tools/plugin-api/ui";
 
 import {
-  type DraftVersion,
   lineOf,
   nextStep,
   replacedBy,
-  type ShownDraft,
   versionToOffer,
   versionToOpen,
   visibleDraftVersions,

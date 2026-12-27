@@ -41,7 +41,7 @@ import type { BrowserSurfaceProps } from "./browser.ts";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { ExtensionSettingValue } from "@t3tools/contracts/settings";
 import type { ComposerDraftHistory } from "./uiDrafts.ts";
-export type { ComposerDraftHistory } from "./uiDrafts.ts";
+export type { ComposerDraftHistory, DraftStep, DraftVersion, ShownDraft } from "./uiDrafts.ts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import type { SidebarCollectionContribution } from "./uiCollections.ts";
 import type { UiCommandContribution } from "./uiCommands.ts";
