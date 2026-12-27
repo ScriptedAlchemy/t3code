@@ -39,6 +39,7 @@ export {
   type OpenCode2UnreadableStart,
   type OpenCode2UnreadableTerminal,
 };
+import { readFeatureRoutes } from "./featureRoute.ts";
 import { readServerUsageLimits } from "./usageLimits.ts";
 
 /** OpenCode 2 accepts only HTTP Basic auth, always with this user name. */
@@ -279,6 +280,13 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
             client,
             usageLimits: (directory) =>
               readServerUsageLimits(directory).pipe(
+                Effect.provideService(
+                  HttpClient.HttpClient,
+                  HttpClient.mapRequest(authenticated, HttpClientRequest.prependUrl(baseUrl)),
+                ),
+              ),
+            featureRoutes: (directory, environment) =>
+              readFeatureRoutes(directory, environment).pipe(
                 Effect.provideService(
                   HttpClient.HttpClient,
                   HttpClient.mapRequest(authenticated, HttpClientRequest.prependUrl(baseUrl)),

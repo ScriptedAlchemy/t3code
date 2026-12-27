@@ -238,6 +238,7 @@ export const layerTransport = ({
   account = Effect.succeed("fixture@example.invalid"),
   replaced = () => false,
   route,
+  routes,
   kind = "openaiCompatible",
   featureInstructions,
   onHttpBody = () => {},
@@ -255,6 +256,7 @@ export const layerTransport = ({
   /** Swaps in a new live instance with the same ID, as a restart or account switch does. */
   readonly replaced?: () => boolean;
   readonly route?: { readonly endpoint: string; readonly credential: string };
+  readonly routes?: ProviderInstance["textGeneration"]["featureGenerationRoutes"];
   readonly kind?: "openaiCompatible" | "anthropic";
   readonly featureInstructions?: string;
   readonly onHttpBody?: (body: string) => void;
@@ -300,6 +302,7 @@ export const layerTransport = ({
       ...TextGenerationOperations.fromRunner("fixture", () => Effect.die("Unexpected fallback")),
       generateFeature: native,
       ...(route && { featureGenerationRoute: Redacted.make(JSON.stringify(route)) }),
+      ...(routes && { featureGenerationRoutes: routes }),
     },
   };
   const replacement = { ...instance };

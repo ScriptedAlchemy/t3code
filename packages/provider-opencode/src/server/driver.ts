@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import { OpenCodeSettings } from "../settings.ts";
@@ -15,6 +16,7 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -69,6 +71,7 @@ import {
   type ProbedOpenCode,
 } from "./versionProbe.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
+import type { FeatureRoute } from "./v2/featureRoute.ts";
 import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
 import {
@@ -93,6 +96,8 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
+
+const isTextGenerationError = Schema.is(TextGenerationError);
 
 const DRIVER_KIND = ProviderDriverKind.make("opencode");
 
@@ -585,7 +590,55 @@ export const OpenCodeDriver: ProviderDriver<
       environment: processEnv,
     });
     const ownsServer = effectiveConfig.serverUrl.trim().length === 0;
-    const textGeneration = selectOpenCodeRuntimeTextGeneration(
+    // No cause: a decode failure can quote a key from OpenCode's config.
+    const featureError = (error: unknown) =>
+      isTextGenerationError(error)
+        ? error
+        : new TextGenerationError({
+            operation: "generateFeature",
+            detail: "OpenCode could not report its model routes.",
+          });
+    const readFeatureRoutes = (connection: OpenCode2Server.OpenCode2Connection) =>
+      connection
+        .featureRoutes(host.paths.cwd, connection.environment)
+        .pipe(Effect.timeout(resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv)));
+    const featureGeneration: Pick<
+      ProviderTextGenerationRuntime,
+      "featureGenerationRoutes" | "generateFeature"
+    > = {
+      featureGenerationRoutes: byOpenCodeRuntime(runtimeProbe.get, {
+        v1: Effect.succeed(new Map<string, FeatureRoute>()),
+        v2: openCode2Server.withConnection(readFeatureRoutes),
+      }).pipe(
+        Effect.map(
+          (routes) => new Map(Array.from(routes, ([slug, { identity }]) => [slug, identity])),
+        ),
+        Effect.mapError(featureError),
+      ),
+      // Holding the connection keeps the server up while the host rechecks its routes.
+      generateFeature: (input) =>
+        openCode2Server
+          .withConnection((connection) =>
+            Effect.gen(function* () {
+              const { generateFeature } = yield* loadProviderModule(
+                () => import("./v2/featureGeneration.ts"),
+              );
+              const route = (yield* readFeatureRoutes(connection)).get(input.modelSelection.model);
+              if (
+                route === undefined ||
+                input.route === undefined ||
+                Redacted.value(route.identity) !== Redacted.value(input.route)
+              )
+                return yield* new TextGenerationError({
+                  operation: "generateFeature",
+                  detail: "The OpenCode model's route changed. Choose the model again.",
+                });
+              return yield* generateFeature(route, input);
+            }),
+          )
+          .pipe(Effect.mapError(featureError)),
+    };
+    const commonTextGeneration = selectOpenCodeRuntimeTextGeneration(
       resolveRuntime,
       yield* makeLazyProviderTextGeneration({
         supportsInvestigation: false,
@@ -619,6 +672,11 @@ export const OpenCodeDriver: ProviderDriver<
         ),
       }),
     );
+    const textGeneration: ProviderTextGenerationRuntime = {
+      ...commonTextGeneration,
+      // An external server's environment, and so its key, is not T3's to read.
+      ...(ownsServer ? featureGeneration : {}),
+    };
 
     // Reads OpenCode's auth.json and credential table for the Go key.
     const legacyUsageLimits = withUsageAccess(

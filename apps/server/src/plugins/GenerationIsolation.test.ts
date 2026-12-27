@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -873,6 +874,41 @@ it.effect.each(["configuration", "unidentified account"] as const)(
     }).pipe(Effect.scoped, Effect.provide(transport));
   },
 );
+
+it.effect.each([
+  { name: "sends to the consented route", during: "first", sent: ["first"] },
+  { name: "refuses a route that changed during the call", during: "second", sent: [] },
+  { name: "refuses a route that disappeared during the call", during: undefined, sent: [] },
+])("a provider with changing model routes $name", ({ during, sent: expected }) => {
+  const sent: Array<string | undefined> = [];
+  let current: string | undefined = "first";
+  const transport = layerTransport({
+    account: Effect.undefined,
+    routes: Effect.sync(
+      () => new Map(current ? [[PROVIDER_CHOICE.model, Redacted.make(current)]] : []),
+    ),
+    native: ({ beforeDispatch, route }) =>
+      Effect.suspend(() => {
+        current = during;
+        return beforeDispatch;
+      }).pipe(
+        Effect.map(() => {
+          sent.push(route && Redacted.value(route));
+          return { answer: "ok" };
+        }),
+      ),
+  });
+  return Effect.gen(function* () {
+    const { generation } = yield* bindTransport();
+    const [modelSelection] = yield* generation.provider!.models;
+    assert.isDefined(modelSelection);
+    yield* generation
+      .provider!.generate({ ...providerRequest, modelSelection })
+      .pipe(Effect.ignore);
+    assert.deepEqual(sent, expected);
+    assert.lengthOf(yield* generation.provider!.models, during === undefined ? 0 : 1);
+  }).pipe(Effect.scoped, Effect.provide(transport));
+});
 
 it.effect("keeps consent across restart only for the same pinned route and credential", () =>
   Effect.gen(function* () {
