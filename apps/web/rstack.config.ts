@@ -45,6 +45,7 @@ const unitProject = defineInlineProject({
   testEnvironment: "node",
   env: { ...sharedTest.env, ...publicEnv },
   retry: sharedTest.retry,
+  clearMocks: sharedTest.clearMocks,
   include: ["src/**/*.test.{ts,tsx}"],
   exclude: [...TEST_EXCLUDE, "src/**/*.browser.test.{ts,tsx}"],
   hookTimeout: 15_000,
