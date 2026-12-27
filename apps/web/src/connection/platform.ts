@@ -31,10 +31,10 @@ import {
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
+  type DesktopSshEnvironmentTarget,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts/ipc";
 import { LanDiscoveryService } from "@t3tools/contracts/lanDiscovery";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ssh";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

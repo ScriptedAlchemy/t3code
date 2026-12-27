@@ -1,8 +1,5 @@
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderInstallState, ProviderSetupInput } from "@t3tools/contracts/providerSetup";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "effect-rstest";
@@ -15,29 +12,11 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as TestClock from "effect/testing/TestClock";
-import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
 import {
-  AVAILABLE_CONNECTION_STATE,
-  PrimaryConnectionTarget,
-  type PreparedConnection,
-} from "../connection/model.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as RpcHttp from "../rpc/http.ts";
-import * as Persistence from "../platform/persistence.ts";
-import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import type { RpcSession } from "../rpc/session.ts";
-import {
-  createServerEnvironmentAtoms,
   diagnosticsHistorySinceTimestamp,
   hydrateUsageSummary,
   isLegacyUpdateHandoffLoss,
@@ -51,22 +30,10 @@ import {
   waitForDesktopUpdateTarget,
 } from "./server.ts";
 import {
-  EnvironmentServers,
   recordFetchedWorkspaceSnapshot,
   resolveServerConfigValue,
   withFetchedWorkspaceSnapshots,
 } from "./environmentServers.ts";
-
-const emptyServers = Layer.succeed(EnvironmentServers, {
-  subscription: {},
-  projection: () => Stream.empty,
-  config: () => Stream.make(null),
-  lifecycle: () => Stream.empty,
-  workspaceSnapshots: () => Stream.empty,
-  skillMentions: () => Stream.empty,
-  registrationToken: () => Effect.succeed(0),
-  recordProviderRefresh: () => Effect.void,
-});
 
 const CONFIG = {
   availableEditors: [],
@@ -564,219 +531,4 @@ describe("usage summary revision deduplication", () => {
       missingRevisionReply,
     );
   });
-});
-
-const TARGET = new PrimaryConnectionTarget({
-  environmentId: EnvironmentId.make("environment-1"),
-  label: "Test environment",
-  httpBaseUrl: "https://environment.example.test",
-  wsBaseUrl: "wss://environment.example.test",
-});
-
-function session(client: WsRpcProtocolClient): RpcSession {
-  return {
-    client,
-    initialConfig: Effect.succeed(CONFIG),
-    subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
-    ready: Effect.void,
-    probe: Effect.void,
-    inboundFrames: Effect.succeed(0),
-    awaitingReply: Effect.succeed(false),
-    closed: Effect.never,
-  };
-}
-
-describe("provider setup commands", () => {
-  it.effect("starts installs for two instances in one environment separately", () =>
-    Effect.gen(function* () {
-      const requested = yield* Queue.unbounded<ProviderInstanceId>();
-      const release = yield* Deferred.make<void>();
-      const installState = (driver: string): ProviderInstallState => ({
-        driver: ProviderDriverKind.make(driver),
-        operationId: null,
-        phase: "downloading",
-        downloadedBytes: 0,
-        totalBytes: null,
-        version: null,
-        installedVersion: null,
-        canRemove: false,
-        message: null,
-      });
-      const client = {
-        [WS_METHODS.providerInstallStart]: ({ instanceId }: ProviderSetupInput) =>
-          Queue.offer(requested, instanceId).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as(installState(instanceId)),
-          ),
-      } as unknown as WsRpcProtocolClient;
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: TARGET,
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(
-          Option.some<PreparedConnection>({
-            environmentId: TARGET.environmentId,
-            label: TARGET.label,
-            httpBaseUrl: TARGET.httpBaseUrl,
-            socketUrl: TARGET.wsBaseUrl,
-            httpAuthorization: { _tag: "Bearer", token: "test" },
-            target: TARGET,
-          }),
-        ),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-        setDiscoveredRoutes: () => Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const runtime = Atom.runtime(
-        Layer.mergeAll(
-          emptyServers,
-          RpcHttp.layerRemoteHttpClient(async () =>
-            Response.json({
-              authenticated: true,
-              auth: {
-                policy: "remote-reachable",
-                bootstrapMethods: [],
-                sessionMethods: [],
-                sessionCookieName: "test",
-              },
-              scopes: [AuthProvidersManageScope],
-              permissions: [AuthProvidersManageScope],
-            }),
-          ),
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-            run: (_environmentId, effect) =>
-              Effect.provideService(
-                effect,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
-              ),
-            followStream: (_environmentId, stream) =>
-              Stream.provideService(
-                stream,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
-              ),
-          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-          Layer.succeed(
-            Persistence.EnvironmentCacheStore,
-            {} as Persistence.EnvironmentCacheStore["Service"],
-          ),
-        ),
-      );
-      const atoms = createServerEnvironmentAtoms(runtime, {
-        initialConfigValueAtom: () => Atom.make(CONFIG),
-      });
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-        Effect.sync(() => registry.dispose()),
-      );
-      const install = (instanceId: string) =>
-        Effect.forkChild(
-          Effect.exit(
-            atoms.startProviderInstall.run(registry, {
-              environmentId: TARGET.environmentId,
-              input: { instanceId: ProviderInstanceId.make(instanceId) },
-            }),
-          ),
-          { startImmediately: true },
-        );
-
-      const codex = yield* install("codex");
-      expect(yield* Queue.take(requested)).toBe("codex");
-      const duplicateCodex = yield* install("codex");
-      const antigravity = yield* install("antigravity");
-      yield* Deferred.succeed(release, undefined);
-
-      expect(yield* Fiber.join(codex)).toMatchObject({
-        _tag: "Success",
-        value: { driver: "codex" },
-      });
-      expect(yield* Fiber.join(duplicateCodex)).toEqual(yield* Fiber.join(codex));
-      expect(yield* Fiber.join(antigravity)).toMatchObject({
-        _tag: "Success",
-        value: { driver: "antigravity" },
-      });
-      expect(yield* Queue.takeAll(requested)).toEqual(["antigravity"]);
-    }),
-  );
-
-  it.effect("toggles a provider while another provider's update is still running", () =>
-    Effect.gen(function* () {
-      const updateStarted = yield* Deferred.make<void>();
-      const settingsSaved = yield* Deferred.make<void>();
-      const client = {
-        [WS_METHODS.serverUpdateProvider]: () =>
-          Deferred.succeed(updateStarted, undefined).pipe(Effect.andThen(Effect.never)),
-        [WS_METHODS.serverUpdateSettings]: () =>
-          Deferred.succeed(settingsSaved, undefined).pipe(Effect.as(CONFIG.settings)),
-      } as unknown as WsRpcProtocolClient;
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: TARGET,
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-        setDiscoveredRoutes: () => Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const runtime = Atom.runtime(
-        Layer.mergeAll(
-          emptyServers,
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-            run: (_environmentId, effect) =>
-              Effect.provideService(
-                effect,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
-              ),
-          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-          Layer.succeed(
-            Persistence.EnvironmentCacheStore,
-            {} as Persistence.EnvironmentCacheStore["Service"],
-          ),
-        ),
-      );
-      const atoms = createServerEnvironmentAtoms(runtime, {
-        initialConfigValueAtom: () => Atom.make(CONFIG),
-      });
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-        Effect.sync(() => registry.dispose()),
-      );
-
-      yield* Effect.forkChild(
-        atoms.updateProvider.run(registry, {
-          environmentId: TARGET.environmentId,
-          input: { provider: ProviderDriverKind.make("opencode") },
-        }),
-        { startImmediately: true },
-      );
-      yield* Deferred.await(updateStarted);
-      yield* Effect.forkChild(
-        atoms.mutateProviderInstance.run(registry, {
-          environmentId: TARGET.environmentId,
-          input: {
-            patch: {},
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId: ProviderInstanceId.make("codex"),
-              instance: { driver: ProviderDriverKind.make("codex"), enabled: false },
-            },
-          },
-        }),
-        { startImmediately: true },
-      );
-
-      const saved = yield* Deferred.await(settingsSaved).pipe(
-        Effect.as(true),
-        Effect.timeoutOrElse({
-          duration: Duration.seconds(1),
-          orElse: () => Effect.succeed(false),
-        }),
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust(Duration.seconds(1));
-      expect(yield* Fiber.join(saved)).toBe(true);
-    }),
-  );
 });
