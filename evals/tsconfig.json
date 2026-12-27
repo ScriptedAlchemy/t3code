@@ -1,6 +1,9 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
+    // thread-search imports client code, which Metro bundles.
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },
