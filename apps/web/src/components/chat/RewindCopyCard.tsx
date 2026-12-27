@@ -1,4 +1,3 @@
-import { draftHistory } from "../../composerDraftVersions";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { type ComponentProps, useState } from "react";
@@ -19,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { useUiCompositionValue } from "../../federation/uiComposition";
 import { HeldMessage } from "./HeldMessage";
 
 /** Text that is in no composer: to use, or to discard after a question. */
@@ -115,18 +115,20 @@ export function RewindCopyCard(props: {
 }) {
   const { copy, onPutBack } = props;
   const gt = useGT();
+  const provider = useUiCompositionValue((state) => state.draftHistory);
+  const discard = (item: RewindCopy) => removeRewindCopy(item.commandId);
+  const error = () => gt`The message could not be discarded. Try again.`;
+  const actions = provider?.rewindActions(copy, onPutBack, discard, error) ?? {
+    onUse: onPutBack && (() => onPutBack(copy)),
+    onDiscard: () => discard(copy).then(() => null, error),
+  };
   return (
     <KeptMessageCard
       title={gt`Message from a rewind`}
       note={gt`This message did not return to the composer. The rewind may still finish, so this copy stays until you put it back or discard it.`}
       message={{ createdBy: "user", ...copy.message }}
       useLabel={gt`Put back in composer`}
-      {...draftHistory().rewindActions(
-        copy,
-        onPutBack,
-        (item) => removeRewindCopy(item.commandId),
-        () => gt`The message could not be discarded. Try again.`,
-      )}
+      {...actions}
       question={gt`This may be the only copy, and the rewind may still finish.`}
     />
   );
@@ -137,9 +139,18 @@ export function RewindCopyCards(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onPutBack: (copy: RewindCopy) => Promise<string | null>;
 }) {
+  const { environmentId, threadId } = props.threadRef;
   const copies = useRewindCopies();
   const inHand = useRewindCopyStore((state) => state.inHand);
-  const shown = draftHistory().rewindCards(copies, inHand, props.threadRef);
+  const provider = useUiCompositionValue((state) => state.draftHistory);
+  const shown =
+    provider?.rewindCards(copies, inHand, props.threadRef) ??
+    copies.filter(
+      (copy) =>
+        copy.environmentId === environmentId &&
+        copy.threadId === threadId &&
+        !inHand.has(copy.commandId),
+    );
   if (shown.length === 0) return null;
   return (
     <div className="mb-2 flex max-h-[60vh] flex-col gap-2 overflow-y-auto">

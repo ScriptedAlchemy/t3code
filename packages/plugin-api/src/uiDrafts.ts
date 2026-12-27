@@ -42,7 +42,7 @@ export type DraftStep<V> =
     };
 type DraftVersionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 /** The active provider must read and write the existing v1 records. Older tabs and the
- * offline provider may use the same storage concurrently. Each decision is synchronous
+ * host may use the same storage concurrently. Each decision is synchronous
  * except for delivery reconciliation and IndexedDB transactions. */
 export interface ComposerDraftHistory {
   readDraftVersions(
@@ -81,6 +81,16 @@ export interface ComposerDraftHistory {
     shownId: string | null | undefined,
     now: number,
   ): V | undefined;
+  importDrafts<Content>(input: {
+    readonly storage: DraftVersionStorage;
+    readonly isSentMessage: (value: unknown) => boolean;
+    readonly hash: (value: string) => number;
+    readonly drafts: Readonly<Record<string, Content>>;
+    readonly sessions: Readonly<Record<string, unknown>>;
+  }): Readonly<Record<string, Content>>;
+  /** Release through the same provider even when selection changes during a send. */
+  beginSend(id: string): () => void;
+  sendingEnds(id: string, signal: AbortSignal): Promise<void>;
   recoverSend(input: {
     readonly signal: AbortSignal;
     readonly wait: () => Promise<void>;

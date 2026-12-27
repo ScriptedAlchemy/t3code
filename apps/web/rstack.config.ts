@@ -56,10 +56,8 @@ const unitProject = defineInlineProject({
     "../../packages/shared/src/testing/gitEnv.ts",
   ],
   plugins: [pluginReact(), pluginQueryImports(), pluginViteQueryImports()],
-  // Node cannot load the asset imports or strip TypeScript from a dependency.
-  output: {
-    bundleDependencies: ["heic-to", "@fontsource-variable/inter", "@t3tools/plugin-saved-drafts"],
-  },
+  // Node would load these as-is: a `?url` import and a stylesheet.
+  output: { bundleDependencies: ["heic-to", "@fontsource-variable/inter"] },
   resolve: { alias: { "gt-react$": "gt-react/testing" } },
 });
 
