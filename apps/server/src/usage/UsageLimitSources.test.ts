@@ -1014,6 +1014,83 @@ describe("installed hub readers", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("the host turns a plugin's provider replies into the usual limit windows", () =>
+    Effect.gen(function* () {
+      const checkedAt = "2026-01-01T00:00:00.000Z";
+      const claims = yield* claimsOf(
+        { format: 1, plugins: [{ enabled: true, release: hubPlugin }] },
+        () =>
+          Promise.resolve(
+            remoteModule({
+              kind: "cliproxy",
+              make: (host) =>
+                Effect.succeed({
+                  read: () =>
+                    Effect.succeed({
+                      accounts: [
+                        {
+                          id: "claude.json",
+                          driver: ProviderDriverKind.make("claudeAgent"),
+                          usageLimits: host.claudeLimits({
+                            checkedAt,
+                            rateLimits: {
+                              five_hour: { utilization: 10, resets_at: null },
+                              seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
+                              model_scoped: [
+                                { display_name: "Fable", utilization: 80, resets_at: null },
+                              ],
+                            },
+                          }),
+                        },
+                        {
+                          id: "codex.json",
+                          driver: ProviderDriverKind.make("codex"),
+                          usageLimits: host.codexLimits({
+                            checkedAt,
+                            planType: "pro",
+                            primary: null,
+                            secondary: {
+                              usedPercent: 78,
+                              resetsAt: 4070908800,
+                              windowDurationMins: 10080,
+                            },
+                          }),
+                        },
+                        {
+                          id: "refused.json",
+                          driver: ProviderDriverKind.make("codex"),
+                          usageLimits: host.unreadableUsageLimits({
+                            checkedAt,
+                            message: "refused",
+                          }),
+                        },
+                      ],
+                      unreadProviders: [],
+                    }),
+                }),
+            }),
+          ),
+      );
+      const snapshot = (yield* withSources(
+        claims,
+        "https://hub.test",
+        unusedHttp,
+        (sources) => sources.current,
+      ))[0];
+      expect(snapshot?.error).toBeUndefined();
+      const [claude, codex, refused] = snapshot!.accounts.map((account) => account.usageLimits);
+      expect(claude!.windows.map((window) => [window.id, window.usedPercent])).toEqual([
+        ["five_hour", 10],
+        ["seven_day", 50],
+        ["seven_day_fable", 80],
+      ]);
+      expect(codex!.windows).toMatchObject([
+        { id: "secondary", usedPercent: 78, resetsAt: "2099-01-01T00:00:00.000Z" },
+      ]);
+      expect(refused!.unavailable).toEqual({ reason: "probeFailed", message: "refused" });
+    }).pipe(Effect.scoped),
+  );
+
   it.live("unavailable, disabled, held and absent plugins cannot read or redeem", () =>
     Effect.gen(function* () {
       const hub = yield* startHub;
