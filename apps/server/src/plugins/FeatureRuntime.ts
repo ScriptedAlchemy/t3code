@@ -22,6 +22,7 @@ import {
   type PluginSubscriptionFrame,
   type PluginOperationResult,
   type PluginOperationScope,
+  type PluginEnvironmentScope,
   type PluginProjectScope,
   type ServerFeaturePlugin,
 } from "@t3tools/contracts/plugins";
@@ -43,6 +44,7 @@ import {
   isHostedFeatureRelease,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
+  uiContributionId,
 } from "@t3tools/plugin-api/feature-release";
 import {
   FeatureCompanion,
@@ -376,6 +378,19 @@ function featureTitle({ contributions }: FeaturePluginRelease): { readonly title
   return titled && "title" in titled ? { title: titled.title } : {};
 }
 
+/** Settings fields a client can draw without the page's own code. */
+function declaredSettingsPages({
+  pluginId,
+  contributions,
+}: FeaturePluginRelease): Pick<ServerFeaturePlugin, "settingsPages"> {
+  const settingsPages = contributions.flatMap((page) =>
+    page.kind === "settings.page" && page.fields?.length
+      ? [{ id: uiContributionId(pluginId, page.localId), title: page.title, fields: page.fields }]
+      : [],
+  );
+  return settingsPages.length > 0 ? { settingsPages } : {};
+}
+
 type StartPhase = NonNullable<ServerFeaturePlugin["startup"]>["phase"];
 
 interface PluginStart {
@@ -571,6 +586,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     operations: Object.freeze(
       release.operations.map((operation) => Object.freeze({ ...operation })),
     ),
+    ...declaredSettingsPages(release),
+    ...(release.screens && { screens: release.screens }),
     ...(release.domains?.some((domain) =>
       domain.tasks.some((task) => task.resourceClass === "generation"),
     ) && { usesModels: true }),
@@ -1099,6 +1116,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       const {
         threadKinds: _threadKinds,
         usesModels: _usesModels,
+        settingsPages: _settingsPages,
+        screens: _screens,
         ...identity
       } = advertise(release);
       yield* list({ ...identity, operations: Object.freeze([]), available: false });
@@ -1456,6 +1475,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       (!tool ||
         peer ||
         requestScope.type === "project" ||
+        requestScope.type === "environment" ||
         !native ||
         native.request.threadId !== requestScope.threadId ||
         native.sessionId !== principal.sessionId ||
@@ -1467,9 +1487,8 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         !(yield* native.isCurrent))
     )
       return yield* failure("forbidden");
-    // A thread scope never reaches a project handler, and a project scope never names a thread.
-    if (operation.scope !== (requestScope.type === "project" ? "project" : "thread"))
-      return yield* failure("invalid-scope");
+    // Each scope reaches only handlers that declared it, so none sees an ID it did not ask for.
+    if (operation.scope !== (requestScope.type ?? "thread")) return yield* failure("invalid-scope");
     let workerReplyTooLarge = false;
     const onWorkerReply = (tooLarge: boolean) => {
       workerReplyTooLarge = tooLarge;
@@ -1709,6 +1728,41 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         Effect.scoped,
         // The erased registry also holds thread handlers. Drop ambient services so a project
         // handler cannot reach a FeatureInvocation or any other host capability.
+        Effect.updateContext<never, never>(hostTracingContext),
+        Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
+      );
+      const encoded = yield* encodeResult(value);
+      yield* verifyDelivery;
+      return { requestId: request.requestId, value: encoded };
+    });
+
+    const environmentExecution = Effect.fn("FeatureRuntime.environmentExecution")(function* (
+      environmentScope: PluginEnvironmentScope,
+    ) {
+      if (environmentScope.environmentId !== environmentId) return yield* failure("invalid-scope");
+      // A linked environment or a delegating parent was granted one thread, never the environment.
+      if (peer || descendant) return yield* failure("forbidden");
+      const verifyDelivery = Effect.suspend(() =>
+        isCurrent() ? Effect.void : Effect.fail(failure("unavailable")),
+      );
+      const decoded = yield* operation
+        .decode(request.input)
+        .pipe(Effect.mapError(() => failure("invalid-input")));
+      yield* verifyDelivery;
+      const handle = operation.handle as (
+        input: unknown,
+      ) => Effect.Effect<unknown, unknown, FeatureOperationServices<"environment">>;
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
+      const value = yield* Effect.suspend(() => handle(decoded)).pipe(
+        Effect.mapError((cause) => new FeatureHandlerError({ cause })),
+        Effect.provideService(FeatureServiceInvocation, {
+          scope: Object.freeze({ type: "environment" as const, environmentId }),
+          principal: Object.freeze({ sessionId: principal.sessionId }),
+          pluginId: request.pluginId,
+          consumerPluginId: request.pluginId,
+        }),
+        Effect.scoped,
+        // As for a project handler: no ambient thread, project or host capability.
         Effect.updateContext<never, never>(hostTracingContext),
         Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
       );
@@ -2118,7 +2172,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
     const execute = (
       requestScope.type === "project"
         ? projectExecution(requestScope)
-        : threadExecution(requestScope)
+        : requestScope.type === "environment"
+          ? environmentExecution(requestScope)
+          : threadExecution(requestScope)
     ).pipe(
       Effect.scoped,
       Effect.timeoutOrElse({

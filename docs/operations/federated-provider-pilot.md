@@ -1054,15 +1054,44 @@ The first command writes a tarball and `SHA256SUMS`. The second extracts the tar
 
 The author checks the hash and extracts the tarball with `tar -xzf`. `npm install` drops the links it needs. For a plain directory instead of a tarball, use `node scripts/export-feature-sdk.ts "$OUTPUT/feature-sdk"`. Make a new export when the host API, runtime versions, patches or target platform change.
 
+## Environment operations and host-drawn screens
+
+An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope and nothing else: no project storage, evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, and linked environments and delegated reads cannot, so return only what any of this environment's clients may see. Commands stay in a project or a thread, so an environment operation has no receipts and must not change anything.
+
+Phones cannot load a plugin's web code, and a desktop has only the web code of the plugins on its own machine. T3 therefore draws two things itself on web, desktop, `apps/mobile` and `apps/mobile-nitro`:
+
+- The `fields` of a `settings.page`. Web and desktop show the page's own component where it is loaded.
+- The release's `screens`. Each names an environment or project operation defined with `defineFeatureScreenOperation`. T3 sends it `{ screenId, parameters }` and draws the sections it returns.
+
+```ts
+export const readArchive = defineFeatureScreenOperation({
+  localId: "read-archive",
+  version: "1",
+  scope: "environment",
+});
+
+// In the format 29 release, beside the declared operation:
+screens: [
+  { localId: "search", title: "Search the archive", operationId: "read-archive" },
+  { localId: "note", title: "Archived note", operationId: "read-archive", linkOnly: true },
+],
+```
+
+A `link` opens another screen with its parameters. A `submit` reads the same screen again with every input's value, under its own parameters. Parameters come from the client, so check them. Fail with `{ message }` to tell the user why a screen cannot open. A view must fit the 64 KB operation limit, so page long text, as [the example](../../examples/plugin-thread-context/src/archiveServer.ts) does. [Screen contract](../../packages/contracts/src/pluginScreens.ts)
+
+Hosts that predate `screens` or the environment scope refuse the whole release. Older clients leave out a plugin whose operations use a scope they do not know.
+
+Build the example with `vp run --filter @t3tools/plugin-thread-context build:archive`.
+
 ## Native mobile UI releases
 
-The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases.
+The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases, so use [host-drawn screens](#environment-operations-and-host-drawn-screens) for anything both apps need.
 
 Selected releases use `@t3tools/plugin-api/native`, which has no DOM imports. Before fetching an artifact, the host checks the exact API, React, React Native, Effect and installed Expo `runtimeVersion`, the platform and the installed capabilities. A remote must share the host's SDK and runtime objects, so it cannot bundle its own React or Effect. Adding a native module still requires a new binary; an artifact cannot extend the compiled capability set.
 
 Selected pages appear in Settings and, when declared, in the thread composer's Extensions menu. The host owns page and sheet navigation, Back, deep links (`extensions/<plugin>/<page>`), bounded route parameters and restoring the last page on launch. A missing or incompatible release shows an unavailable view and keeps the saved route. A page can insert text or a relative workspace-file token into the draft of the thread it was opened from. It cannot send a turn. Draft edits, scope changes, release removal and closing the page revoke that ability; new-thread and queued-edit drafts do not offer the menu.
 
-The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies. The fixture shows no server read by default. To exercise the bridge, build its remote with `EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and add `--server-read` to its selection command. That variant takes the Thread Context example's identity and gains a **Read server thread context** action, so run the server with that example's Node release from [Install a paired release](#install-a-paired-release). Opened from a thread's composer, the action shows the project and thread titles. Settings and project pages without a thread cannot read.
+The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project can only read environment operations, and a thread page can only narrow to its own project or environment. Closing the route cancels reads; a connection or server generation change discards outstanding replies. The fixture shows no server read by default. To exercise the bridge, build its remote with `EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and add `--server-read` to its selection command. That variant takes the Thread Context example's identity and gains a **Read server thread context** action, so run the server with that example's Node release from [Install a paired release](#install-a-paired-release). Opened from a thread's composer, the action shows the project and thread titles. Settings and project pages without a thread cannot read.
 
 To prove that bridge in the real app, build the Node release and run the device check against a disposable booted device with a freshly installed dev client. It starts its own server, reads from threads in two projects, then stops the server and expects the open page to report `unavailable`.
 

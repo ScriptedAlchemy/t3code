@@ -166,6 +166,29 @@ describe("format 29 feature declarations", () => {
     expect(() => decodeTool({ ...command, linkedEnvironments: true })).toThrow();
   });
 
+  it("admits environment reads and the screens they fill, without a thread", () => {
+    const operation = { ...release.operations[0]!, scope: "environment" } as const;
+    const screen = { localId: "search", title: "Search", operationId: operation.localId };
+    const declares = {
+      ...release,
+      format: 29,
+      operations: [operation],
+      screens: [screen],
+    };
+    expect(decode(declares)).toEqual(selection(declares));
+    expect(() => decode({ ...release, format: 28, operations: [operation] })).toThrow(
+      "Environment operations require manifest format 29",
+    );
+    expect(() => decode({ ...declares, screens: [screen, screen] })).toThrow("more than once");
+    for (const operations of [release.operations, [{ ...operation, localId: "other" }]])
+      expect(() => decode({ ...declares, operations })).toThrow(
+        "requires a declared environment or project operation",
+      );
+    expect(() =>
+      decode({ ...declares, tools: [{ ...readTool, operationId: operation.localId }] }),
+    ).toThrow("cannot read previews, descendants or linked");
+  });
+
   it("retains the selected Node implementations and rejects missing or mismatched exports", () => {
     const collection = {
       localId: "notes",

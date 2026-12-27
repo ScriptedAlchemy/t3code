@@ -183,11 +183,13 @@ export const describeFeatureTools = (
                   ),
                   input: Schema.toEncoded(binding.input),
                 })
-              : Schema.Struct({
-                  projectId: Schema.optionalKey(ProjectId),
-                  threadId: Schema.optionalKey(ThreadId),
-                  input: Schema.toEncoded(binding.input),
-                }),
+              : binding.scope === "environment"
+                ? Schema.Struct({ input: Schema.toEncoded(binding.input) })
+                : Schema.Struct({
+                    projectId: Schema.optionalKey(ProjectId),
+                    threadId: Schema.optionalKey(ThreadId),
+                    input: Schema.toEncoded(binding.input),
+                  }),
       success:
         binding.declaration.access === "command"
           ? Schema.Struct({
@@ -338,8 +340,8 @@ export const make = (
     );
     return {};
   });
-  /** McpToolAccess has already held a thread's agent to its own project and refused linked callers. */
-  const invokeProjectTool = Effect.fn("FeatureMcpTool.invokeProject")(function* (
+  /** `invoke` refused linked callers, and McpToolAccess held a thread's agent to its own project. */
+  const invokeThreadlessTool = Effect.fn("FeatureMcpTool.invokeThreadless")(function* (
     binding: FeatureToolBinding,
     invocation: McpInvocationContext.McpInvocationScope,
     sessionId: string,
@@ -349,8 +351,11 @@ export const make = (
       readonly commandId?: CommandId;
     },
   ) {
-    const projectId = input.projectId ?? (yield* readCaller()).caller?.projectId;
-    if (projectId === undefined)
+    const inProject = binding.scope === "project";
+    const projectId = inProject
+      ? (input.projectId ?? (yield* readCaller()).caller?.projectId)
+      : undefined;
+    if (inProject && projectId === undefined)
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message: "Specify projectId when calling a project tool outside a T3 thread.",
@@ -362,7 +367,7 @@ export const make = (
     const target = {
       name: binding.name,
       environmentId: invocation.environmentId,
-      projectId,
+      ...(projectId !== undefined && { projectId }),
       requestId,
       input: input.input,
     };
@@ -457,8 +462,8 @@ export const make = (
               Effect.ensuring(bound.close),
             );
         }
-        if (binding.scope === "project")
-          return yield* invokeProjectTool(binding, invocation, sessionId, input);
+        if (binding.scope !== "thread")
+          return yield* invokeThreadlessTool(binding, invocation, sessionId, input);
         const threadId = input.threadId ?? invocation.thread?.threadId;
         if (threadId === undefined)
           return yield* new OrchestratorMcpFailure({

@@ -276,6 +276,43 @@ describe("feature operation client", () => {
     }),
   );
 
+  it.effect("sends an environment operation that names no project or thread", () =>
+    Effect.gen(function* () {
+      const requests: PluginOperationInput[] = [];
+      const environmentOperation = defineFeatureOperation({ ...operation, scope: "environment" });
+      const current = session(
+        (request) => {
+          requests.push(request);
+          return Effect.succeed({ requestId: request.requestId, value: { total: "7" } });
+        },
+        Effect.succeed({
+          ...config,
+          featurePlugins: [
+            { ...plugin, operations: [{ ...plugin.operations[0]!, scope: "environment" }] },
+          ],
+        }),
+      );
+      const { supervisor } = yield* makeHarness(current);
+      const environmentScope = { type: "environment" as const, environmentId: scope.environmentId };
+      const send = (target: Parameters<typeof invokeFeatureOperation>[3]["scope"]) =>
+        invokeFeatureOperation(
+          identity,
+          environmentOperation,
+          { limit: 3 },
+          { scope: target, requestId: "request-a" },
+        ).pipe(withReadAccess(supervisor));
+      expect(yield* send(environmentScope)).toEqual({ ok: true, value: { total: 7 } });
+      for (const confused of [
+        scope,
+        { type: "project" as const, environmentId: scope.environmentId, projectId: "project-a" },
+        { ...environmentScope, projectId: "project-a" },
+        { ...environmentScope, environmentId: "environment-b" },
+      ])
+        expect(yield* send(confused)).toMatchObject({ ok: false, code: "invalid-scope" });
+      expect(requests.map((request) => request.scope)).toEqual([environmentScope]);
+    }),
+  );
+
   it("requires the scope kind to match the declared operation scope", () => {
     const projectOperation = { ...operation, scope: "project" as const };
     const projectScope = {

@@ -14,8 +14,8 @@ import {
 import { isOfficialPlugin, pluginDisplayText, pluginSource } from "./index.ts";
 
 /**
- * What the phone apps offer for one plugin. Confirming a new source's access to accounts, replacing
- * the files of an installed version and a plugin's own options need the review on web or desktop.
+ * What the phone apps offer for one plugin. Confirming a new source's access to accounts and
+ * replacing the files of an installed version need the review on web or desktop.
  */
 export type PluginAction = "install" | "update" | "enable" | "disable" | "uninstall";
 

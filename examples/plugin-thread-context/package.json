@@ -83,6 +83,14 @@
       "types": "./src/projectMemoryMetadata.ts",
       "import": "./src/projectMemoryMetadata.ts"
     },
+    "./archive-metadata": {
+      "types": "./src/archiveMetadata.ts",
+      "import": "./src/archiveMetadata.ts"
+    },
+    "./archive-server": {
+      "types": "./src/archiveServer.ts",
+      "import": "./src/archiveServer.ts"
+    },
     "./project-reads-metadata": {
       "types": "./src/projectReadsMetadata.ts",
       "import": "./src/projectReadsMetadata.ts"
@@ -122,6 +130,7 @@
   },
   "scripts": {
     "build:node-services": "rslib build --config rslib.node-services.config.ts",
+    "build:archive": "rslib build --config rslib.archive-node.config.ts",
     "build:project-reads": "rslib build --config rslib.project-reads-node.config.ts",
     "build:thread-policy": "rslib build --config rslib.thread-policy-node.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",

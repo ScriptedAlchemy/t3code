@@ -275,6 +275,7 @@
         "src/policyRecoveryServer.ts!",
         "src/requestNavigation{Client,Server}.{ts,tsx}!",
         "src/threadPolicyServer.ts!",
+        "src/archiveServer.ts!",
         "src/projectReadsServer.ts!",
         "src/projectSearchClient.tsx!",
         "src/projectSearchServer.ts!",

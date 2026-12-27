@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { CommandId, EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { PluginScreenDeclaration, PluginSettingsPageFields } from "./pluginScreens.ts";
 import { ThreadKindDeclaration } from "./threadPolicy.ts";
 
 const Identifier = Schema.String.check(
@@ -51,6 +52,22 @@ export const PluginReadScope = Schema.Union([
 ]);
 export type PluginReadScope = typeof PluginReadScope.Type;
 
+/** A read of what belongs to the whole environment. It names no project and no thread. */
+export const PluginEnvironmentScope = Schema.Struct({
+  type: Schema.Literal("environment"),
+  environmentId: EnvironmentId,
+  projectId: Schema.optionalKey(Schema.Never),
+  threadId: Schema.optionalKey(Schema.Never),
+});
+export type PluginEnvironmentScope = typeof PluginEnvironmentScope.Type;
+
+/** What an operation can run in. Commands and stored data stay in a thread or a project. */
+export const PluginInvocationScope = Schema.Union([
+  ...PluginReadScope.members,
+  PluginEnvironmentScope,
+]);
+export type PluginInvocationScope = typeof PluginInvocationScope.Type;
+
 export const PluginOperationDeclaration = Schema.Struct({
   localId: Identifier.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/)),
   version: Identifier,
@@ -61,7 +78,7 @@ export type PluginOperationDeclaration = typeof PluginOperationDeclaration.Type;
 
 export const FeatureOperationDeclaration = Schema.Struct({
   ...PluginOperationDeclaration.fields,
-  scope: Schema.Literals(["thread", "project"]),
+  scope: Schema.Literals(["thread", "project", "environment"]),
 });
 export type FeatureOperationDeclaration = typeof FeatureOperationDeclaration.Type;
 
@@ -79,7 +96,7 @@ export const PluginOperationInput = Schema.Struct({
   operationId: PluginOperationDeclaration.fields.localId,
   operationVersion: PluginOperationDeclaration.fields.version,
   requestId: Identifier,
-  scope: PluginReadScope,
+  scope: PluginInvocationScope,
   input: PluginOperationJson,
   deadlineMs: Schema.optionalKey(
     Schema.Int.check(
@@ -367,6 +384,9 @@ export const ServerFeaturePlugin = Schema.Struct({
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
   modelRoles: Schema.optionalKey(Schema.Array(PluginModelRole)),
   skillPack: Schema.optionalKey(PluginSkillPack),
+  /** Drawn by the host: a phone cannot load a plugin's code, nor web code only another machine has. */
+  settingsPages: Schema.optionalKey(Schema.Array(PluginSettingsPageFields)),
+  screens: Schema.optionalKey(Schema.Array(PluginScreenDeclaration)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;
 

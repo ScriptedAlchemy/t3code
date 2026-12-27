@@ -139,6 +139,7 @@ export type SettingsLinkScreen =
         | "ScheduledTaskBranch"
         | "ScheduledTaskThread"
         | "Plugin"
+        | "PluginView"
         | "ToolsServer"
         | "McpServer"
         | "McpServerVariable"

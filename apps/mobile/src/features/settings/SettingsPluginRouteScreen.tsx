@@ -20,6 +20,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
+import { PluginOptions } from "./PluginOptions";
 import { pluginActionKey, usePlugins } from "./plugins";
 
 /** One plugin on one environment. */
@@ -62,6 +63,7 @@ export function SettingsPluginRouteScreen({
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
+        keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
@@ -111,7 +113,7 @@ export function SettingsPluginRouteScreen({
                 separated
                 footer={
                   plugin.installed
-                    ? gt`Change a plugin's options, models and sources in Settings → Plugins on web or desktop.`
+                    ? gt`Change a plugin's models and sources in Settings → Plugins on web or desktop.`
                     : gt`The plugin starts after you restart T3 Code on ${{ environment: label }}.`
                 }
               >
@@ -162,6 +164,9 @@ export function SettingsPluginRouteScreen({
                 ) : null}
               </SettingsSection>
             )}
+            {plugin.installed ? (
+              <PluginOptions environmentId={environmentId} plugin={plugin} />
+            ) : null}
           </>
         )}
       </ScrollView>

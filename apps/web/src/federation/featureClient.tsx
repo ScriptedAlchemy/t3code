@@ -45,6 +45,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   FeatureClientProvider,
   type FeatureClient,
+  type FeatureInvocationScope,
   type FeatureReadScope,
   type FeatureResult,
   type FeatureThreadPolicyResult,
@@ -138,7 +139,13 @@ export function createHostFeatureClient(
     scope.threadId === threadId &&
     (!("type" in scope) || scope.type === undefined || scope.type === "thread");
   // A panel may reach its containing project without sending its thread to a project handler.
-  const owns = (scope: FeatureReadScope) =>
+  const owns = (scope: FeatureInvocationScope) =>
+    "type" in scope && scope.type === "environment"
+      ? !("projectId" in scope) &&
+        !("threadId" in scope) &&
+        scope.environmentId === owner.environmentId
+      : ownsInProject(scope);
+  const ownsInProject = (scope: FeatureReadScope) =>
     "type" in scope && scope.type === "project" && !("threadId" in scope)
       ? ownsProject(scope)
       : ownsThread(scope);

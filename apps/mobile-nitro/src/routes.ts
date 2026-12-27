@@ -1,3 +1,4 @@
+import type { PluginScreenParameters } from "@t3tools/contracts/pluginScreens";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
@@ -408,6 +409,14 @@ export type SettingsRoutes = {
     readonly pluginId: string;
     /** The registry of this listing, when two list the same plugin. */
     readonly source?: string;
+  };
+  /** A screen the plugin declares. */
+  PluginView: {
+    readonly environmentId: EnvironmentId;
+    readonly pluginId: string;
+    readonly screenId: string;
+    readonly projectId?: ProjectId;
+    readonly parameters?: PluginScreenParameters;
   };
   Tools: undefined;
   /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */

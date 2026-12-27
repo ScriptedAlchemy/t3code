@@ -48,6 +48,7 @@ import { FeatureStartupSection } from "./FeatureStartupRows";
 import { readCodexSetupMode } from "@t3tools/client-runtime/provider-instance-settings";
 import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
 import { PluginModelUse } from "./PluginGenerationSettings";
+import { HostDrawnSettingsPage, PluginScreens } from "./PluginScreens";
 import { PluginModelRoles } from "./PluginModelRoles";
 import { pluginWithModelRoles } from "./PluginModelRoles.logic";
 import {
@@ -59,6 +60,7 @@ import {
 } from "./PluginNotices";
 import { PluginOptionNames, PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginToolApprovals } from "./PluginToolApprovals";
+import { pluginHostSurface } from "@t3tools/client-runtime/pluginCatalog/screens";
 import {
   isRunning,
   usePluginCatalog,
@@ -559,8 +561,11 @@ function InstalledPluginOptions(
   const usesModels =
     supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
   const withModelRoles = pluginWithModelRoles(serverConfig, plugin.pluginId);
+  const { screens, settingsPages } = pluginHostSurface(serverConfig, plugin.pluginId);
   const hasOptions =
     pages.length > 0 ||
+    screens.length > 0 ||
+    settingsPages.length > 0 ||
     withModelRoles !== undefined ||
     usesModels ||
     plugin.hasSettings ||
@@ -698,7 +703,19 @@ function InstalledPluginOptions(
           actions={actions}
         />
       ) : null}
+      <PluginScreens environment={environment} pluginId={plugin.pluginId} />
       <PluginOptions {...props} peekabooPlugin={enabled ? "enabled" : "disabled"} />
+      {settingsPages
+        // This app draws a page itself while it has not loaded the plugin's own.
+        .filter((page) => !pages.some(({ id }) => id === page.id))
+        .map((page) => (
+          <HostDrawnSettingsPage
+            key={page.id}
+            environmentId={environmentId}
+            page={page}
+            onProblem={(message) => actions.reportError(gt`Could not save this option`, message)}
+          />
+        ))}
       {withModelRoles ? (
         <PluginModelRoles plugin={withModelRoles} environment={environment} />
       ) : null}
@@ -708,7 +725,10 @@ function InstalledPluginOptions(
       {plugin.kind === "feature" ? (
         <PluginToolApprovals pluginId={plugin.pluginId} environmentId={environmentId} />
       ) : null}
-      {plugin.kind === "feature" && pages.length === 0 && (!enabled || catalog.restartRequired) ? (
+      {plugin.kind === "feature" &&
+      pages.length === 0 &&
+      settingsPages.length === 0 &&
+      (!enabled || catalog.restartRequired) ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           {enabled ? (
             <T>If this plugin has more options, they appear here after the restart.</T>
@@ -773,7 +793,11 @@ function PluginOptions({
   const peekaboo = useToolsSettingsEnvironments().get("peekaboo-access");
   return (
     <>
-      {targetPage !== undefined && !pages.some((page) => page.id === targetPage) ? (
+      {targetPage !== undefined &&
+      !pages.some((page) => page.id === targetPage) &&
+      !pluginHostSurface(environment.serverConfig, pluginId).settingsPages.some(
+        (page) => page.id === targetPage,
+      ) ? (
         <PageUnavailable />
       ) : null}
       {pages.map((page) => {

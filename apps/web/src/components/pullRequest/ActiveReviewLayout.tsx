@@ -214,7 +214,11 @@ function LinkedReviewLayout({
     const identity = { pluginId, releaseId, hostApiVersion };
     return operations
       .filter(
-        (entry) => entry.access === "read" && client.availability(identity, entry, scope).available,
+        // A review names a project or a thread, which no environment operation accepts.
+        (entry): entry is typeof entry & { readonly scope: "project" | "thread" } =>
+          entry.scope !== "environment" &&
+          entry.access === "read" &&
+          client.availability(identity, entry, scope).available,
       )
       .map((entry) => ({
         ...identity,

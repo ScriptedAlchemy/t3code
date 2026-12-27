@@ -32,7 +32,14 @@ export interface FeatureProjectScope {
   readonly projectId: string;
 }
 
+/** An environment-scoped operation names no project and no thread. */
+export interface FeatureEnvironmentScope {
+  readonly type: "environment";
+  readonly environmentId: string;
+}
+
 export type FeatureReadScope = FeatureScope | FeatureProjectScope;
+export type FeatureInvocationScope = FeatureReadScope | FeatureEnvironmentScope;
 
 export type FeatureFailureCode = PluginOperationError["code"] | "cancelled";
 
@@ -61,7 +68,7 @@ export type FeatureAvailability =
       readonly code: "unavailable" | "incompatible" | "invalid-scope" | "forbidden";
     };
 
-export interface FeatureInvocationOptions<Scope extends FeatureReadScope = FeatureReadScope> {
+export interface FeatureInvocationOptions<Scope extends FeatureInvocationScope = FeatureReadScope> {
   readonly scope: Scope;
   readonly signal?: AbortSignal;
   readonly deadlineMs?: number;
@@ -194,13 +201,13 @@ export interface FeatureClient {
       FeatureOperation<unknown, unknown, unknown>,
       "localId" | "version" | "scope" | "access" | "requiresCheckout"
     >,
-    scope: FeatureReadScope,
+    scope: FeatureInvocationScope,
   ) => FeatureAvailability;
   readonly invoke: <Input, Output, Error>(
     identity: FeaturePluginIdentity,
     operation: FeatureOperation<Input, Output, Error>,
     input: Input,
-    options: FeatureInvocationOptions,
+    options: FeatureInvocationOptions<FeatureInvocationScope>,
   ) => Promise<FeatureResult<Output, Error>>;
 }
 

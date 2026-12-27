@@ -140,6 +140,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "scheduled-tasks";
     case "Plugins":
     case "Plugin":
+    case "PluginView":
       return "plugins";
     case "Tools":
     case "ToolsServer":

@@ -197,6 +197,26 @@ const guards = [
     steps: ["pressRestart", "superviseStop", "type", "relaunch"],
   },
   {
+    model: "plugin-screen.tla.ts",
+    off: ["ANSWER_IS_KEYED"],
+    property: "neverShowsAnOlderSubmit",
+    steps: [
+      "open",
+      "serverAnswers(0)",
+      "answerArrives(0)",
+      "restartPlugin",
+      "submit",
+      "serverAnswers(0)",
+      "answerArrives(0)",
+    ],
+  },
+  {
+    model: "plugin-screen.tla.ts",
+    off: ["REQUEST_NAMES_GENERATION"],
+    property: "settledPageIsFromTheRunningPlugin",
+    steps: ["open", "serverAnswers(0)", "restartPlugin", "answerArrives(0)"],
+  },
+  {
     model: "stop-commit.tla.ts",
     off: ["STOP_MARKS_CHILD"],
     property: "stoppedChildStaysStopped",

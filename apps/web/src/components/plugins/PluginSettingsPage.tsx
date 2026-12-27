@@ -1,4 +1,9 @@
 import { Navigate, useLocation, useRouter } from "@tanstack/react-router";
+import {
+  acceptsPluginSetting,
+  extensionSettingKey,
+  resolvePluginSetting,
+} from "@t3tools/client-runtime/pluginCatalog/extensionSettings";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   requiredScopesForServerSettingsPatch,
@@ -24,11 +29,8 @@ import { PageUnavailable, PluginPageBoundary } from "./PluginPageSurface";
 import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
 import { pluginPageLink } from "./pluginPageNavigation";
 import {
-  acceptsPluginSetting,
-  extensionSettingKey,
   pluginSettingsPageLink,
   pluginSettingsSearch,
-  resolvePluginSetting,
   retainedPluginThread,
 } from "./pluginPageSettings";
 

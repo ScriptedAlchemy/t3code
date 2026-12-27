@@ -20,12 +20,12 @@ const operation = defineFeatureOperation({
   error: Schema.Never,
 });
 
-function fixture() {
+function fixture(scope: "project" | "environment" = "project") {
   const plugin: ServerFeaturePlugin = {
     ...identity,
     generation: "generation-a",
     available: true,
-    operations: [{ localId: "read", version: "1", scope: "project", access: "read" }],
+    operations: [{ localId: "read", version: "1", scope, access: "read" }],
   };
   const session = {} as RpcSession;
   const config = {
@@ -94,6 +94,23 @@ describe("native read-only feature bridge", () => {
     const forbidden = createNativeServerReadSession(owner, identity, () => true, transport);
     expect(await forbidden.read(operation, {})).toMatchObject({ code: "forbidden" });
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("reads the environment from a Settings route without a project", async () => {
+    const { transport, invoke, reply } = fixture("environment");
+    const lease = createNativeServerReadSession(
+      { environmentId: "env-a" },
+      identity,
+      () => true,
+      transport,
+    );
+    const read = lease.read({ ...operation, scope: "environment" }, {});
+    reply();
+    await read;
+    expect(invoke.mock.calls.map(([, , , { scope }]) => scope)).toEqual([
+      { type: "environment", environmentId: "env-a" },
+    ]);
+    expect(await lease.read(operation, {})).toMatchObject({ code: "invalid-scope" });
   });
 
   it.each(["session", "generation", "permission", "route", "caller"] as const)(

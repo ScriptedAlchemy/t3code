@@ -11,7 +11,11 @@ import {
   type PluginOperationResult,
   type PluginOperationScope,
 } from "@t3tools/contracts/plugins";
-import type { FeaturePluginIdentity, FeatureOperation } from "@t3tools/plugin-api/feature";
+import type {
+  FeatureOperation,
+  FeatureOperationScope,
+  FeaturePluginIdentity,
+} from "@t3tools/plugin-api/feature";
 import type {
   FeaturePluginRelease,
   FeatureToolDeclaration,
@@ -36,7 +40,7 @@ export interface FeatureToolBinding extends FeaturePluginIdentity {
   readonly generation: string;
   readonly declaration: FeatureToolDeclaration;
   /** The scope its operation or command declares. */
-  readonly scope: "thread" | "project";
+  readonly scope: FeatureOperationScope;
   readonly version: string;
   readonly input: Schema.Codec<unknown, unknown>;
   readonly output: Schema.Codec<unknown, unknown>;
@@ -54,11 +58,14 @@ export type FeaturePeerAccess =
 export interface FeatureToolInput {
   readonly requireProjectRoot?: boolean;
   readonly peer?: FeaturePeerAccess;
-  /** Required by a project tool. For a thread tool, the project the thread must be in. */
+  /**
+   * Required by a project tool and refused by an environment tool. For a thread tool, the project
+   * the thread must be in.
+   */
   readonly projectId?: PluginOperationScope["projectId"];
   readonly name: string;
   readonly environmentId: EnvironmentId;
-  /** Required by a thread tool, and refused by a project tool. */
+  /** Required by a thread tool, and refused by any other. */
   readonly threadId?: ThreadId;
   readonly requestId: string;
   readonly input: unknown;
@@ -196,6 +203,10 @@ export function makeToolDispatch(
       const sessionId = principal.sessionId;
       const { threadId, projectId, peer } = input;
       const resolveScope = Effect.gen(function* () {
+        if (tool.scope === "environment")
+          return projectId !== undefined || threadId !== undefined || peer !== undefined
+            ? yield* failure("invalid-scope")
+            : { type: "environment" as const, environmentId };
         if (tool.scope === "project")
           return projectId === undefined || threadId !== undefined || peer !== undefined
             ? yield* failure("invalid-scope")
