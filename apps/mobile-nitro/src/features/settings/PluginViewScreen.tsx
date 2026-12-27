@@ -3,8 +3,15 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   pluginHostSurface,
   type PluginScreen,
+  type PluginScreenChange,
+  pluginScreenChangeOf,
+  pluginScreenConfirmationText,
+  pluginScreenHasCommands,
+  type PluginScreenOutcome,
+  unansweredChangeText,
   submittedScreenParameters,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PluginScreenItem,
   PluginScreenParameters,
@@ -20,10 +27,12 @@ import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { pluginScreenView } from "../../state/pluginScreens.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { confirmAlert } from "../../ui/uikit.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
 
@@ -81,8 +90,31 @@ function ScreenBody(props: {
     setShown({ view: data, answer: (shown?.answer ?? 0) + 1 });
     setInputs({});
   }
+  const canChange = useAtomValue(pluginScreenChange.permissionAtom(params.environmentId));
+  const [running, setRunning] = useState(false);
+  const [outcome, setOutcome] = useState<PluginScreenOutcome | null>(null);
+  const run = async (change: PluginScreenChange) => {
+    setRunning(true);
+    const settled = await runAtomCommand(
+      appAtomRegistry,
+      pluginScreenChange,
+      { environmentId: params.environmentId, input: change },
+      { reportFailure: false },
+    );
+    setRunning(false);
+    if (settled._tag === "Failure") return;
+    setOutcome(settled.value);
+    if (settled.value.status === "failed") return;
+    // New inputs even when the plugin answers as before, since these keep what was typed.
+    setShown((current) => current && { ...current, answer: current.answer + 1 });
+    setInputs({});
+    if (settled.value.close && navigation.canGoBack()) navigation.goBack();
+  };
+  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(params.environmentId, screen));
+  // A screen that closes itself reads again on the way out, when what it showed may be gone.
+  const closing = outcome?.status === "done" && outcome.close === true;
   const problem =
-    result._tag === "Failure"
+    !closing && result._tag === "Failure"
       ? (errorDisplayMessage(Cause.squash(result.cause), m) ??
         m(msg("The environment request failed.")))
       : null;
@@ -164,12 +196,67 @@ function ScreenBody(props: {
             onPress={() => submit(view, entry.parameters)}
           />
         );
+      case "command": {
+        const change = pluginScreenChangeOf(
+          screen,
+          params.projectId ?? null,
+          entry,
+          submittedScreenParameters(view, inputs, entry.parameters),
+        );
+        const confirm = change?.command.confirm;
+        const press = async () => {
+          if (!change) return;
+          if (
+            !confirm ||
+            (await confirmAlert({
+              title: confirm.title,
+              message: pluginScreenConfirmationText(entry, confirm),
+              confirmTitle: confirm.button,
+              destructive: confirm.destructive === true,
+            }))
+          )
+            await run(change);
+        };
+        return (
+          <ActionRow
+            key={index}
+            icon={confirm?.destructive ? "trash" : "checkmark"}
+            title={entry.label}
+            busyTitle={entry.label}
+            busy={running}
+            spinner
+            disabled={!canChange || !change}
+            destructive={confirm?.destructive === true}
+            onPress={() => void press()}
+          />
+        );
+      }
     }
   };
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar itemStyle="standard" title={{ text: shown?.view.title ?? screen.title }} />
       <SettingsPage>
+        {unanswered !== null ? (
+          <GroupedSection
+            key="unanswered"
+            title={unanswered.change.title}
+            problem={m(unansweredChangeText)}
+          >
+            <ActionRow
+              icon="arrow.clockwise"
+              title={m(msg("Try again"))}
+              busy={running}
+              onPress={() => void run(unanswered.change)}
+            />
+          </GroupedSection>
+        ) : outcome === null ? null : outcome.status === "done" ? (
+          <Note key="outcome">{outcome.message ?? m(msg("Saved."))}</Note>
+        ) : (
+          <Note key="outcome" tone="danger">
+            {errorDisplayMessage(outcome, m) ?? outcome.message}
+          </Note>
+        )}
         {problem === null ? null : (
           <GroupedSection key="problem" problem={problem}>
             <ActionRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
@@ -192,6 +279,11 @@ function ScreenBody(props: {
             </GroupedSection>
           ))
         )}
+        {shown && !canChange && pluginScreenHasCommands(shown.view) ? (
+          <Note key="read-only">
+            {m(msg("This connection can't make changes with this plugin."))}
+          </Note>
+        ) : null}
       </SettingsPage>
     </View>
   );

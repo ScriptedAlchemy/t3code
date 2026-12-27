@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   extensionFormFields,
@@ -8,6 +9,12 @@ import {
 import {
   pluginHostSurface,
   type PluginScreen,
+  type PluginScreenChange,
+  type PluginScreenOutcome,
+  pluginScreenChangeOf,
+  pluginScreenConfirmationText,
+  pluginScreenHasCommands,
+  unansweredChangeText,
   submittedScreenParameters,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -28,11 +35,20 @@ import { useId, useState } from "react";
 
 import { useUiCompositionValue } from "../../federation/uiComposition";
 import type { EnvironmentPresentation } from "../../state/environments";
-import { pluginScreenView } from "../../state/pluginScreens";
+import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { pluginPageLink } from "../plugins/pluginPageNavigation";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -141,6 +157,7 @@ export function PluginScreens({
                 setStack([...stack.slice(0, -1), { ...current, parameters }])
               }
               onBack={stack.length > 1 ? () => setStack(stack.slice(0, -1)) : undefined}
+              onClose={() => (stack.length > 1 ? setStack(stack.slice(0, -1)) : setOpen(false))}
               onLink={(next) => setStack([...stack, next])}
             />
           ) : (
@@ -163,6 +180,7 @@ function ScreenPanel({
   parameters,
   onParameters,
   onBack,
+  onClose,
   onLink,
 }: {
   readonly environmentId: EnvironmentId;
@@ -171,9 +189,11 @@ function ScreenPanel({
   readonly parameters: PluginScreenParameters;
   readonly onParameters: (parameters: PluginScreenParameters) => void;
   readonly onBack: (() => void) | undefined;
+  readonly onClose: () => void;
   readonly onLink: (screen: OpenScreen) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
   const query = useEnvironmentQuery(
     pluginScreenView({
@@ -203,6 +223,49 @@ function ScreenPanel({
     if (JSON.stringify(next) === JSON.stringify(parameters)) query.refresh();
     else onParameters(next);
   };
+  const canChange = useAtomValue(pluginScreenChange.permissionAtom(environmentId));
+  const runChange = useAtomCommand(pluginScreenChange, { reportFailure: false });
+  const [running, setRunning] = useState(false);
+  const [outcome, setOutcome] = useState<PluginScreenOutcome | null>(null);
+  const [asking, setAsking] = useState<{
+    readonly change: PluginScreenChange;
+    readonly text: string;
+  } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const run = async (change: PluginScreenChange) => {
+    setConfirming(false);
+    setRunning(true);
+    const result = await runChange({ environmentId, input: change });
+    setRunning(false);
+    if (result._tag === "Failure") return;
+    setOutcome(result.value);
+    if (result.value.status === "failed") return;
+    setInputs({});
+    if (result.value.close) onClose();
+  };
+  /** Undefined when the plugin has no such command for this screen. */
+  const pressCommand = (
+    shown: PluginScreenView,
+    item: Extract<PluginScreenItem, { readonly kind: "command" }>,
+  ) => {
+    const change = pluginScreenChangeOf(
+      screen,
+      projectId,
+      item,
+      submittedScreenParameters(shown, inputs, item.parameters),
+    );
+    if (!change) return undefined;
+    const { confirm: question } = change.command;
+    return () => {
+      if (!question) return void run(change);
+      setAsking({ change, text: pluginScreenConfirmationText(item, question) });
+      setConfirming(true);
+    };
+  };
+  const confirm = asking?.change.command.confirm;
+  // A screen that closes itself reads again on the way out, when what it showed may be gone.
+  const problem = outcome?.status === "done" && outcome.close ? null : query.error;
+  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
   return (
     <>
       <DialogHeader>
@@ -217,16 +280,40 @@ function ScreenPanel({
       </DialogHeader>
       <DialogPanel>
         <div className="space-y-5">
-          {query.error ? (
+          {problem ? (
             <div role="alert" className="flex items-center justify-between gap-3">
-              <p className="text-sm text-destructive">{query.error}</p>
+              <p className="text-sm text-destructive">{problem}</p>
               <Button size="xs" variant="outline" onClick={query.refresh}>
                 <T>Try again</T>
               </Button>
             </div>
           ) : null}
+          {unanswered ? (
+            <div role="alert" className="flex items-center justify-between gap-3">
+              <p className="text-sm text-destructive">
+                <span className="block font-medium wrap-anywhere">{unanswered.change.title}</span>
+                {m(unansweredChangeText)}
+              </p>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={running}
+                onClick={() => void run(unanswered.change)}
+              >
+                <T>Try again</T>
+              </Button>
+            </div>
+          ) : outcome?.status === "failed" ? (
+            <p role="alert" className="text-sm text-destructive">
+              {errorDisplayMessage(outcome, m)}
+            </p>
+          ) : outcome ? (
+            <p role="status" className="text-sm">
+              {outcome.message ?? <T>Saved.</T>}
+            </p>
+          ) : null}
           {view === null ? (
-            query.error ? null : (
+            problem ? null : (
               <Spinner />
             )
           ) : (
@@ -253,6 +340,11 @@ function ScreenPanel({
                       onChange={change}
                       onLink={onLink}
                       onSubmit={(fixed) => submit(view, fixed)}
+                      onCommand={
+                        canChange && !running && item.kind === "command"
+                          ? pressCommand(view, item)
+                          : undefined
+                      }
                       primary={item === submits[0]}
                     />
                   ))}
@@ -263,8 +355,34 @@ function ScreenPanel({
               );
             })
           )}
+          {view && !canChange && pluginScreenHasCommands(view) ? (
+            <p className="text-xs text-muted-foreground">
+              <T>This connection can't make changes with this plugin.</T>
+            </p>
+          ) : null}
         </div>
       </DialogPanel>
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirm?.title}</AlertDialogTitle>
+            <AlertDialogDescription className="wrap-anywhere whitespace-pre-line">
+              {asking?.text}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant={confirm?.destructive ? "destructive" : "default"}
+              onClick={() => asking && void run(asking.change)}
+            >
+              {confirm?.button}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </>
   );
 }
@@ -277,6 +395,7 @@ function ScreenItem({
   onChange,
   onLink,
   onSubmit,
+  onCommand,
 }: {
   readonly item: PluginScreenItem;
   readonly value: string | boolean | undefined;
@@ -286,6 +405,8 @@ function ScreenItem({
   readonly onChange: (id: string, value: string | boolean) => void;
   readonly onLink: (screen: OpenScreen) => void;
   readonly onSubmit: (parameters: PluginScreenParameters | undefined) => void;
+  /** Undefined while it cannot run. */
+  readonly onCommand: (() => void) | undefined;
 }) {
   const id = useId();
   switch (item.kind) {
@@ -377,6 +498,12 @@ function ScreenItem({
           disabled={pending}
           onClick={primary ? undefined : () => onSubmit(item.parameters)}
         >
+          {item.label}
+        </Button>
+      );
+    case "command":
+      return (
+        <Button size="sm" variant="outline" disabled={!onCommand} onClick={onCommand}>
           {item.label}
         </Button>
       );

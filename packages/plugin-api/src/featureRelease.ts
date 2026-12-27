@@ -683,6 +683,9 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
           ?.commands.find((command) => command.localId === tool.commandId);
         if (command === undefined || command.version !== tool.commandVersion)
           throw new Error("A feature tool declares an unavailable command version.");
+        // A data tool runs unasked, which its own project bounds. Nothing bounds this one.
+        if (command.scope === "environment" && tool.effects !== "host")
+          throw new Error('A tool for an environment command must declare effects "host".');
       }
       ids.add(tool.localId);
     }
@@ -693,8 +696,13 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   const ids = new Set<string>();
   for (const domain of release.domains ?? []) {
     validateFeatureDomainDeclaration(domain);
-    if (release.format < 29 && domain.commands.some((command) => command.scope === "project"))
-      throw new Error("Project commands require manifest format 29 or later.");
+    if (
+      release.format < 29 &&
+      domain.commands.some(({ scope, confirm }) => scope !== undefined || confirm !== undefined)
+    )
+      throw new Error(
+        "Project and environment commands, and confirmations, require manifest format 29 or later.",
+      );
     if (release.format < 20 && domain.migrations !== undefined)
       throw new Error("Mutable domain migrations require manifest format 20 or later.");
     if (

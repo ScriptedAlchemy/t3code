@@ -56,6 +56,11 @@ choose the project at the top of the page, or under **Applies to** on your phone
 
 A plugin that is installed only on another machine works too: pick that environment first.
 
+A screen can also change things, such as adding or deleting a note. The change applies to the
+environment you picked, for everyone who uses it. T3 Code asks first when the plugin says a change
+needs confirming. If the connection drops before an answer arrives, select **Try again**: the change
+is never saved twice. A connection that may only read shows these buttons turned off.
+
 ## Change a plugin
 
 Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also

@@ -276,8 +276,8 @@ export function createHostFeatureClient(
     ...[identity, domainId, definition, scope]: Parameters<FeatureClient["commandAvailability"]>
   ): ReturnType<typeof resolveFeatureCommand> => {
     if (!lifetime.isActive() || session === null) return { available: false, code: "unavailable" };
-    const inProject = "type" in scope && scope.type === "project";
-    if (!owns(scope) || inProject !== (definition.scope === "project"))
+    const scopeType = ("type" in scope && scope.type) || "thread";
+    if (!owns(scope) || scopeType !== (definition.scope ?? "thread"))
       return { available: false, code: "invalid-scope" };
     if (!canOperate) return { available: false, code: "forbidden" };
     return resolveFeatureCommand(config, identity, domainId, definition, scope);
@@ -323,6 +323,7 @@ export function createHostFeatureClient(
                 environmentId,
                 input: { ...payload, expectedSession },
               }),
+            ...(options.confirmed && { confirmed: options.confirmed }),
             ...(options.expectedRevision === undefined
               ? {}
               : { expectedRevision: options.expectedRevision }),

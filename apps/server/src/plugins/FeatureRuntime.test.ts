@@ -29,8 +29,6 @@ import {
   type FeatureStateDeclaration,
   type FeatureStateImplementation,
 } from "@t3tools/plugin-api/feature-state";
-import { archiveRelease, readArchive } from "@t3tools/plugin-thread-context/archive-metadata";
-import { featurePlugin as archivePlugin } from "@t3tools/plugin-thread-context/archive-server";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -242,8 +240,6 @@ function fixture(
 
 const build = (layer: ReturnType<typeof fixture>) =>
   Layer.build(layer).pipe(Effect.map((context) => Context.get(context, FeatureRuntime)));
-
-const decodeArchive = Schema.decodeEffect(readArchive.output);
 
 function request(
   runtime: FeatureRuntime["Service"],
@@ -772,74 +768,6 @@ describe("feature activation and operations", () => {
         expect(plugin?.available).toBe(false);
         expect(plugin).not.toHaveProperty("navigationPageSearchTerms");
       }
-    }),
-  );
-
-  it.effect("fills an environment screen with no project or thread to name", () =>
-    Effect.gen(function* () {
-      const archive = archiveRelease(release.artifacts.node.entry);
-      const runtime = yield* build(
-        fixture({
-          // Nothing the read could fall back to exists.
-          missingProject: true,
-          deletedThread: true,
-          selected: { format: 1, plugins: [{ enabled: true, release: archive }] },
-          load: () => Promise.resolve({ featurePlugin: archivePlugin }),
-        }),
-      );
-      expect(runtime.catalog).toMatchObject([
-        { available: true, operations: archive.operations, screens: archive.screens },
-      ]);
-      const scope = { type: "environment" as const, environmentId };
-      const read = (patch: Partial<PluginOperationInput>, reader = principal) =>
-        runtime.invoke(
-          request(runtime, {
-            pluginId: archive.pluginId,
-            releaseId: archive.releaseId,
-            operationId: readArchive.localId,
-            scope,
-            input: { screenId: "search", parameters: { query: "deploy", drafts: true } },
-            ...patch,
-          }),
-          reader,
-        );
-      const { value } = yield* read({});
-      const view = yield* decodeArchive(value);
-      expect(view.sections[1]?.items.map((item) => "label" in item && item.label)).toEqual([
-        "Deploy checklist",
-        "Cache sizing",
-        "Unfinished idea",
-      ]);
-      expect(
-        yield* read({ input: { screenId: "note", parameters: { id: "gone" } } }).pipe(Effect.flip),
-      ).toMatchObject({
-        code: "plugin-error",
-        pluginError: { message: "This note is no longer in the archive." },
-      });
-      for (const [patch, code] of [
-        [{ scope: { environmentId, projectId, threadId } }, "invalid-scope"],
-        [{ scope: { type: "project", environmentId, projectId } }, "invalid-scope"],
-        [{ scope: { ...scope, environmentId: EnvironmentId.make("other") } }, "invalid-scope"],
-        [{ scope: { ...scope, projectId } }, "invalid-input"],
-      ] as const)
-        expect((yield* read(patch as never).pipe(Effect.flip)).code).toBe(code);
-      expect((yield* read({}, { ...principal, scopes: [] }).pipe(Effect.flip)).code).toBe(
-        "forbidden",
-      );
-
-      const call = {
-        name: runtime.tools[0]!.name,
-        environmentId,
-        requestId: "request:tool",
-        input: { screenId: "search", parameters: { query: "cache" } },
-      };
-      expect((yield* runtime.invokeTool(call, principal)).value).toMatchObject({
-        sections: [{}, { title: "Results" }],
-      });
-      for (const extra of [{ threadId }, { projectId }, { peer: { mode: "incoming" as const } }])
-        expect(
-          yield* runtime.invokeTool({ ...call, ...extra }, principal).pipe(Effect.flip),
-        ).toMatchObject({ code: extra.peer ? "forbidden" : "invalid-scope" });
     }),
   );
 

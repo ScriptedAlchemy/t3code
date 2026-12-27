@@ -1,8 +1,15 @@
 import { StackActions, type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   pluginHostSurface,
   type PluginScreen,
+  type PluginScreenChange,
+  pluginScreenChangeOf,
+  pluginScreenConfirmationText,
+  pluginScreenHasCommands,
+  type PluginScreenOutcome,
+  unansweredChangeText,
   submittedScreenParameters,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -11,20 +18,22 @@ import type {
   PluginScreenParameters,
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
-import { pluginScreenView } from "../../state/pluginScreens";
+import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -66,10 +75,12 @@ function ScreenBody(props: {
 }) {
   const { params, environmentId, screen } = props;
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [parameters, setParameters] = useState<PluginScreenParameters>(params.parameters ?? {});
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
+  const projectId = params.projectId ? ProjectId.make(params.projectId) : null;
   const query = useEnvironmentQuery(
     pluginScreenView({
       environmentId,
@@ -80,7 +91,7 @@ function ScreenBody(props: {
           scope: screen.scope,
           source: screen.source,
         },
-        projectId: params.projectId ? ProjectId.make(params.projectId) : null,
+        projectId,
         parameters,
       },
     }),
@@ -97,6 +108,24 @@ function ScreenBody(props: {
     if (JSON.stringify(next) === JSON.stringify(parameters)) query.refresh();
     else setParameters(next);
   };
+  const canChange = useAtomValue(pluginScreenChange.permissionAtom(environmentId));
+  const runChange = useAtomCommand(pluginScreenChange, { reportFailure: false });
+  const [running, setRunning] = useState(false);
+  const [outcome, setOutcome] = useState<PluginScreenOutcome | null>(null);
+  const run = async (change: PluginScreenChange) => {
+    Keyboard.dismiss();
+    setRunning(true);
+    const result = await runChange({ environmentId, input: change });
+    setRunning(false);
+    if (result._tag === "Failure") return;
+    setOutcome(result.value);
+    if (result.value.status === "failed") return;
+    setInputs({});
+    if (result.value.close && navigation.canGoBack()) navigation.goBack();
+  };
+  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
+  // A screen that closes itself reads again on the way out, when what it showed may be gone.
+  const problem = outcome?.status === "done" && outcome.close ? null : query.error;
   const item = (shown: PluginScreenView, entry: PluginScreenItem, index: number) => {
     switch (entry.kind) {
       case "text":
@@ -179,6 +208,36 @@ function ScreenBody(props: {
             onPress={() => submit(shown, entry.parameters)}
           />
         );
+      case "command": {
+        const change = pluginScreenChangeOf(
+          screen,
+          projectId,
+          entry,
+          submittedScreenParameters(shown, inputs, entry.parameters),
+        );
+        const confirm = change?.command.confirm;
+        return (
+          <ListActionRow
+            key={index}
+            icon={confirm?.destructive ? "trash" : "checkmark"}
+            tone={confirm?.destructive ? "danger" : "default"}
+            label={entry.label}
+            loading={running}
+            disabled={!canChange || !change}
+            onPress={() => {
+              if (!change) return;
+              if (!confirm) return void run(change);
+              Dialog.confirm({
+                title: confirm.title,
+                message: pluginScreenConfirmationText(entry, confirm),
+                confirmText: confirm.button,
+                destructive: confirm.destructive === true,
+                onConfirm: () => void run(change),
+              });
+            }}
+          />
+        );
+      }
     }
   };
   return (
@@ -191,16 +250,42 @@ function ScreenBody(props: {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {query.error ? (
+        {unanswered ? (
           <>
-            <Notice tone="danger" icon="exclamationmark.triangle" message={query.error} />
+            <Notice
+              tone="danger"
+              icon="exclamationmark.triangle"
+              title={unanswered.change.title}
+              message={m(unansweredChangeText)}
+            />
+            <SettingsSection>
+              <ListActionRow
+                icon="arrow.clockwise"
+                label={gt`Try again`}
+                loading={running}
+                onPress={() => void run(unanswered.change)}
+              />
+            </SettingsSection>
+          </>
+        ) : outcome?.status === "failed" ? (
+          <Notice
+            tone="danger"
+            icon="exclamationmark.triangle"
+            message={errorDisplayMessage(outcome, m) ?? outcome.message}
+          />
+        ) : outcome ? (
+          <Notice icon="checkmark" message={outcome.message ?? gt`Saved.`} />
+        ) : null}
+        {problem ? (
+          <>
+            <Notice tone="danger" icon="exclamationmark.triangle" message={problem} />
             <SettingsSection>
               <ListActionRow icon="arrow.clockwise" label={gt`Try again`} onPress={query.refresh} />
             </SettingsSection>
           </>
         ) : null}
         {view === null ? (
-          query.error ? null : (
+          problem ? null : (
             <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>
           )
         ) : (
@@ -211,6 +296,11 @@ function ScreenBody(props: {
             </SettingsSection>
           ))
         )}
+        {view && !canChange && pluginScreenHasCommands(view) ? (
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`This connection can't make changes with this plugin.`}
+          </Text>
+        ) : null}
       </ScrollView>
     </SettingsScreen>
   );

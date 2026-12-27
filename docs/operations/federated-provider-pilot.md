@@ -563,7 +563,7 @@ const open = readOpenPullRequests ? yield * readOpenPullRequests : undefined;
 
 Treat a missing member as unavailable. Worktree and folder reads need the caller's `filesystem:read` scope, and linked callers get none of these. A host that predates a declaration refuses the whole release, so publish a release without it for those hosts. [Service API](../../packages/plugin-api/src/featureServices.ts)
 
-A command declared with `scope: "project"` runs without a thread, from a project page, an agent tool or an outside MCP client. It keeps no domain state: `implementFeatureProjectCommand` saves to project collections and can erase what it saved. It cannot queue jobs or publish notices, because both belong to a thread. An agent tool takes its scope from its operation or command. A thread's agent can use a project tool only in its own project, and linked environments cannot use one, as with built-in project memory. [Command API](../../packages/plugin-api/src/featureDomain.ts)
+A command declared with `scope: "project"` runs without a thread, from a project page, an agent tool or an outside MCP client. It keeps no domain state: `implementFeatureProjectCommand` saves to project collections and can erase what it saved. It cannot queue jobs or publish notices, because both belong to a thread. An agent tool takes its scope from its operation or command. A thread's agent can use a project tool only in its own project, and linked environments cannot use one, as with built-in project memory. For a change that belongs to no project, use an [environment command](#change-something-for-the-whole-environment). [Command API](../../packages/plugin-api/src/featureDomain.ts)
 
 Declare a tool that changes only the plugin's own data as `effects: "data"`. Agents can then run it in every mode without an approval. Its plan can write the plugin's project collections and use `context-source.erase`; any other intent or a job is refused. T3 keeps each command's result in a receipt that `context-source.erase` does not touch, so return an ID or a status, never the saved text. To answer "no such record", name the records a command needs in `reads` and check `records` in `decide`. Older hosts leave `records` undefined.
 
@@ -1056,7 +1056,7 @@ The author checks the hash and extracts the tarball with `tar -xzf`. `npm instal
 
 ## Environment operations and host-drawn screens
 
-An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope and nothing else: no project storage, evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, and linked environments and delegated reads cannot, so return only what any of this environment's clients may see. Commands stay in a project or a thread, so an environment operation has no receipts and must not change anything.
+An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope, and can read the environment's own part of the declared `projectStorage` collections. It has no evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, and linked environments and delegated reads cannot, so return only what any of this environment's clients may see. An operation only reads. Make changes with a command.
 
 Phones cannot load a plugin's web code, and a desktop has only the web code of the plugins on its own machine. T3 therefore draws two things itself on web, desktop, `apps/mobile` and `apps/mobile-nitro`:
 
@@ -1079,7 +1079,46 @@ screens: [
 
 A `link` opens another screen with its parameters. A `submit` reads the same screen again with every input's value, under its own parameters. Parameters come from the client, so check them. Fail with `{ message }` to tell the user why a screen cannot open. A view must fit the 64 KB operation limit, so page long text, as [the example](../../examples/plugin-thread-context/src/archiveServer.ts) does. [Screen contract](../../packages/contracts/src/pluginScreens.ts)
 
-Hosts that predate `screens` or the environment scope refuse the whole release. Older clients leave out a plugin whose operations use a scope they do not know.
+### Change something for the whole environment
+
+A command declared with `scope: "environment"` runs without a project or a thread. `implementFeatureEnvironmentCommand` returns `{ result, writes }`, and T3 commits the writes with the command's receipt or not at all. They go to the environment's own part of the plugin's collections, which no project reads and deleting a project never clears. The command has no domain state, and cannot queue jobs, post notices or erase receipts, so return an ID or a status and never the saved text.
+
+```ts
+export const deleteNote = defineFeatureScreenCommand({
+  localId: "delete-note",
+  version: "1",
+  scope: "environment",
+  confirm: {
+    title: "Delete this note?",
+    message: "It is removed for everyone who uses this environment.",
+    button: "Delete note",
+    destructive: true,
+  },
+});
+```
+
+- **Permission:** The caller needs `orchestration:operate` on that environment. T3 refuses a call that names another environment, a project or a thread.
+- **Confirmation:** Declare `confirm` for what the user cannot undo. T3's screens ask with your words, and nothing is sent when the user cancels. The server refuses a call without `confirmed: true` with `confirmationRequired`. That field is the caller's word that someone agreed, not proof. It works for thread and project commands too.
+- **Retries:** The same caller gets the saved result by sending the same command ID and input again. It needs no second confirmation. Changed input, or another caller, is refused.
+- **Agent tools:** Declare `effects: "host"`. Only a local agent with full access can call it, and its client treats the tool as destructive. When the command declares `confirm`, the tool asks the agent to set `confirmed` only after the user agreed. T3 cannot check that they did.
+- **Concurrent changes:** Name the records you need in `reads` and use their revision in `writes`. If they change before the commit, T3 reads and decides again.
+
+A screen offers a command with a `command` item. T3 sends `{ screenId, parameters }`, with every input's value as for `submit`. An environment screen can run environment commands. A project screen can also run project commands.
+
+```ts
+{
+  kind: "command",
+  label: "Delete note",
+  subject: note.title, // Shown in the confirmation.
+  domainId: "archive",
+  commandId: "delete-note",
+  parameters: { id: note.id },
+}
+```
+
+The result can carry a `message` for the user and `close: true` to leave the screen. Otherwise T3 reads the plugin's open screens again. Fail with `{ message }` to say why nothing was changed. If no answer comes back, T3 says the change may be saved and offers **Try again**, which keeps the command ID. The offer is still there when the user opens the screen again, until the app restarts.
+
+Hosts that predate `screens`, `confirm` or the environment scope refuse the whole release. Older clients leave out a plugin whose operations or commands use a scope they do not know. They skip a `command` item.
 
 Build the example with `vp run --filter @t3tools/plugin-thread-context build:archive`.
 

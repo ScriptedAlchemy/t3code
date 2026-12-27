@@ -5,13 +5,13 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   PluginOperationJson,
+  type PluginInvocationScope,
   type PluginOperationScope,
-  type PluginProjectScope,
-  type PluginReadScope,
 } from "@t3tools/contracts/plugins";
 import {
   FeatureDomainPlan,
   FeatureDomainSnapshot,
+  FeatureEnvironmentPlan,
   FeatureProjectPlan,
   type FeatureDomainImplementation,
   type FeatureTaskClaim,
@@ -45,6 +45,10 @@ function freezeValue(value: unknown, seen = new WeakSet<object>()): void {
 const snapshotCodec = Schema.fromJsonString(FeatureDomainSnapshot);
 const encodeSnapshot = Schema.encodeSync(snapshotCodec);
 const decodeSnapshot = Schema.decodeSync(snapshotCodec);
+// A plan that names a write any other way must fail, or the command would report a save it never made.
+const decodeUnknownEnvironmentPlan = Schema.decodeUnknownSync(FeatureEnvironmentPlan, {
+  onExcessProperty: "error",
+});
 const decodeUnknownPlan = Schema.decodeUnknownSync(FeatureDomainPlan);
 const decodeUnknownProjectPlan = Schema.decodeUnknownSync(FeatureProjectPlan);
 const inputCodec = Schema.fromJsonString(PluginOperationJson);
@@ -92,6 +96,13 @@ export function copyProjectPlan(input: unknown): FeatureProjectPlan {
   return plan;
 }
 
+export function copyEnvironmentPlan(input: unknown): FeatureProjectPlan {
+  const { result, writes } = structuredClone(decodeUnknownEnvironmentPlan(input));
+  const plan = { result, ...(writes && { projectWrites: writes }) };
+  freezeValue(plan);
+  return plan;
+}
+
 export function copyCommandInput(
   input: typeof PluginOperationJson.Type,
 ): typeof PluginOperationJson.Type {
@@ -106,8 +117,13 @@ export function freezeDecodedInput<Input>(input: Input): Input {
   return input;
 }
 
+export type ThreadlessScope = Extract<
+  PluginInvocationScope,
+  { readonly type: "project" | "environment" }
+>;
+
 /** A thread's plan unless the scope says otherwise. */
-export interface CompiledDomainPlan<Scope extends PluginReadScope = PluginOperationScope> {
+export interface CompiledDomainPlan<Scope extends PluginInvocationScope = PluginOperationScope> {
   readonly write: DomainStore.DomainWrite & { readonly scope: Scope };
   readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -374,7 +390,7 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
   };
 }
 
-export interface ProjectPlanInput extends Pick<
+export interface ThreadlessPlanInput extends Pick<
   DomainPlanInput,
   | "lookupDomain"
   | "registration"
@@ -384,15 +400,16 @@ export interface ProjectPlanInput extends Pick<
   | "fingerprint"
   | "logicalTime"
 > {
-  readonly scope: PluginProjectScope;
+  readonly scope: ThreadlessScope;
   readonly sessionId: string;
   readonly projectStorageRevisions: ReadonlyArray<DomainStore.ProjectStorageRevision>;
-  readonly commandScopeFence: DomainStore.CommandScopeFence;
+  /** Absent for the environment, which cannot be moved, archived or deleted. */
+  readonly commandScopeFence?: DomainStore.CommandScopeFence;
   readonly plan: FeatureProjectPlan;
 }
 
-/** A project command commits its writes, erasures and receipt. It has no thread, state or jobs. */
-export function compileProject(input: ProjectPlanInput): CompiledDomainPlan<PluginProjectScope> {
+/** A command without a thread commits its writes, erasures and receipt. It has no state or jobs. */
+export function compileThreadless(input: ThreadlessPlanInput): CompiledDomainPlan<ThreadlessScope> {
   const { registration, scope, sessionId, commandId } = input;
   const { result, projectWrites: writes = [], intents = [] } = input.plan;
   if (writes.length > 0 && registration.projectStorage === undefined)
@@ -414,7 +431,7 @@ export function compileProject(input: ProjectPlanInput): CompiledDomainPlan<Plug
       ...(resets.length > 0 && { resets }),
       coreRevisions: [],
       projectStorageRevisions: input.projectStorageRevisions,
-      commandScopeFence: input.commandScopeFence,
+      ...(input.commandScopeFence && { commandScopeFence: input.commandScopeFence }),
       logicalTime: input.logicalTime,
       eventIds: [],
       plan: { state: null, events: [], jobs: [], intents, result },

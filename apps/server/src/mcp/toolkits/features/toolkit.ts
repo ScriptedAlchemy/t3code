@@ -10,6 +10,7 @@ import {
   OrchestratorMcpFailure,
 } from "@t3tools/contracts/orchestratorMcp";
 import { PluginPreviewClickInput, PluginPreviewError } from "@t3tools/contracts/pluginPreview";
+import type { PluginCommandConfirmation } from "@t3tools/contracts/pluginScreens";
 import {
   PluginCommandError,
   PluginCommandInput,
@@ -137,6 +138,21 @@ const retryCommandId = CommandId.annotate({
     "Choose a unique ID for this mutation. Reuse the same ID and input when retrying, even after a restart; use a new ID for a new mutation.",
 });
 
+/**
+ * The server refuses the command without `confirmed`. T3 cannot tell whether the user agreed, so the
+ * agent is asked to, beside the approval its own client gives a destructive tool.
+ */
+const confirmedField = ({ title, message }: PluginCommandConfirmation) => ({
+  confirmed: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description: `Required. Set it only after the user agreed to this exact change: ${title}${message === undefined ? "" : ` ${message}`}`,
+    }),
+  ),
+});
+// The key is optional either way, so a command that asks for nothing can leave it out.
+const confirmation = ({ confirm }: FeatureToolBinding) =>
+  confirm === undefined ? ({} as ReturnType<typeof confirmedField>) : confirmedField(confirm);
+
 export const describeFeatureTools = (
   bindings: ReadonlyArray<FeatureToolBinding>,
   /** Every plugin's tools, read live: they share one click tool. */
@@ -157,15 +173,23 @@ export const describeFeatureTools = (
                 projectId: toolProjectId,
                 input: Schema.toEncoded(binding.input),
                 commandId: retryCommandId,
+                ...confirmation(binding),
               })
             : Schema.Struct({ projectId: toolProjectId, input: Schema.toEncoded(binding.input) })
           : binding.declaration.access === "command"
-            ? Schema.Struct({
-                threadId: Schema.optionalKey(ThreadId),
-                input: Schema.toEncoded(binding.input),
-                commandId: retryCommandId,
-                expectedRevision: PluginCommandInput.fields.expectedRevision,
-              })
+            ? binding.scope === "environment"
+              ? Schema.Struct({
+                  input: Schema.toEncoded(binding.input),
+                  commandId: retryCommandId,
+                  ...confirmation(binding),
+                })
+              : Schema.Struct({
+                  threadId: Schema.optionalKey(ThreadId),
+                  input: Schema.toEncoded(binding.input),
+                  commandId: retryCommandId,
+                  ...confirmation(binding),
+                  expectedRevision: PluginCommandInput.fields.expectedRevision,
+                })
             : linkedEnvironments
               ? Schema.Struct({
                   projectId: Schema.optionalKey(ProjectId),
@@ -349,6 +373,7 @@ export const make = (
       readonly projectId?: ProjectId;
       readonly input: unknown;
       readonly commandId?: CommandId;
+      readonly confirmed?: true;
     },
   ) {
     const inProject = binding.scope === "project";
@@ -396,7 +421,7 @@ export const make = (
       });
     const answer = yield* dispatch
       .invokeCommandTool(
-        { ...target, commandId },
+        { ...target, commandId, ...(input.confirmed && { confirmed: input.confirmed }) },
         {
           sessionId,
           ...(invocation.thread &&
@@ -420,6 +445,7 @@ export const make = (
         readonly input: unknown;
         readonly commandId?: CommandId;
         readonly expectedRevision?: number;
+        readonly confirmed?: true;
       }) {
         const peekaboo = binding.pluginId === PEEKABOO_PLUGIN_ID;
         const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -564,6 +590,7 @@ export const make = (
                 requestId,
                 commandId: input.commandId,
                 input: input.input,
+                ...(input.confirmed && { confirmed: input.confirmed }),
                 ...(input.expectedRevision === undefined
                   ? {}
                   : { expectedRevision: input.expectedRevision }),

@@ -75,6 +75,19 @@ export const PluginScreenRequest = Schema.Struct({
 });
 export type PluginScreenRequest = typeof PluginScreenRequest.Type;
 
+/**
+ * What the host asks before a command runs. It is declared with the command, so no answer from the
+ * plugin can leave it out, and the server refuses a call that does not say it was confirmed.
+ */
+export const PluginCommandConfirmation = Schema.Struct({
+  title: Label,
+  message: Schema.optionalKey(Line),
+  /** Names the action, such as "Delete note". */
+  button: Label,
+  destructive: Schema.optionalKey(Schema.Literal(true)),
+});
+export type PluginCommandConfirmation = typeof PluginCommandConfirmation.Type;
+
 export const PluginScreenItem = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("text"),
@@ -118,6 +131,19 @@ export const PluginScreenItem = Schema.Union([
     label: Label,
     parameters: Schema.optionalKey(PluginScreenParameters),
   }),
+  /**
+   * Runs one of the plugin's commands, in the screen's environment and project, with what the inputs
+   * hold under `parameters`. The only item that changes anything.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("command"),
+    label: Label,
+    /** What it acts on, shown when the command asks for confirmation. */
+    subject: Schema.optionalKey(Line),
+    domainId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+    commandId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+    parameters: Schema.optionalKey(PluginScreenParameters),
+  }),
 ]);
 export type PluginScreenItem = typeof PluginScreenItem.Type;
 
@@ -150,3 +176,11 @@ export type PluginScreenView = typeof PluginScreenView.Type;
 /** `message` is shown to the user. */
 export const PluginScreenProblem = Schema.Struct({ message: Line });
 export type PluginScreenProblem = typeof PluginScreenProblem.Type;
+
+/** Kept in the command's receipt, so it holds no secret and no text that must be erasable. */
+export const PluginScreenCommandResult = Schema.Struct({
+  message: Schema.optionalKey(Line),
+  /** Leaves the screen, as after deleting what it shows. Otherwise the host reads it again. */
+  close: Schema.optionalKey(Schema.Literal(true)),
+});
+export type PluginScreenCommandResult = typeof PluginScreenCommandResult.Type;

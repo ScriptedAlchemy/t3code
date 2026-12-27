@@ -90,7 +90,7 @@ const setup = Effect.gen(function* () {
     write: DomainStore.DomainWrite,
     {
       revision = 1,
-      projectId = write.scope.projectId,
+      projectId = write.scope.projectId ?? scope.projectId,
       collection = collectionId,
       ownerKey = JSON.stringify(["command", write.domainId, write.commandId]),
     }: { revision?: number; projectId?: ProjectId; collection?: string; ownerKey?: string } = {},
@@ -207,7 +207,7 @@ describe("DomainStore receipt erasure", () => {
         yield* linkCommit(otherProject);
         yield* linkCommit(otherPlugin);
         // Stale owner links can point across projects in either direction.
-        yield* linkCommit(otherRevision, { projectId: otherProject.scope.projectId });
+        yield* linkCommit(otherRevision, { projectId: otherProject.scope.projectId! });
         yield* linkCommit(otherProject, { projectId: scope.projectId });
 
         yield* persist(erase(2));

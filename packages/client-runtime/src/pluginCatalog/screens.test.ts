@@ -15,6 +15,7 @@ import {
 } from "./forms.ts";
 import {
   pluginHostSurface,
+  pluginScreenChangeOf,
   pluginSurfaceUsesProjects,
   submittedScreenParameters,
 } from "./screens.ts";
@@ -93,6 +94,45 @@ it("submits every input of a screen, edited or not, under the button's own param
     from: "400",
   });
   expect(submittedScreenParameters(view, {}, undefined)).toEqual({ query: "", drafts: true });
+});
+
+it("runs only a command that fits the screen", () => {
+  const command = { version: "1", confirm: { title: "Sure?", button: "Yes" } };
+  const { screens } = pluginHostSurface(
+    {
+      featurePlugins: [
+        {
+          ...plugin,
+          domains: [
+            {
+              localId: "notes",
+              stateVersion: 1,
+              commands: [
+                { ...command, localId: "everywhere", scope: "environment" },
+                { ...command, localId: "project", scope: "project" },
+                { ...command, localId: "thread" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    plugin.pluginId,
+  );
+  const changeOf = (commandId: string) =>
+    pluginScreenChangeOf(
+      screens[0]!,
+      ProjectId.make("project"),
+      { kind: "command", label: "Run", domainId: "notes", commandId },
+      { id: "one" },
+    );
+  expect(changeOf("everywhere")).toMatchObject({
+    command: { localId: "everywhere", confirm: command.confirm },
+    projectId: null,
+    parameters: { id: "one" },
+  });
+  for (const commandId of ["project", "thread", "missing"])
+    expect(changeOf(commandId)).toBeUndefined();
 });
 
 describe("plugin forms", () => {

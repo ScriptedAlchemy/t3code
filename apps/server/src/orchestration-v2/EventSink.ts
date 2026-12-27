@@ -23,7 +23,7 @@ import {
   OrchestrationV2ProviderThreadNativeMetadata,
   OrchestrationV2StoredEvent,
 } from "@t3tools/contracts/orchestrationV2";
-import type { PluginReadScope } from "@t3tools/contracts/plugins";
+import type { PluginInvocationScope, PluginReadScope } from "@t3tools/contracts/plugins";
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import {
@@ -219,7 +219,7 @@ export interface EventSinkV2Shape {
     readonly reason: string;
   }) => Effect.Effect<number, EventSinkV2Error>;
   readonly commitFeatureCommand: (
-    input: DomainPlanner.CompiledDomainPlan<PluginReadScope>,
+    input: DomainPlanner.CompiledDomainPlan<PluginInvocationScope>,
   ) => Effect.Effect<
     { readonly receipt: DomainStore.DomainReceipt; readonly replayed: boolean },
     DomainStore.DomainError
@@ -3334,7 +3334,7 @@ const layerBase: Layer.Layer<
     });
 
     const commitFeatureCommand = Effect.fn("EventSink.commitFeatureCommand")(function* (
-      input: DomainPlanner.CompiledDomainPlan<PluginReadScope>,
+      input: DomainPlanner.CompiledDomainPlan<PluginInvocationScope>,
     ) {
       if (featureDomains === undefined) {
         return yield* new DomainStore.DomainError({ operation: "commit", reason: "unavailable" });
@@ -3383,8 +3383,11 @@ const layerBase: Layer.Layer<
               cancelled: [],
             };
           }
-          const project = yield* projectStore.get(input.write.scope.projectId);
-          if (Option.isNone(project)) {
+          const { scope } = input.write;
+          if (
+            scope.type !== "environment" &&
+            Option.isNone(yield* projectStore.get(scope.projectId))
+          ) {
             return yield* new DomainStore.DomainError({
               operation: "commit",
               reason: "invalid-scope",
@@ -3477,9 +3480,7 @@ const layerBase: Layer.Layer<
           const coreSequence =
             events.at(-1)?.sequence ??
             (yield* eventStore.latestSequence(
-              input.write.scope.type === "project"
-                ? undefined
-                : { threadId: input.write.scope.threadId },
+              scope.threadId === undefined ? undefined : { threadId: scope.threadId },
             ));
           const cancelled = yield* featureDomains.cancelOwnedWork(
             input.write,
@@ -3493,13 +3494,13 @@ const layerBase: Layer.Layer<
                 reason: "unavailable",
               });
             if (intent.type !== "context-source.erase") continue;
-            if (featureHooks?.eraseProjectSource === undefined)
+            if (featureHooks?.eraseProjectSource === undefined || scope.type === "environment")
               return yield* new DomainStore.DomainError({
                 operation: "erase-context",
                 reason: "unavailable",
               });
             yield* featureHooks
-              .eraseProjectSource(input.write.scope, input.write.pluginId, intent.sourceId)
+              .eraseProjectSource(scope, input.write.pluginId, intent.sourceId)
               .pipe(
                 Effect.mapError(
                   (cause) =>

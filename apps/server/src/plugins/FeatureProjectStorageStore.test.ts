@@ -109,6 +109,48 @@ const failureReason = <A>(result: Result.Result<A, { readonly reason: unknown }>
   Result.isFailure(result) ? result.failure.reason : undefined;
 
 describe("FeatureProjectStorageStore", () => {
+  it.effect("keeps the environment's records apart from every project's", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const storage = yield* ProjectStorage.FeatureProjectStorageStore;
+      const { reader, writer } = storage.bind({
+        pluginId,
+        environmentId,
+        collections: [collection],
+        isCurrent: () => true,
+      });
+      yield* writer
+        .commit("memory", put("project", 0, "memory", "project"))
+        .pipe(
+          Effect.provideService(FeatureServiceInvocation, invocation()),
+          Effect.provideService(ProjectStorage.ProjectStorageTask, task()),
+        );
+      const everywhere: FeatureServiceInvocation["Service"] = {
+        ...invocation(),
+        scope: { type: "environment", environmentId },
+      };
+      const session = { ...everywhere, principal: { sessionId: "session:one" } };
+      const read = (caller: typeof everywhere) =>
+        reader.list("memory", {}).pipe(Effect.provideService(FeatureServiceInvocation, caller));
+      expect(yield* read(session)).toMatchObject({ revision: 0, records: [] });
+      // A task belongs to a project, so it neither reads nor writes here.
+      expect(failureReason(yield* read(everywhere).pipe(Effect.result))).toBe("unavailable");
+      for (const caller of [everywhere, session])
+        expect(
+          failureReason(
+            yield* writer
+              .commit("memory", put("environment", 0, "memory", "all"))
+              .pipe(
+                Effect.provideService(FeatureServiceInvocation, caller),
+                Effect.provideService(ProjectStorage.ProjectStorageTask, task()),
+                Effect.result,
+              ),
+          ),
+        ).toBeDefined();
+      expect(yield* read(session)).toMatchObject({ revision: 0, records: [] });
+    }).pipe(Effect.provide(testLayer())),
+  );
+
   it.effect("reports each read at the collection revision it observed", () =>
     Effect.gen(function* () {
       yield* seed;

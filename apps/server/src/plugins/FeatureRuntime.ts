@@ -1781,6 +1781,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           pluginId: request.pluginId,
           consumerPluginId: request.pluginId,
         }),
+        Effect.provideService(FeatureProjectStorage, storageReader),
         Effect.scoped,
         // As for a project handler: no ambient thread, project or host capability.
         Effect.updateContext<never, never>(hostTracingContext),

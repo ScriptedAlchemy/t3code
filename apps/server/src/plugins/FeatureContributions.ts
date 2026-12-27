@@ -228,7 +228,14 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
         localId,
         stateVersion,
         commands: Object.freeze(
-          commands.map(({ localId, version }) => Object.freeze({ localId, version })),
+          commands.map(({ localId, version, scope, confirm }) =>
+            Object.freeze({
+              localId,
+              version,
+              ...(scope && { scope }),
+              ...(confirm && { confirm }),
+            }),
+          ),
         ),
       }),
     );

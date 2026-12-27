@@ -1,34 +1,50 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   PLUGIN_OPERATION_MAX_DEADLINE_MS,
   type ServerFeaturePlugin,
 } from "@t3tools/contracts/plugins";
 import type {
   PluginScreenDeclaration,
+  PluginScreenItem,
   PluginScreenParameters,
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { defineFeatureScreenOperation } from "@t3tools/plugin-api/feature";
-import type { FeatureResult } from "@t3tools/plugin-api/feature-client";
+import type { FeatureCommandResult, FeatureResult } from "@t3tools/plugin-api/feature-client";
+import { defineFeatureScreenCommand } from "@t3tools/plugin-api/feature-domain";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type * as Atom from "effect/reactivity/Atom";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { type Marked, MarkedText, translatableMessage } from "../errors/translatable.ts";
+import { executeFeatureCommand } from "../rpc/featureCommands.ts";
 import { invokeFeatureOperation } from "../rpc/featureOperations.ts";
+import { createCommandPermissions } from "../state/commandPermissions.ts";
 import {
+  createEnvironmentCommand,
   createEnvironmentQueryAtomFamily,
   withEnvironmentRpcPermissions,
 } from "../state/runtime.ts";
 
+type ServerCommand = NonNullable<ServerFeaturePlugin["domains"]>[number]["commands"][number];
+/** A command a screen can run, with what the plugin wants asked first. */
+export type PluginScreenCommand = Omit<ServerCommand, "scope"> & {
+  readonly scope: "environment" | "project";
+  readonly domainId: string;
+};
+
 /** A declared screen with the operation that fills it, ready to ask for. */
 export interface PluginScreen extends PluginScreenDeclaration {
   readonly scope: "environment" | "project";
+  /** Those that fit its scope. Only a project screen has a project to change. */
+  readonly commands: ReadonlyArray<PluginScreenCommand>;
   readonly source: {
     readonly pluginId: string;
     readonly releaseId: string;
@@ -54,6 +70,11 @@ export function pluginHostSurface(
   if (!plugin?.available || plugin.generation === undefined)
     return { settingsPages: [], screens: [] };
   const { releaseId, hostApiVersion, generation } = plugin;
+  const commands = (plugin.domains ?? []).flatMap((domain) =>
+    domain.commands.flatMap(({ scope, ...command }) =>
+      scope === undefined ? [] : [{ ...command, scope, domainId: domain.localId }],
+    ),
+  );
   return {
     settingsPages: plugin.settingsPages ?? [],
     screens: (plugin.screens ?? []).flatMap((screen) => {
@@ -64,6 +85,9 @@ export function pluginHostSurface(
             {
               ...screen,
               scope: operation.scope,
+              commands: commands.filter(
+                ({ scope }) => scope === "environment" || scope === operation.scope,
+              ),
               source: {
                 pluginId,
                 releaseId,
@@ -115,6 +139,11 @@ class PluginScreenError extends Schema.TaggedError<PluginScreenError>()("PluginS
   i18nMessage: Schema.optionalKey(MarkedText),
 }) {}
 
+/** Counts the changes made from a plugin's screens, so every open one of them reads again. */
+const screenChanges = Atom.family((_pluginOnEnvironment: string) => Atom.make(0));
+const changesOf = (environmentId: EnvironmentId, { pluginId }: PluginScreen["source"]) =>
+  screenChanges(JSON.stringify([environmentId, pluginId]));
+
 /** Reads one screen. Nothing is cached: each opening and each submit asks the plugin again. */
 export function createPluginScreenAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -124,6 +153,13 @@ export function createPluginScreenAtoms<R, E>(
     label: "environment-data:plugin-screen",
     staleTimeMs: 0,
     idleTtlMs: 0,
+    refreshTrigger: ({
+      environmentId,
+      input,
+    }: {
+      readonly environmentId: EnvironmentId;
+      readonly input: PluginScreenQuery;
+    }) => changesOf(environmentId, input.screen.source),
     execute: Effect.fn("PluginScreens.read")(function* ({
       screen,
       projectId,
@@ -171,3 +207,170 @@ export const submittedScreenParameters = (
   ),
   ...fixed,
 });
+
+type CommandItem = Extract<PluginScreenItem, { readonly kind: "command" }>;
+
+/** Whether a view can change anything, so the app can say when this connection may not. */
+export const pluginScreenHasCommands = ({ sections }: PluginScreenView): boolean =>
+  sections.some(({ items }) => items.some(({ kind }) => kind === "command"));
+
+export interface PluginScreenChange {
+  /** Names it once its screen has closed: the button, then what it acts on. */
+  readonly title: string;
+  readonly screen: Pick<PluginScreen, "localId" | "source">;
+  readonly command: PluginScreenCommand;
+  readonly projectId: ProjectId | null;
+  readonly parameters: PluginScreenParameters;
+}
+
+/** The change an item asks for, or undefined when the plugin has no command that fits this screen. */
+export function pluginScreenChangeOf(
+  screen: PluginScreen,
+  projectId: ProjectId | null,
+  item: CommandItem,
+  parameters: PluginScreenParameters,
+): PluginScreenChange | undefined {
+  const command = screen.commands.find(
+    ({ domainId, localId }) => domainId === item.domainId && localId === item.commandId,
+  );
+  return (
+    command && {
+      title: [item.label, item.subject].filter((part) => part !== undefined).join(" · "),
+      screen: { localId: screen.localId, source: screen.source },
+      command,
+      projectId: screen.scope === "project" ? projectId : null,
+      parameters,
+    }
+  );
+}
+
+/** What the dialog says under its title: what the item acts on, then the command's own message. */
+export const pluginScreenConfirmationText = (
+  { subject }: CommandItem,
+  { message }: NonNullable<PluginScreenCommand["confirm"]>,
+): string => [subject, message].filter((line) => line !== undefined).join("\n\n");
+
+/** A change that may have been saved. Running it again keeps its ID, so it is saved once. */
+export interface UnansweredPluginScreenChange {
+  readonly change: PluginScreenChange;
+  readonly commandId: string;
+}
+
+/** `message` is for the user: the plugin's own when it gave one, which is never translated. */
+export type PluginScreenOutcome =
+  | { readonly status: "done"; readonly message?: string; readonly close?: true }
+  | {
+      readonly status: "failed";
+      readonly message: string;
+      readonly i18nMessage?: MarkedText;
+      readonly unanswered?: UnansweredPluginScreenChange;
+    };
+
+/** What a screen says above **Try again**, also after it was closed and opened again. */
+export const unansweredChangeText: Marked = msg(
+  "No answer came back, so this change may already be saved. Try again to check. It won't be saved twice.",
+);
+
+/** A lost connection closes the screen, so what it was waiting for is kept here. */
+const unansweredChanges = Atom.family((_screenOnEnvironment: string) =>
+  Atom.keepAlive(Atom.make<UnansweredPluginScreenChange | null>(null)),
+);
+const unansweredAtom = (
+  environmentId: EnvironmentId,
+  { localId, source }: PluginScreenChange["screen"],
+) => unansweredChanges(JSON.stringify([environmentId, source.pluginId, localId]));
+
+const changeFailureText = (code: FeatureFailure["code"], uncertain: boolean): Marked => {
+  if (uncertain) return unansweredChangeText;
+  switch (code) {
+    case "unavailable":
+    case "incompatible":
+    case "cancelled":
+      return msg("This plugin isn't running right now, so nothing was changed. Try again.");
+    case "forbidden":
+      return msg("This connection can't make changes with this plugin.");
+    default:
+      return msg("The plugin couldn't make this change.");
+  }
+};
+type FeatureFailure = Extract<FeatureCommandResult<never, never>, { readonly ok: false }>;
+
+/** Sends one change and tells what came of it, without ever failing. */
+export const applyPluginScreenChange = Effect.fn("PluginScreens.change")(function* (
+  change: PluginScreenChange,
+  unanswered: UnansweredPluginScreenChange | null,
+  createId: () => string,
+): Effect.fn.Return<PluginScreenOutcome, never, EnvironmentSupervisor> {
+  const { environmentId } = (yield* EnvironmentSupervisor).target;
+  const { screen, command, projectId, parameters } = change;
+  const { domainId, ...declaration } = command;
+  const { operationVersion: _operation, generation: _generation, ...identity } = screen.source;
+  const again = unanswered !== null && Equal.equals(unanswered.change, change);
+  const commandId = again ? unanswered.commandId : CommandId.make(createId());
+  const result = yield* executeFeatureCommand(
+    identity,
+    domainId,
+    defineFeatureScreenCommand(declaration),
+    { screenId: screen.localId, parameters },
+    {
+      scope:
+        command.scope === "project"
+          ? { type: "project", environmentId, projectId: projectId ?? "" }
+          : { type: "environment", environmentId },
+      commandId,
+      requestId: createId(),
+      deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
+      ...(command.confirm && { confirmed: true }),
+    },
+  );
+  if (result.ok) return { status: "done", ...result.value };
+  if (result.pluginError) return { status: "failed", ...result.pluginError };
+  // Only the plugin's own answer settles whether the earlier attempt was saved.
+  const uncertain = again || result.uncertain;
+  return {
+    status: "failed",
+    ...translatableMessage(changeFailureText(result.code, uncertain)),
+    ...(uncertain && { unanswered: { change, commandId } }),
+  };
+});
+
+/**
+ * Runs what a `command` item asks for. The app calls it only after the user agreed to what the
+ * command's `confirm` declares, which is what the server is told.
+ */
+export function createPluginScreenChange<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  createId: () => string,
+) {
+  return {
+    /** Whether this connection may run a plugin's commands at all. */
+    permissionAtom: createCommandPermissions(runtime, WS_METHODS.pluginsCommand).permissionAtom,
+    unansweredAtom,
+    ...createEnvironmentCommand(runtime, {
+      label: "environment-data:plugin-screen-change",
+      // A second press while the first is running is the same change.
+      concurrency: {
+        mode: "singleFlight",
+        key: ({
+          environmentId,
+          input,
+        }: {
+          readonly environmentId: EnvironmentId;
+          readonly input: PluginScreenChange;
+        }) => JSON.stringify([environmentId, input]),
+      },
+      execute: Effect.fnUntraced(function* (change: PluginScreenChange, registry, environmentId) {
+        const waiting = unansweredAtom(environmentId, change.screen);
+        const outcome = yield* applyPluginScreenChange(
+          change,
+          registry.get(waiting),
+          createId,
+        ).pipe(withEnvironmentRpcPermissions(runtime, registry));
+        registry.set(waiting, (outcome.status === "failed" && outcome.unanswered) || null);
+        if (outcome.status === "done")
+          registry.update(changesOf(environmentId, change.screen.source), (count) => count + 1);
+        return outcome;
+      }),
+    }),
+  };
+}

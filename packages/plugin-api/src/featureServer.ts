@@ -159,17 +159,17 @@ export interface FeatureOperationHandler {
 }
 
 /**
- * Thread and project operations can read declared project collections and, with `projectThreads`,
- * project evidence. Only a thread operation receives thread context and evidence. A project
- * operation has no implicit thread or checkout, and an environment operation has no project either.
+ * Every scope reads its own part of the declared collections: a thread and its project share one, and
+ * the environment has another. With `projectThreads`, threads and projects also read project
+ * evidence. Only a thread operation receives thread context and evidence. A project operation has no
+ * implicit thread or checkout, and an environment operation has no project either.
  */
 export type FeatureOperationServices<OperationScope extends FeatureOperationScope> =
   | ([OperationScope] extends ["project" | "environment"]
       ? never
       : FeatureInvocation | FeatureEvidence | FeaturePreviews)
-  | ([OperationScope] extends ["environment"]
-      ? never
-      : FeatureProjectEvidence | FeatureProjectStorage)
+  | ([OperationScope] extends ["environment"] ? never : FeatureProjectEvidence)
+  | FeatureProjectStorage
   | FeatureServiceInvocation
   | Scope.Scope;
 
