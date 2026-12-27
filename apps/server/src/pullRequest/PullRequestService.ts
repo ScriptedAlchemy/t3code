@@ -5471,22 +5471,25 @@ const make = Effect.gen(function* () {
       host: project.host,
       number: input.number,
     };
-    const read: Effect.Effect<
+    // GitHub locates logs by URL. Other forges may need native IDs omitted from cached checks.
+    // Reruns always need the latest job, even if the displayed checks are still cached.
+    const cached =
+      operation === "checkLogs" && project.api.kind === "github" ? yield* checks(input) : null;
+    const read: () => Effect.Effect<
       Pick<ProviderChangeRequestDetail, "checks">,
       PullRequestProviderError
-    > = project.api.getChangeRequestChecks === undefined
-      ? project.api.getChangeRequest(ref)
-      : project.api.getChangeRequestChecks(ref);
-    const { checks } = yield* read.pipe(Effect.mapError(toPullRequestError(operation)));
+    > = () => project.api.getChangeRequestChecks?.(ref) ?? project.api.getChangeRequest(ref);
+    const { checks: available }: Pick<ProviderChangeRequestDetail, "checks"> =
+      cached ?? (yield* read().pipe(Effect.mapError(toPullRequestError(operation))));
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined
-        ? checks.filter((check) => check.status === "failure" || check.status === "cancelled")
-        : checks.filter((check) => check.name.toLowerCase() === named);
+        ? available.filter((check) => check.status === "failure" || check.status === "cancelled")
+        : available.filter((check) => check.name.toLowerCase() === named);
     if (named !== undefined && matches.length === 0) {
       return yield* new PullRequestOperationError({
         operation,
-        detail: `No check is named ${input.check}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
+        detail: `No check is named ${input.check}. Checks: ${available.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
     return matches.map(({ name, url, nativeId }) => ({

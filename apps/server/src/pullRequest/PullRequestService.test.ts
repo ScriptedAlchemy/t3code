@@ -1352,6 +1352,7 @@ it.effect(
     Effect.gen(function* () {
       const asked: Array<ReadonlyArray<string>> = [];
       let failing = 0;
+      let reads = 0;
       const check = (name: string, status: "success" | "failure" | "cancelled") => ({
         name,
         status,
@@ -1365,16 +1366,19 @@ it.effect(
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
             getChangeRequestChecks: () =>
-              Effect.succeed({
-                state: "open",
-                checks: [
-                  check("Lint", "success"),
-                  check("Test", "failure"),
-                  check("E2E", "cancelled"),
-                  ...Array.from({ length: failing }, (_, index) =>
-                    check(`Shard ${index}`, "failure"),
-                  ),
-                ],
+              Effect.sync(() => {
+                reads++;
+                return {
+                  state: "open",
+                  checks: [
+                    check("Lint", "success"),
+                    check("Test", "failure"),
+                    check("E2E", "cancelled"),
+                    ...Array.from({ length: failing }, (_, index) =>
+                      check(`Shard ${index}`, "failure"),
+                    ),
+                  ],
+                };
               }),
             getCheckLogs: (input) =>
               Effect.sync(() => {
@@ -1390,6 +1394,7 @@ it.effect(
         ],
       });
       const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      yield* service.checks(reference);
       yield* service.checkLogs({ ...reference, tailLines: 50 });
       yield* service.checkLogs({ ...reference, check: "lint", tailLines: 50 });
       const missing = yield* Effect.flip(
@@ -1398,7 +1403,9 @@ it.effect(
       assert.deepStrictEqual(asked, [["Test", "E2E"], ["Lint"]]);
       assert.include(missing.message, "Lint, Test, E2E");
 
+      assert.strictEqual(reads, 1);
       failing = 6;
+      yield* service.invalidate({ reference });
       asked.length = 0;
       const many = yield* service.checkLogs({ ...reference, tailLines: 50 });
       // The host is asked for five; the other three come back unread, by name.
