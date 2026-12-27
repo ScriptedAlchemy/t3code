@@ -56,6 +56,35 @@ await expect.element(page.getByRole("status")).toHaveText("");
     });
   });
 
+  it("keeps class token checks and reports class shapes without a direct equivalent", () => {
+    const convert = (code: string) => convertUpstreamTest("apps/web/src/ui.browser.test.ts", code);
+    const source = (module: string, matcher: string) => `import { expect } from "${module}";
+await expect.element(toast, { timeout: 200 }).${matcher}("line-clamp-4");
+await expect.element(toast).not.${matcher}("line-clamp-4");
+`;
+    const after = source("@rstest/core", "toContainClass").replace(
+      `, { timeout: 200 }).toContainClass("line-clamp-4")`,
+      `).toContainClass("line-clamp-4", { timeout: 200 })`,
+    );
+    expect(convert(source("vite-plus/test", "toHaveClass"))).toEqual({
+      code: after,
+      diagnostics: [],
+    });
+    expect(convert(after)).toEqual({ code: after, diagnostics: [] });
+    const exact = source("@rstest/core", "toHaveClass");
+    expect(convert(exact)).toEqual({ code: exact, diagnostics: [] });
+
+    for (const args of ["", '"a b"', '"a", "b"', "name", "/a/", '"a", { exact: true }']) {
+      const code = `import { expect } from "vite-plus/test";
+await expect.element(toast).toHaveClass(${args});
+`;
+      expect(convert(code)).toEqual({
+        code,
+        diagnostics: [{ line: 2, message: "review browser matcher toHaveClass" }],
+      });
+    }
+  });
+
   it("reports synchronous-mock and browser cases that require a fixture rewrite", () => {
     const mock = `import { vi } from "vitest";
 vi.mock("./db", async () => ({ client: await connect() }));

@@ -124,6 +124,8 @@ const browserMatcherNames: Readonly<Record<string, string>> = {
   toHaveFocus: "toBeFocused",
   toBeEmptyDOMElement: "toBeEmpty",
   toHaveTextContent: "toHaveText",
+  // Rstest's toHaveClass compares the whole class attribute.
+  toHaveClass: "toContainClass",
 };
 const browserActions: Readonly<Record<string, number>> = {
   click: 1,
@@ -418,8 +420,16 @@ export function convertUpstreamTest(file: string, source: string) {
       return;
     const name = access.name.text;
     const mapped = Object.hasOwn(browserMatcherNames, name) ? browserMatcherNames[name]! : name;
+    const [expected] = call.arguments;
     if (
       !browserMatchers.has(mapped) ||
+      (name === "toHaveClass" &&
+        !(
+          call.arguments.length === 1 &&
+          expected &&
+          ts.isStringLiteralLike(expected) &&
+          /^\S+$/.test(expected.text)
+        )) ||
       (name === "toHaveTextContent" && call.arguments.length !== 1)
     ) {
       report(access.name, `review browser matcher ${name}`);
