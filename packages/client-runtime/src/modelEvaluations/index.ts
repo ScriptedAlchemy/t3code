@@ -1,13 +1,15 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ModelEvaluationGuidance,
   ModelEvaluationListInput,
   ModelEvaluationClearInput,
+  ModelEvaluationVerdict,
 } from "@t3tools/contracts/modelEvaluation";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
-import type * as Atom from "effect/reactivity/Atom";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -23,6 +25,52 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "../state/runtime.ts";
 
+export const MODEL_EVALUATIONS_PLUGIN_ID = "t3/model-evaluations";
+
+type EvaluationConfig = Pick<ServerConfig, "environment" | "settings"> | null | undefined;
+
+/** The user opted in, but the plugin that scores tasks now is not running. */
+export const modelEvaluationsNeedPlugin = (config: EvaluationConfig): boolean =>
+  config?.settings.enableModelEvaluations === true &&
+  config.environment.capabilities.modelEvaluations === false;
+
+/**
+ * Environments opted out here while the plugin was not running. They look like ones that never
+ * opted in, so this keeps their saved scores on screen until the app restarts.
+ */
+export const modelEvaluationOptOutsAtom = Atom.keepAlive(
+  Atom.make<ReadonlySet<EnvironmentId>>(new Set<EnvironmentId>()),
+);
+
+export const modelEvaluationsShown = (
+  environmentId: EnvironmentId,
+  config: EvaluationConfig,
+  optOuts: ReadonlySet<EnvironmentId>,
+): boolean =>
+  config?.environment.capabilities.modelEvaluations === true ||
+  modelEvaluationsNeedPlugin(config) ||
+  optOuts.has(environmentId);
+
+const pluginNotice = msg(
+  "Scoring now needs a plugin. Install Blind model evaluations in Settings → Plugins, or enable it if it's already installed, then restart T3 Code. You're still opted in, so scoring resumes after that restart and each score uses an extra model call. To prevent that, turn evaluations off first. Your saved scores are kept.",
+);
+
+const pausedPluginNotice = msg(
+  "Scoring now needs a plugin. Install Blind model evaluations in Settings → Plugins, or enable it if it's already installed, then restart T3 Code. You're still opted in, but plugin model use is paused, so scoring resumes only once you also turn that pause off. Each score then uses an extra model call. To prevent that, turn evaluations off first. Your saved scores are kept.",
+);
+
+export const modelEvaluationsOptedOutNotice = msg(
+  "Evaluations are off and stay off if you install the plugin. To turn them on again, install or enable Blind model evaluations and restart T3 Code first.",
+);
+
+/** What to tell a user whose shown environment is not running the plugin. */
+export const modelEvaluationsInactiveNotice = (config: EvaluationConfig) =>
+  !modelEvaluationsNeedPlugin(config)
+    ? modelEvaluationsOptedOutNotice
+    : config?.settings.pausePluginGeneration
+      ? pausedPluginNotice
+      : pluginNotice;
+
 const requireCapability = Effect.fn("ModelEvaluations.requireCapability")(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const config = yield* getInitialServerConfig().pipe(
@@ -35,7 +83,7 @@ const requireCapability = Effect.fn("ModelEvaluations.requireCapability")(functi
           }),
     ),
   );
-  if (config.environment.capabilities.modelEvaluations !== true) {
+  if (config.environment.capabilities.modelEvaluations === undefined) {
     return yield* new EnvironmentRpcUnavailableError({
       environmentId: supervisor.target.environmentId,
       message: "Update this server to use model evaluations.",
@@ -118,6 +166,19 @@ export function modelEvaluationScoreRows(guidance: ModelEvaluationGuidance, reso
       count: guidance.scoreCounts[dimension],
     };
   });
+}
+
+/** One saved evaluation's scores, for when the plugin that averages them is not running. */
+export function modelEvaluationScoreSummary(
+  scores: ModelEvaluationVerdict["scores"],
+  resolve: M = mSource,
+): string {
+  return Object.entries(SCORE_LABELS)
+    .flatMap(([key, label]) => {
+      const score = scores[key as keyof typeof SCORE_LABELS];
+      return score === null ? [] : [`${resolve(label)}: ${score} / 4`];
+    })
+    .join(" · ");
 }
 
 export function modelEvaluationGuidanceKey(guidance: ModelEvaluationGuidance): string {

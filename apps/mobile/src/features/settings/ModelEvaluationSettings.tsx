@@ -1,5 +1,6 @@
 import { T, Var, useGT, useMessages } from "gt-react-native";
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -11,9 +12,15 @@ import {
   type TextGeneratorConfig,
 } from "@t3tools/contracts/settings";
 import {
+  MODEL_EVALUATIONS_PLUGIN_ID,
   modelEvaluationGuidanceKey,
+  modelEvaluationOptOutsAtom,
   modelEvaluationScoreRows,
+  modelEvaluationScoreSummary,
   modelEvaluationSelectionLabel,
+  modelEvaluationsInactiveNotice,
+  modelEvaluationsNeedPlugin,
+  modelEvaluationsShown,
   isModelEvaluationJudge,
 } from "@t3tools/client-runtime/modelEvaluations";
 import { pluginGenerationPausedLabel } from "@t3tools/client-runtime/pluginGeneration";
@@ -39,6 +46,7 @@ import { modelEvaluations } from "../../state/modelEvaluations";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { apiJudgeModelsAtom } from "./modelEvaluationApiModels";
@@ -46,10 +54,12 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
 export function ModelEvaluationSettings() {
   const { selectedTargets, selectedProjectKey, projectGroups } = useSettingsEnvironmentFilter();
-  const supported = selectedTargets.filter(
-    (target) => target.serverConfig.environment.capabilities.modelEvaluations === true,
+  const optOuts = useAtomValue(modelEvaluationOptOutsAtom);
+  const shown = selectedTargets.filter((target) =>
+    modelEvaluationsShown(target.environmentId, target.serverConfig, optOuts),
   );
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
+  if (shown.length === 0) return null;
   return (
     <View className="gap-4">
       <Text className="px-2 text-sm text-foreground-muted">
@@ -58,12 +68,12 @@ export function ModelEvaluationSettings() {
           before judging.
         </T>
       </Text>
-      {supported.length !== selectedTargets.length || supported.length === 0 ? (
+      {shown.length !== selectedTargets.length ? (
         <Text className="px-2 text-sm text-foreground-muted">
           <T>Connect or update an environment to use model evaluations.</T>
         </Text>
       ) : null}
-      {supported.map((target) => (
+      {shown.map((target) => (
         <EnvironmentEvaluationSettings
           key={target.environmentId}
           environmentId={target.environmentId}
@@ -91,6 +101,8 @@ function EnvironmentEvaluationSettings(props: {
   const { environmentId, label } = props;
   const config = useEnvironmentServerConfig(environmentId);
   const canWrite = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const navigation = useNavigation();
+  const setOptOuts = useAtomSet(modelEvaluationOptOutsAtom);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const [chosenProjectId, setChosenProjectId] = useState<ProjectId | null>(null);
@@ -121,6 +133,8 @@ function EnvironmentEvaluationSettings(props: {
       (item) => item.id === (props.projectSelected ? props.scopedProjectId : chosenProjectId),
     ) ?? null;
   const settings = config.settings;
+  const active = config.environment.capabilities.modelEvaluations === true;
+  const needsPlugin = modelEvaluationsNeedPlugin(config);
   const selection = settings.modelEvaluationModelSelection ?? settings.textGenerationModelSelection;
   const capable = new Set(
     config.providers.filter(isModelEvaluationJudge).map((provider) => provider.instanceId),
@@ -193,6 +207,20 @@ function EnvironmentEvaluationSettings(props: {
         environment: label,
       }}`}
     >
+      {active ? null : (
+        <SettingsRow
+          icon="exclamationmark.triangle"
+          label={gt`Open the plugin on ${{ environment: label }}`}
+          value={m(modelEvaluationsInactiveNotice(config))}
+          valuePosition="below"
+          onPress={() =>
+            navigation.navigate("SettingsPlugin", {
+              environmentId,
+              pluginId: MODEL_EVALUATIONS_PLUGIN_ID,
+            })
+          }
+        />
+      )}
       <SettingsSwitchRow
         icon="flask"
         label={gt`Blind model evaluations`}
@@ -204,16 +232,19 @@ function EnvironmentEvaluationSettings(props: {
         value={settings.enableModelEvaluations}
         disabled={
           disabledFor("enableModelEvaluations") ||
-          (!settings.enableModelEvaluations && !judgeAvailable)
+          (!settings.enableModelEvaluations && !(active && judgeAvailable))
         }
         onValueChange={(enabled) => {
-          if (!enabled || judgeAvailable) void write({ enableModelEvaluations: enabled });
+          if (enabled && !(active && judgeAvailable)) return;
+          if (!enabled && needsPlugin)
+            setOptOuts((current) => new Set([...current, environmentId]));
+          void write({ enableModelEvaluations: enabled });
         }}
       />
       <EvaluationMenu
         label={gt`Judge model`}
         value={modelEvaluationSelectionLabel(selection)}
-        disabled={disabledFor("modelEvaluationModelSelection")}
+        disabled={!active || disabledFor("modelEvaluationModelSelection")}
         actions={actions}
         onSelect={(key) => {
           if (key === "default") {
@@ -224,7 +255,7 @@ function EnvironmentEvaluationSettings(props: {
           if (model) void write({ modelEvaluationModelSelection: model.selection });
         }}
       />
-      {apiJudges.length > 0 ? (
+      {active && apiJudges.length > 0 ? (
         <View className="gap-2 px-4 py-2">
           {failedApis.length > 0 ? (
             <Text className="text-sm text-foreground-muted">
@@ -241,7 +272,7 @@ function EnvironmentEvaluationSettings(props: {
           />
         </View>
       ) : null}
-      {!judgeAvailable ? (
+      {active && !judgeAvailable ? (
         <Text className="px-4 py-2 text-sm text-foreground-muted">
           <T>Choose an available judge before enabling.</T>
         </Text>
@@ -267,6 +298,7 @@ function EnvironmentEvaluationSettings(props: {
           projectId={project.id}
           projectTitle={project.title}
           enabled={settings.enableModelEvaluations}
+          active={active}
         />
       ) : (
         <Text className="px-4 py-3 text-sm text-foreground-muted">
@@ -310,8 +342,10 @@ function ProjectEvaluationReport(props: {
   projectId: ProjectId;
   projectTitle: string;
   enabled: boolean;
+  active: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const query = useEnvironmentQuery(
     modelEvaluations.list({
       environmentId: props.environmentId,
@@ -384,7 +418,13 @@ function ProjectEvaluationReport(props: {
           </Text>
           {query.data.records.length === 0 ? (
             <Text className="text-sm text-foreground-muted">
-              <T>No evaluations yet. Complete a task with evaluations enabled to collect scores.</T>
+              {props.active ? (
+                <T>
+                  No evaluations yet. Complete a task with evaluations enabled to collect scores.
+                </T>
+              ) : (
+                <T>No saved evaluations for this project.</T>
+              )}
             </Text>
           ) : null}
           {query.data.guidance.map((guidance) => (
@@ -422,7 +462,16 @@ function ProjectEvaluationReport(props: {
                     </T>
                   </Text>
                   {record.verdict ? (
-                    <Text className="text-sm text-foreground">{record.verdict.rationale.text}</Text>
+                    <>
+                      {record.status === "scored" ? (
+                        <Text className="text-sm text-foreground">
+                          {modelEvaluationScoreSummary(record.verdict.scores, m)}
+                        </Text>
+                      ) : null}
+                      <Text className="text-sm text-foreground">
+                        {record.verdict.rationale.text}
+                      </Text>
+                    </>
                   ) : null}
                   {record.reason ? (
                     <Text className="text-sm text-foreground">{record.reason}</Text>

@@ -1,4 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
+import {
+  modelEvaluationOptOutsAtom,
+  modelEvaluationsShown,
+} from "@t3tools/client-runtime/modelEvaluations";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 
@@ -59,6 +64,7 @@ export function useAvailableSettingsSearchItems() {
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.deleteOldToolCalls === true,
     ) === true;
+  const evaluationOptOuts = useAtomValue(modelEvaluationOptOutsAtom);
   const hasAgentFeedbackEnvironment =
     environments.some(
       (environment) =>
@@ -114,7 +120,11 @@ export function useAvailableSettingsSearchItems() {
     hasModelEvaluationsEnvironment: environments.some(
       (environment) =>
         environment.connection.phase === "connected" &&
-        environment.serverConfig?.environment.capabilities.modelEvaluations === true,
+        modelEvaluationsShown(
+          environment.environmentId,
+          environment.serverConfig,
+          evaluationOptOuts,
+        ),
     ),
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,

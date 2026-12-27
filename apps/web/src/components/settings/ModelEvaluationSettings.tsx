@@ -1,5 +1,5 @@
 import { part, plural } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelEvaluationGuidance } from "@t3tools/contracts/modelEvaluation";
 import {
@@ -7,9 +7,16 @@ import {
   textGeneratorForSelection,
 } from "@t3tools/contracts/settings";
 import {
+  MODEL_EVALUATIONS_PLUGIN_ID,
   modelEvaluationGuidanceKey,
+  modelEvaluationOptOutsAtom,
   modelEvaluationScoreRows,
+  modelEvaluationScoreSummary,
   modelEvaluationSelectionLabel,
+  modelEvaluationsInactiveNotice,
+  modelEvaluationsNeedPlugin,
+  modelEvaluationsOptedOutNotice,
+  modelEvaluationsShown,
   isModelEvaluationJudge,
 } from "@t3tools/client-runtime/modelEvaluations";
 import { pluginGenerationPausedLabel } from "@t3tools/client-runtime/pluginGeneration";
@@ -34,6 +41,7 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
+import { PluginDetailsLink } from "./PluginsLink";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -56,11 +64,22 @@ export function ModelEvaluationSettings() {
   const supportedEnvironments = connectedEnvironments.filter(
     (target) => target.serverConfig?.environment.capabilities.modelEvaluations === true,
   );
+  const optOuts = useAtomValue(modelEvaluationOptOutsAtom);
+  const setOptOuts = useAtomSet(modelEvaluationOptOutsAtom);
+  const shownEnvironments = connectedEnvironments.filter((target) =>
+    modelEvaluationsShown(target.environmentId, target.serverConfig, optOuts),
+  );
+  const needPlugin = connectedEnvironments.filter((target) =>
+    modelEvaluationsNeedPlugin(target.serverConfig),
+  );
+  const inactive = shownEnvironments.filter((target) => !supportedEnvironments.includes(target));
+  const inactiveIds = new Set(inactive.map((target) => target.environmentId));
+  const inactiveNotices = new Set(
+    inactive.map((target) => modelEvaluationsInactiveNotice(target.serverConfig)),
+  );
   const paused = pluginGenerationPausedLabel(
     targets.filter((target) =>
-      supportedEnvironments.some(
-        (environment) => environment.environmentId === target.environmentId,
-      ),
+      shownEnvironments.some((environment) => environment.environmentId === target.environmentId),
     ),
     m,
   );
@@ -104,6 +123,7 @@ export function ModelEvaluationSettings() {
     );
   const mixedEnabled = useScopedSettingsMixed(["enableModelEvaluations"]);
   const unavailableEnvironments = targets.flatMap((target) => {
+    if (inactiveIds.has(target.environmentId)) return [];
     const judge =
       target.settings.modelEvaluationModelSelection ?? target.settings.textGenerationModelSelection;
     const generator = textGeneratorForSelection(target.settings, judge.instanceId);
@@ -133,6 +153,16 @@ export function ModelEvaluationSettings() {
       ? []
       : [target.label];
   });
+  const canTurnOn = supported && unavailableEnvironments.length === 0;
+  const canTurnOff = supported || needPlugin.length > 0;
+  const setEnabled = (enabled: boolean) => {
+    if (!enabled && needPlugin.length > 0)
+      setOptOuts(
+        (current) => new Set([...current, ...needPlugin.map((target) => target.environmentId)]),
+      );
+    updateSettings({ enableModelEvaluations: enabled });
+  };
+  if (shownEnvironments.length === 0) return null;
   return (
     <SettingsSection id="model-evaluations" title={gt`Model evaluations`}>
       <SettingsRow
@@ -153,7 +183,35 @@ export function ModelEvaluationSettings() {
                 }} first.`}
               </span>
             ) : null}
-            {!supported ? (
+            {[...inactiveNotices].map((notice) => (
+              <span
+                key={notice}
+                className={
+                  notice === modelEvaluationsOptedOutNotice
+                    ? "mt-1 block"
+                    : "mt-1 block text-warning"
+                }
+              >
+                {`${inactive
+                  .filter(
+                    (target) => modelEvaluationsInactiveNotice(target.serverConfig) === notice,
+                  )
+                  .map(({ label }) => label)
+                  .join(", ")}: ${m(notice)}`}
+              </span>
+            ))}
+            {inactive
+              .filter((target) => target.serverConfig?.environment.capabilities.pluginCatalog)
+              .map((target) => (
+                <PluginDetailsLink
+                  key={target.environmentId}
+                  environmentId={target.environmentId}
+                  pluginId={MODEL_EVALUATIONS_PLUGIN_ID}
+                >
+                  {gt`Open the plugin on ${{ environment: target.label }}`}
+                </PluginDetailsLink>
+              ))}
+            {!supported && inactive.length === 0 ? (
               <span className="mt-1 block">
                 <T>Connect or update the selected environments.</T>
               </span>
@@ -166,22 +224,15 @@ export function ModelEvaluationSettings() {
               settingKeys={["enableModelEvaluations"]}
               checked={settings.enableModelEvaluations}
               disabled={
-                !supported ||
-                ((!settings.enableModelEvaluations || mixedEnabled) &&
-                  unavailableEnvironments.length > 0)
+                !canTurnOn && !(canTurnOff && settings.enableModelEvaluations && !mixedEnabled)
               }
               onCheckedChange={(checked) => {
-                if (!checked || unavailableEnvironments.length === 0)
-                  updateSettings({ enableModelEvaluations: checked });
+                if (!checked || canTurnOn) setEnabled(checked);
               }}
               aria-label={gt`Blind model evaluations`}
             />
-            {mixedEnabled && unavailableEnvironments.length > 0 && supported ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => updateSettings({ enableModelEvaluations: false })}
-              >
+            {mixedEnabled && !canTurnOn && canTurnOff ? (
+              <Button size="sm" variant="outline" onClick={() => setEnabled(false)}>
                 <T>Turn off for all</T>
               </Button>
             ) : null}
@@ -264,7 +315,7 @@ export function ModelEvaluationSettings() {
           </div>
         }
       />
-      {supportedEnvironments.map((target) => (
+      {shownEnvironments.map((target) => (
         <ProjectEvaluationBrowser
           key={target.environmentId}
           environmentId={target.environmentId}
@@ -426,7 +477,13 @@ This deletes this project's saved scores and learned guidance.`);
           </p>
           {query.data.records.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              <T>No evaluations yet. Complete a task with evaluations enabled to collect scores.</T>
+              {config?.environment.capabilities.modelEvaluations === true ? (
+                <T>
+                  No evaluations yet. Complete a task with evaluations enabled to collect scores.
+                </T>
+              ) : (
+                <T>No saved evaluations for this project.</T>
+              )}
             </p>
           ) : null}
           {query.data.guidance.map((guidance) => (
@@ -460,7 +517,14 @@ This deletes this project's saved scores and learned guidance.`);
                       }}`}
                     </p>
                     {record.verdict ? (
-                      <p className="text-xs">{record.verdict.rationale.text}</p>
+                      <>
+                        {record.status === "scored" ? (
+                          <p className="text-xs">
+                            {modelEvaluationScoreSummary(record.verdict.scores, m)}
+                          </p>
+                        ) : null}
+                        <p className="text-xs">{record.verdict.rationale.text}</p>
+                      </>
                     ) : null}
                     {record.reason ? <p className="text-xs">{record.reason}</p> : null}
                   </li>

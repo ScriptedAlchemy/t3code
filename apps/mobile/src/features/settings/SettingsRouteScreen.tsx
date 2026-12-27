@@ -14,11 +14,16 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { useAtomValue } from "@effect/atom-react";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import {
+  modelEvaluationOptOutsAtom,
+  modelEvaluationsShown,
+} from "@t3tools/client-runtime/modelEvaluations";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -245,6 +250,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
     entry.declaration.locations.includes("settings"),
   );
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const evaluationOptOuts = useAtomValue(modelEvaluationOptOutsAtom);
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
@@ -288,8 +294,8 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         {
           ...serverPage("SettingsPlugins", "puzzlepiece.extension", gt`Plugins`),
-          terms: selectedTargets.some(
-            (target) => target.serverConfig.environment.capabilities.modelEvaluations,
+          terms: selectedTargets.some((target) =>
+            modelEvaluationsShown(target.environmentId, target.serverConfig, evaluationOptOuts),
           )
             ? [
                 msg({ context: "settings search keyword" })`blind model evaluations`,
