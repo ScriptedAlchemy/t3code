@@ -1241,6 +1241,26 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("reads a PR and its logs on an explicit forge without a project remote", () =>
+      Effect.gen(function* () {
+        const asked: Array<PullRequestRef> = [];
+        const harness = yield* makeHarness({
+          project: { ...makeProject(), repositoryIdentity: null },
+          thread: makeThread([makeLink(123)]),
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+            checkLogs: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as([])),
+          },
+        });
+        const target = { host: "gitlab.com", repository: "t3tools/t3code", number: 123 };
+        const url = "https://gitlab.com/t3tools/t3code/-/merge_requests/123";
+        expect(yield* harness.call("pull_request_read", { url })).toMatchObject(target);
+        expect(yield* harness.call("ci_logs", target)).toMatchObject(target);
+        expect(asked).toMatchObject([target, target]);
+      }),
+    );
+
     it.effect("reads a linked PR by number, keeping a recognised project host", () =>
       Effect.gen(function* () {
         const asked: Array<PullRequestRef> = [];
