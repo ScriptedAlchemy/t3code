@@ -1,11 +1,11 @@
 ---
 name: setup-pstack
-description: Suggest and save the models that pstack's roles use in this T3 environment. Use for $pstack:setup-pstack, configure pstack models, pstack budget, or changing pstack's model choices.
+description: Suggest and save the models that pstack's roles use in this T3 environment. Use for $pstack:setup-pstack, configure pstack models, pstack budget, changing pstack's model choices, or copying older pstack project notes.
 ---
 
 # Setup pstack
 
-By default T3 picks every role's model from the providers the user has now, so setup is optional. Tell the user they can also edit roles by hand in **Settings → Plugins → pstack**. When they ask for one specific change, make only that change: skip to step 3.
+By default T3 picks every role's model from the providers the user has now, so setup is optional. Tell the user they can also edit roles by hand in **Settings → Plugins → pstack**. When they ask for one specific change, make only that change: skip to step 3. When they ask only for their older project notes, do only step 5.
 
 ### 1. Read the current state
 
@@ -14,7 +14,7 @@ Call `orchestrator_capabilities` with `allModels: true` and `refresh: true` on e
 - `modelRoles`: each `t3/pstack/` role with its kind, its seats, and `chosenByUser`. An `unavailable` seat gives the reason. `auto` marks a seat whose model T3 picks again for each task.
 - `modelRolePreferences["t3/pstack"]`: the user's own preferences. Every proposal follows them.
 - `providers`: the models and options you may propose. Use only the IDs and option values listed there. A model hidden in Settings is not listed, so say "hidden or not offered" when the user names one that is missing.
-- `modelGuidance`: how models did on this project's own tasks. Use an entry only when its task category and options match the role, and give its sample count. Being the evaluator says nothing about doing the work.
+- `modelGuidance`: how models did on this project's own tasks. Use an entry only when its task category and options match the role, and give its sample count. Being the evaluator says nothing about doing the work. The list is capped, so a missing entry does not mean there is no evidence. Before you choose between models, call `orchestrator_capabilities` with `search` set to the exact ID of each shortlisted model that has no matching entry. If it still has none, say so.
 
 ### 2. Propose changes
 
@@ -67,3 +67,13 @@ Say what was saved, and that it applies to the next subagent in this environment
 ### 4. Offer verification skills
 
 If the project has no `verify-*` skill or other way to drive the real app, offer once to create one through [create-verification-skill](../create-verification-skill/SKILL.md). If it has no formal verification skill, offer once to create one through [create-formal-verification-skill](../create-formal-verification-skill/SKILL.md). On yes, read and follow that file. On no, continue.
+
+### 5. Offer to copy older project notes
+
+T3 Code used to include pstack and kept project notes in `<pstack>/../../../pstack/orch`. This plugin reads only `<pstack>/../orch`. Replace `<pstack>` with the absolute pack path. If the older folder exists and `<pstack>/../.orch-incoming` does not, offer once to copy the notes. On yes, or when the user asks for it, run:
+
+```sh
+node "<pstack>/skills/setup-pstack/scripts/migrate-notes.mjs"
+```
+
+It copies the notes once, replaces nothing, and leaves the originals in place. When a project already has notes in the new folder, its older ones go into `previous-notes` inside that project's folder. If the command stops early, run it again and it continues. Report every line that starts with `Kept` or `Skipped`. Never move, merge, or delete notes yourself to clear one without asking.
