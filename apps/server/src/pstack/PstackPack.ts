@@ -38,7 +38,6 @@ import {
   mentionsPstack,
   planPluginSkills,
 } from "./composer.ts";
-import { makeLegacyModelsImport } from "./legacyModels.ts";
 import {
   PstackFeatureHost,
   skillPackOperation,
@@ -187,15 +186,6 @@ const make = Effect.fn("PstackPack.make")(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const featureHost = yield* PstackFeatureHost;
-  const importLegacyModels = yield* makeLegacyModelsImport;
-  yield* featureHost.bound.pipe(
-    Effect.flatMap(({ runtime }) =>
-      runtime.catalogChanges.pipe(
-        Stream.runForEach((catalog) => importLegacyModels(runtime, catalog)),
-      ),
-    ),
-    Effect.forkScoped,
-  );
   const makeMaterializer = Effect.fn("PstackPack.makeMaterializer")(function* (prefix: string) {
     const directory =
       prefix === PSTACK_SKILL_PREFIX
@@ -203,8 +193,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
         : path.join(config.stateDir, "plugin-skill-packs", prefix);
     const packDir = path.join(directory, `pack-v${PSTACK_LAYOUT_VERSION}`);
     const stampPath = path.join(packDir, ".t3-pstack-hash");
-    // Names the plugin release that wrote the pack, so a restart reuses it without a call. Packs from
-    // T3 versions that had pstack built in lack it, and are replaced.
+    // Names the plugin release that wrote the pack, so a restart reuses it without a call.
     const providerPath = path.join(packDir, ".t3-pstack-provider");
     const readStamp = fs.readFileString(stampPath).pipe(
       Effect.catchIf(
@@ -536,7 +525,6 @@ const make = Effect.fn("PstackPack.make")(function* () {
       const binding = featureHost.current();
       if (binding === undefined) return undefined;
       const plugins = binding.runtime.catalog;
-      yield* importLegacyModels(binding.runtime, plugins);
       const packs = yield* activePacks(plugins);
       if (packs.has(PSTACK_SKILL_PREFIX) && !(yield* settings.getSettings).pstackEnabled) {
         packs.delete(PSTACK_SKILL_PREFIX);
@@ -608,7 +596,6 @@ const make = Effect.fn("PstackPack.make")(function* () {
       }
       if (locator) namesByPrefix.set(PSTACK_SKILL_PREFIX, []);
       if (namesByPrefix.size === 0) return input;
-      if (binding) yield* importLegacyModels(binding.runtime, plugins);
       const currentSettings = yield* settings.getSettings;
       const readProviders = yield* Effect.cached(
         readOrchestrationProviders().pipe(

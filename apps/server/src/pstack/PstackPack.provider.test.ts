@@ -201,7 +201,17 @@ const makeLayers = Effect.gen(function* () {
   const providers = dependencies(
     root,
     [claudeProvider],
-    ServerSettings.layerTest({ pstackEnabled: true }),
+    ServerSettings.layerTest({
+      pstackEnabled: true,
+      pluginModelRoles: {
+        "t3/pstack/architect-runners": [
+          {
+            kind: "model",
+            selection: { instanceId: claudeProvider.instanceId, model: "claude-fable-5-2" },
+          },
+        ],
+      },
+    }),
   );
 
   const { stateDir } = yield* ServerConfig.deriveServerPaths(root, undefined);
@@ -224,10 +234,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       const layers = yield* makeLayers;
       const provider = yield* makeProvider();
       const packDir = path.join(layers.stateDir, "pstack", "pack-v4");
-      const modelsPath = path.join(layers.stateDir, "pstack", "models.md");
       // The user's saved seats stay authoritative over the provider's defaults.
-      yield* fs.makeDirectory(path.dirname(modelsPath), { recursive: true });
-      yield* fs.writeFileString(modelsPath, "architect runners: claudeAgent/claude-fable-5-2\n");
       const first = yield* Effect.gen(function* () {
         yield* provider.bind;
         const pack = yield* PstackPack.PstackPack;
@@ -239,7 +246,6 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       assert.include(first, `<pstack>: ${packDir}\n`);
       assert.include(first, "- architect runners: t3/pstack/architect-runners (panel, 1 seat)");
       assert.include(first, "- feature, refactoring: t3/pstack/feature-refactoring (pool)");
-      assert.notInclude(first, modelsPath);
       assert.notInclude(first, "providerInstanceId");
       // One index read, then chunks; every read is project-scoped and names no path.
       const calls = provider.calls.length;

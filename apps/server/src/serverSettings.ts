@@ -274,7 +274,7 @@ function withEchoedSecretReferences(current: ServerSettings, next: ServerSetting
 const RETIRED_INSTANCE_ID =
   /^(?:pool_(codex|claudeAgent)|inference_(codex|claudeAgent)_[0-9a-f]{16})$/;
 /** Saved-data upgrades only. Nothing resolves a provider through this at runtime. */
-export const retiredInstanceSuccessor = (instanceId: string) => {
+const retiredInstanceSuccessor = (instanceId: string) => {
   const match = RETIRED_INSTANCE_ID.exec(instanceId);
   return match === null ? undefined : (match[1] ?? match[2]);
 };
@@ -518,22 +518,6 @@ export class ThreadPolicyDefaultError extends Schema.TaggedError<ThreadPolicyDef
   }
 }
 
-function preservePluginModelChoices(current: ServerSettings, patch: ServerSettingsPatch) {
-  return {
-    ...patch,
-    setPluginModelRoles: Object.fromEntries(
-      Object.entries(patch.setPluginModelRoles ?? {}).filter(
-        ([id]) => !Object.hasOwn(current.pluginModelRoles, id),
-      ),
-    ),
-    setPluginModelPreferences: Object.fromEntries(
-      Object.entries(patch.setPluginModelPreferences ?? {}).filter(
-        ([id]) => !Object.hasOwn(current.pluginModelPreferences, id),
-      ),
-    ),
-  };
-}
-
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -567,7 +551,6 @@ export class ServerSettingsService extends Context.Service<
       patch: ServerSettingsPatch,
       options?: {
         readonly allowThreadPolicyDefaultChanges?: boolean;
-        readonly preserveSavedPluginModelChoices?: boolean;
         /** Checked against the latest settings under the write lock; false writes nothing. */
         readonly guard?: (current: ServerSettings) => boolean;
       },
@@ -692,15 +675,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ),
     updateSettings: (patch, options) =>
       updateTestSettings(
-        (current) =>
-          Effect.succeed(
-            applyServerSettingsPatch(
-              current,
-              options?.preserveSavedPluginModelChoices
-                ? preservePluginModelChoices(current, patch)
-                : patch,
-            ),
-          ),
+        (current) => Effect.succeed(applyServerSettingsPatch(current, patch)),
         options,
         { patch },
       ),
@@ -2602,13 +2577,7 @@ const make = Effect.gen(function* () {
             try: () =>
               applyServerSettingsPatch(
                 current,
-                prepareSecretProviderPatch(
-                  current,
-                  options?.preserveSavedPluginModelChoices
-                    ? preservePluginModelChoices(current, patch)
-                    : patch,
-                  secretProviders,
-                ),
+                prepareSecretProviderPatch(current, patch, secretProviders),
               ),
             catch: (cause) =>
               new ServerSettingsError({ settingsPath, operation: "write-secret-provider", cause }),

@@ -15,7 +15,8 @@ The `pstack:` skills then appear in the composer, on your phone too. If they don
 `$pstack:architect` and send it: the reply says whether the plugin is missing, off, or still starting.
 
 T3 Code used to include pstack. After you update from such a release, install the plugin once to get
-the skills back. Your model choices are kept.
+the skills back. Model choices saved in Settings are kept. T3 Code no longer reads `pstack/models.md`;
+the file stays on disk, so copy any choice you still want into the plugin's page.
 
 ## Turn it off
 

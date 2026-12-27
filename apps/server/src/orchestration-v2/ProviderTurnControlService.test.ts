@@ -1,4 +1,3 @@
-import * as FileSystem from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
@@ -393,13 +392,17 @@ it.effect.each([
               }),
             ),
           })
-        : undefined,
-    );
-    const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(`${fixture.stateDir}/pstack`, { recursive: true });
-    yield* fs.writeFileString(
-      `${fixture.stateDir}/pstack/models.md`,
-      "architect runners: claudeAgent/claude-opus-5-5 effort=xhigh fastMode=false",
+        : ServerSettings.layerTest({
+            pstackEnabled: true,
+            pluginModelRoles: {
+              "t3/pstack/architect-runners": [
+                {
+                  kind: "model" as const,
+                  selection: { instanceId: claudeProvider.instanceId, model: "claude-opus-5-5" },
+                },
+              ],
+            },
+          }),
     );
     if (mode === "pack-failure") fixture.plugin.failing = true;
     const now = yield* DateTime.now;
