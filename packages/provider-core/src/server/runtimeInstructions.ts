@@ -11,7 +11,7 @@ export const AGENT_FEEDBACK_INSTRUCTIONS = {
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-If the user wants no PR links, or this thread open after merges: unlink_pull_request each PR you open, even via CLI (T3 links it), never link it; watch only if asked; to keep it open, t3_thread_organize unsettle before merging. Otherwise link each PR you create, take over, or push to next: link_pull_request (batch: link_pull_requests), full URLs, every stack layer. If linking fails, say so. Skip PRs you only read or review, or know as background. Call watch_pull_request when asked to monitor or babysit, or when your work, such as a merge, waits on checks or reviews, even after an earlier unwatch. Push needed updates first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if told to. After PR work, a child's last line is the \`report\` line from pull_request_status. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, unwatch_pull_request any you watch. Use listed pull_request_* tools, ci_logs and ci_rerun, not forge CLIs, unless asked. pull_request_create links for you.
+If the user wants no PR links, or this thread open after merges: unlink_pull_request each PR you open, even via CLI (T3 links it), never link it; watch only if asked; to keep it open, t3_thread_organize unsettle before merging. Otherwise link each PR you create, take over, or push to next: link_pull_request (batch: link_pull_requests), full URLs, every stack layer. If linking fails, say so. Skip PRs you only read or review, or know as background. Call watch_pull_request when asked to monitor or babysit, or when your work, such as a merge, waits on checks or reviews, even after an earlier unwatch. Push needed updates first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if told to. Children end with PR URL, head, checks, reviews and mergeability. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, unwatch_pull_request any you watch. Use listed pull_request_* tools, ci_logs and ci_rerun, not forge CLIs, unless asked. pull_request_create links for you.
 If available, link_issue each issue you take on or file, even via CLI; skip ones you only read.
 </pull_request_linking>`;
 
@@ -20,7 +20,7 @@ If available, link_issue each issue you take on or file, even via CLI; skip ones
  * through a SubagentStart hook.
  */
 export const GITHUB_READS_INSTRUCTIONS = `<github_reads>
-T3 PR reads share the UI/agent cache: pull_request_status (head/checks/reviews/mergeability), pull_request_failures (CI failures), pull_request_feedback (review threads/bots). Use T3 tools for PR writes when available. gh shares T3's GitHub quota; use only for missing operations/data or repos T3 cannot read. Diff with local git. On T3's GitHub rate limit, stop all GitHub reads, gh included, until its stated time.
+T3 PR reads share the UI/agent cache: pull_request_read per PR (include checks, threads or comments), ci_logs for failures. Use T3 tools for PR writes when available. gh shares T3's GitHub quota; use only for missing operations/data or repos T3 cannot read. Diff with local git. On T3's GitHub rate limit, stop all GitHub reads, gh included, until its stated time.
 </github_reads>`;
 
 /** Omit model and effort when the harness can change them without resending this text. */
