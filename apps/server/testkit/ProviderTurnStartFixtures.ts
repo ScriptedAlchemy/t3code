@@ -1,4 +1,4 @@
-import { disabledLayer } from "../src/pstack/PstackPack.testkit.ts";
+import { disabledLayer } from "../src/skillPacks/SkillPacks.testkit.ts";
 import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

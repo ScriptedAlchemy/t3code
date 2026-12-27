@@ -119,8 +119,7 @@ import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkill
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { PstackFeatureHost, type PstackFeatureBinding } from "../../pstack/PstackFeatureHost.ts";
-import { PSTACK_PLUGIN_ID } from "../../pstack/providerContract.ts";
+import { SkillPackHost, type SkillPackBinding } from "../../skillPacks/SkillPackHost.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
@@ -1377,14 +1376,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
               return h.claude.latestOptions()!;
             }),
           ).pipe(
-            Effect.provideService(PstackFeatureHost, {
+            Effect.provideService(SkillPackHost, {
               bound: Effect.never,
               current: () =>
                 ({
                   runtime: {
                     catalog: [
                       {
-                        pluginId: PSTACK_PLUGIN_ID,
+                        pluginId: "t3/pstack",
                         available,
                         generation: "test",
                         skillPack: {
@@ -1396,7 +1395,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                       },
                     ],
                   },
-                }) as unknown as PstackFeatureBinding,
+                }) as unknown as SkillPackBinding,
               bind: () => Effect.void,
             }),
           );

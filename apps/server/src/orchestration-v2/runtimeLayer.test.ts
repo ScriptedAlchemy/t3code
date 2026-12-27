@@ -12,7 +12,7 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import { layerTestIntelligence } from "../../testkit/ProviderReplayHarness.ts";
-import { disabledLayer } from "../pstack/PstackPack.testkit.ts";
+import { disabledLayer } from "../skillPacks/SkillPacks.testkit.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

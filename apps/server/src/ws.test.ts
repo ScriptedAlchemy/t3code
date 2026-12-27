@@ -1,4 +1,4 @@
-import * as PstackPack from "./pstack/PstackPack.ts";
+import * as SkillPacks from "./skillPacks/SkillPacks.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -518,7 +518,7 @@ const layerConfigSources = makeLayerConfigSources();
 
 const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics()) =>
   Layer.mergeAll(
-    overrideService(PstackPack.PstackPack, {
+    overrideService(SkillPacks.SkillPacks, {
       catalog: Effect.undefined,
       catalogUpdates: Stream.empty,
     }),
@@ -2315,7 +2315,7 @@ it.effect.each([
       >();
       const configRpcServices = Layer.mergeAll(
         layerServerConfigRpcServices("config-test"),
-        overrideService(PstackPack.PstackPack, {
+        overrideService(SkillPacks.SkillPacks, {
           catalog: Effect.succeed([
             {
               name: "pstack:architect",

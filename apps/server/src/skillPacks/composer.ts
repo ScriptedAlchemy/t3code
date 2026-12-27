@@ -84,7 +84,7 @@ function planPluginSkills(input: {
 
 /**
  * The skill packs a user's message asks for, by prefix. No skill names means the message only names
- * the pack, for example "use pstack principles", which counts while its plugin is running.
+ * the pack, for example "use review principles", which counts while its plugin is running.
  */
 export function findSkillPackReferences(
   input: Parameters<typeof planPluginSkills>[0],

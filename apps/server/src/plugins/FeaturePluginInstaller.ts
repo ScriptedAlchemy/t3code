@@ -62,7 +62,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { readSettingsObject, updateSettingsFile } from "../cli/theme.ts";
-import { PSTACK_PLUGIN_ID } from "../pstack/providerContract.ts";
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { forgetPluginPermissions, PluginSettingsLock } from "./pluginPermissions.ts";
@@ -942,7 +941,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             const activation = yield* readFeatureActivation(root);
             if (activation) {
               const current = yield* inspect(activation.active);
-              const disabled = yield* withEnabled(current, false, PSTACK_PLUGIN_ID);
+              const disabled = yield* withEnabled(current, false, "t3/pstack");
               if (disabled !== current)
                 yield* select(disabled, disabled.pointer, activation.previous, current);
               pointer = disabled.pointer;

@@ -1,4 +1,4 @@
-import * as PstackPack from "./pstack/PstackPack.ts";
+import * as SkillPacks from "./skillPacks/SkillPacks.ts";
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
@@ -2505,7 +2505,7 @@ export const layerServerConfigWsRpc = (options: {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const config = yield* ServerConfig.ServerConfig;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const skillPacks = yield* PstackPack.PstackPack;
+      const skillPacks = yield* SkillPacks.SkillPacks;
       const hostEnvironment = yield* HostProcess.Environment;
       const analytics = yield* AnalyticsService.AnalyticsService;
       // Relay tracing has additional OTel switches that the client cannot read.

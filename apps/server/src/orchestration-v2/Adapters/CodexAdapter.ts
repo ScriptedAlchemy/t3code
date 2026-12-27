@@ -203,8 +203,8 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
-import { codexNativePluginOverrideArgs } from "../../pstack/nativePlugins.ts";
-import { nativePluginPrefixes } from "../../pstack/PstackFeatureHost.ts";
+import { codexNativePluginOverrideArgs } from "../../skillPacks/nativePlugins.ts";
+import { nativePluginPrefixes } from "../../skillPacks/SkillPackHost.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,

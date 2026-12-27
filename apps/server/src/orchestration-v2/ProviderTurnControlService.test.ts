@@ -3,7 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { claudeProvider, disabledLayer, makeFixture } from "../pstack/PstackPack.testkit.ts";
+import { claudeProvider, disabledLayer, makeFixture } from "../skillPacks/SkillPacks.testkit.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { assert, it } from "effect-rstest";
 import {

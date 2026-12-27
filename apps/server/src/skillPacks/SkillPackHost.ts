@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import type * as Stream from "effect/Stream";
 import type * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
 
-export interface PstackFeatureBinding {
+export interface SkillPackBinding {
   readonly runtime: Pick<
     FeatureRuntime.FeatureRuntime["Service"],
     "catalog" | "catalogChanges" | "invoke"
@@ -21,24 +21,24 @@ export interface PstackFeatureBinding {
 }
 
 /** The feature runtime starts above orchestration, which needs the pack, so it binds late. */
-export class PstackFeatureHost extends Context.Service<
-  PstackFeatureHost,
+export class SkillPackHost extends Context.Service<
+  SkillPackHost,
   {
-    readonly bound: Effect.Effect<PstackFeatureBinding>;
-    readonly current: () => PstackFeatureBinding | undefined;
-    readonly bind: (binding: PstackFeatureBinding) => Effect.Effect<void>;
+    readonly bound: Effect.Effect<SkillPackBinding>;
+    readonly current: () => SkillPackBinding | undefined;
+    readonly bind: (binding: SkillPackBinding) => Effect.Effect<void>;
   }
->()("t3/pstack/PstackFeatureHost") {}
+>()("t3/skillPacks/SkillPackHost") {}
 
 export const layer = Layer.effect(
-  PstackFeatureHost,
+  SkillPackHost,
   Effect.gen(function* () {
-    let current: PstackFeatureBinding | undefined;
-    const bound = yield* Deferred.make<PstackFeatureBinding>();
-    return PstackFeatureHost.of({
+    let current: SkillPackBinding | undefined;
+    const bound = yield* Deferred.make<SkillPackBinding>();
+    return SkillPackHost.of({
       bound: Deferred.await(bound),
       current: () => current,
-      bind: Effect.fn("PstackFeatureHost.bind")(function* (binding) {
+      bind: Effect.fn("SkillPackHost.bind")(function* (binding) {
         current = binding;
         yield* Deferred.succeed(bound, binding);
       }),
@@ -70,10 +70,10 @@ export function nativeReplacements(
   return prefixes;
 }
 
-export const nativePluginPrefixes = Effect.fn("PstackFeatureHost.nativePluginPrefixes")(function* (
+export const nativePluginPrefixes = Effect.fn("SkillPackHost.nativePluginPrefixes")(function* (
   harness: "codex" | "claude",
 ) {
-  const host = yield* Effect.serviceOption(PstackFeatureHost);
+  const host = yield* Effect.serviceOption(SkillPackHost);
   const catalog = Option.getOrUndefined(host)?.current()?.runtime.catalog ?? [];
   return nativeReplacements(catalog, harness);
 });

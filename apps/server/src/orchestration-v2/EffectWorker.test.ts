@@ -1,4 +1,4 @@
-import { disabledLayer } from "../pstack/PstackPack.testkit.ts";
+import { disabledLayer } from "../skillPacks/SkillPacks.testkit.ts";
 import { assert, it } from "effect-rstest";
 import {
   CheckpointId,
