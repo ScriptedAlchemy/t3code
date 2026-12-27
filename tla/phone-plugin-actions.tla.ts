@@ -86,9 +86,7 @@ export function settle() {
   request = "none";
   handled = "no";
   inFlight = false;
-  // What the page shows now must be the server's answer, unless the other client was faster.
-  if (shown !== server && !changedElsewhere) unconfirmed = true;
-  if (changedElsewhere && !REFUSAL_REREADS) unconfirmed = true;
+  if (shown !== server) unconfirmed = true;
 }
 
 // The answer is lost: the change may or may not have happened.
