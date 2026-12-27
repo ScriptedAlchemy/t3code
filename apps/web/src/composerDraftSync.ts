@@ -13,6 +13,8 @@ import {
   visibleDraftVersions,
 } from "./composerDraftRules";
 import {
+  draftHistory,
+  isSentMessage,
   type DraftVersionStorage,
   markDraftsErased,
   readDraftVersions,
@@ -137,7 +139,7 @@ export function createDraftSync(host: {
     key: string,
     sent = sentVersions(versions),
   ) => {
-    const visible = visibleDraftVersions(versions, key);
+    const visible = (draftHistory()?.visibleDraftVersions ?? visibleDraftVersions)(versions, key);
     if (sent.size === 0) return visible;
     const sends = host.readSends();
     return visible.flatMap((version) => {
@@ -296,6 +298,15 @@ export function createDraftSync(host: {
   const importOld = (old: Drafts): Drafts => {
     const kept: Record<string, Content> = {};
     const sessions = host.readSessions();
+    const provider = draftHistory();
+    if (provider)
+      return provider.importDrafts({
+        storage,
+        isSentMessage,
+        hash: Hash.string,
+        drafts: old,
+        sessions,
+      });
     for (const [draftKey, content] of Object.entries(old)) {
       const text = JSON.stringify(content);
       const id = `old-${Hash.string(draftKey)}-${Hash.string(text)}-${text.length}`;
@@ -347,7 +358,7 @@ export function createDraftSync(host: {
     const sent = sentVersions(versions);
     const offered: Record<string, SavedDraftVersion> = {};
     for (const [key, own] of Object.entries(byDraft(versions))) {
-      const version = versionToOffer(
+      const version = (draftHistory()?.versionToOffer ?? versionToOffer)(
         visibleIn(own, key, sent),
         shownDrafts.get(key)?.id,
         Date.now(),
@@ -403,7 +414,7 @@ export function createDraftSync(host: {
     ])) {
       const content = contents[key];
       const visible = visibleIn(versionsByDraft[key] ?? [], key, sent);
-      const step = nextStep({
+      const step = (draftHistory()?.nextStep ?? nextStep)({
         shown: shownDrafts.get(key) ?? { id: null },
         content,
         visible,

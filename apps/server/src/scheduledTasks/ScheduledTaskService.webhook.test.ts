@@ -8,7 +8,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "effect-rstest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
@@ -23,6 +23,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
+import { makeThread } from "../../testkit/PersistenceFixtures.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import {
   makeScheduledTaskDepsLayer,
@@ -94,6 +96,7 @@ const withService = <A, E>(
   body: (input: {
     readonly service: ScheduledTaskService.ScheduledTaskService["Service"];
     readonly launches: Queue.Queue<LaunchInput>;
+    readonly events: EventSink.EventSinkV2["Service"];
     readonly sql: SqlClient.SqlClient;
     readonly secretsByRef: Map<string, string>;
     readonly executor: ThreadCommandExecutor.ThreadCommandExecutor["Service"];
@@ -230,7 +233,8 @@ const withService = <A, E>(
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const sql = yield* SqlClient.SqlClient;
-      return yield* body({ service, launches, sql, secretsByRef, executor });
+      const events = yield* EventSink.EventSinkV2;
+      return yield* body({ service, launches, sql, secretsByRef, executor, events });
     }).pipe(Effect.provide(Layer.fresh(serviceLayer)));
   });
 
@@ -712,7 +716,8 @@ it.effect.each([
   { receipt: "accepted", paused: true, recovery: "normal" },
   { receipt: "missing", paused: true, recovery: "normal" },
   { receipt: "rejected", paused: true, recovery: "normal" },
-  { receipt: "accepted", paused: true, recovery: "binding" },
+  { receipt: "accepted", paused: false, recovery: "binding" },
+  { receipt: "accepted", paused: false, recovery: "newer run" },
   { receipt: "accepted", paused: true, recovery: "binding edited" },
   { receipt: "accepted", paused: true, recovery: "rendering" },
 ] as const)(
@@ -726,7 +731,7 @@ it.effect.each([
     const lostBinding = recovery === "binding" || recovery === "binding edited";
     let frameUnavailable = false;
     return withService(
-      ({ service, sql, launches }) =>
+      ({ service, sql, launches, events }) =>
         Effect.gen(function* () {
           const schedule = {
             type: "webhook",
@@ -750,7 +755,7 @@ it.effect.each([
               yield* sql`CREATE TRIGGER fail_binding BEFORE UPDATE ON scheduled_tasks
                 WHEN NEW.thread_id IS NOT NULL BEGIN SELECT RAISE(FAIL, 'binding unavailable'); END`;
             yield* sql`CREATE TRIGGER fail_completion BEFORE UPDATE ON scheduled_tasks
-              WHEN NEW.last_run_status = 'succeeded' BEGIN SELECT RAISE(FAIL, 'completion unavailable'); END`;
+              WHEN NEW.last_run_status IN ('succeeded', 'failed') BEGIN SELECT RAISE(FAIL, 'completion unavailable'); END`;
             yield* TestClock.adjust("10 seconds");
             yield* drainPendingDispatch(workers);
             const launched = yield* Queue.take(launches);
@@ -778,18 +783,35 @@ it.effect.each([
               ${DateTime.formatIso(yield* DateTime.now)}, 1, ${receipt},
               ${receipt === "rejected" ? "The command was rejected." : null})`;
           }
-          yield* save(
-            "Prompt saved after dispatch",
-            recovery === "binding edited"
-              ? "new_thread"
-              : lostBinding
-                ? "fresh_session"
-                : "new_thread",
-          );
+          if (lostBinding) {
+            const now = yield* DateTime.now;
+            const threadId = ThreadId.make("thread-1");
+            yield* events.write({
+              events: [
+                {
+                  id: EventId.make("seed:accepted-webhook"),
+                  type: "thread.created",
+                  threadId,
+                  occurredAt: now,
+                  payload: makeThread(threadId, now, { projectId: task.projectId }),
+                },
+              ],
+            });
+          }
+          if (recovery !== "binding") yield* save("Prompt saved after dispatch", "new_thread");
+          if (recovery === "newer run") {
+            yield* sql`UPDATE scheduled_tasks SET last_run_webhook_delivery_id = 'newer',
+              last_run_status = 'failed', last_run_error = 'newer failure' WHERE task_id = ${task.id}`;
+          }
           if (paused) yield* service.setEnabled({ id: task.id, enabled: false });
           frameUnavailable = recovery === "rendering";
           yield* drainPendingDispatch(workers);
           frameUnavailable = false;
+          if (recovery === "newer run") {
+            const latest = (yield* service.list()).tasks[0]!;
+            assert.equal(latest.lastRunStatus, "failed");
+            assert.equal(latest.lastRunError, "newer failure");
+          }
           assert.equal((yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`).length, 0);
           assert.equal(yield* Queue.size(launches), 0);
           const { delivery } = yield* service.getWebhookDelivery({

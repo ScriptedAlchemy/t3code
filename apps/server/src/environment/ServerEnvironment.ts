@@ -32,6 +32,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
+import { EvaluationPlugin } from "../modelEvaluations/EvaluationPlugin.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
@@ -221,6 +222,7 @@ export const make = Effect.gen(function* () {
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const windowsDrivePaths = yield* opensWindowsDrivePaths();
+  const evaluationPlugin = Option.getOrUndefined(yield* Effect.serviceOption(EvaluationPlugin));
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
     serverVersion: packageJson.version,
@@ -316,7 +318,6 @@ export const make = Effect.gen(function* () {
       windowsDrivePaths,
       triage: true,
       oneTimeSchedules: true,
-      modelEvaluations: true,
       pluginGenerationControls: true,
       pluginModelRoles: true,
       freshContext: true,
@@ -426,7 +427,11 @@ export const make = Effect.gen(function* () {
           ...(machine === null ? {} : { machine }),
         },
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
-        capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
+        capabilities: {
+          ...baseDescriptor.capabilities,
+          agentActivityPublishing,
+          modelEvaluations: !!evaluationPlugin?.current(),
+        },
       };
     }),
   });

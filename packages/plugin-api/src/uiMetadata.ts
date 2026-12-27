@@ -75,7 +75,7 @@ export const UiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({
     ...orderFields,
-    kind: Schema.Literals(["toolbar", "decorator", "composer.editor"]),
+    kind: Schema.Literals(["toolbar", "decorator", "composer.editor", "composer.drafts"]),
   }),
   Schema.Struct({
     ...orderFields,
@@ -181,6 +181,7 @@ export const BROWSER_UI_CONTRIBUTION_KINDS: ReadonlySet<string> = new Set([
   "toolbar",
   "decorator",
   "composer.editor",
+  "composer.drafts",
   "replacement",
   "composer.intent.validate",
   "composer.layout",

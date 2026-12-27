@@ -165,7 +165,7 @@ function verdict(): ModelEvaluationVerdict {
 
 it("separates identities from evidence and preserves tool outcomes and task data", () => {
   const result = buildModelEvaluationEvidence(fixture())!;
-  const prompt = buildModelEvaluationPrompt(result.packet).prompt;
+  const prompt = buildModelEvaluationPrompt(result.packet, "Judge only the evidence.").prompt;
   for (const identity of [
     "DeepSeek",
     "solver.v2",
@@ -234,7 +234,10 @@ it("separates identities from evidence and preserves tool outcomes and task data
   expect(JSON.stringify(familyEvidence.packet).toLowerCase()).not.toMatch(
     /zorn|vexel|sendmessage|28485|subagent_tokens/,
   );
-  const gluedPrompt = buildModelEvaluationPrompt(gluedEvidence.packet).prompt.toLowerCase();
+  const gluedPrompt = buildModelEvaluationPrompt(
+    gluedEvidence.packet,
+    "Judge only the evidence.",
+  ).prompt.toLowerCase();
   for (const name of ["claude", "opus", "qwen", "llama", "gpt", "gemini", "grok", "google", "kimi"])
     expect(gluedPrompt).not.toContain(name);
   expect(gluedPrompt).toContain("wrote this");

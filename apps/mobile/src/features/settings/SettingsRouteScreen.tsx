@@ -286,7 +286,20 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        serverPage("SettingsPlugins", "puzzlepiece.extension", gt`Plugins`),
+        {
+          ...serverPage("SettingsPlugins", "puzzlepiece.extension", gt`Plugins`),
+          terms: selectedTargets.some(
+            (target) => target.serverConfig.environment.capabilities.modelEvaluations,
+          )
+            ? [
+                msg({ context: "settings search keyword" })`blind model evaluations`,
+                msg({ context: "settings search keyword" })`judge`,
+                msg({ context: "settings search keyword" })`scores`,
+                msg({ context: "settings search keyword" })`guidance`,
+                msg({ context: "settings search keyword" })`orchestration`,
+              ]
+            : [],
+        },
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
         serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),

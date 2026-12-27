@@ -49,6 +49,32 @@ export function validateUiPluginIdentity(
     const declared = release.contributions.find((entry) => entry.localId === contribution.localId);
     if (!declared || contribution.kind !== declared.kind)
       throw new Error("A UI remote has an undeclared contribution.");
+    if (declared.kind === "composer.drafts") {
+      const history = contribution.history;
+      if (
+        !isRecord(history) ||
+        [
+          "readDraftVersions",
+          "saveDraftVersion",
+          "removeDraftVersion",
+          "markDraftsErased",
+          "readErasedMarks",
+          "visibleDraftVersions",
+          "nextStep",
+          "versionToOffer",
+          "importDrafts",
+          "beginSend",
+          "sendingEnds",
+          "recoverSend",
+          "rewindCards",
+          "rewindActions",
+          "inStore",
+        ].some((key) => typeof history[key] !== "function")
+      ) {
+        throw new Error("A draft history provider must implement all storage and lifecycle hooks.");
+      }
+      continue;
+    }
     if (declared.kind === "composer.intent.validate") {
       if (typeof contribution.validate !== "function") {
         throw new Error("A UI remote has an invalid contribution implementation.");

@@ -3,6 +3,7 @@ import type { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/base
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect } from "react";
 import { create } from "zustand";
+import { draftHistory } from "./composerDraftVersions";
 
 /**
  * A complete copy of the message a rewind takes out of a thread, saved before the server is asked.
@@ -61,6 +62,8 @@ async function inStore<A>(
   mode: IDBTransactionMode,
   use: (store: IDBObjectStore) => IDBRequest<A> | void,
 ): Promise<A | undefined> {
+  const provider = draftHistory();
+  if (provider) return provider.inStore(mode, use);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error("Storage did not answer.")), ANSWER_TIMEOUT_MS);

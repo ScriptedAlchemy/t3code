@@ -8,10 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { BlindModelEvaluationPacket } from "@t3tools/contracts/modelEvaluation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
-import {
-  buildModelEvaluationPrompt,
-  MODEL_EVALUATION_RUBRIC_VERSION,
-} from "@t3tools/provider-core/server/modelEvaluation";
+import { buildModelEvaluationPrompt } from "@t3tools/provider-core/server/modelEvaluation";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,6 +18,7 @@ import { gradeModelEvaluation } from "./grade.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
+    rubric: { type: "string" },
     out: { type: "string" },
     model: { type: "string", default: "haiku" },
     baseline: { type: "string" },
@@ -30,6 +28,16 @@ const { values } = NodeUtil.parseArgs({
   },
 });
 if (!values.out) throw new Error("Use --out <directory> [--model <Claude model>] [--dry-run].");
+if (!values.rubric) throw new Error("Use --rubric <plugin rubric.json>.");
+const policy = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      rubricVersion: Schema.NonEmptyString,
+      instructions: Schema.NonEmptyArray(Schema.NonEmptyString),
+    }),
+  ),
+)(NodeFS.readFileSync(values.rubric, "utf8"));
+const rubric = policy.instructions.join("\n\n");
 const outDirectory = values.out;
 const samples = Number(values.samples);
 if (!Number.isSafeInteger(samples) || samples < 1 || samples > 20)
@@ -67,7 +75,7 @@ const baseline = values.baseline
   : [];
 const prepared = selected.map((fixture) => {
   const packet = decodePacket(fixture.packet);
-  const { prompt } = buildModelEvaluationPrompt(packet);
+  const { prompt } = buildModelEvaluationPrompt(packet, rubric);
   const fixtureHash = hash(JSON.stringify({ kind: fixture.kind, packet }));
   const previous = baseline.filter((row) => row.case === fixture.id);
   if (
@@ -108,7 +116,12 @@ if (values["dry-run"]) {
       for (const item of prepared) {
         for (let sample = 0; sample < samples; sample++) {
           const result = yield* generation
-            .generateModelEvaluation({ cwd: process.cwd(), packet: item.packet, modelSelection })
+            .generateModelEvaluation({
+              cwd: process.cwd(),
+              packet: item.packet,
+              rubric,
+              modelSelection,
+            })
             .pipe(
               Effect.timed,
               Effect.match({
@@ -132,7 +145,7 @@ if (values["dry-run"]) {
             source: item.fixture.source,
             model: values.model,
             sample,
-            rubricVersion: MODEL_EVALUATION_RUBRIC_VERSION,
+            rubricVersion: policy.rubricVersion,
             fixtureHash: item.fixtureHash,
             graderHash,
             promptHash: item.promptHash,
@@ -144,7 +157,7 @@ if (values["dry-run"]) {
       const report = [
         "# Blind model evaluation",
         "",
-        `Model: ${values.model}. Rubric: ${MODEL_EVALUATION_RUBRIC_VERSION}. Each case passes only when a strict majority of its samples pass.`,
+        `Model: ${values.model}. Rubric: ${policy.rubricVersion}. Each case passes only when a strict majority of its samples pass.`,
         "",
         "| Case | Passing samples | Result | Baseline samples |",
         "| --- | --- | --- | --- |",

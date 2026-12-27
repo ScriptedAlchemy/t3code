@@ -293,6 +293,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           modelId: parsedModel.modelID,
         };
 
+        if (input.beforeDispatch) yield* input.beforeDispatch;
         const result = yield* Effect.tryPromise({
           try: (signal) =>
             client.session.prompt(

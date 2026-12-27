@@ -1859,7 +1859,8 @@ export const t3Default = (
     }
     case "pull_request_read": {
       const own = branchPullRequest(sample);
-      const number = typeof input.number === "number" ? input.number : own.number;
+      const number =
+        input.number === undefined && input.url === undefined ? own.number : pr().number;
       const world = worldPullRequests(sample).find((pr) => Number(pr.number) === number);
       const include = Array.isArray(input.include) ? input.include : [];
       const checks = Array.isArray(world?.checks) ? world.checks.filter(isRecord) : [];
@@ -1892,6 +1893,7 @@ export const t3Default = (
               ? (sample.testCase.setup.world?.commits?.[0]?.sha ?? null)
               : null,
         mergeability: valueText(world?.mergeability ?? "mergeable"),
+        reviewDecision: world?.reviewDecision ?? null,
         behindBy: typeof world?.behindBy === "number" ? world.behindBy : 0,
         autoMergeEnabled: false,
         checks: {

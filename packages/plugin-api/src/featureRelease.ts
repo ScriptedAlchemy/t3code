@@ -84,6 +84,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   domains: unsupportedDeclaration,
   tools: unsupportedDeclaration,
   modelRoles: unsupportedDeclaration,
+  modelEvaluation: unsupportedDeclaration,
   skillPack: unsupportedDeclaration,
   finalizations: unsupportedDeclaration,
   subscriptions: unsupportedDeclaration,
@@ -171,6 +172,7 @@ const newerReleaseFields = {
   tools: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureToolDeclaration).check(Schema.isMaxLength(32)),
   ),
+  modelEvaluation: Schema.optionalKey(Schema.Literal("1")),
   skillPack: Schema.optionalKey(PluginSkillPack),
   modelRoles: Schema.optionalKey(
     Schema.NonEmptyArray(PluginModelRole).check(
@@ -430,6 +432,11 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     validateFeatureStateDeclaration(release.state);
     return;
   }
+  if (
+    release.modelEvaluation &&
+    (release.format !== 29 || release.pluginId !== "t3/model-evaluations")
+  )
+    throw new Error("Only the model evaluations plugin can use the saved evaluation consent.");
   validateFeatureUiContributions(release.pluginId, release.contributions);
   if (release.projectWorkers !== undefined && release.format < 27)
     throw new Error("Project workers require manifest format 27 or later.");
@@ -507,6 +514,7 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.providedServices === undefined &&
     release.requiredServices === undefined &&
     release.optionalServices === undefined &&
+    release.modelEvaluation === undefined &&
     release.previews === undefined
   )
     throw new Error("A feature must declare an executable capability.");

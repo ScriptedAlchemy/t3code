@@ -176,6 +176,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           : setThinking.pipe(Effect.catchTags({ PiRpcError: () => Effect.void }));
       }
 
+      if (request.beforeDispatch) yield* request.beforeDispatch;
       yield* connection.request({ type: "prompt", message: prompt });
       // Provider failures (bad key, rate limit, 5xx) arrive on the assistant
       // `message_end`. Keep only the latest, since Pi can retry and still answer.

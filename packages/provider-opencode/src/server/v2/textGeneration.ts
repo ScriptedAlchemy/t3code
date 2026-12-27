@@ -236,6 +236,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
       const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
       if (exists) images.push({ path, name: attachment.name });
     }
+    if (input.beforeDispatch) yield* input.beforeDispatch;
     yield* PromptImages.promptWithoutDamagedImages(images, ({ images }) =>
       client.session.prompt({
         sessionID: session.id,

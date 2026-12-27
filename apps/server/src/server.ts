@@ -1,6 +1,7 @@
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
 import * as PstackFeatureHost from "./pstack/PstackFeatureHost.ts";
 import * as PstackPack from "./pstack/PstackPack.ts";
+import * as EvaluationPlugin from "./modelEvaluations/EvaluationPlugin.ts";
 import * as ModelEvaluationSubagentRefresh from "./modelEvaluations/ModelEvaluationSubagentRefresh.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
@@ -90,7 +91,6 @@ import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
-import * as PullRequestOracle from "./pullRequest/PullRequestOracle.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -695,6 +695,7 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 );
 
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(EvaluationPlugin.layer),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(layerServerSettings),
 );
@@ -875,6 +876,7 @@ const layerServerRestart = Layer.effect(
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   FeatureRuntime.layer.pipe(
+    Layer.provide(EvaluationPlugin.layer),
     Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
     Layer.provide(layerIssueService),
     Layer.provide(layerPullRequestService),
@@ -975,6 +977,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(Layer.merge(SkillsLibrary.layer, PstackPack.layer)),
     Layer.provideMerge(
       ModelEvaluations.layer.pipe(
+        Layer.provide(EvaluationPlugin.layer),
         Layer.provide(
           Layer.mergeAll(ProjectionStoreV2.layer, TextGeneration.layer, EffectOutboxV2.layer),
         ),
@@ -1224,7 +1227,6 @@ const layerMakeRoutes = Layer.mergeAll(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
   // Agents' pull request reads from /mcp, over the same PullRequestService the UI shares.
-  Layer.provide(PullRequestOracle.layer.pipe(Layer.provide(PullRequestProviderRegistry.layer))),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.

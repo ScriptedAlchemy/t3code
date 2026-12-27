@@ -4,6 +4,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 
+import { getUiComposition } from "./federation/uiComposition";
 import { type DraftVersion, lineOf, replacedBy } from "./composerDraftRules";
 
 const SendDelivery = Schema.Struct({
@@ -29,7 +30,10 @@ export const SentMessage = Schema.Struct({
   modelSelectionByProvider: Schema.Record(Schema.String, ModelSelection),
   activeProvider: Schema.NullOr(ProviderInstanceId),
 });
-const isSentMessage = Schema.is(SentMessage);
+export const isSentMessage = Schema.is(SentMessage);
+
+// Keep the in-memory tab state across activation. Both providers use the same immutable records.
+export const draftHistory = () => getUiComposition().getSnapshot().draftHistory;
 
 export type DraftVersionStorage = Pick<
   Storage,
@@ -62,6 +66,8 @@ let parsed = new Map<string, DraftVersion>();
 
 /** Every stored version, also those that another one replaces. Throws when storage is blocked. */
 export function readDraftVersions(storage: DraftVersionStorage): DraftVersion[] {
+  const provider = draftHistory();
+  if (provider) return provider.readDraftVersions(storage, isSentMessage);
   const next = new Map<string, DraftVersion>();
   for (const key of readKeys(storage, VERSION_PREFIX)) {
     const known = parsed.get(key);
@@ -93,6 +99,8 @@ export function saveDraftVersion(
     readonly after: ReadonlyArray<string>;
   },
 ): DraftVersion {
+  const provider = draftHistory();
+  if (provider) return provider.saveDraftVersion(storage, isSentMessage, input);
   const versions = readDraftVersions(storage);
   const { after, id = newId(), startedAt = Date.now(), ...rest } = input;
   const replaces = replacedBy(versions, after, id);
@@ -117,6 +125,8 @@ export function saveDraftVersion(
 
 /** Removes a version. What it replaced goes first, or it would be shown again. */
 export function removeDraftVersion(storage: DraftVersionStorage, id: string): void {
+  const provider = draftHistory();
+  if (provider) return provider.removeDraftVersion(storage, isSentMessage, id);
   for (const each of lineOf(readDraftVersions(storage), id)) {
     storage.removeItem(VERSION_PREFIX + each);
   }
@@ -124,11 +134,15 @@ export function removeDraftVersion(storage: DraftVersionStorage, id: string): vo
 
 /** Marks what was erased, for pages that sleep and would write their draft back. */
 export function markDraftsErased(storage: DraftVersionStorage, scope: string): void {
+  const provider = draftHistory();
+  if (provider) return provider.markDraftsErased(storage, scope);
   storage.setItem(ERASED_PREFIX + scope, `${Date.now()}:${newId()}`);
 }
 
 /** The mark of each erased scope. A page compares them with those it saw last. */
 export function readErasedMarks(storage: DraftVersionStorage): Map<string, string> {
+  const provider = draftHistory();
+  if (provider) return provider.readErasedMarks(storage);
   const marks = new Map<string, string>();
   for (const key of readKeys(storage, ERASED_PREFIX)) {
     const mark = storage.getItem(key);

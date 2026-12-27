@@ -10,13 +10,13 @@ safe mode, and disabled tools. It does not simulate the judge or copy the prompt
 
 ## Run
 
-From `evals/`:
+Set `RUBRIC` to the path of `plugins/model-evaluations/src/rubric.json` in your t3-plugins checkout. Run from `evals/`.
 
 ```sh
-pnpm model-evaluations --dry-run --out runs/judge-inputs
-pnpm model-evaluations --model haiku --case failed-test-beats-success-claim --samples 1 --out runs/judge-check
-pnpm model-evaluations --model haiku --samples 3 --out runs/judge-baseline
-pnpm model-evaluations --model haiku --samples 3 --baseline runs/judge-baseline/results.json --out runs/judge-candidate
+pnpm model-evaluations --rubric "$RUBRIC" --dry-run --out runs/judge-inputs
+pnpm model-evaluations --rubric "$RUBRIC" --model haiku --case failed-test-beats-success-claim --samples 1 --out runs/judge-check
+pnpm model-evaluations --rubric "$RUBRIC" --model haiku --samples 3 --out runs/judge-baseline
+pnpm model-evaluations --rubric "$RUBRIC" --model haiku --samples 3 --baseline runs/judge-baseline/results.json --out runs/judge-candidate
 ```
 
 `--dry-run` validates every selected packet and writes only `prompts.json`, with **zero model calls**.
