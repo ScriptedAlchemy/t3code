@@ -4066,9 +4066,9 @@ const make = Effect.gen(function* () {
                     })),
                   },
                 }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
+            canRunChildTask: true,
+            canRunCrossProviderChildTask: true,
+            constraints: [],
           };
         }),
         features: {
