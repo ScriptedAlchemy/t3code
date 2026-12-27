@@ -1,11 +1,17 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  PLUGIN_PREVIEW_MEDIA_PATH,
   PluginPreviewSessionInput,
   type PluginPreviewObservation,
   type PluginPreviewSnapshot,
   type PluginPreviewSession,
 } from "@t3tools/contracts/pluginPreview";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type * as HttpClient from "effect/http/HttpClient";
+import type { PreparedConnection } from "../connection/model.ts";
+import { resolveDeviceHubAccess } from "./deviceHubAccess.ts";
 import * as Schema from "effect/Schema";
 import {
   createPluginPreviewImageClient,
@@ -83,6 +89,22 @@ const decodeSessionInput = Schema.decodeUnknownSync(PluginPreviewSessionInput);
 export interface PluginPreviewViewerState<T> {
   readonly frame: { readonly image: T; readonly observation: PluginPreviewObservation } | null;
   readonly status: PluginPreviewImageStatus;
+}
+
+export function createPluginPreviewMediaAccessAtom<R, E>(
+  runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E>,
+  connection: (environmentId: EnvironmentId) => Atom.Atom<Option.Option<PreparedConnection>>,
+) {
+  return Atom.family((environmentId: EnvironmentId) =>
+    runtime
+      .atom((get) => {
+        const prepared = Option.getOrNull(get(connection(environmentId)));
+        return prepared === null
+          ? Effect.never
+          : resolveDeviceHubAccess({ prepared, hubBasePath: PLUGIN_PREVIEW_MEDIA_PATH });
+      })
+      .pipe(Atom.setIdleTTL(0)),
+  );
 }
 
 export function createPluginPreviewViewerAtoms<T>(options: {

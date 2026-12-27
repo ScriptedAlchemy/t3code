@@ -1,21 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   createPluginPreviewEnvironmentAtoms,
+  createPluginPreviewMediaAccessAtom,
   createPluginPreviewSnapshotAtom,
   createPluginPreviewViewerAtoms,
   EMPTY_PLUGIN_PREVIEW_SNAPSHOT,
 } from "@t3tools/client-runtime/state/pluginPreviews";
-import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  PLUGIN_PREVIEW_MEDIA_PATH,
   type PluginPreviewHandle,
   type PluginPreviewSession,
   type PluginPreviewSnapshot,
 } from "@t3tools/contracts/pluginPreview";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -55,21 +51,11 @@ export function usePluginPreviewSession(
   );
 }
 
-const mediaAccessAtom = Atom.family((environmentId: EnvironmentId) =>
-  connectionAtomRuntime
-    .atom((get) => {
-      const prepared = Option.getOrNull(
-        get(environmentSession.preparedConnectionValueAtom(environmentId)),
-      );
-      return prepared === null
-        ? Effect.never
-        : resolveDeviceHubAccess({ prepared, hubBasePath: PLUGIN_PREVIEW_MEDIA_PATH });
-    })
-    .pipe(Atom.setIdleTTL(0)),
-);
-
 const viewerAtom = createPluginPreviewViewerAtoms({
-  access: mediaAccessAtom,
+  access: createPluginPreviewMediaAccessAtom(
+    connectionAtomRuntime,
+    environmentSession.preparedConnectionValueAtom,
+  ),
   display: ({ bytes, contentType }) => {
     const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
     return { image: url, dispose: () => URL.revokeObjectURL(url) };
