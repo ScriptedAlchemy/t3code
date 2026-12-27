@@ -554,25 +554,24 @@ const windowsAgentListeners = (
 
 /**
  * Each listed process's launch values for `names`, from macOS `ps -E -o pid=,command=`, which
- * appends the environment to the argv `ps` prints without `-E`. Null when macOS shows no
+ * appends the environment to the argv `ps` prints without `-E`. Omit processes where macOS shows no
  * environment, as for its own binaries such as `/bin/zsh`.
  */
 export const parsePsEnvironments = (
   withEnvironment: string,
   withoutEnvironment: string,
   names: ReadonlyArray<string>,
-): ReadonlyMap<number, ReadonlyMap<string, string> | null> => {
+): ReadonlyMap<number, ReadonlyMap<string, string>> => {
   const argv = parsePsCommandLines(withoutEnvironment);
-  const environments = new Map<number, ReadonlyMap<string, string> | null>();
+  const environments = new Map<number, ReadonlyMap<string, string>>();
   for (const [pid, line] of parsePsCommandLines(withEnvironment)) {
     const args = argv.get(pid);
     // A different argv is a reused pid.
     if (args === undefined || (line !== args && !line.startsWith(`${args} `))) continue;
     const environment = line.slice(args.length).trim();
-    environments.set(
-      pid,
-      environment === "" ? null : parseEnvironmentVariables(environment, /\s+/, names),
-    );
+    if (environment !== "") {
+      environments.set(pid, parseEnvironmentVariables(environment, /\s+/, names));
+    }
   }
   return environments;
 };
@@ -1684,23 +1683,14 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           maxOutputBytes: PS_MAX_OUTPUT_BYTES,
         })
         .pipe(
-          Effect.map((result) => parsePsCommandLines(result.stdout)),
-          Effect.orElseSucceed(() => new Map<number, string>()),
+          Effect.map((result) => result.stdout),
+          Effect.orElseSucceed(() => ""),
         );
-    // `ps -E` prints the environment after the arguments, so the arguments alone are read
-    // separately and only what follows them counts as environment.
     const [withEnvironment, argumentsOnly] = yield* Effect.all(
       [readCommandLines(true), readCommandLines(false)],
       { concurrency: 2 },
     );
-    const variables = new Map<number, ReadonlyMap<string, string>>();
-    for (const [pid, line] of withEnvironment) {
-      const commandLine = argumentsOnly.get(pid);
-      if (commandLine !== undefined && line.startsWith(commandLine)) {
-        variables.set(pid, parseEnvironmentVariables(line.slice(commandLine.length), /\s+/, names));
-      }
-    }
-    return variables;
+    return parsePsEnvironments(withEnvironment, argumentsOnly, names);
   });
 
   const agentCommandStops = Effect.fn("PortDiscovery.agentCommandStops")(function* (
