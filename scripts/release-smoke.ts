@@ -63,7 +63,6 @@ const workspaceFiles = [
   "packages/secret-provider-definitions/package.json",
   "examples/secret-provider-fixture/package.json",
   "packages/secret-provider-onepassword/package.json",
-  "packages/usage-source-cliproxy/package.json",
   "packages/source-control-azure-devops/package.json",
   "packages/source-control-bitbucket/package.json",
   "packages/source-control-bitbucket-data-center/package.json",

@@ -78,7 +78,7 @@ export function PluginGenerationSettings() {
   );
 }
 
-/** One plugin's own limits, on its page. The pause for every plugin stays in Labs. */
+/** One plugin's own limits, on its page. The pause for every plugin stays on the Plugins page. */
 export function PluginModelUse({
   pluginId,
   environmentId,
@@ -98,7 +98,7 @@ export function PluginModelUse({
           variant="ghost-muted"
           render={
             <Link
-              to="/settings/labs"
+              to="/settings/plugins"
               search={{ machine: environmentId, project: undefined, checkout: undefined }}
               hash="plugin-model-use"
             />

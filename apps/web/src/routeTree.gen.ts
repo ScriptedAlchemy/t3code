@@ -666,8 +666,8 @@ export interface RootRouteChildren {
   GuestRoute: typeof GuestRoute
   PairRoute: typeof PairRoute
   WelcomeRoute: typeof WelcomeRoute
-  ExtensionsSplatRoute: typeof ExtensionsSplatRoute
   WrappedRoute: typeof WrappedRoute
+  ExtensionsSplatRoute: typeof ExtensionsSplatRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
 }
@@ -1150,8 +1150,8 @@ const rootRouteChildren: RootRouteChildren = {
   GuestRoute: GuestRoute,
   PairRoute: PairRoute,
   WelcomeRoute: WelcomeRoute,
-  ExtensionsSplatRoute: ExtensionsSplatRoute,
   WrappedRoute: WrappedRoute,
+  ExtensionsSplatRoute: ExtensionsSplatRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,
 }

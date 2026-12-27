@@ -137,7 +137,7 @@ import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowU
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
-  SettingsZackRouteScreen,
+  SettingsPluginsRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
   SettingsEnvironmentSourceControlRouteScreen,
@@ -150,6 +150,7 @@ import {
 import { SettingsTextGeneratorModelsRouteScreen } from "./features/settings/SettingsTextGeneratorModelsRouteScreen";
 import { SettingsTextGeneratorRouteScreen } from "./features/settings/SettingsTextGeneratorRouteScreen";
 import { SettingsUsageSourceRouteScreen } from "./features/settings/SettingsUsageSourceRouteScreen";
+import { SettingsPluginRouteScreen } from "./features/settings/SettingsPluginRouteScreen";
 import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
 import {
@@ -354,9 +355,14 @@ const SETTINGS_SCREENS = {
     linking: "settings/labs",
     options: settingsPage(),
   }),
-  SettingsZack: createNativeStackScreen({
-    screen: SettingsZackRouteScreen,
-    linking: "settings/labs/zack",
+  SettingsPlugins: createNativeStackScreen({
+    screen: SettingsPluginsRouteScreen,
+    // The second path is where these settings were before.
+    linking: { path: "settings/plugins", alias: ["settings/labs/zack"] },
+    options: settingsPage(),
+  }),
+  SettingsPlugin: createNativeStackScreen({
+    screen: SettingsPluginRouteScreen,
     options: settingsPage(),
   }),
   SettingsSkillsLibraryIssues: createNativeStackScreen({

@@ -14,7 +14,7 @@ import {
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import type { usePluginCatalog } from "./pluginCatalog";
-import { isOfficialPlugin, pluginSource } from "./pluginCatalog.logic";
+import { isOfficialPlugin, pluginSource } from "@t3tools/client-runtime/pluginCatalog";
 
 interface Confirmation {
   readonly title: string;

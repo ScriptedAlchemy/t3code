@@ -235,8 +235,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
         driverKinds,
       });
     }
-    // A claim holds while disabled, unavailable or waiting, so no reader takes its place. Unlike a
-    // driver, the bundled reader has no account row to show that it stood in.
+    // Keep the claim while paused so the hub can explain why its reader is unavailable.
     for (const kind of release.usageLimitSources ?? []) {
       const implementation = contribution?.usageLimitSources?.find((item) => item.kind === kind);
       usageLimitSources.set(kind, {
