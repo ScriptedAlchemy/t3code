@@ -116,6 +116,13 @@ export const readFeatureRoutes = Effect.fn("OpenCode2Client.featureRoutes")(func
 ) {
   const routes = new Map<string, FeatureRoute>();
   if (connection.external) return routes;
+  // The SDK runs in T3, where fetch cannot inherit OpenCode's proxy settings.
+  if (
+    Object.entries(connection.environment).some(
+      ([name, value]) => value && /^(?:https?|all)_proxy$/i.test(name),
+    )
+  )
+    return routes;
   const read = <S extends Schema.Top>(path: string, schema: S) =>
     HttpClient.get(path, { urlParams: { "location[directory]": directory } }).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),

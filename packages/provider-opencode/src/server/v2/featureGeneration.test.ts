@@ -327,6 +327,10 @@ it.effect.each<{ readonly name: string } & Partial<typeof catalog>>([
   { name: "no active connection", connections: [] },
   { name: "a connection that needs sign-in", connections: [{ ...env, status: {} }] },
   { name: "an unset key", environment: {} },
+  ...["HTTPS_PROXY", "http_proxy", "ALL_PROXY"].map((name) => ({
+    name: `a required proxy in ${name}`,
+    environment: { ...catalog.environment, [name]: "https://proxy.invalid" },
+  })),
   {
     name: "a company identity",
     provider: { ...catalog.provider, experimental: { identity: "corp" } },
