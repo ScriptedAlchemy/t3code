@@ -51,8 +51,7 @@ import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
 import { run } from "../../scenarios/shell.ts";
-import { linuxMemory, retirementExits } from "./linuxMemory.ts";
-import { serveFakeGitHub, type FakeGitHub } from "../core/forge.ts";
+import { linuxMemory } from "./linuxMemory.ts";
 import { describeFailure, loadWarnings, round } from "../core/report.ts";
 import {
   descendantsOf,
@@ -70,12 +69,6 @@ import {
   compareMetrics,
   CpuProfile,
   HeapProfile,
-  HeapSnapshot,
-  heapByConstructor,
-  heapGrowth,
-  heapRetainers,
-  retainerGrowth,
-  type RetainerGrowth,
   noiseReport,
   noiseRulesFor,
   noisePairProblem,
@@ -93,7 +86,6 @@ import {
   type FirstWord,
   type Measured,
   type MemorySample,
-  type SoakRetirement,
   type WorkingPoint,
   type ProfileSummary,
   type Window,
@@ -144,9 +136,6 @@ const RECONNECT_CLIENTS = 3;
 const RECONNECT_THREADS = 10;
 /** Clients that drop and reconnect at once in the opt-in storm, each holding one thread. */
 const STORM_CLIENTS = 20;
-/** Threads the soak keeps open; every few turns the oldest is replaced. */
-const SOAK_THREADS = 10;
-const SOAK_CHURN_TURNS = 4;
 /** Event-loop delay sampling interval; each sample wakes the loop once. */
 const LOOP_RESOLUTION_MS = 10;
 const LoopStats = Schema.Struct({
@@ -352,7 +341,6 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
     number,
     { method: string; answer: Deferred.Deferred<unknown, MetricsError> }
   >();
-  const chunks: string[] = [];
   let nextId = 0;
   let closed = false;
   const decodeMessage = decodeJson(
@@ -360,8 +348,6 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
       id: Schema.optional(Schema.Number),
       result: Schema.optional(Schema.Unknown),
       error: Schema.optional(Schema.Struct({ message: Schema.String })),
-      method: Schema.optional(Schema.String),
-      params: Schema.optional(Schema.Struct({ chunk: Schema.optional(Schema.String) })),
     }),
   );
   const text = new TextDecoder();
@@ -380,9 +366,6 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
                     new MetricsError({ message: `${waiting.method}: ${message.error.message}` }),
                   )
                 : Deferred.succeed(waiting.answer, message.result);
-            }
-            if (message.method === "HeapProfiler.addHeapSnapshotChunk") {
-              chunks.push(message.params?.chunk ?? "");
             }
             return Effect.void;
           }),
@@ -511,14 +494,6 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
         raw: { cpu, heap },
       };
     }),
-    snapshot: Effect.gen(function* () {
-      chunks.length = 0;
-      yield* send("HeapProfiler.takeHeapSnapshot", { reportProgress: false });
-      const json = chunks.join("");
-      chunks.length = 0;
-      const snapshot = yield* decodeJson(HeapSnapshot)(json);
-      return { byConstructor: heapByConstructor(snapshot), retainers: heapRetainers(snapshot) };
-    }),
   };
 });
 
@@ -571,8 +546,6 @@ interface Environment {
 interface ServerOptions {
   /** A base dir `migrate-dev-db` prepared; the server starts on a copy of its database. */
   readonly seed?: string;
-  /** A fake GitHub host the project's origin points at. */
-  readonly forge?: FakeGitHub;
 }
 
 /** Transcript text: paths there are words in a conversation, which the server never acts on. */
@@ -787,14 +760,12 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
   yield* fs.makeDirectory(project);
   yield* fs.writeFileString(path.join(project, "README.md"), "# bench\n");
   for (const args of [
-    // Loose refs on purpose: the soak writes them as files, which a reftable store would ignore.
-    ["-c", "init.defaultRefFormat=files", "init", "-q", "-b", "main"],
+    ["init", "-q", "-b", "main"],
     ["add", "."],
     ["-c", "user.email=bench@t3.codes", "-c", "user.name=bench", "commit", "-qm", "init"],
   ]) {
     yield* run("git", args, { cwd: project });
   }
-  if (options.forge !== undefined) yield* options.forge.setupProject(project);
   const baseDir = path.join(directory, "base");
   // Branch names come from Claude too, so a worktree launch's naming call reaches the fake API.
   yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
@@ -827,7 +798,6 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     OTEL_SDK_DISABLED: "true",
     T3CODE_DEV_SEED: "0",
-    ...options.forge?.env,
   };
   const port = yield* freePort;
   const started = yield* nowMs;
@@ -1032,7 +1002,6 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     largest,
     measure,
     profile: devtools.profile,
-    snapshot: devtools.snapshot,
     heapAfterGc: devtools.heapAfterGc,
     loopStart: devtools.loopStart,
     loopRead: devtools.loopRead,
@@ -1221,8 +1190,6 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
     threadId: string,
     item: OrchestrationV2ThreadStreamItem,
   ) => Effect.Effect<void> = () => Effect.void,
-  /** How long the server may go silent before the client drops the connection or a report fails. */
-  pingTimeout?: Duration.Input,
 ) {
   const http = yield* HttpClient.HttpClient;
   // Headers alone do not finish a request; the deadline covers the body too.
@@ -1241,7 +1208,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
     );
   const { ticket } = yield* decodeJson(Schema.Struct({ ticket: Schema.String }))(ticketBody);
   const protocol = yield* Layer.build(
-    RpcClient.layerProtocolSocket(pingTimeout === undefined ? {} : { pingTimeout }).pipe(
+    RpcClient.layerProtocolSocket({}).pipe(
       Layer.provide(
         Socket.layerWebSocket(
           `${server.origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
@@ -1296,7 +1263,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
   }).pipe(
     // A server that keeps the socket open but never answers would otherwise hang the scenario.
     Effect.timeoutOrElse({
-      duration: pingTimeout ?? Duration.seconds(15),
+      duration: Duration.seconds(15),
       orElse: () => new MetricsError({ message: "an activity report got no answer" }),
     }),
   );
@@ -1370,14 +1337,6 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
         createdBy: "user",
         creationSource: "web",
         dispatchMode: { type: "start_immediately" },
-      }),
-    rpc: client,
-    /** Archives or deletes a thread the way the sidebar does. */
-    retire: (type: "thread.archive" | "thread.delete", threadId: string, commandId: string) =>
-      client["orchestration.dispatchCommand"]({
-        type,
-        commandId: CommandId.make(commandId),
-        threadId: ThreadId.make(threadId),
       }),
     /** Fails if any of this client's subscriptions or reports was lost since it attached. */
     healthy: Effect.flatMap(Ref.get(lost), (message) =>
@@ -1623,7 +1582,6 @@ interface RunOptions {
   readonly runs: number;
   readonly threads: ReadonlyArray<number>;
   readonly only: ReadonlyArray<string>;
-  readonly soakMinutes: number;
   /** A seeded base dir for the busy scenario. */
   readonly seed: string | undefined;
   readonly ballastMB: number;
@@ -1634,7 +1592,6 @@ interface RunOptions {
   readonly profileDir: string | undefined;
 }
 
-/** One pass: startup, rest and firstWord share a server; quiet, streaming and soak get their own. */
 const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOptions) {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
@@ -1656,7 +1613,6 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
   const measured: { -readonly [K in keyof Measured]: Measured[K] } = {};
   const profiles: Record<string, ProfileSummary> = {};
   const memorySamples: MemorySample[] = [];
-  const soakRetirements: SoakRetirement[] = [];
   const started = yield* nowMs;
   const recordMemory = Effect.fn("serverMetrics.recordMemory")(function* (
     server: Server,
@@ -1666,7 +1622,6 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
     const elapsedMs = Math.round((yield* nowMs) - started);
     const taken: MemorySample = { phase, elapsedMs, ...(yield* linuxMemory(server.pid)) };
     memorySamples.push(taken);
-    return taken;
   });
   // Samples compared with each other get the same idle time and forced GC first.
   const recordSettledMemory = Effect.fn("serverMetrics.recordSettledMemory")(function* (
@@ -1678,8 +1633,6 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
     yield* server.heapAfterGc;
     return yield* recordMemory(server, phase);
   });
-  let soakHeapGrowth: ReturnType<typeof heapGrowth> | undefined;
-  let soakRetainerGrowth: ReadonlyArray<RetainerGrowth> | undefined;
   const withServer = <A, E, R>(
     name: string,
     body: (server: Server) => Effect.Effect<A, E, R>,
@@ -1942,191 +1895,11 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
       { seed: options.seed },
     );
   }
-  if (options.soakMinutes > 0) {
-    const forge = yield* serveFakeGitHub();
-    yield* withServer(
-      "soak",
-      (server) =>
-        Effect.gen(function* () {
-          let threads = yield* openThreads(server, 0, SOAK_THREADS);
-          // A busy repository under a web client: thousands of loose remote-tracking refs, more
-          // arriving every turn as fetches and agent branches add them, so caches keyed by ref
-          // state churn the way they do on a real checkout.
-          const head = (yield* run("git", ["rev-parse", "HEAD"], { cwd: server.project })).stdout;
-          // Under a remote with no config, so no fetch (or a host's fetch.prune) can delete them.
-          const remotes = path.join(server.project, ".git", "refs", "remotes", "mirror");
-          yield* fs.makeDirectory(remotes, { recursive: true });
-          yield* Effect.forEach(
-            Array.from({ length: 3_000 }, (_, index) => index),
-            (index) => fs.writeFileString(path.join(remotes, `bench-${index}`), head),
-            { concurrency: 64, discard: true },
-          );
-          // A reftable store (GIT_DEFAULT_REF_FORMAT can still pick one) ignores refs written as files.
-          const listed = yield* run(
-            "git",
-            ["for-each-ref", "--count=3000", "refs/remotes/mirror/"],
-            {
-              cwd: server.project,
-            },
-          );
-          if (listed.stdout.trim().split("\n").length < 3_000) {
-            return yield* new MetricsError({ message: "git does not see the soak's loose refs" });
-          }
-          const token = yield* server.issueToken;
-          // The client gets a scope of its own so each churn cycle can drop it and reconnect.
-          const clientScope = Effect.acquireRelease(Scope.make(), (scope, exit) =>
-            Scope.close(scope, exit),
-          );
-          // Each client also polls pull requests the way the sidebar and an open PR do.
-          const connect = Effect.fn("serverMetrics.soakClient")(function* (
-            threadIds: ReadonlyArray<string>,
-          ) {
-            // A heap snapshot pauses the server for longer than the default 5 s ping timeout.
-            const client = yield* attachClient(
-              server,
-              token,
-              threadIds,
-              undefined,
-              Duration.minutes(2),
-            );
-            yield* forge
-              .pollLikeWebClient({
-                list: client.rpc["pullRequests.list"],
-                summary: client.rpc["pullRequests.summary"],
-                checks: client.rpc["pullRequests.checks"],
-              })
-              .pipe(Effect.forkScoped);
-            return client;
-          });
-          let scope = yield* clientScope;
-          let client = yield* connect(threads).pipe(Scope.provide(scope));
-          const reconnect = Effect.fn("serverMetrics.soakReconnect")(function* (
-            threadIds: ReadonlyArray<string>,
-          ) {
-            const retiring = client;
-            yield* Scope.close(scope, Exit.void);
-            // A loss since the last check still counts against the run.
-            yield* retiring.healthy.pipe(
-              Effect.mapError(
-                (error) => new MetricsError({ message: `the retired client: ${error.message}` }),
-              ),
-            );
-            scope = yield* clientScope;
-            client = yield* connect(threadIds).pipe(Scope.provide(scope));
-          });
-          yield* Effect.sleep(Duration.seconds(60));
-          // The first snapshot inflates RSS once, so the slopes start after it.
-          const snapshots = [yield* server.snapshot];
-          const samples: Array<{
-            hours: number;
-            window: Window;
-            rssMB: number;
-            processes: number | null;
-          }> = [];
-          const start = yield* nowMs;
-          const elapsed = Effect.map(nowMs, (now) => now - start);
-          let snapshotRssMB = 0;
-          const takeSample = Effect.gen(function* () {
-            const hours = (yield* elapsed) / 3_600_000;
-            const window = yield* server.measure(5);
-            yield* recordMemory(server, "soak.settled");
-            // Windows lists no descendants, which is not the same as having none.
-            const processes =
-              platform === "win32"
-                ? null
-                : yield* descendantsOf(server.pid).pipe(
-                    Effect.map((found) => found.length),
-                    // Unknown, not zero: a failed probe leaves the process slope out.
-                    Effect.orElseSucceed(() => null),
-                  );
-            samples.push({ hours, window, rssMB: window.rssMB - snapshotRssMB, processes });
-            yield* Console.error(
-              `soak ${round(hours * 60)} min: heap ${window.heapAfterGcMB} MB, RSS ${window.rssMB} MB${processes === null ? "" : `, ${processes} child processes`}`,
-            );
-          });
-          let nextSample = 0;
-          for (let turn = 0; (yield* elapsed) < options.soakMinutes * 60_000; turn++) {
-            if (snapshots.length === 1 && (yield* elapsed) >= options.soakMinutes * 30_000) {
-              // RSS the snapshot itself added stays off the slope: later samples drop the step.
-              const before = (yield* sample(server.pid)).rss;
-              snapshots.push(yield* server.snapshot);
-              snapshotRssMB = Math.max(0, ((yield* sample(server.pid)).rss - before) / 1e6);
-            }
-            if ((yield* elapsed) >= nextSample) {
-              yield* takeSample;
-              nextSample += 120_000;
-            }
-            // Users come and go: the oldest thread is archived and deleted, then a new one replaces
-            // it, and the client reconnects, so state kept per thread or connection must be freed.
-            if (turn > 0 && turn % SOAK_CHURN_TURNS === 0) {
-              yield* client.healthy;
-              const [oldest, ...rest] = threads;
-              if (oldest === undefined)
-                return yield* new MetricsError({ message: "no soak thread to churn" });
-              // An idle provider process exits after two minutes, and this thread's last turn can be
-              // older than that. A turn now keeps its process live into the first sample.
-              const last = yield* server.threadSend(oldest, `Last reply ${turn}.`);
-              if (last.exitCode !== 0) {
-                return yield* new MetricsError({
-                  message: `the last turn on ${oldest} failed: ${last.stderr.trim() || last.stdout.trim()}`,
-                });
-              }
-              // Unsubscribe from the oldest thread first, so both samples hold the same client.
-              yield* reconnect(rest);
-              const before = yield* recordSettledMemory(server, "soak.beforeRetire");
-              yield* client.retire("thread.archive", oldest, `bench-archive-${turn}`);
-              yield* client.retire("thread.delete", oldest, `bench-delete-${turn}`);
-              const after = yield* recordSettledMemory(server, "soak.retired");
-              const exits = before && after ? retirementExits(oldest, before, after) : null;
-              if (exits) soakRetirements.push(exits);
-              yield* forge.advanceRemote;
-              threads = [...rest, ...(yield* openThreads(server, SOAK_THREADS + turn, 1))];
-              yield* reconnect(threads);
-            }
-            // Round robin, so two soaks send the same turns to the same threads.
-            const threadId = threads[turn % threads.length];
-            if (threadId === undefined)
-              return yield* new MetricsError({ message: "no soak threads" });
-            yield* fs.writeFileString(path.join(remotes, `soak-${turn}`), head);
-            const sent = yield* server.threadSend(threadId, `Short reply ${turn}.`);
-            if (sent.exitCode !== 0) {
-              return yield* new MetricsError({
-                message: `soak turn ${turn} on ${threadId} failed: ${sent.stderr.trim() || sent.stdout.trim()}`,
-              });
-            }
-            yield* Effect.sleep(
-              Duration.millis(Math.max(0, (turn + 1) * 30_000 - (yield* elapsed))),
-            );
-          }
-          yield* takeSample;
-          yield* client.healthy;
-          yield* forge.checkFetched(server.project);
-          const perHour = (pick: (sample: (typeof samples)[number]) => number) =>
-            round(slope(samples.map((sample) => [sample.hours, pick(sample)])));
-          measured.soak = {
-            minutes: options.soakMinutes,
-            heapMBPerHour: perHour(({ window }) => window.heapAfterGcMB),
-            rssMBPerHour: perHour(({ rssMB }) => rssMB),
-            ...(samples.some(({ processes }) => processes === null)
-              ? {}
-              : { childProcessesPerHour: perHour(({ processes }) => processes ?? 0) }),
-          };
-          snapshots.push(yield* server.snapshot);
-          soakHeapGrowth = heapGrowth(snapshots[0]!.byConstructor, snapshots.at(-1)!.byConstructor);
-          soakRetainerGrowth = retainerGrowth(snapshots.map((snapshot) => snapshot.retainers));
-        }),
-      { forge },
-    );
-    yield* forge.verify;
-  }
   measured.machine = yield* machine;
   return {
     measured: measured as Measured,
     profiles,
     memorySamples,
-    soakRetirements,
-    soakHeapGrowth,
-    soakRetainerGrowth,
   };
 }, Effect.scoped);
 
@@ -2274,13 +2047,6 @@ const runFlags = {
       "Also run upper bounds no user hits daily: clients drops 20 clients at once and reconnects them. Compare stress numbers only with stress numbers.",
     ),
   ),
-  soak: Flag.Int("soak").pipe(
-    Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-    Flag.withDescription(
-      "Minutes of soak: 10 threads under one web client, a short turn every 30 s in a project with 3,000 loose remote refs that gains one per turn. From minute 2, every 2 minutes a new thread replaces the oldest (archived, then deleted), the client reconnects and a fake GitHub remote gains a commit; the client polls that host's pull requests and checks. Reports heap, RSS and child-process slopes per hour, the constructors that grew, and the objects whose retained size grew at each of three snapshots with the path that holds them. Needs openssl on PATH and Node 24.5 or later. Runs alone unless --only names more.",
-    ),
-    Flag.withDefault(0),
-  ),
 };
 interface RunFlags {
   readonly noAgentScope: boolean;
@@ -2288,7 +2054,6 @@ interface RunFlags {
   readonly threads: Option.Option<string>;
   readonly quick: boolean;
   readonly only: Option.Option<string>;
-  readonly soak: number;
   readonly seedDir: Option.Option<string>;
   readonly busyProjects: number;
   readonly busyThreads: number;
@@ -2306,7 +2071,6 @@ const toRunOptions = Effect.fn("serverMetrics.toRunOptions")(function* (
   const selection = parseRunSelection({
     only: Option.getOrElse(flags.only, () => ""),
     threads: Option.getOrElse(flags.threads, () => profile.threads),
-    soak: flags.soak,
     scenarios: SCENARIOS,
   });
   if ("error" in selection) return yield* new MetricsError({ message: selection.error });
@@ -2317,7 +2081,6 @@ const toRunOptions = Effect.fn("serverMetrics.toRunOptions")(function* (
     runs: Option.getOrElse(flags.runs, () => profile.runs),
     threads,
     only,
-    soakMinutes: flags.soak,
     profileDir,
     seed: undefined,
     ballastMB: flags.busyBallast,
@@ -2381,14 +2144,11 @@ const runCommand = Command.make(
       runs,
       ...(last ? { profiles: last.profiles } : {}),
       ...(last?.memorySamples.length ? { memorySamples: last.memorySamples } : {}),
-      ...(last?.soakRetirements.length ? { soakRetirements: last.soakRetirements } : {}),
-      ...(last?.soakHeapGrowth ? { soakHeapGrowth: last.soakHeapGrowth } : {}),
-      ...(last?.soakRetainerGrowth ? { soakRetainerGrowth: last.soakRetainerGrowth } : {}),
     });
   }, Effect.scoped),
 ).pipe(
   Command.withDescription(
-    "Measure a checkout's server: startup, rest and first word on one server, then quiet threads (with their cost per thread), clients, many threads working, the turn pipeline, streaming and an optional soak on servers of their own. Needs the real claude CLI on PATH; on Windows the native claude.exe from claude.ai/install.ps1, since an npm claude.cmd shim cannot be started without a shell.",
+    "Measure a checkout's server: startup, rest and first word on one server, then quiet threads (with their cost per thread), clients, many threads working, the turn pipeline and streaming on servers of their own. Needs the real claude CLI on PATH; on Windows the native claude.exe from claude.ai/install.ps1, since an npm claude.cmd shim cannot be started without a shell.",
   ),
 );
 
