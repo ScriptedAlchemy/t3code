@@ -410,10 +410,12 @@ jobs:
             exit 1
           fi
 
-          echo "clerk_publishable_key=$CLERK_PUBLISHABLE_KEY" >> "$GITHUB_OUTPUT"
-          echo "clerk_jwt_template=$CLERK_JWT_TEMPLATE" >> "$GITHUB_OUTPUT"
-          echo "clerk_cli_oauth_client_id=$CLERK_CLI_OAUTH_CLIENT_ID" >> "$GITHUB_OUTPUT"
-          echo "relay_url=https://$relay_domain" >> "$GITHUB_OUTPUT"
+          {
+            echo "clerk_publishable_key=$CLERK_PUBLISHABLE_KEY"
+            echo "clerk_jwt_template=$CLERK_JWT_TEMPLATE"
+            echo "clerk_cli_oauth_client_id=$CLERK_CLI_OAUTH_CLIENT_ID"
+            echo "relay_url=https://$relay_domain"
+          } >> "$GITHUB_OUTPUT"
 
   # Reading this config takes an install, so it runs beside the builds instead of
   # before them. build_bundle waits for the artifact, and the desktop jobs load it
