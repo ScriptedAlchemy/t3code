@@ -3,6 +3,10 @@ import type { ModelEvaluationRunOutcome } from "@t3tools/contracts/modelEvaluati
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { PendingOrchestrationEffectV2 } from "../orchestration-v2/EffectOutbox.ts";
 
+export function canGenerateModelEvaluation(settings: ServerSettings) {
+  return settings.enableModelEvaluations && !settings.pausePluginGeneration;
+}
+
 export function modelEvaluationEffects(input: {
   readonly settings: ServerSettings;
   readonly threadId: ThreadId;
@@ -10,7 +14,7 @@ export function modelEvaluationEffects(input: {
   readonly runOutcome: ModelEvaluationRunOutcome;
   readonly subagentRevision?: number;
 }): ReadonlyArray<PendingOrchestrationEffectV2> {
-  if (!input.settings.enableModelEvaluations) return [];
+  if (!canGenerateModelEvaluation(input.settings)) return [];
   const id =
     input.subagentRevision === undefined
       ? `effect:model-evaluation.generate:${input.runId}`

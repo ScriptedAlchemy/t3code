@@ -132,6 +132,7 @@ export interface ProviderTextGeneration {
   readonly generateModelEvaluation: (input: {
     readonly cwd: string;
     readonly modelSelection: ModelSelection;
+    readonly beforeDispatch?: Effect.Effect<void, TextGenerationError>;
     readonly rubric: string;
     readonly packet: BlindModelEvaluationPacket;
   }) => Effect.Effect<ModelEvaluationVerdict, TextGenerationError>;

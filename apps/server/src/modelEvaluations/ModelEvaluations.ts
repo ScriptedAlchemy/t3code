@@ -7,6 +7,7 @@ import {
   type ModelEvaluationReport,
   type ModelEvaluationRunOutcome,
 } from "@t3tools/contracts/modelEvaluation";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildModelEvaluationEvidence,
@@ -30,7 +31,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { EvaluationPlugin } from "./EvaluationPlugin.ts";
-import { modelEvaluationEffects } from "./modelEvaluationSchedule.ts";
+import { canGenerateModelEvaluation, modelEvaluationEffects } from "./modelEvaluationSchedule.ts";
 
 const WINDOW_LIMIT = 200;
 const HISTORY_LIMIT = 50;
@@ -434,7 +435,7 @@ const make = Effect.gen(function* () {
     function* ({ threadId, runId, runOutcome: requestedOutcome }) {
       const initial = yield* settings.getSettings;
       const policy = plugin.current();
-      if (!policy || !initial.enableModelEvaluations) return;
+      if (!policy || !canGenerateModelEvaluation(initial)) return;
       const source = yield* sql.withTransaction(
         Effect.gen(function* () {
           const records = yield* loadSource(threadId, runId);
@@ -511,12 +512,30 @@ const make = Effect.gen(function* () {
         reason = "The run could not finish checkpoint finalization. No model score was recorded.";
       if (!automatedWake && awaitsSubagents) reason = "Delegated work from this run is still open.";
       if (!automatedWake && evidence !== null && attributed && settled && !awaitsSubagents) {
-        if (plugin.current() !== policy) return;
+        const allowed = settings.withSettingsSnapshot((current) =>
+          Effect.succeed(plugin.current() === policy && canGenerateModelEvaluation(current)),
+        );
+        if (!(yield* allowed)) return;
+        let withheld = false;
+        const beforeDispatch = allowed.pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((active) => {
+            if (active) return Effect.void;
+            withheld = true;
+            return Effect.fail(
+              new TextGenerationError({
+                operation: "generateModelEvaluation",
+                detail: "Model evaluation is no longer enabled.",
+              }),
+            );
+          }),
+        );
         const generated = yield* Effect.gen(function* () {
           const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-model-evaluation-" });
           return yield* textGeneration.generateModelEvaluation({
             cwd,
             modelSelection: evaluatorSelection,
+            beforeDispatch,
             rubric: policy.rubric,
             packet: evidence.packet,
           });
@@ -528,6 +547,7 @@ const make = Effect.gen(function* () {
               Effect.succeed({ verdict: null, failure: evaluatorFailureReason(error) }),
           }),
         );
+        if (withheld) return;
         if (generated.failure !== null) {
           status = "failed";
           reason = generated.failure;
@@ -546,7 +566,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             if (
               plugin.current() !== policy ||
-              !current.enableModelEvaluations ||
+              !canGenerateModelEvaluation(current) ||
               selectionKey(
                 current.modelEvaluationModelSelection ?? current.textGenerationModelSelection,
               ) !== selectionKey(evaluatorSelection)
@@ -635,7 +655,7 @@ const make = Effect.gen(function* () {
     Effect.fn("ModelEvaluations.enqueueSettledSubagentRefreshes")(
       function* (input) {
         const current = yield* settings.getSettings;
-        if (!plugin.current() || !current.enableModelEvaluations) return;
+        if (!plugin.current() || !canGenerateModelEvaluation(current)) return;
         const candidates = yield* settledSubagentRevisions(input?.runId);
         const effects = yield* Effect.forEach(candidates, (candidate) =>
           Effect.gen(function* () {

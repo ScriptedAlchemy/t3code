@@ -475,7 +475,86 @@ it.effect.each([
   ),
 );
 
-it.effect.each(["clear", "disable", "uninstall", "edit", "move"] as const)(
+it.effect(
+  "pausing plugin calls blocks new and queued evaluations without clearing scores or consent",
+  () => {
+    let calls = 0;
+    return Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const service = yield* ModelEvaluations.ModelEvaluations;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* seed();
+      yield* service.evaluateRun(input);
+      const history = yield* service.list(scope);
+      assert.equal(history.records.length, 1);
+
+      const queued = {
+        ...input,
+        threadId: ThreadId.make("queued-thread"),
+        runId: RunId.make("queued-run"),
+      };
+      yield* seed({ thread: queued.threadId, run: queued.runId });
+      yield* service.enqueueRun(queued);
+      assert.isTrue(
+        Option.isSome(yield* outbox.get("effect:model-evaluation.generate:queued-run")),
+      );
+      yield* settings.updateSettings({ pausePluginGeneration: true });
+      yield* service.enqueueRun(input);
+      assert.isTrue(Option.isNone(yield* outbox.get(`effect:model-evaluation.generate:${runId}`)));
+      yield* service.evaluateRun(queued);
+      assert.equal(calls, 1);
+      assert.deepEqual(yield* service.list(scope), history);
+
+      yield* settings.updateSettings({ pausePluginGeneration: false });
+      yield* service.evaluateRun(queued);
+      assert.equal(calls, 2);
+      assert.equal((yield* service.list(scope)).records.length, 2);
+    }).pipe(
+      Effect.provide(
+        makeLayer((request) => {
+          calls++;
+          return Effect.succeed(verdict(request.packet));
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "a pause during judge setup prevents dispatch without recording a failed evaluation",
+  () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let sent = false;
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const service = yield* ModelEvaluations.ModelEvaluations;
+        yield* seed();
+        const running = yield* Effect.forkChild(service.evaluateRun(input));
+        yield* Deferred.await(ready);
+        yield* settings.updateSettings({ pausePluginGeneration: true });
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(running);
+        assert.isFalse(sent);
+        assert.deepEqual((yield* service.list(scope)).records, []);
+      }).pipe(
+        Effect.provide(
+          makeLayer((request) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(ready, undefined);
+              yield* Deferred.await(resume);
+              yield* request.beforeDispatch ?? Effect.void;
+              sent = true;
+              return verdict(request.packet);
+            }),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect.each(["clear", "disable", "pause", "uninstall", "edit", "move"] as const)(
   "does not publish a judge result after %s while it was running",
   (action) =>
     Effect.gen(function* () {
@@ -489,6 +568,10 @@ it.effect.each(["clear", "disable", "uninstall", "edit", "move"] as const)(
         if (action === "clear") yield* service.clear(scope);
         else if (action === "uninstall")
           (yield* EvaluationPlugin.EvaluationPlugin).bind(() => undefined);
+        else if (action === "pause")
+          yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+            pausePluginGeneration: true,
+          });
         else if (action === "disable")
           yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
             enableModelEvaluations: false,

@@ -267,6 +267,7 @@ export function fromRunner(
       operation: "generateModelEvaluation",
       cwd: input.cwd,
       modelSelection: input.modelSelection,
+      ...(input.beforeDispatch && { beforeDispatch: input.beforeDispatch }),
       ...buildModelEvaluationPrompt(input.packet, input.rubric),
     });
     if (!validateModelEvaluationVerdict(verdict, input.packet)) {

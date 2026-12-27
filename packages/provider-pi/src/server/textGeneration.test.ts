@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
@@ -198,6 +199,15 @@ it.effect("blind evaluation disables tools and context loading and rejects custo
       assert.include(error.detail, "cannot isolate");
     }
     assert.equal(pi.launchArguments.length, 1);
+
+    const refusal = new TextGenerationError({
+      operation: "generateModelEvaluation",
+      detail: "paused",
+    });
+    yield* textGeneration
+      .generateModelEvaluation({ ...input, beforeDispatch: Effect.fail(refusal) })
+      .pipe(Effect.flip);
+    assert.equal(pi.received.filter((request) => request["type"] === "prompt").length, 1);
 
     const rejected = yield* makeFakePi("", {
       set_thinking_level: "Unsupported thinking level for this model",
