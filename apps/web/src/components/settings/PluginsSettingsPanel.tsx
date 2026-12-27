@@ -58,19 +58,29 @@ export function PluginsSettingsPanel() {
   return (
     <SettingsPageContainer>
       {environment.serverConfig?.environment.capabilities.pluginCatalog === true ? (
-        <PluginList
-          environmentId={environment.environmentId}
-          environmentLabel={environment.label}
-        />
+        <PluginList environmentId={environment.environmentId} environmentLabel={environment.label}>
+          <PluginFeatureSettings />
+        </PluginList>
       ) : (
-        <UnmanagedPlugins environmentLabel={environment.label} />
+        <>
+          <UnmanagedPlugins environmentLabel={environment.label} />
+          <PluginFeatureSettings />
+        </>
       )}
+    </SettingsPageContainer>
+  );
+}
+
+/** Settings of features that T3 Code adds for plugins, whichever ones are installed. */
+function PluginFeatureSettings() {
+  return (
+    <>
       <ContextSettings />
       <PluginSkillsSettings />
       <AgentGitHubReadSettings />
       <PluginGenerationSettings />
       <ModelEvaluationSettings />
-    </SettingsPageContainer>
+    </>
   );
 }
 
@@ -151,9 +161,12 @@ function PluginRow({
 function PluginList({
   environmentId,
   environmentLabel,
+  children,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** Shown below the list, once its height is known: a link to one of these scrolls there. */
+  readonly children: ReactNode;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -169,7 +182,10 @@ function PluginList({
   const { catalog } = api;
   if (!catalog) {
     return api.error ? (
-      <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
+      <>
+        <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
+        {children}
+      </>
     ) : (
       <LoadingRows />
     );
@@ -377,6 +393,7 @@ function PluginList({
           ))}
         </SettingsSection>
       )}
+      {children}
       {actions.dialog}
     </>
   );
