@@ -40,9 +40,9 @@ import {
   pluginOrigin,
   pluginSource,
 } from "@t3tools/client-runtime/pluginCatalog";
-import { PluginSkillsSettings } from "./PluginSkillsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { installKey, usePluginActions, waitWhile, type PluginActions } from "./usePluginActions";
 
 export function PluginsSettingsPanel() {
@@ -92,7 +92,7 @@ function PluginFeatureSettings() {
   return (
     <>
       <ContextSettings />
-      <PluginSkillsSettings />
+      <SkillsLibrarySettings />
       <AgentGitHubReadSettings />
       <PluginGenerationSettings />
       {connectedEnvironments.some(

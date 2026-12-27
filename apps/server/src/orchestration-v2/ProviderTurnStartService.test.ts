@@ -4291,7 +4291,6 @@ effectIt.effect.each([
     const fixture = yield* makeFixture(
       [claudeProvider],
       ServerSettings.layerTest({
-        pstackEnabled: true,
         pluginModelRoles: {
           "t3/pstack/architect-runners": [
             {
@@ -4302,11 +4301,11 @@ effectIt.effect.each([
         },
       }),
     );
+    if (!enabled) fixture.plugin.disable();
     if (mode === "pack-failure") fixture.plugin.failing = true;
     yield* Effect.gen(function* () {
       const pstack = yield* PstackPack.PstackPack;
       const settings = yield* ServerSettings.ServerSettingsService;
-      yield* settings.updateSettings({ pstackEnabled: enabled });
       const record = {
         version: 1 as const,
         kind: "skill" as const,

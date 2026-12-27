@@ -15,7 +15,6 @@
     "pluginModelExclusions": { "value": {}, "locked": true },
     "pluginModelPreferences": { "value": {}, "locked": true },
     "pluginModelRoles": { "value": {}, "locked": true },
-    "pstackEnabled": { "value": true, "locked": true },
     "skillsLibraryEnabled": { "value": false, "locked": true },
     "addProjectBaseDirectory": { "value": "", "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },

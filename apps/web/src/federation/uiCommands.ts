@@ -84,7 +84,10 @@ export function executePluginCommand(
 const SKIPPED_TARGETS =
   '[role="dialog"], [role="alertdialog"], [data-keybinding-capture], .xterm, [data-preview-focus]';
 
-/** Finds the plugin command a keydown triggers. Built-in keybindings always win. */
+/**
+ * Finds the plugin command a keydown triggers. Built-in keybindings always win, and a shortcut
+ * shared by several available commands triggers none of them.
+ */
 export function pluginCommandForKeyDown(
   registry: Registry,
   scope: PluginPageScope,
@@ -98,17 +101,18 @@ export function pluginCommandForKeyDown(
     event.getModifierState("AltGraph")
   )
     return undefined;
-  let snapshot: ReturnType<typeof uiCommandSnapshot> | undefined;
-  for (const command of registry.getSnapshot().commands) {
-    if (!command.shortcut || !matchesUiCommandShortcut(command.shortcut, event, apple)) continue;
-    if (snapshot === undefined) {
-      if (
-        (event.target instanceof Element && event.target.closest(SKIPPED_TARGETS)) ||
-        hasCommandForKeyDown(event)
-      )
-        return undefined;
-      snapshot = uiCommandSnapshot(scope, composerFor(scope));
-    }
-    if (isUiCommandAvailable(command, snapshot)) return command;
-  }
+  const matching = registry
+    .getSnapshot()
+    .commands.filter(
+      (command) => command.shortcut && matchesUiCommandShortcut(command.shortcut, event, apple),
+    );
+  if (
+    matching.length === 0 ||
+    (event.target instanceof Element && event.target.closest(SKIPPED_TARGETS)) ||
+    hasCommandForKeyDown(event)
+  )
+    return undefined;
+  const snapshot = uiCommandSnapshot(scope, composerFor(scope));
+  const available = matching.filter((command) => isUiCommandAvailable(command, snapshot));
+  return available.length === 1 ? available[0] : undefined;
 }

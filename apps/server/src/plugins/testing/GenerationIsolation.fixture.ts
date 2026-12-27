@@ -237,6 +237,7 @@ export const layerTransport = ({
   http = Effect.die("Unexpected HTTP request"),
   account = Effect.succeed("fixture@example.invalid"),
   replaced = () => false,
+  provider,
   route,
   routes,
   kind = "openaiCompatible",
@@ -255,6 +256,7 @@ export const layerTransport = ({
   readonly account?: Effect.Effect<string | undefined>;
   /** Swaps in a new live instance with the same ID, as a restart or account switch does. */
   readonly replaced?: () => boolean;
+  readonly provider?: ProviderInstance;
   readonly route?: { readonly endpoint: string; readonly credential: string };
   readonly routes?: ProviderInstance["textGeneration"]["featureGenerationRoutes"];
   readonly kind?: "openaiCompatible" | "anthropic";
@@ -266,7 +268,7 @@ export const layerTransport = ({
   readonly source?: SourceOptions;
   readonly sql?: SqlClient.SqlClient;
 }) => {
-  const driver = ProviderDriverKind.make("fixture");
+  const driver = provider?.driverKind ?? ProviderDriverKind.make("fixture");
   const snapshot = account.pipe(
     Effect.map((email) => ({
       instanceId: PROVIDER_ID,
@@ -284,7 +286,7 @@ export const layerTransport = ({
       skills: [],
     })),
   );
-  const instance: ProviderInstance = {
+  const instance: ProviderInstance = provider ?? {
     instanceId: PROVIDER_ID,
     driverKind: driver,
     enabled: true,
@@ -341,7 +343,9 @@ export const layerTransport = ({
     Layer.provideMerge(
       ServerSettings.layerTest({
         ...settings,
-        providerInstances: { [PROVIDER_ID]: { driver, enabled: true } },
+        providerInstances: {
+          [PROVIDER_ID]: { driver, enabled: true, ...settings.providerInstances?.[PROVIDER_ID] },
+        },
         textGenerators: {
           [GENERATOR_ID]: {
             kind,

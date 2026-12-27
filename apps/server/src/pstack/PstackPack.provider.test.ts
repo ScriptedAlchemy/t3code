@@ -202,7 +202,6 @@ const makeLayers = Effect.gen(function* () {
     root,
     [claudeProvider],
     ServerSettings.layerTest({
-      pstackEnabled: true,
       pluginModelRoles: {
         "t3/pstack/architect-runners": [
           {
@@ -233,7 +232,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       const path = yield* Path.Path;
       const layers = yield* makeLayers;
       const provider = yield* makeProvider();
-      const packDir = path.join(layers.stateDir, "pstack", "pack-v4");
+      const packDir = path.join(layers.stateDir, "plugin-skill-packs", "pstack", "pack-v4");
       // The user's saved seats stay authoritative over the provider's defaults.
       const first = yield* Effect.gen(function* () {
         yield* provider.bind;
@@ -284,10 +283,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       yield* Effect.gen(function* () {
         const pack = yield* PstackPack.PstackPack;
         assert.equal(yield* pack.catalog, undefined);
-        assert.include(
-          (yield* pack.expandComposer(architect, { createdBy: "user" })).text,
-          "pstack is unavailable: The pstack plugin is still starting.",
-        );
+        assert.strictEqual(yield* pack.expandComposer(architect, { createdBy: "user" }), architect);
         yield* provider.bind;
         provider.catalog[0] = { ...provider.entry, available: false };
         assert.equal(yield* pack.catalog, undefined);
@@ -298,7 +294,7 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       }).pipe(Effect.provide(layers.provider));
 
       const fs = yield* FileSystem.FileSystem;
-      const packDir = path.join(layers.stateDir, "pstack", "pack-v4");
+      const packDir = path.join(layers.stateDir, "plugin-skill-packs", "pstack", "pack-v4");
       const tinyChunks = servePack(content.hash, 1);
       for (const operation of [servePack("0".repeat(16)), tinyChunks]) {
         const rejected = yield* makeProvider(operation);

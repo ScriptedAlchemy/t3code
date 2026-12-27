@@ -173,7 +173,7 @@ function setup() {
     lockedProvider: null,
     providerStatuses: [provider],
     providerCatalogKnown: true,
-    pstackSkills: [],
+    pluginSkills: [],
     activeProjectDefaultModelSelection: null,
     activeThreadModelSelection: thread.modelSelection,
     activeProjectId: thread.projectId,

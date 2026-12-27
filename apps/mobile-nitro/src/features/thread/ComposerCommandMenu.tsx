@@ -288,7 +288,7 @@ function slashItems(input: {
   readonly trigger: ComposerTrigger;
   readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
-  readonly pstackSkills: ReadonlyArray<ServerProviderSkill> | undefined;
+  readonly pluginSkills: ReadonlyArray<ServerProviderSkill> | undefined;
   readonly cwd: string | null;
   readonly hasThread: boolean;
   readonly local: LocalCommands;
@@ -307,7 +307,7 @@ function slashItems(input: {
         },
       ]
     : [];
-  const skills = resolveProviderSkillsForCwd(input.provider, input.cwd, input.pstackSkills);
+  const skills = resolveProviderSkillsForCwd(input.provider, input.cwd, input.pluginSkills);
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
   const local = (
     command: "side" | "btw" | "clear" | "fork" | "usage" | "secret" | "wrapped",
@@ -380,11 +380,11 @@ function skillItems(
   trigger: ComposerTrigger,
   provider: ServerProvider | null,
   cwd: string | null,
-  pstackSkills: ReadonlyArray<ServerProviderSkill> | undefined,
+  pluginSkills: ReadonlyArray<ServerProviderSkill> | undefined,
   expandsSkillText: boolean,
 ) {
   const skills = dedupeProviderSkillsByName(
-    resolveProviderSkillsForCwd(provider, cwd, pstackSkills).filter(isProviderSkillUserInvocable),
+    resolveProviderSkillsForCwd(provider, cwd, pluginSkills).filter(isProviderSkillUserInvocable),
   ).filter((skill) => !expandsSkillText || providerSkillHasFile(skill));
   const query = providerSkillSearchText(
     normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
@@ -776,7 +776,7 @@ function MenuPopover(props: {
   readonly trigger: ComposerTrigger;
   readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
-  readonly pstackSkills: ReadonlyArray<ServerProviderSkill> | undefined;
+  readonly pluginSkills: ReadonlyArray<ServerProviderSkill> | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly options: ReadonlyArray<ModelOption>;
   readonly cwd: string | null;
@@ -856,7 +856,7 @@ function MenuPopover(props: {
           trigger,
           atPromptStart: props.atPromptStart,
           provider: props.provider,
-          pstackSkills: props.pstackSkills,
+          pluginSkills: props.pluginSkills,
           cwd: props.cwd,
           hasThread: props.hasThread,
           local: props.local,
@@ -864,7 +864,7 @@ function MenuPopover(props: {
           resolve: m,
         })
       : trigger.kind === "skill"
-        ? skillItems(trigger, props.provider, props.cwd, props.pstackSkills, props.expandsSkillText)
+        ? skillItems(trigger, props.provider, props.cwd, props.pluginSkills, props.expandsSkillText)
         : trigger.kind === "pull-request"
           ? pullRequestSearch.entries.map((entry): CommandItem => ({
               id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
@@ -1160,7 +1160,7 @@ export const ComposerCommandMenu = memo(
         trigger={props.trigger}
         atPromptStart={props.atPromptStart}
         provider={provider}
-        pstackSkills={picks.config?.pstackSkills}
+        pluginSkills={picks.config?.pluginSkills}
         providers={providers}
         options={picks.options}
         cwd={cwd}

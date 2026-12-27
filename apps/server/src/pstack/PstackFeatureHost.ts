@@ -7,8 +7,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Stream from "effect/Stream";
 import type * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import { PSTACK_SKILL_PREFIX } from "./providerContract.ts";
 
 export interface PstackFeatureBinding {
   readonly runtime: Pick<
@@ -58,7 +56,6 @@ export function skillPackOperation(plugin: ServerFeaturePlugin) {
 export function nativeReplacements(
   catalog: ReadonlyArray<ServerFeaturePlugin>,
   harness: "codex" | "claude",
-  pstackEnabled: boolean,
 ): ReadonlySet<string> {
   const seen = new Set<string>();
   const prefixes = new Set<string>();
@@ -68,7 +65,6 @@ export function nativeReplacements(
     // The composer uses the first available pack for a duplicate prefix.
     seen.add(pack.prefix);
     if (!plugin.generation || !skillPackOperation(plugin)) continue;
-    if (pack.prefix === PSTACK_SKILL_PREFIX && !pstackEnabled) continue;
     if (pack.replacesNative?.includes(harness)) prefixes.add(pack.prefix);
   }
   return prefixes;
@@ -78,10 +74,6 @@ export const nativePluginPrefixes = Effect.fn("PstackFeatureHost.nativePluginPre
   harness: "codex" | "claude",
 ) {
   const host = yield* Effect.serviceOption(PstackFeatureHost);
-  const catalog = Option.getOrUndefined(host)?.current()?.runtime.catalog;
-  if (!catalog?.some((plugin) => plugin.available && plugin.skillPack)) return new Set<string>();
-  const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  if (Option.isNone(settings)) return new Set<string>();
-  const current = yield* settings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined));
-  return current ? nativeReplacements(catalog, harness, current.pstackEnabled) : new Set<string>();
+  const catalog = Option.getOrUndefined(host)?.current()?.runtime.catalog ?? [];
+  return nativeReplacements(catalog, harness);
 });

@@ -1,4 +1,3 @@
-import { referencesPstack } from "../pstack/composer.ts";
 import * as PstackPack from "../pstack/PstackPack.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
@@ -871,7 +870,7 @@ export const layer: Layer.Layer<
               : yield* getThread,
           );
           let composer = { text: message.text, records: message.context?.records ?? [] };
-          if (referencesPstack(composer, message)) {
+          if (pstack.references(composer, message)) {
             const thread = yield* getThread;
             composer = yield* pstack.expandComposer(
               {

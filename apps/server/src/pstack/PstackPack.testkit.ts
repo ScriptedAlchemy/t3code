@@ -45,6 +45,7 @@ export const claudeProvider: ServerProvider = {
 export const disabledLayer = Layer.mock(PstackPack.PstackPack)({
   catalog: Effect.undefined,
   catalogUpdates: Stream.empty,
+  references: () => false,
   expandComposer: (input) => Effect.succeed(input),
 });
 
@@ -103,7 +104,10 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
     files,
     additional,
     calls: [] as PluginOperationInput[],
-    entry: pluginEntry("pstack-0.16.0-t3code.4") as ServerFeaturePlugin | undefined,
+    entry: pluginEntry("pstack-0.16.0-t3code.5") as ServerFeaturePlugin | undefined,
+    disable: () => {
+      if (plugin.entry) plugin.entry = { ...plugin.entry, available: false };
+    },
     failing: false,
     release: (releaseId: string) => {
       plugin.entry = pluginEntry(releaseId);
@@ -161,9 +165,7 @@ const makePlugin = Effect.fn("PstackPackTest.makePlugin")(function* (files: Map<
 
 export const makeFixture = Effect.fn("PstackPackTest.makeFixture")(function* (
   providers: ReadonlyArray<ServerProvider> = [],
-  settingsLayer: ReturnType<typeof ServerSettings.layerTest> = ServerSettings.layerTest({
-    pstackEnabled: true,
-  }),
+  settingsLayer: ReturnType<typeof ServerSettings.layerTest> = ServerSettings.layerTest(),
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

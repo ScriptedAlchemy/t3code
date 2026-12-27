@@ -3,7 +3,6 @@ import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 
 export const PSTACK_PLUGIN_ID = "t3/pstack";
-export const PSTACK_SKILL_PREFIX = "pstack";
 export const PSTACK_LAYOUT_VERSION = 4;
 
 const Size = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

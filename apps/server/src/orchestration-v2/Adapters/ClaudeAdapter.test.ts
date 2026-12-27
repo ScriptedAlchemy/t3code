@@ -1360,16 +1360,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           }),
         );
         // T3 replaces the native install only while its own plugin runs.
-        for (const [settingOn, available] of [
-          [false, true],
-          [true, false],
-          [true, true],
-        ] as const) {
-          const pstackEnabled = settingOn && available;
+        for (const available of [false, true]) {
           const opened = yield* Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeClaudeHarness({
-                threadId: ThreadId.make(`thread-claude-pstack-${settingOn}-${available}`),
+                threadId: ThreadId.make(`thread-claude-pstack-${available}`),
                 settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath, launchArgs },
                 runtimePolicy: { cwd },
               });
@@ -1404,18 +1399,17 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                 }) as unknown as PstackFeatureBinding,
               bind: () => Effect.void,
             }),
-            Effect.provide(ServerSettings.layerTest({ pstackEnabled: settingOn })),
           );
           assert.deepInclude(opened.settings, {
             skillOverrides: { lint: "off", "grill-me": "off" },
             showThinkingSummaries: true,
             enabledPlugins: {
-              "pstack@launch": !pstackEnabled,
-              "pstack@launch-array": pstackEnabled ? false : ["^1.0.0"],
-              "pstack@launch-object": pstackEnabled ? false : { version: "^1.0.0" },
+              "pstack@launch": !available,
+              "pstack@launch-array": available ? false : ["^1.0.0"],
+              "pstack@launch-object": available ? false : { version: "^1.0.0" },
               "pstack@disabled": false,
               "tracedecay@local": true,
-              ...(pstackEnabled
+              ...(available
                 ? {
                     "pstack@settings": false,
                     "pstack@settings-array": false,

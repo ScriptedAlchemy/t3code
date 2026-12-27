@@ -21,25 +21,26 @@ describe("native skill pack plugins", () => {
       pluginId: "other/review",
       skillPack: { prefix: "review", operationId: "pack" },
     };
-    expect(nativeReplacements([other, pack], "codex", true)).toEqual(new Set());
-    expect(nativeReplacements([pack], "claude", true)).toEqual(new Set());
-    expect(nativeReplacements([{ ...pack, operations: [] }], "codex", true)).toEqual(new Set());
-    const selected = nativeReplacements([{ ...other, available: false }, pack], "codex", false);
+    expect(nativeReplacements([other, pack], "codex")).toEqual(new Set());
+    expect(nativeReplacements([pack], "claude")).toEqual(new Set());
+    expect(nativeReplacements([{ ...pack, operations: [] }], "codex")).toEqual(new Set());
+    const selected = nativeReplacements([{ ...other, available: false }, pack], "codex");
     expect(
       codexNativePluginOverrideArgs(selected, '[plugins."review@local"]\n[plugins."pstack@local"]'),
     ).toEqual(["-c", "plugins.review@local.enabled=false"]);
     const undeclared = {
       ...pack,
       pluginId: "t3/pstack",
+      releaseId: "pstack-0.16.0-t3code.1",
       skillPack: { prefix: "pstack", operationId: "pack" },
     };
-    expect(nativeReplacements([undeclared], "claude", true)).toEqual(new Set());
+    expect(nativeReplacements([undeclared], "claude")).toEqual(new Set());
     const declared = {
       ...undeclared,
       skillPack: { ...undeclared.skillPack, replacesNative: ["claude"] as const },
     };
-    expect(nativeReplacements([declared], "claude", true)).toEqual(prefixes);
-    expect(nativeReplacements([declared], "claude", false)).toEqual(new Set());
+    expect(nativeReplacements([declared], "claude")).toEqual(prefixes);
+    expect(nativeReplacements([{ ...declared, available: false }], "claude")).toEqual(new Set());
   });
 
   it("disables every addressable Codex pstack plugin and nothing else", () => {

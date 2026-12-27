@@ -47,11 +47,16 @@ function usePastedSecretSources(environmentId: EnvironmentId) {
     configAtom,
     (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
   );
+  const secretProviderCatalog = useAtomValue(configAtom, (config) => config?.secretProviderCatalog);
   const messages = useMessages();
   // The server reads a reference only for this scope; without it the dialog is typed.
   const canUseReferences = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   return canUseReferences && supportsReferences
-    ? configuredSecretSources(secretProviders, messages)
+    ? configuredSecretSources(
+        secretProviders,
+        messages,
+        secretProviderCatalog === undefined ? null : { secretProviderCatalog },
+      )
     : NO_SOURCES;
 }
 

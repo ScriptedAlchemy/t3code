@@ -595,7 +595,7 @@ it.effect("a rejected settings file blocks new threads only when it hides the po
     const { settingsPath } = yield* ServerConfig.ServerConfig;
     const reject = Effect.fn("reject")(function* (contents: string) {
       yield* fs.writeFileString(settingsPath, contents);
-      const rejected = yield* settings.updateSettings({ pstackEnabled: true }).pipe(Effect.flip);
+      const rejected = yield* settings.updateSettings({ defaultAutoPull: true }).pipe(Effect.flip);
       assert.equal(rejected.operation, "read-file");
     });
     const saved = JSON.stringify({

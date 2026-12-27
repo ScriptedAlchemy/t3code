@@ -181,26 +181,26 @@ export function isSkillReloadCommand(prompt: string): boolean {
   return SKILL_RELOAD_COMMANDS.has(prompt.trim().toLowerCase());
 }
 
-/** Pack entries (`ServerConfig.pstackSkills`) shadow same-named provider skills. */
+/** Pack entries (`ServerConfig.pluginSkills`) shadow same-named provider skills. */
 function withPackSkills<Skill extends { readonly name: string }>(
   skills: ReadonlyArray<Skill>,
-  pstackSkills: ReadonlyArray<ServerProviderSkill> | undefined,
+  pluginSkills: ReadonlyArray<ServerProviderSkill> | undefined,
 ): ReadonlyArray<Skill | ServerProviderSkill> {
-  if (!pstackSkills || pstackSkills.length === 0) return skills;
-  const packNames = new Set(pstackSkills.map(skillNameKey));
-  return [...skills.filter((skill) => !packNames.has(skillNameKey(skill))), ...pstackSkills];
+  if (!pluginSkills || pluginSkills.length === 0) return skills;
+  const packNames = new Set(pluginSkills.map(skillNameKey));
+  return [...skills.filter((skill) => !packNames.has(skillNameKey(skill))), ...pluginSkills];
 }
 
 export function resolveProviderSkillsForCwd(
   provider: ServerProvider | null | undefined,
   cwd: string | null | undefined,
-  pstackSkills: ReadonlyArray<ServerProviderSkill> | undefined,
+  pluginSkills: ReadonlyArray<ServerProviderSkill> | undefined,
 ): ServerProvider["skills"] {
   return withPackSkills(
     provider
       ? (resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills)
       : NO_SKILLS,
-    pstackSkills,
+    pluginSkills,
   );
 }
 
@@ -217,15 +217,15 @@ export function resolveProviderMentionSkillsForCwd(
   provider: ServerProvider | null | undefined,
   cwd: string | null | undefined,
   retained: ReadonlyArray<RetainedSkillMentions>,
-  pstackSkills: ReadonlyArray<ServerProviderSkill> | undefined,
+  pluginSkills: ReadonlyArray<ServerProviderSkill> | undefined,
 ): ReadonlyArray<ProviderMentionSkill> {
-  if (!provider) return withPackSkills(NO_SKILLS, pstackSkills);
+  if (!provider) return withPackSkills(NO_SKILLS, pluginSkills);
   const known =
     resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ??
     (provider.skills.length > 0
       ? provider.skills
       : retained.find((entry) => entry.instanceId === provider.instanceId)?.skills);
-  return withPackSkills<ProviderMentionSkill>(known ?? provider.skills, pstackSkills);
+  return withPackSkills<ProviderMentionSkill>(known ?? provider.skills, pluginSkills);
 }
 
 export function resolveProviderSlashCommandsForCwd(

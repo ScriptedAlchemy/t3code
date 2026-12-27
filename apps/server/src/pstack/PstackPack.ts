@@ -34,22 +34,15 @@ import { readOrchestrationProviders } from "../provider/orchestrationTargets.ts"
 import { isProcessAlive } from "../serverRuntimeState.ts";
 import {
   formatSkillPackBlock,
-  formatPstackLocator,
-  mentionsPstack,
-  planPluginSkills,
+  formatSkillPackLocator,
+  findSkillPackReferences,
 } from "./composer.ts";
 import {
   PstackFeatureHost,
   skillPackOperation,
   type PstackFeatureBinding,
 } from "./PstackFeatureHost.ts";
-import {
-  PSTACK_LAYOUT_VERSION,
-  PSTACK_PLUGIN_ID,
-  PSTACK_SKILL_PREFIX,
-  PstackProviderResponse,
-  pstackHash,
-} from "./providerContract.ts";
+import { PSTACK_LAYOUT_VERSION, PstackProviderResponse, pstackHash } from "./providerContract.ts";
 class PstackPackError extends Schema.TaggedError<PstackPackError>()("PstackPackError", {
   path: Schema.String,
   operation: Schema.Literals(["materialize", "catalog"]),
@@ -63,7 +56,7 @@ class PstackPackError extends Schema.TaggedError<PstackPackError>()("PstackPackE
 const isPstackPackError = Schema.is(PstackPackError);
 
 /** The plugin is not running, so a harness's own pstack install is still in charge. */
-const ABSENT_REASONS = ["not-installed", "disabled", "starting", "not-started"] as const;
+const ABSENT_REASONS = ["disabled", "starting", "not-started"] as const;
 
 class PstackProviderError extends Schema.TaggedError<PstackProviderError>()("PstackProviderError", {
   prefix: Schema.String,
@@ -78,8 +71,6 @@ class PstackProviderError extends Schema.TaggedError<PstackProviderError>()("Pst
 }) {
   override get message() {
     switch (this.reason) {
-      case "not-installed":
-        return `The ${this.prefix} plugin is not installed. Install ${this.prefix} in Settings → Plugins, then restart T3 Code.`;
       case "disabled":
         return `The ${this.prefix} plugin is off. Enable ${this.prefix} in Settings → Plugins, then restart T3 Code. If it is already enabled, update it there.`;
       case "starting":
@@ -159,6 +150,11 @@ export class PstackPack extends Context.Service<
     readonly catalog: Effect.Effect<ReadonlyArray<ServerProviderSkill> | undefined>;
     /** The catalog again whenever the plugin's state may have changed it. */
     readonly catalogUpdates: Stream.Stream<ReadonlyArray<ServerProviderSkill> | undefined>;
+    /** Whether a message needs `expandComposer`, so a caller can skip loading what it takes. */
+    readonly references: (
+      input: Parameters<typeof findSkillPackReferences>[0],
+      message: Parameters<typeof findSkillPackReferences>[1],
+    ) => boolean;
     readonly expandComposer: (
       input: {
         readonly projectId: ProjectId;
@@ -187,10 +183,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const featureHost = yield* PstackFeatureHost;
   const makeMaterializer = Effect.fn("PstackPack.makeMaterializer")(function* (prefix: string) {
-    const directory =
-      prefix === PSTACK_SKILL_PREFIX
-        ? path.join(config.stateDir, "pstack")
-        : path.join(config.stateDir, "plugin-skill-packs", prefix);
+    const directory = path.join(config.stateDir, "plugin-skill-packs", prefix);
     const packDir = path.join(directory, `pack-v${PSTACK_LAYOUT_VERSION}`);
     const stampPath = path.join(packDir, ".t3-pstack-hash");
     // Names the plugin release that wrote the pack, so a restart reuses it without a call.
@@ -460,25 +453,22 @@ const make = Effect.fn("PstackPack.make")(function* () {
   const materializersLock = yield* Semaphore.make(1);
   const readPack = Effect.fn("PstackPack.readPluginPack")(function* (
     prefix: string,
-    binding: PstackFeatureBinding | undefined,
-    plugin: ServerFeaturePlugin | undefined,
+    binding: PstackFeatureBinding,
+    plugin: ServerFeaturePlugin,
     projectId?: ProjectId,
   ) {
-    const failed = (reason: PstackProviderError["reason"]) =>
-      new PstackProviderError({ prefix, reason });
-    if (binding === undefined) return yield* failed("starting");
-    if (plugin === undefined) return yield* failed("not-installed");
     if (!plugin.available) {
       const status = plugin.startup?.status;
-      return yield* failed(
-        status === undefined
-          ? "disabled"
-          : status === "starting" || status === "waiting"
-            ? "starting"
-            : "not-started",
-      );
+      return yield* new PstackProviderError({
+        prefix,
+        reason:
+          status === undefined
+            ? "disabled"
+            : status === "starting" || status === "waiting"
+              ? "starting"
+              : "not-started",
+      });
     }
-    if (plugin.skillPack?.prefix !== prefix) return yield* failed("incompatible");
     const materialize = yield* materializersLock.withPermits(1)(
       Effect.gen(function* () {
         const existing = materializers.get(prefix);
@@ -526,9 +516,6 @@ const make = Effect.fn("PstackPack.make")(function* () {
       if (binding === undefined) return undefined;
       const plugins = binding.runtime.catalog;
       const packs = yield* activePacks(plugins);
-      if (packs.has(PSTACK_SKILL_PREFIX) && !(yield* settings.getSettings).pstackEnabled) {
-        packs.delete(PSTACK_SKILL_PREFIX);
-      }
       const skills = (yield* Effect.forEach(
         [...packs],
         ([prefix, plugin]) =>
@@ -570,32 +557,21 @@ const make = Effect.fn("PstackPack.make")(function* () {
       ),
     );
 
-  const expandComposer: PstackPack["Service"]["expandComposer"] = Effect.fn(
-    "PstackPack.expandComposer",
-  )(
-    function* (input, message) {
-      const plan = planPluginSkills(input, message);
-      const locator =
-        !plan?.skillNames.some((name) => name.startsWith(`${PSTACK_SKILL_PREFIX}:`)) &&
-        mentionsPstack(input, message);
-      if (plan === undefined && !locator) return input;
-      const binding = featureHost.current();
-      const plugins = binding?.runtime.catalog ?? [];
-      const active = yield* activePacks(plugins);
-      const namesByPrefix = new Map<string, string[]>();
-      for (const name of plan?.skillNames ?? []) {
-        const prefix = name.slice(0, name.indexOf(":"));
-        if (
-          prefix !== PSTACK_SKILL_PREFIX &&
-          !plugins.some((entry) => entry.skillPack?.prefix === prefix)
-        )
-          continue;
-        const names = namesByPrefix.get(prefix) ?? [];
-        names.push(name);
-        namesByPrefix.set(prefix, names);
-      }
-      if (locator) namesByPrefix.set(PSTACK_SKILL_PREFIX, []);
-      if (namesByPrefix.size === 0) return input;
+  const findReferences = (
+    input: Parameters<typeof findSkillPackReferences>[0],
+    message: Parameters<typeof findSkillPackReferences>[1],
+  ) => {
+    const binding = featureHost.current();
+    if (binding === undefined) return undefined;
+    const references = findSkillPackReferences(input, message, binding.runtime.catalog);
+    return references && { ...references, binding };
+  };
+
+  const expandReferences = Effect.fn("PstackPack.expandReferences")(
+    function* (
+      input: Parameters<PstackPack["Service"]["expandComposer"]>[0],
+      { plan, requested, binding }: NonNullable<ReturnType<typeof findReferences>>,
+    ) {
       const currentSettings = yield* settings.getSettings;
       const readProviders = yield* Effect.cached(
         readOrchestrationProviders().pipe(
@@ -605,29 +581,21 @@ const make = Effect.fn("PstackPack.make")(function* () {
       );
       const consumed = new Set<string>();
       const expansions: string[] = [];
-      for (const [prefix, requested] of namesByPrefix) {
-        if (prefix === PSTACK_SKILL_PREFIX && !currentSettings.pstackEnabled) continue;
-        const plugin =
-          active.get(prefix) ??
-          plugins.find((entry) => entry.skillPack?.prefix === prefix) ??
-          (prefix === PSTACK_SKILL_PREFIX
-            ? plugins.find((entry) => entry.pluginId === PSTACK_PLUGIN_ID)
-            : undefined);
+      for (const [prefix, { plugin, skillNames }] of requested) {
+        const hasModelRoles = plugin.modelRoles !== undefined && plugin.modelRoles.length > 0;
         const expansion = yield* Effect.gen(function* () {
           const pack = yield* readPack(prefix, binding, plugin, input.projectId);
-          if (requested.length === 0) return formatPstackLocator(pack.packDir);
-          const names = requested.filter((name) =>
+          if (skillNames.length === 0)
+            return formatSkillPackLocator({ prefix, packDir: pack.packDir, hasModelRoles });
+          const names = skillNames.filter((name) =>
             pack.skills.some((skill) => skill.name === name),
           );
           if (names.length === 0) return undefined;
-          if (
-            (prefix === PSTACK_SKILL_PREFIX || plugin?.modelRoles?.length) &&
-            input.supportsOrchestrationTools === false
-          ) {
+          if (hasModelRoles && input.supportsOrchestrationTools === false) {
             for (const name of names) consumed.add(name);
             return `${prefix} is unavailable: this session does not expose T3 orchestration tools. Use a T3-managed session to run this workflow.`;
           }
-          const roles = plugin?.modelRoles?.length
+          const roles = hasModelRoles
             ? yield* readProviders.pipe(
                 Effect.map((live) =>
                   resolveModelRoles([plugin], {
@@ -660,8 +628,7 @@ const make = Effect.fn("PstackPack.make")(function* () {
             Effect.gen(function* () {
               if (
                 isAbsent(error) &&
-                (requested.length === 0 ||
-                  (yield* hasNativeSkill(input.parentModelSelection, requested)))
+                (yield* hasNativeSkill(input.parentModelSelection, skillNames))
               )
                 return undefined;
               yield* Effect.logWarning("Plugin skill expansion is unavailable", error);
@@ -679,22 +646,29 @@ const make = Effect.fn("PstackPack.make")(function* () {
       const expansion = expansions.join("\n\n");
       return plan !== undefined && consumed.size > 0
         ? plan.apply(consumed, expansion)
-        : { ...input, text: `${locator ? input.text.trimEnd() : input.text}\n\n${expansion}` };
+        : { ...input, text: `${input.text.trimEnd()}\n\n${expansion}` };
     },
-    (effect, input, message) =>
+    (effect, input, { requested }) =>
       effect.pipe(
-        Effect.catchCause((cause) => {
-          const label = mentionsPstack(input, message) ? PSTACK_SKILL_PREFIX : "Plugin skills";
-          return Effect.logWarning("Plugin skill expansion is unavailable", cause).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Plugin skill expansion is unavailable", cause).pipe(
             Effect.as({
               ...input,
-              text: `${input.text}\n\n${label} is unavailable: Could not read settings or providers.`,
+              text: `${input.text}\n\n${[...requested.keys()].map((prefix) => `${prefix} is unavailable: Could not read settings or providers.`).join("\n\n")}`,
             }),
-          );
-        }),
+          ),
+        ),
       ),
   );
-  return PstackPack.of({ catalog: getCatalog(), catalogUpdates, expandComposer });
+  return PstackPack.of({
+    catalog: getCatalog(),
+    catalogUpdates,
+    references: (input, message) => findReferences(input, message) !== undefined,
+    expandComposer: Effect.fn("PstackPack.expandComposer")(function* (input, message) {
+      const references = findReferences(input, message);
+      return references === undefined ? input : yield* expandReferences(input, references);
+    }),
+  });
 });
 
 export const layer = Layer.effect(PstackPack, make());

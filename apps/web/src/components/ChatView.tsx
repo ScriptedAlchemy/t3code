@@ -3473,7 +3473,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderStatus,
     gitCwd,
     retainedSkillMentions,
-    serverConfig?.pstackSkills,
+    serverConfig?.pluginSkills,
   );
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
@@ -4800,7 +4800,7 @@ export default function ChatView(props: ChatViewProps) {
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
                                 providerCatalogKnown={serverConfig !== null}
-                                pstackSkills={serverConfig?.pstackSkills}
+                                pluginSkills={serverConfig?.pluginSkills}
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection
                                 }

@@ -487,9 +487,9 @@ interface FeaturePluginsUpdated {
   readonly distributionDefaultAvailable: boolean | undefined;
 }
 
-interface PstackSkillsUpdated {
-  readonly type: "pstackSkillsUpdated";
-  readonly pstackSkills: ClientServerConfig["pstackSkills"];
+interface PluginSkillsUpdated {
+  readonly type: "pluginSkillsUpdated";
+  readonly pluginSkills: ClientServerConfig["pluginSkills"];
 }
 
 interface ProviderPluginsUpdated {
@@ -516,16 +516,7 @@ const subscribeProviderPluginChanges = Effect.gen(function* () {
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<
-    | ServerConfigStreamEvent
-    | {
-        readonly type: "pstackUpdated";
-        readonly settings: ClientServerConfig["settings"];
-        readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
-        readonly pstackSkills: ClientServerConfig["pstackSkills"];
-      }
-    | PstackSkillsUpdated
-    | FeaturePluginsUpdated
-    | ProviderPluginsUpdated,
+    ServerConfigStreamEvent | PluginSkillsUpdated | FeaturePluginsUpdated | ProviderPluginsUpdated,
     E,
     R
   >,
@@ -545,13 +536,7 @@ const withLateConfigDiscovery = <E, R>(
         event,
       ): Effect.Effect<
         | ServerConfigStreamEvent
-        | {
-            readonly type: "pstackUpdated";
-            readonly settings: ClientServerConfig["settings"];
-            readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
-            readonly pstackSkills: ClientServerConfig["pstackSkills"];
-          }
-        | PstackSkillsUpdated
+        | PluginSkillsUpdated
         | FeaturePluginsUpdated
         | ProviderPluginsUpdated
         | {
@@ -642,23 +627,13 @@ const withLateConfigDiscovery = <E, R>(
               ],
             ];
           }
-          case "pstackUpdated": {
-            const { pstackSkills: _pstackSkills, ...rest } = current;
-            const next = {
-              ...rest,
-              settings: event.settings,
-              issues: withSettingsIssues(current.issues, event.issues),
-              ...(event.pstackSkills === undefined ? {} : { pstackSkills: event.pstackSkills }),
-            };
-            return [next, [{ version: 1, type: "snapshot", config: next }]];
-          }
-          case "pstackSkillsUpdated": {
+          case "pluginSkillsUpdated": {
             // An unchanged pack answers with the same array.
-            const { pstackSkills, ...rest } = current;
-            if (event.pstackSkills === pstackSkills) return [current, []];
+            const { pluginSkills, ...rest } = current;
+            if (event.pluginSkills === pluginSkills) return [current, []];
             const next = {
               ...rest,
-              ...(event.pstackSkills === undefined ? {} : { pstackSkills: event.pstackSkills }),
+              ...(event.pluginSkills === undefined ? {} : { pluginSkills: event.pluginSkills }),
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
@@ -2640,7 +2615,7 @@ export const layerServerConfigWsRpc = (options: {
           settingsClient,
           secretProviderCatalog,
         );
-        const pstackSkills = yield* skillPacks.catalog;
+        const pluginSkills = yield* skillPacks.catalog;
         const distributionDefaultAvailable =
           yield* featureRuntime.distributionThreadPolicyDefaultAvailable;
         const discovery = yield* resolveOpenDiscoveryForConfig({
@@ -2681,7 +2656,7 @@ export const layerServerConfigWsRpc = (options: {
           },
           auth,
           cwd: config.cwd,
-          ...(pstackSkills === undefined ? {} : { pstackSkills }),
+          ...(pluginSkills === undefined ? {} : { pluginSkills }),
           hostname: yield* HostProcess.Hostname,
           homeDirectory: yield* HostProcess.HomeDirectory,
           keybindingsConfigPath: config.keybindingsConfigPath,
@@ -3132,53 +3107,35 @@ export const layerServerConfigWsRpc = (options: {
               const settingsUpdates = Stream.merge(
                 settingsChanges.pipe(
                   Stream.tap((settings) => Ref.set(lastSettings, settings)),
-                  Stream.mapAccum(
-                    () => serverConfig.settings.pstackEnabled,
-                    (enabled, settings) =>
-                      [
-                        settings.pstackEnabled,
-                        [{ settings, changed: enabled !== settings.pstackEnabled, extra: {} }],
-                      ] as const,
-                  ),
+                  Stream.map((settings) => ({ settings, extra: {} })),
                 ),
-                Stream.map(telemetryUpdates, (update) => ({ ...update, changed: false })),
+                telemetryUpdates,
               ).pipe(
-                Stream.mapEffect(({ settings, changed, extra }) =>
-                  Effect.gen(function* () {
-                    const issues = yield* changedSettingsIssues;
-                    if (changed)
-                      return {
-                        type: "pstackUpdated" as const,
-                        ...issues,
-                        ...extra,
-                        settings: ServerSettings.redactServerSettingsForClient(
-                          settings,
-                          settingsClient,
-                          secretProviderCatalog,
-                        ),
-                        pstackSkills: yield* skillPacks.catalog,
-                      };
-                    return {
-                      version: 1,
-                      type: "settingsUpdated",
-                      payload: {
-                        ...issues,
-                        ...extra,
-                        settings: ServerSettings.redactServerSettingsForClient(
-                          settings,
-                          settingsClient,
-                          secretProviderCatalog,
-                        ),
-                      },
-                    } satisfies ServerConfigStreamEvent;
-                  }),
+                Stream.mapEffect(({ settings, extra }) =>
+                  Effect.map(
+                    changedSettingsIssues,
+                    (issues) =>
+                      ({
+                        version: 1,
+                        type: "settingsUpdated",
+                        payload: {
+                          ...issues,
+                          ...extra,
+                          settings: ServerSettings.redactServerSettingsForClient(
+                            settings,
+                            settingsClient,
+                            secretProviderCatalog,
+                          ),
+                        },
+                      }) satisfies ServerConfigStreamEvent,
+                  ),
                 ),
               );
 
               const pluginSkillUpdates = skillPacks.catalogUpdates.pipe(
-                Stream.map((pstackSkills) => ({
-                  type: "pstackSkillsUpdated" as const,
-                  pstackSkills,
+                Stream.map((pluginSkills) => ({
+                  type: "pluginSkillsUpdated" as const,
+                  pluginSkills,
                 })),
               );
 

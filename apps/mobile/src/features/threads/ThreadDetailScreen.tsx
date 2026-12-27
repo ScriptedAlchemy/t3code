@@ -1625,7 +1625,7 @@ function ThreadDetailBody(
     props.serverConfig?.providers.find((candidate) => candidate.instanceId === selectedInstanceId),
     props.threadCwd ?? props.projectWorkspaceRoot,
     retainedSkillMentions,
-    props.serverConfig?.pstackSkills,
+    props.serverConfig?.pluginSkills,
   );
 
   const currentPendingApprovals = () =>

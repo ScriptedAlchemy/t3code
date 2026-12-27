@@ -59,7 +59,7 @@ const threadSkillsAtom = Atom.family((key: string) => {
       provider,
       cwd,
       get(serverEnvironment.skillMentionsAtom(environmentId)),
-      get(serverEnvironment.configValueAtom(environmentId))?.pstackSkills,
+      get(serverEnvironment.configValueAtom(environmentId))?.pluginSkills,
     ).map(({ name, displayName, path }): MentionSkill => ({ name, displayName, path }));
     const previous = Option.getOrUndefined(get.self<ReadonlyArray<MentionSkill>>());
     return previous?.length === skills.length &&

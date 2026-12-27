@@ -379,7 +379,7 @@ export function useComposerCommandMenu({
   pullRequestRepository = null,
   threadPullRequests,
   selectedProviderStatus,
-  pstackSkills,
+  pluginSkills,
   hasThread,
   hasCompactableConversation,
   offersUsageLimits = false,
@@ -410,7 +410,7 @@ export function useComposerCommandMenu({
   readonly pullRequestRepository?: string | null;
   readonly threadPullRequests?: ReadonlyArray<ThreadPullRequestLink>;
   readonly selectedProviderStatus: ServerProvider | null;
-  readonly pstackSkills: ServerConfig["pstackSkills"];
+  readonly pluginSkills: ServerConfig["pluginSkills"];
   readonly hasThread: boolean;
   readonly hasCompactableConversation: boolean;
   readonly offersUsageLimits?: boolean;
@@ -450,7 +450,7 @@ export function useComposerCommandMenu({
   const setSelection = (next: ComposerEditorSelection) =>
     setLocalSelection({ ownerKey, start: next.start, end: next.end });
 
-  const skills = resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd, pstackSkills);
+  const skills = resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd, pluginSkills);
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
   const refreshWorkspaceSnapshot = useAtomRefresh(
     environmentId && projectCwd && selectedProviderInstanceId

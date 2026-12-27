@@ -1731,8 +1731,6 @@ export const ServerSettings = Schema.Struct({
   ),
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Offer the pstack plugin's skills in every provider composer. */
-  pstackEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Off by default: turning it on moves skill folders out of the user's Claude and Codex homes. */
   skillsLibraryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Stops calls plugins make through the generation service. Agent runs and T3 Code's own text
@@ -2615,7 +2613,6 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Record(ProjectId, Schema.Array(Schema.String)),
   ),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
-  pstackEnabled: Schema.optionalKey(Schema.Boolean),
   skillsLibraryEnabled: Schema.optionalKey(Schema.Boolean),
   pausePluginGeneration: Schema.optionalKey(Schema.Boolean),
   pluginGeneration: Schema.optionalKey(PluginGenerationSettings),

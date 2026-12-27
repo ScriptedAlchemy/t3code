@@ -12,33 +12,35 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
-import { SettingResetButton, SettingsRow } from "./settingsLayout";
+import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
-/**
- * Status and refresh belong to one environment, so each gets its own row, narrowed the way the
- * single-environment settings pages are.
- */
-export function SkillsLibraryRows() {
+export function SkillsLibrarySettings() {
+  const gt = useGT();
   const { search, connectedEnvironments, selectScope } = useSettingsScope();
   const supported = connectedEnvironments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.skillsLibrary === true,
   );
-  return supported.map((environment, index) => (
-    <SettingsScopeProvider
-      key={environment.environmentId}
-      search={{ ...search, machine: environment.environmentId }}
-      singleEnvironment
-      onChange={selectScope}
-    >
-      <SkillsLibraryRow
-        environmentId={environment.environmentId}
-        label={environment.label}
-        isSearchTarget={index === 0}
-      />
-    </SettingsScopeProvider>
-  ));
+  if (supported.length === 0) return null;
+  return (
+    <SettingsSection title={gt`Skills`}>
+      {supported.map((environment, index) => (
+        <SettingsScopeProvider
+          key={environment.environmentId}
+          search={{ ...search, machine: environment.environmentId }}
+          singleEnvironment
+          onChange={selectScope}
+        >
+          <SkillsLibraryRow
+            environmentId={environment.environmentId}
+            label={environment.label}
+            isSearchTarget={index === 0}
+          />
+        </SettingsScopeProvider>
+      ))}
+    </SettingsSection>
+  );
 }
 
 function SkillsLibraryRow({

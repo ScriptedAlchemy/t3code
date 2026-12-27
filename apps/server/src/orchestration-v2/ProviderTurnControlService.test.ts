@@ -393,7 +393,6 @@ it.effect.each([
             ),
           })
         : ServerSettings.layerTest({
-            pstackEnabled: true,
             pluginModelRoles: {
               "t3/pstack/architect-runners": [
                 {
@@ -586,20 +585,17 @@ it.effect.each([
         ),
       ),
     );
+    if (!enabled) fixture.plugin.disable();
     yield* Effect.gen(function* () {
-      if (mode !== "settings-failure")
+      if (mode === "project-disabled") {
         yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
-          pstackEnabled: enabled,
-          ...(mode === "project-disabled"
-            ? {
-                projectSettingsOverrides: {
-                  [projection.thread.projectId]: {
-                    providerInstances: { [claudeProvider.instanceId]: { enabled: false } },
-                  },
-                },
-              }
-            : {}),
+          projectSettingsOverrides: {
+            [projection.thread.projectId]: {
+              providerInstances: { [claudeProvider.instanceId]: { enabled: false } },
+            },
+          },
         });
+      }
       yield* (yield* ProviderTurnControlService.ProviderTurnControlServiceV2).steer({
         threadId,
         providerSessionId,
@@ -609,8 +605,8 @@ it.effect.each([
       });
     }).pipe(Effect.provide(Layer.merge(layers, fixture.settingsLayer)));
     const locates = mode === "plain-name";
-    // The pack service knows which prefixes belong to plugins and whether pstack is on.
-    const asksPack = shouldExpand || locates || !enabled || mode === "no-mention";
+    // A message that names no plugin's pack must not cost a thread read.
+    const asksPack = shouldExpand || locates || !enabled;
     assert.equal(threadReads, asksPack || mode === "local-peer" ? 1 : 0);
     assert.lengthOf(received, 1);
     assert.include(received[0]!, "native:review");
