@@ -74,6 +74,43 @@ const elm = page.getByText("hello").element();
       diagnostics: [{ line: 2, message: "review the Rstest locator equivalent for .element()" }],
     });
   });
+
+  it("reports computed imports and test runner code inside strings", () => {
+    const source = `import { it } from "@effect/vitest";
+await import(file);
+await import(\`./migrations/\${name}.ts\`);
+rule.valid(\`
+  import { vi } from "vitest";
+\`);
+rule.valid(\`\${header} vi.useFakeTimers();\`);
+`;
+    const computed = "review the computed import(); Rstest needs a module from the test bundle";
+    const fixture = "review the Vitest code inside this string";
+    expect(convertUpstreamTest("example.test.ts", source)).toEqual({
+      code: source,
+      diagnostics: [
+        { line: 2, message: computed },
+        { line: 3, message: computed },
+        { line: 4, message: fixture },
+        { line: 7, message: fixture },
+      ],
+    });
+  });
+
+  it("keeps literal imports and strings that only name the test runner", () => {
+    const body = `await import("./settings");
+await import(\`./settings\`);
+const command = "node_modules/.bin/vitest run";
+const module = "vite-plus/test";
+rule.valid('import { rs } from "@rstest/core"; rs.fn();');
+`;
+    const after = `import { it } from "@rstest/core";\n${body}`;
+    const result = { code: after, diagnostics: [] };
+    expect(convertUpstreamTest("example.test.ts", `import { it } from "vitest";\n${body}`)).toEqual(
+      result,
+    );
+    expect(convertUpstreamTest("example.test.ts", after)).toEqual(result);
+  });
 });
 
 describe("upstream test merge", () => {
@@ -126,6 +163,7 @@ describe("upstream test merge", () => {
           ]) {
             write(file, testSource(vitest, "updated"));
           }
+          write("computed.test.ts", testSource(vitest, "computed") + "await import(file);\n");
           write("main.ts", "upstream\n");
           write("package.json", '{"scripts":{"test":"vitest run"}}\n');
           git("add", ".");
@@ -138,12 +176,13 @@ describe("upstream test merge", () => {
           const run = (apply: boolean) =>
             mergeUpstreamTests(root, apply).pipe(Effect.provide(NodeServices.layer));
 
-          expect(yield* run(false)).toEqual({ remaining: 2, cleanReview: 0, otherConflicts: 2 });
+          expect(yield* run(false)).toEqual({ remaining: 2, cleanReview: 1, otherConflicts: 2 });
           expect(git("ls-files", "--stage")).toBe(initial);
 
-          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 0, otherConflicts: 2 });
+          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 1, otherConflicts: 2 });
           expect(git("show", ":clean.test.ts")).toBe(testSource(rstest, "updated"));
           expect(git("show", ":added.test.ts")).toBe(testSource(rstest, "updated"));
+          expect(read("computed.test.ts")).toContain(vitest);
           expect(read("edited.test.ts")).toBe("// hand-edited conflict\n");
           expect(read("main.ts")).toBe(productConflict);
           expect(read("overlap.test.ts")).toContain("||||||| converted base");
@@ -155,7 +194,7 @@ describe("upstream test merge", () => {
             "package.json",
           ]);
           const final = git("ls-files", "--stage");
-          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 0, otherConflicts: 2 });
+          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 1, otherConflicts: 2 });
           expect(git("ls-files", "--stage")).toBe(final);
         } finally {
           NodeFS.rmSync(root, { recursive: true, force: true });
