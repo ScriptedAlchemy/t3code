@@ -572,12 +572,14 @@ const runObservedSetup = Effect.fnUntraced(function* (
               "-NoProfile",
               "-NonInteractive",
               "-Command",
-              shellInput.replaceAll("\r", "\n"),
+              // ConPTY emits UTF-8, but a Windows pipe gets the console code page.
+              `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n${shellInput.replaceAll("\r", "\n")}`,
             ]
           : ["--noprofile", "--norc", "-c", shellInput.replaceAll("\r", "\n")],
         {
           cwd,
-          env: { PATH: env.PATH },
+          // PowerShell on Windows finds nested executables through PATHEXT; real terminals inherit it.
+          env: { PATH: env.PATH, ...(env.PATHEXT ? { PATHEXT: env.PATHEXT } : {}) },
         },
       ),
     );
