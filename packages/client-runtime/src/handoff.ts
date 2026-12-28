@@ -66,9 +66,8 @@ export function resolvePendingHandoff(
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);
-  const staysOnSource = from.instanceId === selection.instanceId;
   const needsHandoff =
-    !staysOnSource &&
+    from.instanceId !== selection.instanceId &&
     (source?.continuation?.groupKey === undefined ||
       source.driver !== target?.driver ||
       source.continuation.groupKey !== target.continuation?.groupKey);

@@ -18,11 +18,11 @@ import {
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2CreationSource } from "@t3tools/contracts/messageProvenance";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
   type OrchestrationV2Command,
+  type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
