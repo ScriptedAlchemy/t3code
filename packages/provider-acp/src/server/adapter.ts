@@ -8992,24 +8992,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     status: "cancelled",
                     resolvedAt: now,
                   },
-                });
-                yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver,
-                  node: {
-                    ...request.node,
-                    status: "cancelled",
-                    completedAt: now,
-                  },
-                });
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver,
-                  turnItem: {
-                    ...request.turnItem,
-                    status: "cancelled",
-                    completedAt: now,
-                    updatedAt: now,
+                  // Sent as one event so an answer already stored but not yet delivered keeps all three.
+                  cancelled: {
+                    node: { ...request.node, status: "cancelled", completedAt: now },
+                    turnItem: {
+                      ...request.turnItem,
+                      status: "cancelled",
+                      completedAt: now,
+                      updatedAt: now,
+                    },
                   },
                 });
               }),

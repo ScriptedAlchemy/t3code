@@ -11640,6 +11640,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const emitRuntimeRequest = (
           { node }: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
           runtimeRequest: OrchestrationV2RuntimeRequest,
+          cancelled?: {
+            readonly node: OrchestrationV2ExecutionNode;
+            readonly turnItem: OrchestrationV2TurnItem;
+          },
         ) =>
           emitProviderEvent({
             type: "runtime_request.updated",
@@ -11647,6 +11651,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // With no provider turn, only this names the thread that stores the request.
             ...(runtimeRequest.providerTurnId === null ? { threadId: node.threadId } : {}),
             runtimeRequest,
+            ...(cancelled === undefined ? {} : { cancelled }),
           });
 
         // Claude withdraws a permission request it no longer needs, for example
@@ -11656,30 +11661,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           artifacts: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
         ) {
           const now = yield* DateTime.now;
-          yield* Effect.all(
-            [
-              emitRuntimeRequest(artifacts, {
-                ...artifacts.request,
+          yield* emitRuntimeRequest(
+            artifacts,
+            { ...artifacts.request, status: "cancelled", resolvedAt: now },
+            // Sent as one event so an answer already stored but not yet delivered keeps all three.
+            {
+              node: { ...artifacts.node, status: "cancelled", completedAt: now },
+              turnItem: {
+                ...artifacts.turnItem,
                 status: "cancelled",
-                resolvedAt: now,
-              }),
-              emitProviderEvent({
-                type: "node.updated",
-                driver: CLAUDE_PROVIDER,
-                node: { ...artifacts.node, status: "cancelled", completedAt: now },
-              }),
-              emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: {
-                  ...artifacts.turnItem,
-                  status: "cancelled",
-                  completedAt: now,
-                  updatedAt: now,
-                },
-              }),
-            ],
-            { concurrency: 1 },
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
           );
         });
 
