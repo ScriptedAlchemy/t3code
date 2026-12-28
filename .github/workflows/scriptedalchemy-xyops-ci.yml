@@ -72,7 +72,9 @@ jobs:
                 per_page: 100,
               });
               forkCheck = jobs.data.jobs.find(job => job.name === "Fork Check");
-              if (forkCheck) break;
+              // GitHub lists Fork Check only once its jobs are done. Until then an
+              // older run's result must not stand in for a newer one.
+              if (forkCheck || run.status !== "completed") break;
             }
 
             const statuses = await github.rest.repos.listCommitStatusesForRef({
