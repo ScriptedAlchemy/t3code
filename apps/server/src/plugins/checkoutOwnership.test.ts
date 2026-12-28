@@ -6,9 +6,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Stream from "effect/Stream";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckoutOwnership from "./checkoutOwnership.ts";
+import { makeWorkerQueryChannel } from "./workerQueryChannel.ts";
 
 const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -59,7 +61,7 @@ const setup = Effect.gen(function* () {
     expect(yield* check(folder)).toEqual({ passed: true, asked: 1 });
     expect(yield* check(folder)).toEqual({ passed: true, asked: 0 });
   });
-  return { fs, paths, probe, git, init, check, settle, fixture };
+  return { fs, paths, probe, ownership, git, init, check, settle, fixture };
 });
 
 const layerTest = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
@@ -74,6 +76,67 @@ describe("checkout ownership", () => {
       yield* git(repo, "add", "notes.txt");
       yield* git(repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-m", "a");
       expect(yield* check(repo)).toEqual({ passed: true, asked: 0 });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.live("proves a checkout of thousands of files once per batch and starts Git only twice", () =>
+    Effect.gen(function* () {
+      const { fs, paths, probe, ownership, init } = yield* setup;
+      const repo = yield* init("repo");
+      const names = Array.from({ length: 4_000 }, (_, index) => `${index}.ts`);
+      yield* Effect.forEach(names, (name) => fs.writeFileString(paths.join(repo, name), name), {
+        concurrency: 16,
+      });
+      // Git adds such a section for each tracked branch.
+      const branches = Array.from(
+        { length: 1_500 },
+        (_, index) => `[branch "topic-${index}"]\n\tremote = origin\n\tmerge = refs/heads/topic\n`,
+      );
+      yield* fs.writeFileString(paths.join(repo, ".git", "config"), branches.join(""), {
+        flag: "a",
+      });
+
+      const counts = { proofs: 0, reads: 0 };
+      const query = makeWorkerQueryChannel({
+        owner: yield* Effect.scope,
+        limitFor: () => 65_536,
+        start: (_, lines) =>
+          lines.pipe(
+            Stream.map((line) => JSON.parse(line)),
+            Stream.filter(({ read }) => !read || read.checkoutBytes.state === "ready"),
+            Stream.map(({ id }) => {
+              const files = names.splice(0, 32).map((path) => ({ path }));
+              return files.length > 0
+                ? { id, read: { checkoutBytes: { files, maxBytes: 1_048_576 } } }
+                : { id, value: "done" };
+            }),
+          ),
+      });
+      const answer = yield* query("query", repo, null, undefined, {
+        verify: Effect.suspend(() => {
+          counts.proofs++;
+          return ownership.resolveOwnCheckout(repo);
+        }).pipe(Effect.asVoid),
+        read: ({ files }) =>
+          Effect.suspend(() => {
+            counts.reads++;
+            return Effect.forEach(files, ({ path }) =>
+              fs.readFile(paths.join(repo, path)).pipe(
+                Effect.map((bytes) => ({
+                  state: "read" as const,
+                  size: bytes.length,
+                  bytes: Buffer.from(bytes),
+                  version: "a".repeat(64),
+                  sha256: "b".repeat(64),
+                })),
+                Effect.orDie,
+              ),
+            );
+          }),
+      });
+      expect(answer).toBe("done");
+      expect(counts).toEqual({ proofs: 126, reads: 125 });
+      expect(probe.calls).toBe(2);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
