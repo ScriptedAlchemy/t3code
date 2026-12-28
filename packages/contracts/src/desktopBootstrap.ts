@@ -24,6 +24,14 @@ export const LocalProviderInstallPointer = Schema.Struct({
 });
 export type LocalProviderInstallPointer = typeof LocalProviderInstallPointer.Type;
 
+/** An installed vault selection. Only the server reads it, so no launch message carries it. */
+export const VaultInstallPointer = Schema.Struct({
+  format: Schema.Literal(1),
+  lockSha256: LocalProviderInstallPointer.fields.lockSha256,
+  environment: Schema.Struct({ T3CODE_SECRET_PROVIDER_PLUGINS: Schema.String }),
+});
+export type VaultInstallPointer = typeof VaultInstallPointer.Type;
+
 const FeatureDistributionPointer = Schema.Struct({
   format: Schema.Literal(1),
   lockSha256: LocalProviderInstallPointer.fields.lockSha256,

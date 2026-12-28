@@ -27,7 +27,7 @@ type Service = PluginCatalog.PluginCatalog["Service"];
 const userError = (userMessage: string, cause?: unknown) =>
   new CliError.UserError({ cause, userMessage });
 
-const resolveStateDir = Effect.fn("plugins.resolveStateDir")(function* (
+export const resolveStateDir = Effect.fn("plugins.resolveStateDir")(function* (
   configuredBaseDir: Option.Option<string>,
 ) {
   const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);

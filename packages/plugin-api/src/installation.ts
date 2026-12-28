@@ -8,6 +8,7 @@ import {
   LocalFeatureInstallPointer,
   LocalProviderInstallPointer,
   ProviderInstallPointer,
+  VaultInstallPointer,
 } from "@t3tools/contracts/desktopBootstrap";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -51,11 +52,17 @@ import type { FeatureCompanionFiles } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 import { uiContributionId, validateUiReleaseCompatibility } from "./uiMetadata.ts";
 import {
+  BUILT_IN_PROVIDER_PLUGIN_ID,
   ProviderPluginSelection,
   ProviderPluginRelease,
   resolveRemoteProviderRelease,
   validateRemoteProviderUrl,
 } from "./release.ts";
+import {
+  type SecretProviderPluginRelease,
+  decodeSecretProviderPluginSelection,
+} from "./secretProviderRelease.ts";
+import { validateSecretProviderCompatibility } from "./secretProviderSharing.ts";
 
 export {
   MAX_METADATA_BYTES,
@@ -84,7 +91,11 @@ const Inventory = Schema.Struct({
   ...identityFields,
   platforms: Schema.NonEmptyArray(Schema.Literals(["linux", "darwin", "win32"])),
   architectures: Schema.NonEmptyArray(Schema.Literals(["arm64", "x64"])),
-  targets: Schema.Struct({ node: Schema.optionalKey(ArtifactPath), web: ArtifactPath }),
+  /** Only a vault has no web target. */
+  targets: Schema.Struct({
+    node: Schema.optionalKey(ArtifactPath),
+    web: Schema.optionalKey(ArtifactPath),
+  }),
   files: Schema.NonEmptyArray(
     Schema.Struct({
       path: ArtifactPath,
@@ -158,6 +169,7 @@ type CompanionPointer = Extract<LocalFeatureInstallPointer, { format: 2 }>;
 const decodeFeatureDistributionPointer = Schema.decodeUnknownSync(
   LocalFeatureInstallPointer.members[0],
 );
+const decodeVaultPointer = Schema.decodeUnknownSync(VaultInstallPointer);
 const decodePointer = Schema.decodeUnknownSync(ProviderInstallPointer);
 const decodeActivation = Schema.decodeUnknownSync(Activation);
 const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
@@ -173,8 +185,8 @@ interface VerifiedRelease {
 
 export type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" | "artifacts">;
 type LocalFeatureRelease = Extract<FeaturePluginRelease, { format: 1 | 2 }> | BrowserFeatureRelease;
-type LocalArtifactRelease = LocalRelease | BrowserFeatureRelease;
-type PluginKind = "provider" | "feature";
+type LocalArtifactRelease = LocalRelease | BrowserFeatureRelease | SecretProviderPluginRelease;
+type PluginKind = "provider" | "feature" | "vault";
 export interface LocalSelection<Release extends LocalArtifactRelease | FeaturePluginRelease> {
   readonly format: 1;
   readonly plugins: ReadonlyArray<{ readonly enabled: boolean; readonly release: Release }>;
@@ -262,6 +274,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
         return bytes;
       };
       if ("node" in artifacts) checkManifest(artifacts.node.entry, artifacts.node.expose);
+      if (!("web" in artifacts) || inventory.targets.web === undefined) return;
       const web = checkManifest(inventory.targets.web, artifacts.web.expose);
       if (!("node" in artifacts) && "effectVersion" in release) {
         validateBrowserEffectVersion(web, release.effectVersion);
@@ -289,6 +302,12 @@ export const verifyFeatureArtifact = (
   release: LocalFeatureRelease,
   inventorySha256: string,
 ) => verifyArtifact("feature", directory, release, inventorySha256);
+
+export const verifyVaultArtifact = (
+  directory: string,
+  release: SecretProviderPluginRelease,
+  inventorySha256: string,
+) => verifyArtifact("vault", directory, release, inventorySha256);
 
 const decodeWebShares = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -326,7 +345,8 @@ function validateInventory(
     inventory.pluginId !== release.pluginId ||
     inventory.releaseId !== release.releaseId ||
     node !== ("node" in artifacts ? artifacts.node.entry : undefined) ||
-    artifacts.web.entry !== `${WEB_INSTALLED_PREFIX}${digest}/${web}`
+    ("web" in artifacts ? artifacts.web.entry : undefined) !==
+      (web === undefined ? undefined : `${WEB_INSTALLED_PREFIX}${digest}/${web}`)
   ) {
     throw new Error("Inventory identity or target differs from the descriptor.");
   }
@@ -338,6 +358,9 @@ function validateInventory(
   }
   if (node === undefined && inventory.files.some(({ path }) => !path.startsWith("web/"))) {
     throw new Error("Browser-only artifacts must contain only web files.");
+  }
+  if (web === undefined && inventory.files.some(({ path }) => !path.startsWith("node/"))) {
+    throw new Error("Server-only artifacts must contain only node files.");
   }
   return validateArtifactPaths(inventory.files, remainingBytes, false);
 }
@@ -354,6 +377,13 @@ export const featureInstallationRoot = Effect.fn("FeatureInstallation.root")(fun
 ) {
   const path = yield* Path.Path;
   return path.join(stateDir, "feature-artifacts");
+});
+
+export const vaultInstallationRoot = Effect.fn("VaultInstallation.root")(function* (
+  stateDir: string,
+) {
+  const path = yield* Path.Path;
+  return path.join(stateDir, "vault-artifacts");
 });
 
 const readActivation = Effect.fn("PluginInstallation.readActivation")(
@@ -407,6 +437,8 @@ export const readFeatureActivation = (
   root: string,
   options?: { readonly recoverMalformed: boolean },
 ) => readActivation("feature", root, options);
+
+export const readVaultActivation = (root: string) => readActivation("vault", root);
 
 const readDistributionPointer = Effect.fn("PluginInstallation.readDistributionPointer")(function* <
   Pointer extends { readonly lockSha256: string },
@@ -516,6 +548,79 @@ export const readFeatureDistribution = Effect.fn("FeatureInstallation.readDistri
   ),
 );
 
+export const readVaultDistribution = Effect.fn("VaultInstallation.readDistribution")(
+  function* (root: string, pin: string) {
+    if (!isSha256(pin)) {
+      return yield* new ProviderInstallationError({ problem: "Expected a trusted SHA-256 pin." });
+    }
+    const pointer = yield* readDistributionPointer(root, pin, decodeVaultPointer);
+    return yield* verifyLocalVaultInstallation(root, pointer, "distribution");
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({ problem: "Cannot read vault distribution.", cause }),
+  ),
+);
+
+const verifyLocalVaultInstallation = Effect.fn("VaultInstallation.verifyLocal")(function* (
+  root: string,
+  pointer: VaultInstallPointer,
+  mode: InstallationMode,
+) {
+  const requested = yield* decodeMetadata("Invalid vault selection.", () =>
+    decodeSecretProviderPluginSelection(
+      JSON.parse(pointer.environment.T3CODE_SECRET_PROVIDER_PLUGINS),
+    ),
+  );
+  if (requested.plugins.some(({ release }) => release.pluginId === BUILT_IN_PROVIDER_PLUGIN_ID)) {
+    return yield* new ProviderInstallationError({
+      problem: "An installed vault plugin cannot replace a built-in one.",
+    });
+  }
+  const verified = yield* verifyLocalInstallation(
+    "vault",
+    root,
+    pointer,
+    requested,
+    mode,
+    validateSecretProviderCompatibility,
+  );
+  const { selection } = verified.installation;
+  const digests = new Map(verified.artifacts.map(({ release, digest }) => [release, digest]));
+  const plugins = selection.plugins.map((plugin) => {
+    const digest = digests.get(plugin.release);
+    if (digest === undefined) return plugin;
+    const { node } = plugin.release.artifacts;
+    const entry = `${WEB_INSTALLED_PREFIX}${digest}/${node.entry}`;
+    return { ...plugin, release: { ...plugin.release, artifacts: { node: { ...node, entry } } } };
+  });
+  return {
+    ...verified,
+    installation: { ...verified.installation, selection: { ...selection, plugins } },
+  };
+});
+
+/** Verifies the saved vault selection offline. A damaged vault stays selected but disabled. */
+export const verifyVaultInstallation = Effect.fn("VaultInstallation.verify")(function* (
+  root: string,
+  input: unknown,
+) {
+  const pointer = yield* decodeMetadata("Invalid vault activation pointer.", () =>
+    decodeVaultPointer(input, strict),
+  );
+  return yield* verifyLocalVaultInstallation(root, pointer, "installed");
+});
+
+/** What a server starts with. Undefined when no vault was ever installed. */
+export const readVaultInstallation = Effect.fn("VaultInstallation.read")(function* (
+  stateDir: string,
+) {
+  const root = yield* vaultInstallationRoot(stateDir);
+  const activation = yield* readVaultActivation(root);
+  return activation && (yield* verifyVaultInstallation(root, activation.active)).installation;
+});
+
 const verifyLocalProviderInstallation = Effect.fn("ProviderInstallation.verifyLocal")(function* (
   root: string,
   pointer: LocalProviderInstallPointer,
@@ -613,7 +718,7 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
 const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
   function* <
     Release extends LocalArtifactRelease,
-    Pointer extends LocalProviderInstallPointer | LocalFeatureInstallPointer,
+    Pointer extends LocalProviderInstallPointer | LocalFeatureInstallPointer | VaultInstallPointer,
   >(
     kind: PluginKind,
     root: string,
@@ -664,6 +769,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
       const { release } = selected;
       const { artifacts: targets } = release;
       const node = "node" in targets ? targets.node : undefined;
+      const web = "web" in targets ? targets.web : undefined;
       const entry = locked.get(release.pluginId);
       const descriptorSha256 = yield* digest.digestHex(
         Digest.sha256,
@@ -673,9 +779,8 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
         !entry ||
         entry.releaseId !== release.releaseId ||
         entry.descriptorSha256 !== descriptorSha256 ||
-        !release.artifacts.web.entry.startsWith(
-          `${WEB_INSTALLED_PREFIX}${entry.inventorySha256}/web/`,
-        ) ||
+        (web !== undefined &&
+          !web.entry.startsWith(`${WEB_INSTALLED_PREFIX}${entry.inventorySha256}/web/`)) ||
         (node !== undefined && !node.entry.startsWith("node/"))
       ) {
         return yield* new ProviderInstallationError({
@@ -684,7 +789,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
       }
       yield* decodeMetadata(`Invalid ${kind} artifact path.`, () => {
         if (node !== undefined) assertArtifactPath(node.entry);
-        assertArtifactPath(release.artifacts.web.entry.slice(WEB_INSTALLED_PREFIX.length));
+        if (web !== undefined) assertArtifactPath(web.entry.slice(WEB_INSTALLED_PREFIX.length));
       });
       if (!selected.enabled) {
         plugins.push(selected);
@@ -816,7 +921,7 @@ const encodeActivation = Schema.encodeEffect(Schema.fromJsonString(Activation));
 const encodeLocalActivation = Effect.fn("PluginInstallation.encodeActivation")(
   function* (
     kind: PluginKind,
-    active: ProviderInstallPointer | FeatureInstallPointer,
+    active: ProviderInstallPointer | FeatureInstallPointer | VaultInstallPointer,
     previous: unknown,
   ) {
     const contents = yield* encodeActivation({
@@ -846,6 +951,9 @@ export const encodeProviderActivation = (active: ProviderInstallPointer, previou
 
 export const encodeFeatureActivation = (active: FeatureInstallPointer, previous: unknown) =>
   encodeLocalActivation("feature", active, previous);
+
+export const encodeVaultActivation = (active: VaultInstallPointer, previous: unknown) =>
+  encodeLocalActivation("vault", active, previous);
 
 export const PACKAGED_PLUGIN_DEFAULTS_DIR = "plugin-defaults";
 export const packagedPluginPinFile = (kind: PluginKind) => `t3code-${kind}-defaults.sha256`;
