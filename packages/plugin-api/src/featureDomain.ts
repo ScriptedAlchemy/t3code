@@ -183,6 +183,8 @@ const projectWrites = Schema.NonEmptyArray(FeatureProjectStorageWrite).check(
 );
 
 export const FeatureDomainPlan = Schema.Struct({
+  /** A thread command may queue jobs and save its receipt without changing the snapshot or its revision. */
+  enqueueOnly: Schema.optionalKey(Schema.Literal(true)),
   state: FeatureStateJson,
   events: bounded(FeatureDomainEvent),
   intents: bounded(FeatureHostIntent),

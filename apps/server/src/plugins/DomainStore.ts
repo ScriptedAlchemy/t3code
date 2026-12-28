@@ -975,8 +975,11 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       ),
       persist: Effect.fn("DomainStore.persist")(
         function* (write, coreSequence) {
-          const aggregate = aggregateOf(write);
-          const revision = aggregate === undefined ? 0 : write.expectedRevision + 1;
+          // A queue-only command still passed the snapshot and scope checks. Save its receipt
+          // without invalidating a task already running against that same snapshot.
+          const aggregate = write.plan.enqueueOnly ? undefined : aggregateOf(write);
+          const revision =
+            aggregate === undefined ? write.expectedRevision : write.expectedRevision + 1;
           for (const reset of write.resets ?? []) yield* resetDerivedState(write, reset);
           for (const intent of write.plan.intents) {
             if (intent.type === "relation.put" && aggregate !== undefined) {
