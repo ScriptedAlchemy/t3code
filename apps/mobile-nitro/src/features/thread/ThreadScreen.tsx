@@ -1762,7 +1762,15 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
               void runAtomCommand(
                 appAtomRegistry,
                 vcsEnvironment.cancelWorktreeSetup,
-                { environmentId, input: { threadId } },
+                {
+                  environmentId,
+                  input: {
+                    threadId,
+                    ...(worktreeSetupSnapshot.attemptId === undefined
+                      ? {}
+                      : { attemptId: worktreeSetupSnapshot.attemptId }),
+                  },
+                },
                 { reportFailure: false },
               ),
             onWorkLocally: null,

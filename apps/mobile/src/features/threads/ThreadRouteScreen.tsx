@@ -737,12 +737,6 @@ function ThreadRouteHeader(
   );
 }
 
-interface ConfirmedStop {
-  readonly threadKey: string;
-  /** Null when Stop was confirmed during setup, before the run reached this client. */
-  readonly runKey: string | null;
-}
-
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
     readonly detailStatus: ReturnType<typeof useSelectedThreadDetailStatus>;
@@ -816,6 +810,7 @@ function ThreadRouteContent(
     detailBehind: composer.selectedThreadDetailBehindShell,
   });
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
+  const stopWorktreeSetup = useAtomCommand(threadEnvironment.stopWorktreeSetup, "thread interrupt");
   const resumeThreadQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
     reportFailure: false,
@@ -1137,25 +1132,6 @@ function ThreadRouteContent(
     void navigation.navigate("Connections");
   };
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((confirmed: ConfirmedStop) => {
-    if (
-      !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== confirmed.threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
-    ) {
-      return;
-    }
-    const { environmentId, id: threadId } = selectedThread;
-    if (confirmed.runKey === null) {
-      return interruptThreadTurn({ environmentId, input: { threadId, setupRunOnly: true } });
-    }
-    const target = composer.stopTarget;
-    if (target?.key !== confirmed.runKey) return;
-    return interruptThreadTurn({
-      environmentId,
-      input: { threadId, ...(target.runId === null ? {} : { runId: target.runId }) },
-    });
-  });
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
@@ -1403,39 +1379,55 @@ function ThreadRouteContent(
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : (selectedThreadDetail?.runs.some((run) => run.status === "preparing") ?? false);
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup);
-  const handleCancelWorktreeSetup = () => {
+  const handleCancelWorktreeSetup = async () => {
     if (!selectedThread) return;
+    const attemptId = worktreeSetup?.attemptId;
     return cancelWorktreeSetup({
       environmentId: selectedThread.environmentId,
-      input: { threadId: selectedThread.id },
+      input: { threadId: selectedThread.id, ...(attemptId === undefined ? {} : { attemptId }) },
     });
   };
+  const preparingRun = selectedThreadDetail?.runs.findLast((run) => run.status === "preparing");
   const stopTarget =
     selectedThread && (awaitingBootstrapTurn || composer.stopTarget !== null)
       ? {
           key: JSON.stringify([
             selectedThread.environmentId,
             selectedThread.id,
-            composer.stopTarget?.key ?? worktreeSetup?.startedAt,
+            composer.stopTarget?.key,
+            // Retry keeps the run, so a new setup needs its own confirmation.
+            ...(awaitingBootstrapTurn
+              ? [
+                  worktreeSetup?.attemptId ?? worktreeSetup?.startedAt,
+                  preparingRun?.activeAttemptId,
+                ]
+              : []),
           ]),
           threadKey: scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-          runKey: composer.stopTarget?.key ?? null,
+          run: composer.stopTarget,
+          setup: awaitingBootstrapTurn ? { setup: worktreeSetup, run: preparingRun ?? null } : null,
         }
       : null;
-  const stopConfirmedRun = useStableCallback(async (confirmed: NonNullable<typeof stopTarget>) => {
+  const stopConfirmedRun = useStableCallback((confirmed: NonNullable<typeof stopTarget>) => {
     if (
       !selectedThread ||
       scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== confirmed.threadKey ||
-      (confirmed.runKey !== null && confirmed.runKey !== composer.stopTarget?.key)
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
+    const { environmentId, id: threadId } = selectedThread;
     confirmedStopTargetsRef.current.add(confirmed.key);
-    if (awaitingBootstrapTurn) {
-      const result = await handleCancelWorktreeSetup();
-      if (result?._tag !== "Success" || result.value.cancelled) return;
+    if (confirmed.setup !== null) {
+      void stopWorktreeSetup({ environmentId, input: { threadId, ...confirmed.setup } });
+      return;
     }
-    void handleStopThread(confirmed);
+    if (confirmed.run === null || confirmed.run.key !== composer.stopTarget?.key) return;
+    const { runId } = confirmed.run;
+    void interruptThreadTurn({
+      environmentId,
+      input: { threadId, ...(runId === null ? {} : { runId }) },
+    });
   });
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
@@ -1458,11 +1450,8 @@ function ThreadRouteContent(
     if (!selectedThread || !selectedThreadProject || !setupMessage || localResendBusy.current)
       return;
     localResendBusy.current = true;
-    const result = await cancelWorktreeSetup({
-      environmentId: selectedThread.environmentId,
-      input: { threadId: selectedThread.id },
-    });
-    if (result._tag !== "Success" || !result.value.cancelled) {
+    const result = await handleCancelWorktreeSetup();
+    if (result?._tag !== "Success" || !result.value.cancelled) {
       localResendBusy.current = false;
       return;
     }

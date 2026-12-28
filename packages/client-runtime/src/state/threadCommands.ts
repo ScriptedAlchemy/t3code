@@ -39,7 +39,6 @@ import {
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
-  type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -58,6 +57,7 @@ import {
   reorderQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
+  stopWorktreeSetup,
   linkThreadPullRequest,
   linkThreadIssue,
   respondToThreadApproval,
@@ -196,22 +196,23 @@ export function createThreadEnvironmentAtoms<R, E>(
   // settles when Stop had nothing to interrupt; the interrupt's own failure still surfaces.
   // The repair is detached: its lookups must not hold the thread's serial command key, and
   // closing the thread cancels the repair, not the Stop that triggered it.
-  const interruptTurn = Effect.fn("ThreadCommands.interruptTurn")(function* (
-    input: InterruptThreadTurnInput,
-  ) {
-    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-    const threads = yield* EnvironmentThreads.EnvironmentThreads;
-    return yield* interruptThreadTurn(input).pipe(
-      Effect.ensuring(
-        threads
-          .reconcilePendingWork({
-            environmentId: supervisor.target.environmentId,
-            threadId: input.threadId,
-          })
-          .pipe(Effect.forkDetach, Effect.asVoid),
-      ),
-    );
-  });
+  const reconcilingPendingWork = <Input extends { readonly threadId: ThreadId }, A, E, R>(
+    stop: (input: Input) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.fnUntraced(function* (input: Input) {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const threads = yield* EnvironmentThreads.EnvironmentThreads;
+      return yield* stop(input).pipe(
+        Effect.ensuring(
+          threads
+            .reconcilePendingWork({
+              environmentId: supervisor.target.environmentId,
+              threadId: input.threadId,
+            })
+            .pipe(Effect.forkDetach, Effect.asVoid),
+        ),
+      );
+    });
 
   const armTitleRegeneration = Effect.fn("ThreadCommands.armTitleRegeneration")(function* (input: {
     readonly threadId: ThreadId;
@@ -310,7 +311,11 @@ export function createThreadEnvironmentAtoms<R, E>(
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
     confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
     startTurn: threadCommand("start-turn", startThreadTurn),
-    interruptTurn: threadCommand("interrupt-turn", interruptTurn),
+    interruptTurn: threadCommand("interrupt-turn", reconcilingPendingWork(interruptThreadTurn)),
+    stopWorktreeSetup: threadCommand(
+      "stop-worktree-setup",
+      reconcilingPendingWork(stopWorktreeSetup),
+    ),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),
     dismissUserInput: threadCommand("dismiss-user-input", dismissThreadUserInput),

@@ -39,12 +39,17 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  WorktreeSetupCancelInput,
+  WorktreeSetupSnapshot,
+} from "@t3tools/contracts/worktreeSetup";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -58,6 +63,7 @@ import {
   isLostTransportCause,
   request,
   requestInSession,
+  subscribe,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
@@ -262,8 +268,14 @@ export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
-  /** Stop the thread's current run only if workspace setup prepared it; a newer turn keeps going. */
-  readonly setupRunOnly?: true;
+}
+
+export interface StopWorktreeSetupInput {
+  readonly threadId: ThreadId;
+  /** The setup on screen when the user asked, or null when none had arrived. */
+  readonly setup: Pick<WorktreeSetupSnapshot, "attemptId" | "startedAt" | "stages"> | null;
+  /** The run being prepared when the user asked, or null when it had not arrived. */
+  readonly run: Pick<OrchestrationV2Run, "id" | "activeAttemptId"> | null;
 }
 
 export interface RespondToThreadApprovalInput extends ThreadCommandInput {
@@ -1113,13 +1125,6 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
   // A run named by the caller belongs to the parent, not the rerouted child.
   let runId =
     threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
-  if (input.setupRunOnly) {
-    // Setup starts after its run is recorded, so the server knows the run even if this client doesn't.
-    const { runs } = yield* getProjection(threadId, { fields: ["runs"] });
-    const current = runs.findLast(isStoppableRun);
-    if (current?.workspacePreparation === undefined) return { sequence: 0 };
-    runId = current.id;
-  }
   if (runId === undefined) {
     const config = yield* getInitialServerConfig();
     if (config.environment.capabilities.threadStop === true) {
@@ -1175,6 +1180,86 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     runId,
     holdQueue: true,
   });
+});
+
+const latestWorktreeSetup = (threadId: ThreadId) =>
+  subscribe(WS_METHODS.subscribeWorktreeSetup, { threadId, includeProjectCheck: true }).pipe(
+    Stream.runHead,
+    Effect.map(Option.getOrNull),
+  );
+
+const honorsSetupAttempt = getInitialServerConfig().pipe(
+  Effect.map((config) => config.environment.capabilities.worktreeSetupAttemptCancel === true),
+);
+
+/** Cancels the named attempt. An older server can't compare attempts, so this checks before asking. */
+export const cancelWorktreeSetup = Effect.fn("EnvironmentCommands.cancelWorktreeSetup")(function* (
+  input: WorktreeSetupCancelInput,
+) {
+  if (input.attemptId !== undefined && !(yield* honorsSetupAttempt)) {
+    const latest = yield* latestWorktreeSetup(input.threadId);
+    if (latest?.attemptId !== input.attemptId) return { cancelled: false };
+  }
+  return yield* request(WS_METHODS.worktreeSetupCancel, input);
+});
+
+/**
+ * Stops the setup the user confirmed, or the run it prepared, and never one that replaced it.
+ * Resolves the exact target before sending anything that stops work.
+ */
+export const stopWorktreeSetup = Effect.fn("EnvironmentCommands.stopWorktreeSetup")(function* (
+  input: StopWorktreeSetupInput,
+) {
+  const { threadId, setup, run } = input;
+  const currentRun = getProjection(threadId, { fields: ["runs"] }).pipe(
+    Effect.map(({ runs }) => runs.findLast(isStoppableRun)),
+  );
+  if (setup?.attemptId !== undefined && (yield* honorsSetupAttempt)) {
+    const result = yield* request(WS_METHODS.worktreeSetupCancel, {
+      threadId,
+      attemptId: setup.attemptId,
+    });
+    const runId = run?.id ?? result.runId;
+    if (result.cancelled || result.superseded === true || runId === undefined) return;
+    if ((yield* currentRun)?.id === runId) yield* interruptThreadTurn({ threadId, runId });
+    return;
+  }
+
+  const current = yield* currentRun;
+  // Read after the run: a setup that still matches here also prepared that run.
+  const latest = setup === null ? null : yield* latestWorktreeSetup(threadId);
+  if (
+    setup !== null &&
+    latest !== null &&
+    (latest.attemptId !== setup.attemptId ||
+      latest.startedAt !== setup.startedAt ||
+      // Only Retry moves the run of a setup that ended this way.
+      latest.phase === "failed" ||
+      latest.phase === "cancelled")
+  ) {
+    return;
+  }
+  if (run !== null) {
+    // Retry keeps the run's id but gives it a new attempt.
+    if (current?.id === run.id && current.activeAttemptId === run.activeAttemptId) {
+      yield* interruptThreadTurn({ threadId, runId: run.id });
+    }
+    return;
+  }
+  if (setup === null) return;
+  if (current?.workspacePreparation !== undefined) {
+    // The server records a run before starting its setup, so a later run belongs to another setup.
+    const projectCheck = setup.stages.find((stage) => stage.id === "check-project");
+    const setupBeganAt = Date.parse(projectCheck?.endedAt ?? setup.startedAt);
+    if (DateTime.toEpochMillis(current.requestedAt) <= setupBeganAt) {
+      yield* interruptThreadTurn({ threadId, runId: current.id });
+    }
+    return;
+  }
+  // A setup without a run can only be stopped by thread, right after confirming it is still this one.
+  if (latest?.phase === "running") {
+    yield* request(WS_METHODS.worktreeSetupCancel, { threadId });
+  }
 });
 
 export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToThreadApproval")(

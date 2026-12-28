@@ -5517,9 +5517,7 @@ const layerWsRpc = (
             vcsStatusBroadcaster.refreshBranchStatus(input).pipe(Effect.asVoid),
           [WS_METHODS.subscribeWorktreeSetup]: (input) => worktreeSetupTracker.stream(input),
           [WS_METHODS.worktreeSetupCancel]: (input) =>
-            worktreeSetupTracker
-              .cancel(input.threadId)
-              .pipe(Effect.map((cancelled) => ({ cancelled }))),
+            worktreeSetupTracker.cancel(input.threadId, input.attemptId),
           [WS_METHODS.vcsRefreshStatus]: (input) =>
             vcsStatusBroadcaster
               .refreshStatus(input.cwd, { localOnly: input.localOnly ?? false })

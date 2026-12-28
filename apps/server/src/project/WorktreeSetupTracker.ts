@@ -1,6 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  type WorktreeSetupCancelResult,
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
   type WorktreeSetupStageId,
@@ -35,6 +36,7 @@ export class WorktreeSetupTracker extends Context.Service<
   {
     readonly begin: (input: {
       readonly threadId: ThreadId;
+      readonly runId: RunId | null;
       readonly branch: string | null;
       readonly baseRef: string | null;
       readonly stages: ReadonlyArray<WorktreeSetupStageId>;
@@ -68,7 +70,11 @@ export class WorktreeSetupTracker extends Context.Service<
     ) => Effect.Effect<WorktreeSetupSnapshot | null>;
     /** Call just before dispatch so late cancellation cannot roll back a started agent's thread. */
     readonly markUncancellable: (threadId: ThreadId) => Effect.Effect<void>;
-    readonly cancel: (threadId: ThreadId) => Effect.Effect<boolean>;
+    /** With `attemptId`, never touches a setup that replaced that attempt. */
+    readonly cancel: (
+      threadId: ThreadId,
+      attemptId?: string,
+    ) => Effect.Effect<WorktreeSetupCancelResult>;
     /** Holds a newly allocated workspace through blocking preparation and any rollback. */
     readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
     readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
@@ -125,6 +131,11 @@ export const make = Effect.gen(function* () {
   const retentionFibers = new Map<ThreadId, Fiber.Fiber<void, never>>();
   // Keep sequences increasing across setups so existing subscribers accept the next setup's first snapshot.
   const lastSequenceByThread = new Map<ThreadId, number>();
+  // Outlives the snapshot, so a Stop confirmed long after setup ended still finds its own run.
+  const lastAttemptByThread = new Map<
+    ThreadId,
+    { readonly attemptId: string; readonly runId: RunId | null; readonly abandoned: boolean }
+  >();
 
   const publish = (threadId: ThreadId, snapshot: WorktreeSetupSnapshot | null) =>
     PubSub.publish(changes, { threadId, snapshot }).pipe(Effect.asVoid);
@@ -180,6 +191,7 @@ export const make = Effect.gen(function* () {
           endedAt: startedAt,
         });
       }
+      const attemptId = SecureRandom.uuidV4Unsafe();
       const snapshot: WorktreeSetupSnapshot = {
         threadId: input.threadId,
         phase: "running",
@@ -192,9 +204,10 @@ export const make = Effect.gen(function* () {
         stages,
         error: null,
         sequence: (lastSequenceByThread.get(input.threadId) ?? -1) + 1,
-        attemptId: SecureRandom.uuidV4Unsafe(),
+        attemptId,
       };
       lastSequenceByThread.set(input.threadId, snapshot.sequence);
+      lastAttemptByThread.set(input.threadId, { attemptId, runId: input.runId, abandoned: false });
       yield* Ref.update(setups, (current) => {
         const next = new Map(current);
         next.set(input.threadId, { snapshot, fiber: input.fiber });
@@ -291,6 +304,10 @@ export const make = Effect.gen(function* () {
       },
     }));
     if (!snapshot) return null;
+    const attempt = lastAttemptByThread.get(threadId);
+    if (attempt && phase !== "done") {
+      lastAttemptByThread.set(threadId, { ...attempt, abandoned: true });
+    }
     yield* clearRetention(threadId);
     const fiber = yield* remove(threadId).pipe(
       Effect.delay(FINISHED_RETENTION),
@@ -316,14 +333,28 @@ export const make = Effect.gen(function* () {
 
   const cancel: WorktreeSetupTracker["Service"]["cancel"] = Effect.fn(
     "WorktreeSetupTracker.cancel",
-  )(function* (threadId) {
-    const current = yield* Ref.get(setups);
-    const tracked = current.get(threadId);
-    if (!tracked || tracked.snapshot.phase !== "running" || !tracked.fiber) {
-      return false;
+  )(function* (threadId, attemptId) {
+    const tracked = (yield* Ref.get(setups)).get(threadId);
+    if (
+      tracked?.snapshot.phase === "running" &&
+      tracked.fiber &&
+      (attemptId === undefined || tracked.snapshot.attemptId === attemptId)
+    ) {
+      yield* Fiber.interrupt(tracked.fiber);
+      return { cancelled: true };
     }
-    yield* Fiber.interrupt(tracked.fiber);
-    return true;
+    if (attemptId === undefined) return { cancelled: false };
+    const last = lastAttemptByThread.get(threadId);
+    if (!last) return { cancelled: false, superseded: false };
+    // Only Retry moves an abandoned attempt's run again, possibly before the retry's setup begins.
+    if (last.attemptId !== attemptId || (last.abandoned && last.runId !== null)) {
+      return { cancelled: false, superseded: true };
+    }
+    return {
+      cancelled: false,
+      superseded: false,
+      ...(last.runId === null ? {} : { runId: last.runId }),
+    };
   });
 
   const get: WorktreeSetupTracker["Service"]["get"] = (threadId) =>
