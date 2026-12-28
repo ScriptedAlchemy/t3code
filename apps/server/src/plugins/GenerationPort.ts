@@ -45,18 +45,14 @@ export interface GenerationTaskBinding {
   readonly onDelivered?: () => void;
 }
 
-type TaskGenerationService = FeatureGeneration["Service"] & {
-  readonly withDispatchAdmission: <A, E, R>(
-    check: Effect.Effect<void, FeatureGenerationError>,
-    operation: Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E, R>;
-};
-
 const DispatchAdmission = Context.Reference<
   Effect.Effect<void, FeatureGenerationError> | undefined
 >("t3/plugins/GenerationPort/DispatchAdmission", { defaultValue: () => undefined });
 
-const withDispatchAdmission: TaskGenerationService["withDispatchAdmission"] = (check, operation) =>
+const withDispatchAdmission: FeatureGeneration["Service"]["withDispatchAdmission"] = (
+  check,
+  operation,
+) =>
   Effect.contextWith((context: Context.Context<never>) =>
     // The plugin must not inherit the transport's credentials, HTTP client or usage reporter.
     Effect.provideService(operation, DispatchAdmission, Effect.setContext(check, context)),
@@ -145,7 +141,7 @@ export class GenerationPort extends Context.Service<
   {
     readonly forTask: (
       binding: GenerationTaskBinding,
-    ) => Effect.Effect<TaskGenerationService, never, Scope.Scope>;
+    ) => Effect.Effect<FeatureGeneration["Service"], never, Scope.Scope>;
   }
 >()("t3/plugins/GenerationPort") {}
 
@@ -569,7 +565,7 @@ const make = Effect.gen(function* () {
             policy.history === "thread",
           );
         }),
-      } satisfies TaskGenerationService;
+      } satisfies FeatureGeneration["Service"];
     }),
   });
 });
