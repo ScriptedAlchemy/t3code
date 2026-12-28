@@ -27,7 +27,7 @@ import {
   captureSourceOrigin,
   revealWorkspaceSource,
 } from "./WorkspaceSourceDialog";
-import { asLocator, accessibleName, pressKeys } from "../../../test/browserActions";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const parent = {
@@ -161,7 +161,7 @@ it("returns to the invoking panel tab and button after Escape, Close, or source 
   await asLocator(invoker).click();
   // Resolved now: a closing modal still hides the page from role queries for a moment.
   const invokerElement = within(screen.container).getByRole("button", {
-    name: accessibleName("Inspect source", false),
+    name: "Inspect source",
   });
 
   const first = await requestSource();
@@ -253,7 +253,7 @@ it("keeps an own-thread source and its focus return in the pop-out window", asyn
   using _popout = { [Symbol.dispose]: () => view.close() };
   await using screen = await render(fixture.ui(popoutWorkspace(view)));
   const composer = within(screen.container).getByRole("textbox", {
-    name: accessibleName("Main composer", false),
+    name: "Main composer",
   }) as HTMLElement;
   const doc = view.document;
   const invoker = doc.querySelector("button")!;
@@ -309,7 +309,7 @@ it("replaces a pending source instead of stacking and returns to the first origi
     const first = flushSync(() => revealWorkspaceSource(source(), openChild));
     const firstClose = within(
       within(document.body).getByRole("dialog", { name: /Read-only.*src\/first\.txt:82/ }),
-    ).getByRole("button", { name: accessibleName("Close", false) }) as HTMLElement;
+    ).getByRole("button", { name: "Close" }) as HTMLElement;
     firstClose.focus();
     expect(document.activeElement).toBe(firstClose);
     expect(activeSurface()).toBe(`thread:${child.threadId}`);
@@ -322,9 +322,7 @@ it("replaces a pending source instead of stacking and returns to the first origi
   await expect.element(anyDialog()).toHaveAccessibleName(/Read-only.*src\/second\.txt:94/);
   expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
   await anyDialog().getByRole("button", { name: "Close" }).click();
-  await expectReturned(
-    within(screen.container).getByRole("button", { name: accessibleName("Inspect source", false) }),
-  );
+  await expectReturned(within(screen.container).getByRole("button", { name: "Inspect source" }));
 });
 
 // The host's side-chat check only passes once the reveal has shown the side chat, so a stale
@@ -359,9 +357,7 @@ it("returns to the origin recorded at the request, not where focus moved during 
   const { result } = await requestSource(source({ origin }));
   await expect(result).resolves.toEqual({ status: "completed" });
   await firstDialog().getByRole("button", { name: "Close" }).click();
-  await expectReturned(
-    within(screen.container).getByRole("button", { name: accessibleName("Inspect source", false) }),
-  );
+  await expectReturned(within(screen.container).getByRole("button", { name: "Inspect source" }));
 });
 
 it("shows a page source only in its own host and returns focus to the page control", async () => {

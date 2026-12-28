@@ -172,7 +172,7 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
         release.evidence &&
         bindEvidence &&
         release.projectWorkers?.some(({ resources }) =>
-          resources?.some(({ protocol }) => protocol === "query-v1"),
+          resources?.some(({ protocol }) => protocol !== undefined),
         )
           ? input.queryWorker
           : undefined;

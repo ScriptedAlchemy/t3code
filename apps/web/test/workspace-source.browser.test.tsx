@@ -49,7 +49,7 @@ import {
 } from "./fakeEnvironment";
 import { act, render } from "./render";
 import { WorkspaceSourceActions } from "~/components/plugins/WorkspaceSourceActions";
-import { pressKeys, accessibleName } from "./browserActions";
+import { pressKeys } from "./browserActions";
 import { within } from "@testing-library/dom";
 
 it("withholds saved bytes outside the exact checkout, admitted registration and live filesystem grant", async () => {
@@ -374,7 +374,7 @@ it("composes admitted views at the real thread, settings and source entry points
   const detailsToggle = app.getByRole("button", { name: "Toggle thread details panel" });
   if (
     within(app.container)
-      .getByRole("button", { name: accessibleName("Toggle thread details panel", false) })
+      .getByRole("button", { name: "Toggle thread details panel" })
       .getAttribute("aria-pressed") !== "true"
   )
     await detailsToggle.click();

@@ -1207,6 +1207,13 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     let opened = yield* openStaticFile(filePath);
     if (!opened) {
       if (federation) return HttpServerResponse.empty({ status: 404 });
+      // Browsers fire `load` for a stylesheet answered with HTML, so the app would open unstyled.
+      if (staticRelativePath.replaceAll("\\", "/").startsWith("assets/")) {
+        return HttpServerResponse.text("Not Found", {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
       filePath = path.resolve(staticRoot, "index.html");
       opened = yield* openStaticFile(filePath);
       if (!opened) {

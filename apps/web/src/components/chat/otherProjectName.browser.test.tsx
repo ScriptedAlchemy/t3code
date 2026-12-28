@@ -18,8 +18,8 @@ it.for([
       <TitleWithProject title={path} project={name} stacked={layout === "stacked"} />
     </h2>,
   );
-  const title = within(screen.container).getByText(path, { exact: false });
-  const project = within(screen.container).getByText(name, { exact: false });
+  const title = within(screen.container).getByText(path);
+  const project = within(screen.container).getByText(name);
   // The whole path fits on its own line; on one line it keeps half of the width.
   if (layout === "stacked") expect(title.scrollWidth).toBe(title.clientWidth);
   else expect(title.clientWidth).toBeGreaterThanOrEqual(145);

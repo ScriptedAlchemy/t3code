@@ -318,6 +318,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
+                  {item.wasRequeued ? (
+                    <Text fontSize={11} color={theme.muted}>
+                      {m(msg("Couldn’t send now. Your message is back in the queue."))}
+                    </Text>
+                  ) : null}
                   {requestThreadId === undefined ? null : (
                     <Text fontSize={11} color={theme.muted} numberOfLines={1}>
                       {m(msg("Waiting for its request to start"))}
@@ -452,9 +457,14 @@ export function openQueueSheet(target: QueueTarget): void {
 
 /** apps/mobile's queue pill above the composer: "N queued", opening the queue sheet. */
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
+  if (props.count === 0) return null;
+  return <VisibleQueuedPill {...props} />;
+}
+
+function VisibleQueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
-  if (props.count === 0) return null;
+  const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(props.target));
   return (
     <View layout={{ alignItems: "center" }}>
       <Pressable onPress={() => openQueueSheet(props.target)}>
@@ -472,9 +482,11 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
         >
           <Icon name="list.number" size={13} color={theme.foreground} />
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {m(
-              msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
-            )}
+            {workflow?.queuedRuns.some((entry) => entry.wasRequeued)
+              ? m(msg("Back in queue"))
+              : m(
+                  msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+                )}
           </Text>
         </GlassSurface>
       </Pressable>

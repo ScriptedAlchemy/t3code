@@ -216,7 +216,8 @@ export const layer: Layer.Layer<
           readonly providerTurn: { readonly runAttemptId: RunAttemptId | null };
         };
         readonly run: { readonly id: Parameters<typeof projections.getRun>[1] };
-        readonly message: OrchestrationV2ConversationMessage;
+        readonly storedMessage: OrchestrationV2ConversationMessage;
+        readonly promptText: string;
         readonly providerText: string;
         readonly authorize: Effect.Effect<void, ProviderTurnControlError>;
         readonly send: (
@@ -240,11 +241,11 @@ export const layer: Layer.Layer<
           projectId: thread.projectId,
           runId: run.id,
           attemptId,
-          messageId: steer.message.id,
+          messageId: steer.storedMessage.id,
           providerThreadId: loaded.providerThread.id,
           ...(nativeThreadId === null ? {} : { nativeThreadId }),
           phase: "steer",
-          text: steer.message.text,
+          text: steer.promptText,
         };
         const replay = yield* coordinator.checkReplay(turn).pipe(
           Effect.as("fresh" as const),
@@ -278,7 +279,7 @@ export const layer: Layer.Layer<
             handoffBudget({
               tokenCap,
               userText: steer.providerText,
-              attachments: steer.message.attachments,
+              attachments: steer.storedMessage.attachments,
               providerThread: withTurnUsage(providerThread, providerTurn.tokenUsage),
               nativeContextEstimate: 0,
             }) - 32,
@@ -291,7 +292,8 @@ export const layer: Layer.Layer<
           return (
             currentThread.deletedAt === null &&
             currentThread.projectId === thread.projectId &&
-            sameContextMessage(current.message, steer.message) &&
+            // Preserve on fork sync. A message reference can stay identical across edits.
+            sameContextMessage(current.message, steer.storedMessage) &&
             current.run?.id === run.id &&
             current.run.activeAttemptId === attemptId &&
             current.providerTurn?.id === input.providerTurnId &&
@@ -966,7 +968,8 @@ export const layer: Layer.Layer<
             input,
             loaded,
             run,
-            message,
+            storedMessage,
+            promptText: message.text,
             providerText,
             authorize: authorizeSteer,
             send: sendSteer,

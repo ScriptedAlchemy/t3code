@@ -3,6 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   pluginHostSurface,
+  pluginScreenAccessKey,
+  pluginScreenKeepsAnswer,
   type PluginScreen,
   type PluginScreenChange,
   pluginScreenChangeOf,
@@ -58,7 +60,14 @@ export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<Scr
     ({ localId }) => localId === screenId,
   );
   if (screen)
-    return <ScreenBody params={route.params} environmentId={environmentId} screen={screen} />;
+    return (
+      <ScreenBody
+        key={pluginScreenAccessKey(screen)}
+        params={route.params}
+        environmentId={environmentId}
+        screen={screen}
+      />
+    );
   return (
     <SettingsScreen title={gt`Plugin`}>
       <Text className="p-5 text-base text-foreground-muted">
@@ -97,9 +106,9 @@ function ScreenBody(props: {
     }),
   );
   // The last answer stays up while the next one loads.
-  const [view, setView] = useState<PluginScreenView | null>(null);
-  if (query.data && query.data !== view) {
-    setView(query.data);
+  const [answer, setAnswer] = useState<PluginScreenView | null>(null);
+  if (query.data && query.data !== answer) {
+    setAnswer(query.data);
     setInputs({});
   }
   const submit = (shown: PluginScreenView, fixed: PluginScreenParameters | undefined) => {
@@ -126,6 +135,7 @@ function ScreenBody(props: {
   const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
   const problem = outcome?.status === "done" && outcome.close ? null : query.error;
+  const view = problem && !pluginScreenKeepsAnswer(screen) ? null : answer;
   const item = (shown: PluginScreenView, entry: PluginScreenItem, index: number) => {
     switch (entry.kind) {
       case "text":

@@ -1339,3 +1339,110 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
     expect(yield* listLinks).toEqual(["late/link", "tree/sub/link"]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+
+it.live("pages past the list cap and reports changes only while nothing could be missed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    // A linked worktree inside the checkout, whose `.git` is a file.
+    yield* fs.makeDirectory(path.join(cwd, "nested"));
+    yield* fs.writeFileString(path.join(cwd, "nested/.git"), "gitdir: elsewhere\n");
+    const names = Array.from({ length: 26_000 }, (_, at) => `src/file${at}.ts`);
+    const items = [...names, "nested/other.ts"].map((relativePath) => ({ relativePath }));
+    let watching = true;
+    let notify: (events: WatchEvent[]) => void = () => undefined;
+    let searches = 0;
+    const finder = {
+      destroy: () => undefined,
+      waitForIndexReady: async () => ({ ok: true, value: true }),
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: false } }),
+      scanFilesAsync: async () => ({ ok: true, value: undefined }),
+      watchAsync: async (callback: typeof notify) => {
+        notify = callback;
+        return watching ? { ok: true, value: () => undefined } : { ok: false, error: "not ready" };
+      },
+      fileSearchAsync: async (_: string, page: { pageIndex: number; pageSize: number }) => {
+        searches += 1;
+        return {
+          ok: true,
+          value: {
+            items: items.slice(page.pageIndex, page.pageIndex + page.pageSize),
+            totalMatched: items.length,
+          },
+        };
+      },
+    } as unknown as FileFinder;
+    const open = WorkspaceSearchIndex.make(cwd).pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+    );
+    const index = yield* open;
+    const ready = Effect.fnUntraced(function* (query: Parameters<typeof index.readFiles>[0]) {
+      const page = yield* index.readFiles(query, 60_000);
+      if (page.state !== "ready") return yield* Effect.die(`Expected a page, not ${page.state}.`);
+      expect(new TextEncoder().encode(JSON.stringify(page.files)).byteLength).toBeLessThan(60_010);
+      return page;
+    });
+    const snapshot = Effect.gen(function* () {
+      let page = yield* ready({});
+      const files = [...page.files];
+      while (page.cursor !== undefined) {
+        page = yield* ready({ cursor: page.cursor });
+        files.push(...page.files);
+      }
+      return { files, page };
+    });
+
+    const first = yield* snapshot;
+    expect(first.files).toEqual(names);
+    expect(first.page.gaps).toEqual([]);
+    expect(yield* index.readFiles({}, 4)).toEqual({ state: "unavailable" });
+    const revision = first.page.revision!;
+    const emit = (kind: WatchEvent["kind"], name: string, from?: string) => ({
+      kind,
+      path: path.join(cwd, name),
+      ...(from === undefined ? {} : { from: path.join(cwd, from) }),
+    });
+    notify([
+      emit("created", "new.ts"),
+      emit("modified", "new.ts"),
+      emit("renamed", "src/b.ts", "src/a.ts"),
+      emit("created", "nested/hidden.ts"),
+    ]);
+    expect(yield* index.readFiles({ since: revision }, 4)).toEqual({ state: "unavailable" });
+    const changes = yield* ready({ since: revision });
+    expect(changes).toMatchObject({ kind: "changes", more: false });
+    expect(changes.files).toEqual(["new.ts", "src/b.ts", "src/a.ts"]);
+    expect((yield* ready({ since: changes.revision! })).files).toEqual([]);
+    // Neither the changes nor another snapshot read the whole index again.
+    const searched = searches;
+    yield* snapshot;
+    expect(searches).toBe(searched);
+
+    const rescan = { state: "rescan" };
+    const lost = Effect.fnUntraced(function* <E>(lose: Effect.Effect<void, E>) {
+      const before = (yield* ready({})).revision!;
+      yield* lose;
+      expect(yield* index.readFiles({ since: before }, 60_000)).toEqual(rescan);
+    });
+    yield* lost(Effect.sync(() => notify([emit("rescan", "")])));
+    yield* lost(Effect.sync(() => notify([emit("modified", ".gitignore")])));
+    yield* lost(
+      Effect.sync(() =>
+        notify(Array.from({ length: 5_000 }, (_, at) => emit("created", `x${at}`))),
+      ),
+    );
+    yield* lost(index.refresh());
+
+    // Another index of the same folder never accepts this one's revision or cursor.
+    const current = yield* ready({});
+    watching = false;
+    const other = yield* open;
+    expect(yield* other.readFiles({ since: current.revision! }, 60_000)).toEqual(rescan);
+    expect(yield* other.readFiles({}, 60_000)).toMatchObject({ gaps: ["unwatched"] });
+    expect(yield* other.readFiles({}, 60_000)).not.toHaveProperty("revision");
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);

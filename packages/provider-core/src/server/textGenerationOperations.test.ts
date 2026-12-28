@@ -4,6 +4,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import { decodeJsonReply, fromRunner, type Operation } from "./textGenerationOperations.ts";
+import { toJsonSchemaObject } from "./textGenerationUtils.ts";
 
 const modelSelection = { instanceId: ProviderInstanceId.make("writer"), model: "chosen" };
 
@@ -125,6 +126,84 @@ it.effect("rejects a judge response whose evidence reference is not in the blind
       })
       .pipe(Effect.flip);
     expect(error.detail).toContain("unsupported citations");
+  }),
+);
+
+it.effect("offers the judge high confidence only when the evidence is complete", () =>
+  Effect.gen(function* () {
+    const judge = (
+      evidence: { readonly truncated: boolean; readonly missingArtifacts: boolean },
+      confidence: ModelEvaluationVerdict["confidence"],
+    ) => {
+      let offered: unknown;
+      const runtime = fromRunner(
+        "IsolatedFixture",
+        (request) => {
+          offered = toJsonSchemaObject(request.outputSchema);
+          expect(request.prompt).toContain(`Required JSON Schema: ${JSON.stringify(offered)}\n`);
+          return decodeJsonReply(
+            request,
+            "Fixture",
+            JSON.stringify({
+              outcome: "scored",
+              taskCategory: "coding",
+              confidence,
+              scores: {
+                taskCompletion: 0,
+                correctness: 0,
+                instructionFollowing: 0,
+                verification: 0,
+              },
+              rationale: { text: "The recorded tests failed.", citations: ["E1"] },
+              strengths: [],
+              weaknesses: [],
+              promptAdvice: [],
+            }),
+          );
+        },
+        { supportsInvestigation: false, supportsBlindEvaluation: true },
+      );
+      return runtime
+        .generateModelEvaluation({
+          cwd: "/isolated",
+          modelSelection,
+          rubric: "Evaluate this anonymous outcome.",
+          packet: {
+            scope: "turn",
+            runOutcome: "completed",
+            request: { ref: "U1", text: "Fix the tests." },
+            context: [],
+            evidence: [{ ref: "E1", kind: "command", text: "6 tests failed" }],
+            omittedItems: 0,
+            ...evidence,
+          },
+        })
+        .pipe(
+          Effect.result,
+          Effect.map((result) => ({ result, offered })),
+        );
+    };
+    const offers = (choices: ReadonlyArray<string>) => ({
+      properties: { confidence: { enum: choices } },
+    });
+
+    const complete = yield* judge({ truncated: false, missingArtifacts: false }, "high");
+    expect(complete.offered).toMatchObject(offers(["low", "medium", "high"]));
+    expect(complete.result).toMatchObject({ _tag: "Success", success: { confidence: "high" } });
+
+    for (const evidence of [
+      { truncated: true, missingArtifacts: false },
+      { truncated: false, missingArtifacts: true },
+    ]) {
+      const high = yield* judge(evidence, "high");
+      expect(high.offered).toMatchObject(offers(["low", "medium"]));
+      expect(high.result).toMatchObject({ _tag: "Failure", failure: { kind: "invalid-output" } });
+      const medium = yield* judge(evidence, "medium");
+      expect(medium.result).toMatchObject({
+        _tag: "Success",
+        success: { confidence: "medium" },
+      });
+    }
   }),
 );
 

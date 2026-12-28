@@ -107,7 +107,6 @@ export function useActiveRowReveal(
 
 type RevealableThread = VisibleThreadListThread;
 
-// Environments hidden as offline never widen the scope: the open row is kept in place instead.
 // Render records the route before deciding, so the first render of a new route
 // already widens the scope. Only a route reveal widens: the once-per-mount
 // scroll never changes a scope the user chose.

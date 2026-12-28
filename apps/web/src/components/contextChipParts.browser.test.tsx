@@ -4,7 +4,6 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { FileChip, ImageChipButton } from "./contextChipParts";
-import { accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 describe("FileChip", () => {
@@ -24,7 +23,7 @@ describe("FileChip", () => {
     await expect.element(chip).toBeVisible();
     expect(
       within(screen.container).getByRole("button", {
-        name: accessibleName("File attachment, logo.svg, 1 KB", false),
+        name: "File attachment, logo.svg, 1 KB",
       }).textContent,
     ).toBe("logo.svg");
     expect(screen.container.querySelector("img")).toBeNull();

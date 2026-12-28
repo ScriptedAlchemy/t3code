@@ -48,34 +48,6 @@ const contextChipVariants = cva(
           "data-[state=invalid]:[--context-chip-accent:var(--context-chip-invalid,var(--destructive-foreground))] data-[state=invalid]:[--context-chip-ink:var(--context-chip-message-ink,var(--context-chip-accent))]",
       },
     },
-    compoundVariants: [
-      {
-        kind: [
-          "image",
-          "video",
-          "file",
-          "mention",
-          "terminal",
-          "element",
-          "preview-annotation",
-          "review-comment",
-          "pull-request",
-          "pr-open",
-          "pr-draft",
-          "pr-merged",
-          "pr-closed",
-          "skill",
-          "model",
-          "thread",
-          "environment",
-          "citation",
-        ],
-        className:
-          "[--context-chip-border:color-mix(in_oklab,var(--context-chip-accent)_34%,var(--contrast-border))] [--context-chip-border-hover:color-mix(in_oklab,var(--context-chip-accent)_48%,var(--contrast-border))] [--context-chip-foreground:color-mix(in_oklab,var(--context-chip-accent)_22%,var(--contrast-foreground))] border-(--context-chip-border) bg-(--context-chip-accent)/11 text-(--context-chip-foreground) [button:enabled&,a&]:hover:border-(--context-chip-border-hover) [button:enabled&,a&]:hover:bg-(--context-chip-accent)/17",
-      },
-      { state: "unresolved", className: "text-foreground" },
-      { state: "invalid", className: "border-destructive/35 bg-destructive/8 text-destructive" },
-    ],
   },
 );
 

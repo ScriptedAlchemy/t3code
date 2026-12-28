@@ -7,6 +7,7 @@ import { expect, it } from "effect-rstest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   GitRefName,
   MessageId,
   NodeId,
@@ -58,6 +59,7 @@ import {
   OrchestratorProviderSelectionBusyError,
   OrchestratorThreadMovedError,
 } from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
@@ -1398,6 +1400,90 @@ it.effect("thread search preserves citations and pagination and returns a thread
           ),
         ),
         Layer.provide(layerCoreSupport({ seedThreads: [shell] })),
+      ),
+    ),
+  );
+});
+
+it.effect("thread search finds threads by title, branch, pull request and project", () => {
+  const caller = McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null });
+  const target = {
+    ...caller,
+    id: ThreadId.make("mcp-core-osprey"),
+    title: "Fix login redirect",
+    branch: "feature/osprey",
+    linkedPullRequest: {
+      projectId: caller.projectId,
+      repository: "acme/app",
+      number: 4821,
+      url: "https://github.com/acme/app/pull/4821",
+    },
+  };
+  const elsewhere = {
+    ...target,
+    id: ThreadId.make("mcp-core-osprey-elsewhere"),
+    projectId: ProjectId.make("project:mcp-elsewhere"),
+  };
+  return Effect.gen(function* () {
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const occurredAt = "2026-01-01T00:00:00.000Z";
+    for (const [projectId, title] of [
+      [target.projectId, "Kestrel"],
+      [elsewhere.projectId, "Heron"],
+    ] as const)
+      yield* projects.apply({
+        sequence: 0,
+        eventId: EventId.make(`created:${projectId}`),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title,
+          workspaceRoot: `/work/${title}`,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: occurredAt,
+          updatedAt: occurredAt,
+        },
+      });
+    const server = yield* McpServer.McpServer;
+    const search = (args: object) =>
+      server
+        .callTool({ name: "t3_thread_search", arguments: { source: "threads", ...args } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const hit = (thread: typeof target) => ({
+      threadId: thread.id,
+      projectId: thread.projectId,
+      title: thread.title,
+      source: "title",
+      link: formatThreadLink({ environmentId, threadId: thread.id }, thread.title),
+    });
+    for (const query of ["login redirect", "feature/osprey", "4821"])
+      expect((yield* search({ query })).structuredContent, query).toEqual({
+        currentThreadId: threadId,
+        matches: [hit(target)],
+        nextCursor: null,
+      });
+    expect(
+      (yield* search({ query: "heron", projectId: elsewhere.projectId })).structuredContent,
+    ).toMatchObject({ matches: [hit(elsewhere)] });
+    expect(
+      declaredFailure(yield* search({ query: "osprey", includeArchived: true })),
+    ).toMatchObject({ code: "invalid_request" });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(layerCoreSupport({ seedThreads: [caller, target, elsewhere] })),
       ),
     ),
   );

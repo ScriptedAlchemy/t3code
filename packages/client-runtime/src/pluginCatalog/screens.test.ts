@@ -6,6 +6,7 @@ import { describe, expect, it } from "@rstest/core";
 import * as Schema from "effect/Schema";
 import { mSource } from "gt-i18n";
 
+import { EXTERNAL_HISTORY_PLUGIN_ID } from "../externalHistory/index.ts";
 import {
   extensionFormFields,
   extensionSettingsPatch,
@@ -15,7 +16,9 @@ import {
 } from "./forms.ts";
 import {
   pluginHostSurface,
+  pluginScreenAccessKey,
   pluginScreenChangeOf,
+  pluginScreenKeepsAnswer,
   pluginSurfaceUsesProjects,
   submittedScreenParameters,
 } from "./screens.ts";
@@ -71,6 +74,28 @@ it("offers a running plugin's screens and leaves out what a phone cannot open", 
   expect(
     pluginHostSurface({ featurePlugins: [{ ...plugin, available: false }] }, plugin.pluginId),
   ).toEqual({ settingsPages: [], screens: [] });
+});
+
+it("asks again and starts empty when the history permission changes", () => {
+  const history = {
+    ...plugin,
+    pluginId: EXTERNAL_HISTORY_PLUGIN_ID,
+    screens: [
+      { localId: "search", title: "Search", operationId: "all" },
+      { localId: "message", title: "Message", operationId: "all", linkOnly: true as const },
+    ],
+  };
+  const screensOf = (entry: typeof plugin, enabled: boolean) =>
+    pluginHostSurface(
+      { featurePlugins: [entry], settings: { externalHistory: { enabled } } },
+      entry.pluginId,
+    ).screens;
+  const [search, message] = screensOf(history, true);
+  const [, revoked] = screensOf(history, false);
+  expect(revoked!.source).not.toEqual(message!.source);
+  expect(pluginScreenAccessKey(revoked!)).not.toBe(pluginScreenAccessKey(message!));
+  expect([search!, message!].map(pluginScreenKeepsAnswer)).toEqual([true, false]);
+  expect(screensOf(plugin, true)).toEqual(screensOf(plugin, false));
 });
 
 it("submits every input of a screen, edited or not, under the button's own parameters", () => {

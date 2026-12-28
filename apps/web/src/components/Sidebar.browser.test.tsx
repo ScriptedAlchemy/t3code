@@ -1,10 +1,4 @@
-import {
-  accessibleName,
-  asLocator,
-  pressKeys,
-  requiredElement,
-  typeKeys,
-} from "../../test/browserActions";
+import { asLocator, pressKeys, requiredElement, typeKeys } from "../../test/browserActions";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -583,9 +577,9 @@ describe("sidebar render isolation", () => {
 
     // Highlight an early option via keyboard before manually scrolling far away;
     // aria-activedescendant must keep resolving to that same mounted option.
-    const searchInputEl = within(document.body).getByPlaceholderText("Search projects...", {
-      exact: false,
-    }) as HTMLInputElement;
+    const searchInputEl = within(document.body).getByPlaceholderText(
+      "Search projects...",
+    ) as HTMLInputElement;
     await pressKeys("{ArrowDown}");
     let activeIdBeforeScroll = "";
     await rs.waitFor(() => {
@@ -926,9 +920,7 @@ describe("sidebar thread click", () => {
     );
     const navigate = rs.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
 
-    const openRow = requiredElement(
-      within(screen.container).queryAllByText("Thread 0", { exact: false }).at(0),
-    );
+    const openRow = requiredElement(within(screen.container).queryAllByText("Thread 0").at(0));
     await act(() => {
       openRow.dispatchEvent(
         new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }),
@@ -936,9 +928,7 @@ describe("sidebar thread click", () => {
     });
     expect(navigate).not.toHaveBeenCalled();
 
-    const row = requiredElement(
-      within(screen.container).queryAllByText("Thread 1", { exact: false }).at(0),
-    );
+    const row = requiredElement(within(screen.container).queryAllByText("Thread 1").at(0));
     await act(() => {
       row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
     });
@@ -1020,7 +1010,7 @@ describe("sidebar settled pagination", () => {
     await act(() =>
       (
         within(screen.container).getByRole("button", {
-          name: accessibleName("Could not load older threads. Retry", true),
+          name: "Could not load older threads. Retry",
         }) as HTMLButtonElement
       ).click(),
     );
@@ -1746,7 +1736,7 @@ describe("sidebar thread card layout", () => {
     const working = screen.getByRole("button", { name: "Working 1" });
     if (
       within(screen.container)
-        .getByRole("button", { name: accessibleName("Working 1", false) })
+        .getByRole("button", { name: "Working 1" })
         .getAttribute("aria-expanded") !== "true"
     )
       await asLocator(working).click();

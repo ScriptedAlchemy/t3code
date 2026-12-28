@@ -5,7 +5,6 @@ import { expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { useFocusComposerOnThreadOpen } from "./useFocusComposerOnThreadOpen";
-import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 function ThreadProbe(props: { threadId: string }) {
@@ -37,13 +36,11 @@ it("keeps the sidebar rename input when a double-click opens another thread", as
     router: false,
   });
   expect(document.activeElement).toBe(
-    within(screen.container).getByRole("textbox", { name: accessibleName("Message", false) }),
+    within(screen.container).getByRole("textbox", { name: "Message" }),
   );
 
   const renameInput = screen.getByRole("textbox", { name: "Thread title" });
-  within(screen.container)
-    .getByRole("textbox", { name: accessibleName("Thread title", false) })
-    .focus();
+  within(screen.container).getByRole("textbox", { name: "Thread title" }).focus();
   await screen.rerender(<ThreadProbe threadId="beta" />);
   await act(() => rs.advanceTimersToNextFrame());
   await expect.element(renameInput).toBeFocused();

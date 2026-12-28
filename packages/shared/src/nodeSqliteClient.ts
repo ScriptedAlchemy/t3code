@@ -1165,10 +1165,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
             // throws on conversion after the statement already took effect, so a discarded
             // result is read as BigInt.
             if (mode !== "raw") statement.setReadBigInts(true);
+            const value = statement.run(...(params as any));
             result = Exit.succeed(
-              mode === "raw"
-                ? (statement.run(...(params as any)) as unknown as ReadonlyArray<unknown>)
-                : statement.all(...(params as any)),
+              mode === "raw" ? (value as unknown as ReadonlyArray<unknown>) : [],
             );
           }
         } catch (cause) {

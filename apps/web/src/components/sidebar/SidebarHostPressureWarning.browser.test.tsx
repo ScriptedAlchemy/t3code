@@ -8,7 +8,6 @@ import { render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
-import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 type Machine = {
@@ -112,7 +111,7 @@ describe("SidebarHostPressureWarning", () => {
     const trigger = screen.getByRole("button", { name: "cups is low on memory" });
     expect(
       within(screen.container).getByRole("button", {
-        name: accessibleName("cups is low on memory", false),
+        name: "cups is low on memory",
       }).textContent,
     ).toBe("");
     await trigger.click();

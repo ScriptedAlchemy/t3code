@@ -28,7 +28,7 @@ import {
 import { createTestFederationHost } from "./federationHost";
 import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
-import { accessibleName, asLocator, pressKeys } from "./browserActions";
+import { asLocator, pressKeys } from "./browserActions";
 import { within } from "@testing-library/dom";
 import { commands as commands2 } from "@rstest/browser";
 
@@ -131,12 +131,8 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
   const send = page.getByRole("button", { name: "Submit message", exact: true });
   const checkFooter = () =>
     rs.waitFor(() => {
-      expect(
-        within(document.body).getByRole("button", { name: accessibleName("Attach files", true) }),
-      ).toBeEnabled();
-      expect(
-        within(document.body).getByRole("button", { name: accessibleName("GPT-5.4", true) }),
-      ).toBeEnabled();
+      expect(within(document.body).getByRole("button", { name: "Attach files" })).toBeEnabled();
+      expect(within(document.body).getByRole("button", { name: "GPT-5.4" })).toBeEnabled();
       const queries = within(document.body);
       const controls = [
         queries.getByRole("button", { name: "Attach files" }),

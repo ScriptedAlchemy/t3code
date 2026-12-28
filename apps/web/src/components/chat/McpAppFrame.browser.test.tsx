@@ -88,9 +88,7 @@ describe("McpAppFrame", () => {
       />
     );
     await using screen = await render(element());
-    const frame = within(screen.container).getByTitle("Demo app", {
-      exact: false,
-    }) as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Demo app") as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     // The app resizes only after the host's answer reached it, so the bridge works both ways.
     await expect.element(row).toHaveCSS("height", "321px");
@@ -131,7 +129,7 @@ describe("McpAppFrame", () => {
         ),
       )
       .toBeAttached();
-    expect(within(screen.container).queryByTitle("Demo app", { exact: false })).toBeNull();
+    expect(within(screen.container).queryByTitle("Demo app")).toBeNull();
     expect(commands.labels).toEqual([]);
   });
 
@@ -155,9 +153,7 @@ describe("McpAppFrame", () => {
       />
     );
     await using screen = await render(renderFrame(true));
-    const frame = within(screen.container).getByTitle("Demo app", {
-      exact: false,
-    }) as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Demo app") as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     await expect.element(row).toHaveCSS("height", "321px");
     await expect.element(row).toHaveCSS("border-top-width", "1px");
@@ -186,9 +182,7 @@ describe("McpAppFrame", () => {
         onSendMessage={undefined}
       />,
     );
-    const frame = within(screen.container).getByTitle("Demo app", {
-      exact: false,
-    }) as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Demo app") as HTMLIFrameElement;
     await expect.element(frame.parentElement!.parentElement!).toHaveCSS("height", "777px");
     await rs.waitFor(() =>
       expect(commands.labels.toSorted()).toEqual([
@@ -232,9 +226,7 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
         onSendMessage={undefined}
       />,
     );
-    const frame = within(screen.container).getByTitle("Demo app", {
-      exact: false,
-    }) as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Demo app") as HTMLIFrameElement;
     await expect.element(frame.parentElement!.parentElement!).toHaveCSS("height", "200px");
     const answered = new Promise((resolve) =>
       addEventListener("message", (event) => event.data?.answered && resolve(event.data.answered)),

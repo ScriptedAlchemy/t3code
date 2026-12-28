@@ -140,15 +140,24 @@ export const DEFAULT_PREVIEW_APPEARANCE: PreviewAppearancePreference = "system";
 
 const PreviewFileDownload = Schema.Struct({ id: Schema.String, fileName: Schema.String });
 
+/**
+ * Tells apart navigations that report the same address. Redirect hops keep their navigation's
+ * `id`; `shownId` is the navigation that loaded the page now on screen. Desktop-hosted tabs and
+ * older servers omit it.
+ */
+const PreviewNavigation = Schema.Struct({ id: NonNegativeInt, shownId: NonNegativeInt });
+
 export const PreviewNavStatus = Schema.Union([
   Schema.TaggedStruct("Idle", {}),
   Schema.TaggedStruct("Loading", {
     url: Url,
     title: Title,
+    navigation: Schema.optional(PreviewNavigation),
   }),
   Schema.TaggedStruct("Success", {
     url: Url,
     title: Title,
+    navigation: Schema.optional(PreviewNavigation),
   }),
   Schema.TaggedStruct("LoadFailed", {
     url: Url,

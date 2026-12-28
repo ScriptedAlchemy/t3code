@@ -553,14 +553,15 @@ describe("verified project worker resources", () => {
     ),
   );
 
-  it.live("streams query-v1 followups and refuses a one-shot open for that resource", () =>
+  it.live.each(["query-v1", "query-v2"] as const)("streams %s followups only", (protocol) =>
     live(
       Effect.gen(function* () {
         const { worker, add, prepare } = yield* setup();
-        const resource = yield* add("query", "query.mjs", query, { protocol: "query-v1" });
+        const resource = yield* add("query", "query.mjs", query, { protocol });
         const prepared = yield* prepare([resource]);
         const resources = prepared.bind(worker, () => true, yield* Effect.scope);
         expect(resources.queryInputLimit("query")).toBe(resource.maxInputBytes);
+        expect(resources.queryReadsFiles("query")).toBe(protocol === "query-v2");
         expect(
           yield* resources
             .openQuery("query", Stream.make('"first"\n', '"second"\n'))

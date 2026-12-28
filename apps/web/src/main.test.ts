@@ -1,9 +1,5 @@
 import { expect, it, rs } from "@rstest/core";
-import * as tanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
 
-rs.mock("./routeTree.gen", () => ({
-  routeTree: tanstackReactRouter.createRootRoute(),
-}));
 rs.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} }) }));
 rs.mock("./AppRoot", () => ({ AppRoot: () => null }));
 rs.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
@@ -21,18 +17,13 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
     },
     location: { reload },
   });
-  const { createMemoryHistory } = await import("@tanstack/react-router");
-  const { getRouter } = await import("./router");
-  const router = getRouter(createMemoryHistory());
   rs.stubGlobal("window", page);
   rs.stubGlobal("document", { getElementById: () => ({}) });
   try {
     const { boot } = await import("./bootstrap");
     await boot;
-    router.options.defaultOnCatch?.(
-      Object.assign(new Error("Loading CSS chunk 2 failed."), { name: "ChunkLoadError" }),
-      {},
-    );
+    const { reloadOnChunkLoadError } = await import("./lib/chunkReloadGuard");
+    reloadOnChunkLoadError(new Error("Loading CSS chunk 2 failed."));
     return reload;
   } finally {
     rs.unstubAllGlobals();

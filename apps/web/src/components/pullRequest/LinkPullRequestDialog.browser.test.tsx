@@ -67,9 +67,7 @@ it("starts only one link request on repeated Enter presses while pending and ret
   await dialog.input.fill(PR_URL);
 
   await act(() => {
-    const element = within(document.body).getByPlaceholderText("Pull request URL or #42", {
-      exact: false,
-    });
+    const element = within(document.body).getByPlaceholderText("Pull request URL or #42");
     element.dispatchEvent(enterEvent());
     element.dispatchEvent(enterEvent());
   });

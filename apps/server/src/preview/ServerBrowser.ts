@@ -520,6 +520,8 @@ interface ServerTab {
   initialNavigation: Promise<void> | null;
   pendingInitialRequestUrl: string | null;
   navigationGeneration: number;
+  /** Unlike the generation, redirect hops share one `id`. `url` is its latest hop. */
+  navigation: { id: number; shownId: number; url: string | null };
   stoppedGeneration: number | null;
   /** The reported title a watch in the main document's isolated world waits to change from. */
   titleWatch: { readonly contextId: number; readonly title: string } | null;
@@ -919,7 +921,15 @@ const make = Effect.gen(function* () {
     history.currentIndex > 0 &&
     !(history.currentIndex === 1 && history.entries[0]?.url === "about:blank");
 
-  const report = (tab: ServerTab, navStatus: PreviewNavStatus) => {
+  // Shared by every tab, so a tab whose page is recreated never repeats an id.
+  let lastNavigationId = 0;
+
+  const report = (tab: ServerTab, status: PreviewNavStatus) => {
+    const { id, shownId } = tab.navigation;
+    const navStatus: PreviewNavStatus =
+      status._tag === "Loading" || status._tag === "Success"
+        ? { ...status, navigation: { id, shownId } }
+        : status;
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
     void tab.cdp
@@ -1443,6 +1453,7 @@ const make = Effect.gen(function* () {
       initialNavigation: null,
       pendingInitialRequestUrl: null,
       navigationGeneration: 0,
+      navigation: { id: 0, shownId: 0, url: null },
       stoppedGeneration: null,
       titleWatch: null,
       lastReport: null,
@@ -1540,6 +1551,10 @@ const make = Effect.gen(function* () {
         request.url() === tab.pendingInitialRequestUrl &&
         tab.stoppedGeneration === tab.navigationGeneration;
       tab.pendingInitialRequestUrl = null;
+      const redirectedFrom = request.redirectedFrom();
+      if (!redirectedFrom || !navigationGenerations.has(redirectedFrom))
+        tab.navigation.id = ++lastNavigationId;
+      tab.navigation.url = request.url();
       navigationGenerations.set(request, ++tab.navigationGeneration);
       clearAbortedNavigation(tab);
       // A new navigation abandons a pending sign-in; release its paused request.
@@ -1570,7 +1585,11 @@ const make = Effect.gen(function* () {
     });
     // frameNavigated is cross-document only; a select's handle dies with its document.
     cdp.on("Page.frameNavigated", ({ frame }) => {
-      if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
+      if (frame.parentId) return;
+      // A page that no tracked request loaded, such as one restored on Back, gets its own id.
+      tab.navigation.shownId =
+        frame.url === tab.navigation.url ? tab.navigation.id : ++lastNavigationId;
+      for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
       const open = tab.fileChooser;
