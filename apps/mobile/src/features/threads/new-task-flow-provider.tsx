@@ -87,7 +87,7 @@ import {
 } from "../home/homeThreadList";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
-  resolvePendingTaskInteractionMode,
+  isSavedPlanUnsupported,
   resolveProviderInteractionMode,
 } from "../../state/legacy-plan-mode";
 import { useLegacyPlanModeState } from "./use-legacy-plan-mode-enabled";
@@ -530,11 +530,14 @@ export function NewTaskFlowProvider(
     selectedEnvironmentServerConfig?.providers.find(
       (provider) => provider.instanceId === selectedModel?.instanceId,
     ) ?? null;
+  const interactionMode = resolveProviderInteractionMode(
+    selectedProviderStatus,
+    selectedProjectDraft.interactionMode,
+  );
+  // The preference only offers plan mode. A draft already saved as plan stays plan until the user leaves it.
   const planModeEnabled =
-    legacyPlanModeEnabled && selectedProviderStatus?.showInteractionModeToggle !== false;
-  const interactionMode = planModeEnabled
-    ? (selectedProjectDraft.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE)
-    : DEFAULT_PROVIDER_INTERACTION_MODE;
+    interactionMode === "plan" ||
+    (legacyPlanModeEnabled && selectedProviderStatus?.showInteractionModeToggle !== false);
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -879,6 +882,12 @@ export function NewTaskFlowProvider(
     ) {
       return null;
     }
+    const draftProvider = selectedEnvironmentServerConfig?.providers.find(
+      (candidate) => candidate.instanceId === draftModelSelection.instanceId,
+    );
+    if (isSavedPlanUnsupported(draftProvider, draft.interactionMode)) {
+      return null;
+    }
     const workspaceSelection = resolveWorkspaceSelection(draft.workspaceSelection);
     const mode = workspaceSelection.mode;
     return {
@@ -895,13 +904,7 @@ export function NewTaskFlowProvider(
         defaultRuntimeMode,
         managedPolicy,
       ),
-      interactionMode: resolvePendingTaskInteractionMode({
-        planModeEnabled: legacyPlanModeEnabled,
-        draftInteractionMode: draft.interactionMode,
-        provider: selectedEnvironmentServerConfig?.providers.find(
-          (candidate) => candidate.instanceId === draftModelSelection.instanceId,
-        ),
-      }),
+      interactionMode: resolveProviderInteractionMode(draftProvider, draft.interactionMode),
       creation: {
         projectId: selectedProject.id,
         projectTitle: selectedProject.title,

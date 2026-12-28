@@ -975,6 +975,29 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
+  const leavePlanMode = props.onUpdateInteractionMode;
+  const planControl =
+    leavePlanMode && props.selectedThread.interactionMode === "plan" && queuedEdit === null ? (
+      <ComposerInlineControl
+        size={usesLargeControls ? "large" : "regular"}
+        label={gt`Plan`}
+        selected
+        showChevron={false}
+        suffix={
+          <SymbolView
+            name="xmark"
+            size={10}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        }
+        disabled={isEditorLocked}
+        accessibilityLabel={gt`Plan mode is on`}
+        accessibilityHint={gt`Turns off plan mode`}
+        onPress={() => leavePlanMode("default")}
+      />
+    ) : null;
+
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
@@ -1146,7 +1169,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     minWidth:
                       compactEditor.isExpanded ||
                       stripAttachments.length > 0 ||
-                      compactControl !== null
+                      compactControl !== null ||
+                      planControl !== null
                         ? 0
                         : INLINE_EDITOR_MIN_WIDTH,
                   },
@@ -1344,6 +1368,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   className="min-w-0 shrink flex-row items-center"
                   entering={compactEditor.toolbarControlsEntering}
                 >
+                  {planControl}
                   {compactControl}
                   {modelControl}
                   {!props.isDraft &&
