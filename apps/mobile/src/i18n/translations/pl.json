@@ -8289,7 +8289,7 @@
   "932344cf5ade5251": [["count", "plural", { "=1": "Pokaż podgląd", "other": ["Pokaż podglądy (", ["count"], ")"] }]],
   "a2f37a9a5a32ee82": "Bieżący obraz",
   "a6ac50c39421b909": "Zamknij sesje podglądu",
-  "bcb4cd48faa6cf1a": [["count", "plural", { "=1": "Udostępniono jeden podgląd", "other": [["count"], " udostępnione podglądy"] }]],
+  "bcb4cd48faa6cf1a": [["count", "plural", { "=1": "Udostępniono jeden podgląd", "few": [["count"], " udostępnione podglądy"], "many": [["count"], " udostępnionych podglądów"], "other": [["count"], " udostępnionych podglądów"] }]],
   "d4c04d023c4ba0cf": "Sesje podglądu",
   "00ea67059da272e6": "Wysłano do witryny, ale mogło nie zostać przyjęte",
   "b6952d8be39e8550": "Gdy kontekst wątku Codex osiągnie limit, praca jest kontynuowana w nowej rozmowie utworzonej z podsumowań i najnowszych wiadomości. Wymaga wtyczki dostarczającej podsumowania.",
