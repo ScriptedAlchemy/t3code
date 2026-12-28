@@ -404,20 +404,11 @@ export const writeCliTarball = Effect.fn("writeCliTarball")(function* (input: {
   readonly stageRoot: string;
   readonly stem: string;
   readonly archivePath: string;
-  readonly platform: Exclude<BuildPlatform, "win">;
 }) {
   yield* runCommand(
     ChildProcess.make(
       "tar",
-      [
-        // npm rejects Linux hardlink entries; macOS pnpm clones and bsdtar lacks this flag.
-        ...(input.platform === "linux" ? ["--hard-dereference"] : []),
-        "-czf",
-        input.archivePath,
-        "-C",
-        input.stageRoot,
-        input.stem,
-      ],
+      ["-czf", input.archivePath, "-C", input.stageRoot, input.stem],
       // macOS tar otherwise stores extended attributes such as com.apple.provenance as
       // AppleDouble `._` members. Other extractors write them out as files, and companion
       // verification then refuses them as undeclared entries.
@@ -940,7 +931,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   } else if (input.platform === "linux") {
     yield* writeLinuxCliArchive({ stageRoot, stem, archivePath });
   } else {
-    yield* writeCliTarball({ stageRoot, stem, archivePath, platform: input.platform });
+    yield* writeCliTarball({ stageRoot, stem, archivePath });
   }
   const stat = yield* fs.stat(archivePath);
   yield* Effect.log(`[cli-archive] Wrote ${archivePath} (${String(stat.size)} bytes).`);
