@@ -1,9 +1,15 @@
 import { asLocator, pressKeys } from "../../test/browserActions";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
+import { create } from "zustand";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
@@ -45,8 +51,31 @@ rs.mock("../state/server", () => {
       command,
     })),
   );
-  return { ...actual, primaryServerKeybindingsAtom: Atom.make(jumpBindings) };
+  const refreshPermission = Atom.family((id: EnvironmentId | null) =>
+    Atom.make((get) => {
+      const granted = () =>
+        id !== null && (useGrants.getState()[id]?.includes(AuthOrchestrationReadScope) ?? false);
+      get.addFinalizer(useGrants.subscribe(() => get.setSelf(granted())));
+      return granted();
+    }),
+  );
+  return {
+    ...actual,
+    primaryServerKeybindingsAtom: Atom.make(jumpBindings),
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      refreshProviders: {
+        ...actual.serverEnvironment.refreshProviders,
+        permissionAtom: refreshPermission,
+      },
+    },
+  };
 });
+rs.mock("../state/session", () => ({
+  ...rs.requireActual<typeof import("../state/session")>("../state/session"),
+  useEnvironmentScope: (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
+    useGrants((grants) => id !== null && (grants[id]?.includes(scope) ?? false)),
+}));
 rs.mock("../hooks/useHandleNewThread", () => {
   const actual = rs.requireActual<typeof import("../hooks/useHandleNewThread")>(
     "../hooks/useHandleNewThread",
@@ -69,11 +98,14 @@ rs.mock("../state/entities", () => ({
     new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
 }));
 
+const useGrants = create<Record<string, ReadonlyArray<AuthEnvironmentScope>>>(() => ({}));
+
 function setup(state: Partial<typeof entities> = {}) {
   // Earlier browser test files share this origin's localStorage; a remembered project
   // that is not listed here hides the default "New thread in <project>" row.
   removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  useGrants.setState({}, true);
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
@@ -315,5 +347,32 @@ describe("CommandPalette open intents", () => {
 
     await pressKeys("{Enter}");
     await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
+  });
+
+  it("offers Restart agent session only while the thread's own environment grants it", async () => {
+    const full = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const thread = makeThreadFixture({
+      environmentId: EnvironmentId.make("remote"),
+      runningSubagentCount: 1,
+    });
+    setup({ threads: [thread], activeThread: thread });
+    useGrants.setState({ local: full, remote: full });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "agent" });
+    const restart = page.getByRole("option", { name: "Restart agent session" });
+    const subagents = page.getByRole("option", { name: /Show subagents/ });
+    await expect.element(restart).toBeVisible();
+    await expect.element(subagents).toBeVisible();
+
+    for (const remote of [[], [AuthOrchestrationReadScope], [AuthOrchestrationOperateScope]]) {
+      await act(() => useGrants.setState({ remote }));
+      await expect.element(restart).not.toBeAttached();
+      await expect.element(subagents).toBeVisible();
+
+      await act(() => useGrants.setState({ local: [], remote: full }));
+      await expect.element(restart).toBeVisible();
+      await act(() => useGrants.setState({ local: full }));
+    }
   });
 });
