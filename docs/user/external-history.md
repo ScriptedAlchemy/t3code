@@ -22,6 +22,6 @@ Search matches literal text without regard to case across complete visible messa
 
 Open a match to read its original visible evidence in pages. A digest binds the result to the complete evidence. Changed or missing sources require a new search. Appending to a local transcript can invalidate an earlier result. Pages preserve Unicode boundaries. Oversized evidence produces an explicit capacity error.
 
-Connected agents can use `t3_external_history` to discover sources, search, and verify original text. Delegated subagents cannot use it. Search does not import or resume a conversation, generate summaries, or create a disk index. Turning it off refuses subsequent searches and agent reads without deleting the original history.
+Connected agents can use `t3_external_history` to discover sources, search, and verify original text. Delegated subagents cannot use it. Search does not import or resume a conversation, generate summaries, or create a disk index. Turning it off refuses further searches and agent reads, and clears results and messages open on connected clients. It does not delete the original history.
 
 Disable the plugin and restart the server to remove its settings entry and agent tool. Turn off search before disabling the plugin if you want it to stay off when you reinstall.

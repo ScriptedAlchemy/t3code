@@ -2,6 +2,8 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   pluginHostSurface,
+  pluginScreenAccessKey,
+  pluginScreenKeepsAnswer,
   type PluginScreen,
   type PluginScreenChange,
   pluginScreenChangeOf,
@@ -44,7 +46,8 @@ export function PluginViewScreen() {
   const screen = pluginHostSurface(config, params.pluginId).screens.find(
     ({ localId }) => localId === params.screenId,
   );
-  if (screen) return <ScreenBody params={params} screen={screen} />;
+  if (screen)
+    return <ScreenBody key={pluginScreenAccessKey(screen)} params={params} screen={screen} />;
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar itemStyle="standard" title={{ text: m(msg("Plugin")) }} />
@@ -82,12 +85,12 @@ function ScreenBody(props: {
   const data = AsyncResult.getOrElse(result, () => null);
   // The last answer stays up while the next one loads. Its inputs are uncontrolled, so each answer
   // gets new ones.
-  const [shown, setShown] = useState<{
+  const [answered, setAnswered] = useState<{
     readonly view: PluginScreenView;
     readonly answer: number;
   }>();
-  if (data && data !== shown?.view) {
-    setShown({ view: data, answer: (shown?.answer ?? 0) + 1 });
+  if (data && data !== answered?.view) {
+    setAnswered({ view: data, answer: (answered?.answer ?? 0) + 1 });
     setInputs({});
   }
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(params.environmentId));
@@ -106,7 +109,7 @@ function ScreenBody(props: {
     setOutcome(settled.value);
     if (settled.value.status === "failed") return;
     // New inputs even when the plugin answers as before, since these keep what was typed.
-    setShown((current) => current && { ...current, answer: current.answer + 1 });
+    setAnswered((current) => current && { ...current, answer: current.answer + 1 });
     setInputs({});
     if (settled.value.close && navigation.isFocused() && navigation.canGoBack())
       navigation.goBack();
@@ -119,6 +122,7 @@ function ScreenBody(props: {
       ? (errorDisplayMessage(Cause.squash(result.cause), m) ??
         m(msg("The environment request failed.")))
       : null;
+  const shown = problem !== null && !pluginScreenKeepsAnswer(screen) ? undefined : answered;
   const submit = (view: PluginScreenView, fixed: PluginScreenParameters | undefined) => {
     const next = submittedScreenParameters(view, inputs, fixed);
     if (JSON.stringify(next) === JSON.stringify(parameters)) refresh();

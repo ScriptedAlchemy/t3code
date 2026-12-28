@@ -24,6 +24,7 @@ import { msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { type Marked, MarkedText, translatableMessage } from "../errors/translatable.ts";
+import { EXTERNAL_HISTORY_PLUGIN_ID } from "../externalHistory/index.ts";
 import { executeFeatureCommand } from "../rpc/featureCommands.ts";
 import { invokeFeatureOperation } from "../rpc/featureOperations.ts";
 import { createCommandPermissions } from "../state/commandPermissions.ts";
@@ -52,6 +53,11 @@ export interface PluginScreen extends PluginScreenDeclaration {
     /** Part of the request, so a restarted plugin is asked again. */
     readonly generation: string;
     readonly operationVersion: string;
+    /**
+     * The history permission, for the plugin that reads history. Part of the request, so an answer
+     * from before it was turned off is never shown again.
+     */
+    readonly historyAllowed?: boolean;
   };
 }
 
@@ -60,7 +66,11 @@ export interface PluginScreen extends PluginScreenDeclaration {
  * Both are gone while it is off or starting.
  */
 export function pluginHostSurface(
-  config: Pick<ServerConfig, "featurePlugins"> | null,
+  config:
+    | (Pick<ServerConfig, "featurePlugins"> & {
+        readonly settings?: Pick<ServerConfig["settings"], "externalHistory">;
+      })
+    | null,
   pluginId: string,
 ): {
   readonly settingsPages: NonNullable<ServerFeaturePlugin["settingsPages"]>;
@@ -94,12 +104,29 @@ export function pluginHostSurface(
                 hostApiVersion,
                 generation,
                 operationVersion: operation.version,
+                ...(pluginId === EXTERNAL_HISTORY_PLUGIN_ID && {
+                  historyAllowed: config?.settings?.externalHistory.enabled === true,
+                }),
               },
             },
           ];
     }),
   };
 }
+
+/** Give a screen's component this key, so it starts empty when its permission changes. */
+export const pluginScreenAccessKey = ({ source }: Pick<PluginScreen, "source">): string =>
+  String(source.historyAllowed);
+
+/**
+ * Whether the last answer stays up beside an error. A history result or message does not: the error
+ * can mean that its source changed or is gone. The search page stays, since it holds the form.
+ */
+export const pluginScreenKeepsAnswer = ({
+  linkOnly,
+  source,
+}: Pick<PluginScreen, "linkOnly" | "source">): boolean =>
+  source.historyAllowed === undefined || linkOnly !== true;
 
 /** Whether a project can be chosen for what the host draws. A link-only screen keeps its opener's. */
 export const pluginSurfaceUsesProjects = ({
@@ -167,7 +194,7 @@ export function createPluginScreenAtoms<R, E>(
     }: PluginScreenQuery) {
       const registry = yield* AtomRegistry.AtomRegistry;
       const { environmentId } = (yield* EnvironmentSupervisor).target;
-      const { operationVersion, generation, ...identity } = screen.source;
+      const { operationVersion, generation, historyAllowed: _, ...identity } = screen.source;
       const result = yield* invokeFeatureOperation(
         identity,
         defineFeatureScreenOperation({
@@ -304,7 +331,12 @@ export const applyPluginScreenChange = Effect.fn("PluginScreens.change")(functio
   const { environmentId } = (yield* EnvironmentSupervisor).target;
   const { screen, command, projectId, parameters } = change;
   const { domainId, ...declaration } = command;
-  const { operationVersion: _operation, generation: _generation, ...identity } = screen.source;
+  const {
+    operationVersion: _operation,
+    generation: _generation,
+    historyAllowed: _history,
+    ...identity
+  } = screen.source;
   const again = unanswered !== null && Equal.equals(unanswered.change, change);
   const commandId = again ? unanswered.commandId : CommandId.make(createId());
   const result = yield* executeFeatureCommand(
