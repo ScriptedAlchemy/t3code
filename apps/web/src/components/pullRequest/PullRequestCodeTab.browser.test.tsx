@@ -118,6 +118,8 @@ const mocks = rs.hoisted(() => ({
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
   conversationRenders: 0,
+  projectCode: false,
+  codeQueries: 0,
 }));
 
 function deliverViewedPaths(paths: ReadonlySet<string> | null) {
@@ -192,6 +194,37 @@ rs.mock(import("~/state/pullRequests"), () => {
     },
   };
 });
+rs.mock(import("~/state/server"), () => {
+  const actual = rs.requireActual<typeof import("~/state/server")>("~/state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const config = Atom.make({
+    environment: { capabilities: { projectCode: true, projectCodeFreshness: true } },
+  }) as unknown as ReturnType<typeof actual.serverEnvironment.configValueAtom>;
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((id) =>
+        mocks.projectCode
+          ? config
+          : actual.serverEnvironment.configValueAtom(
+              id,
+            )) as typeof actual.serverEnvironment.configValueAtom,
+    },
+  };
+});
+rs.mock(import("~/state/projectCode"), () => {
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const { promise } = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
+  // Like the real family, one input shares an atom that holds its answer after the read.
+  const answer = Atom.make(promise(async () => ({ generation: ++mocks.codeQueries }))).pipe(
+    Atom.keepAlive,
+  );
+  const allowed = Atom.make(true);
+  return {
+    projectCode: { query: Object.assign(() => answer, { permissionAtom: () => allowed }) } as never,
+  };
+});
 import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
@@ -264,6 +297,8 @@ function setup({ paged }: { paged: boolean }) {
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
   mocks.conversationRenders = 0;
+  mocks.projectCode = false;
+  mocks.codeQueries = 0;
   mocks.viewedListeners.clear();
   // The tab remembers folds and scroll per pull request for the session; each test starts fresh.
   const environmentId = EnvironmentId.make(expect.getState().currentTestName ?? "environment");
@@ -453,6 +488,7 @@ async function expectFileHeaderShown(
 
 it("keeps the live review inside a selected layout and revokes its callbacks on return to Default", async () => {
   const { tab } = setup({ paged: true });
+  mocks.projectCode = true;
   const key = "t3code.pullRequestCodeView";
   window.localStorage.removeItem(key);
   const declaration = {
@@ -518,6 +554,11 @@ it("keeps the live review inside a selected layout and revokes its callbacks on 
   await expectFileHeaderShown(screen, container, "late.test.ts");
   const [view, features] = capture.mock.calls[0]!;
   expect(view.featureContext).toBeUndefined();
+  // A layout asks the same question again to learn whether the workspace changed.
+  const freshness = () =>
+    view.queryProjectCode!({ operation: "freshness" }, new AbortController().signal);
+  await expect(freshness()).resolves.toEqual({ ok: true, value: { generation: 1 } });
+  await expect(freshness()).resolves.toEqual({ ok: true, value: { generation: 2 } });
   expect(
     features.availability(
       release,

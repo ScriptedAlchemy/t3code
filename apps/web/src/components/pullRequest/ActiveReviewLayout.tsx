@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -154,7 +155,8 @@ export function ActiveReviewLayout({
       return { ok: false, code: "incompatible" };
     const atom = projectCode.query(target);
     const result = await Effect.runPromiseExit(
-      AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
+      // A layout repeats a query to learn whether the workspace changed, so a held answer is no answer.
+      awaitAtomResult(registry, atom, { refresh: true }).pipe(
         // The server ends plugin queries at 18 seconds. The rest is for a slow connection to
         // deliver the answer, or the reason there is none.
         Effect.timeout("30 seconds"),
