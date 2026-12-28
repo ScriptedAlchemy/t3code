@@ -750,7 +750,7 @@ it.effect("advertises legacy code methods according to each connection's permiss
 );
 
 it.effect(
-  "updates connected clients when the distribution default or external search changes",
+  "updates connected clients when the distribution default, external search or evaluations change",
   () =>
     Effect.gen(function* () {
       const plugin = {
@@ -766,8 +766,21 @@ it.effect(
       const available = yield* Ref.make<boolean | undefined>(undefined);
       const stale = yield* Ref.make(true);
       const reread = yield* Deferred.make<void>();
-      const services = Layer.merge(
+      const { getEnvironmentId, getDescriptor } = yield* ServerEnvironment.ServerEnvironment.pipe(
+        Effect.provide(layerServerConfigRpcServices("late-default")),
+      );
+      const services = Layer.mergeAll(
         layerServerConfigRpcServices("late-default"),
+        Layer.succeed(ServerEnvironment.ServerEnvironment, {
+          getEnvironmentId,
+          getDescriptor: Effect.map(getDescriptor, (descriptor) => ({
+            ...descriptor,
+            capabilities: {
+              ...descriptor.capabilities,
+              modelEvaluations: SubscriptionRef.getUnsafe(catalog)[0]?.available === true,
+            },
+          })),
+        }),
         overrideService(FeatureRuntime.FeatureRuntime, {
           catalog: yield* SubscriptionRef.get(catalog),
           catalogChanges: SubscriptionRef.changes(catalog),
@@ -798,16 +811,18 @@ it.effect(
         readonly sent: boolean;
         readonly value?: boolean;
         readonly externalHistory?: 1;
+        readonly modelEvaluations?: true;
       }>();
       yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
         Stream.runForEach((event) => {
           if (event.type !== "snapshot") return Effect.void;
           const value = event.config.distributionThreadPolicyDefaultAvailable;
-          const { externalHistory } = event.config.environment.capabilities;
+          const { externalHistory, modelEvaluations } = event.config.environment.capabilities;
           return Queue.offer(seen, {
             sent: value !== undefined,
             ...(value !== undefined && { value }),
             ...(externalHistory !== undefined && { externalHistory }),
+            ...(modelEvaluations && { modelEvaluations }),
           });
         }),
         Effect.forkScoped,
@@ -824,7 +839,12 @@ it.effect(
       yield* change(undefined);
       assert.deepEqual(yield* Queue.take(seen), { sent: false });
       yield* change(true);
-      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: true, externalHistory: 1 });
+      assert.deepEqual(yield* Queue.take(seen), {
+        sent: true,
+        value: true,
+        externalHistory: 1,
+        modelEvaluations: true,
+      });
       yield* change(false);
       assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
