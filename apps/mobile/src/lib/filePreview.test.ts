@@ -636,7 +636,6 @@ describe("ThreadFeed previews", () => {
             threadId,
             detailRef: null,
             threadTitle: "preview",
-            composerDraftKey: "preview",
             workspaceRoot: "/repo",
             feed: [
               {
