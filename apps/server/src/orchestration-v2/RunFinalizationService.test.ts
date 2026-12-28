@@ -98,6 +98,15 @@ it.effect(
     }).pipe(Effect.provide(layerOutbox)),
 );
 
+it.effect("holds a rollback that omits restoreFiles behind a running capture", () =>
+  Effect.gen(function* () {
+    const queue = yield* EffectOutbox.EffectOutboxV2;
+    yield* queue.enqueue([captureEffect, rollbackEffect(undefined)]);
+    yield* queue.claimNext({ workerId: "slot-1" });
+    assert.isTrue(Option.isNone(yield* queue.claimNext({ workerId: "slot-2" })));
+  }).pipe(Effect.provide(layerOutbox)),
+);
+
 const layerFinalize = (input: {
   readonly capture: Effect.Effect<void, CheckpointCapture.CheckpointCaptureExecutionError>;
   readonly refresh: (typeof RunFinalization.RunFinalizationObserver)["Service"]["refresh"];
@@ -184,6 +193,29 @@ const seedCheckpointScope = Effect.gen(function* () {
     ],
   });
 });
+
+// The outbox retries a failed effect and keeps the next turn behind it.
+it.effect("fails finalization when checkpoint capture fails", () =>
+  Effect.gen(function* () {
+    const service = yield* RunFinalization.RunFinalizationService;
+    const error = yield* Effect.flip(service.finalize({ threadId, runId, scopeId }));
+    assert.equal(error.operation, "capture-checkpoint");
+  }).pipe(
+    Effect.provide(
+      layerFinalize({
+        capture: Effect.fail(
+          new CheckpointCapture.CheckpointCaptureExecutionError({
+            threadId,
+            runId,
+            scopeId,
+            cause: "checkpoint storage unavailable",
+          }),
+        ),
+        refresh: () => Effect.void,
+      }),
+    ),
+  ),
+);
 
 it.effect(
   "completes finalization without waiting for the display refresh and swallows refresh errors",
