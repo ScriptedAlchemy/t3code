@@ -52,8 +52,8 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   const RuntimeModeIcon = runtimeModeOption.icon;
   const interactionModeTooltip =
     props.interactionMode === "plan"
-      ? "Plan mode. Click to return to normal build mode"
-      : "Default mode. Click to enter plan mode";
+      ? gt`Plan mode. Click to return to normal build mode`
+      : gt`Default mode. Click to enter plan mode`;
 
   const interactionModeToggle = props.showInteractionModeToggle ? (
     <Tooltip>

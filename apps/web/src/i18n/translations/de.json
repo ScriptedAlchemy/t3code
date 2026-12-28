@@ -4629,6 +4629,8 @@
   "868c5460ca1ae356": "Thread-ID konnte nicht kopiert werden",
   "134dda79db45a126": "ID kopieren",
   "faa445c38ffaeb3f": "Feedback-Hinweis schließen",
+  "4080f1070c1b0802": "Planmodus. Klicken, um zum normalen Build-Modus zurückzukehren",
+  "3d6384ebc6edbc03": "Standardmodus. Klicken, um in den Planmodus zu wechseln",
   "aca49af80df5d1da": ["Berechtigungen: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Berechtigungen: ", ["mode"]],
   "77a5a402f217da4b": "Berechtigungen",
