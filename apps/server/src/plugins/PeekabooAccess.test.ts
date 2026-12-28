@@ -377,6 +377,39 @@ it.layer(layer)("Peekaboo access", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["observe", "full"] as const)(
+    "a running host does not save %s access again after the command line removed it",
+    (level) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const access = yield* boot(baseDir);
+        const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
+          Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
+        );
+        const host = (yield* access.executionHost)!;
+        let grant = yield* access.enable(host, Effect.void);
+        if (level === "full") grant = yield* access.setLevel(observeOnly, Effect.void);
+        yield* fs.remove(stateDir + "/" + PEEKABOO_ACCESS_FILE);
+        const change =
+          level === "observe"
+            ? observeOnly
+            : ({
+                action: "set-level",
+                level,
+                environmentId,
+                executionHost: host.id,
+                grantId: grant.id,
+              } as const);
+        const denied = yield* Effect.flip(access.setLevel(change, Effect.void));
+        expect(denied.message).toBe("Peekaboo access is off.");
+        expect(access.current()).toBeUndefined();
+        const restarted = yield* boot(baseDir);
+        expect(restarted.current()).toBeUndefined();
+        expect(restarted.pendingRestriction()).toBeUndefined();
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps Disable effective through a failed save, installer error and retry", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
