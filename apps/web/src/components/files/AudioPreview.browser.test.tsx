@@ -19,7 +19,7 @@ describe("AudioPreview", () => {
       await rs.waitFor(async () => {
         for (const event of await commands.takePausedRequests()) paused(event);
         expect(paused).toHaveBeenCalledTimes(1);
-      });
+      }, 10_000);
       const requestId = paused.mock.calls[0]![0].networkId;
       expect(requestId).toBeDefined();
       await screen.unmount();

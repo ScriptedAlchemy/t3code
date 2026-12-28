@@ -22,7 +22,7 @@ const fixtureLayer = Layer.mergeAll(
   NodeCrypto.layerDigest,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
-const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* () {
+const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* (locale?: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
@@ -31,6 +31,8 @@ const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* () {
   const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const calls: Array<VcsProcess.VcsProcessInput> = [];
+  const serverFolder = locale ? path.join(root, "server") : spawnCwd;
+  if (locale) yield* fs.makeDirectory(serverFolder);
   const api = yield* Effect.service(CheckoutGit.FeatureCheckoutGit).pipe(
     Effect.provide(
       CheckoutGit.layer.pipe(
@@ -46,6 +48,7 @@ const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* () {
                   GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
                   GIT_CONFIG_NOSYSTEM: "1",
                   ...input.env,
+                  ...(locale && { LC_ALL: locale }),
                 },
               });
             },
@@ -53,6 +56,7 @@ const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* () {
         ),
       ),
     ),
+    Effect.provideService(HostProcess.WorkingDirectory, serverFolder),
   );
   const git = Effect.fn("FeatureCheckoutGitTest.git")(function* (...args: ReadonlyArray<string>) {
     const result = yield* vcs.run({
@@ -320,5 +324,72 @@ it.live("honors global excludes and flags only changed files that need a global 
     yield* write("asset.dat", "content\n");
     expect(ready(yield* api.bind(root, scope).read(snapshot, 32_000)).partial).toBe(true);
     expect(yield* fs.exists(marker)).toBe(false);
+  }).pipe(Effect.provide(fixtureLayer)),
+);
+
+// Git matches Unicode characters on Windows whatever the locale says, and bytes elsewhere.
+it.live.each(["C", "C.UTF-8"])("selects the same search candidates in locale %s", (locale) =>
+  Effect.gen(function* () {
+    const { api, fs, git, home, path, root, write } = yield* fixture(locale);
+    const marker = path.join(home, "filter-ran");
+    yield* fs.writeFileString(
+      path.join(home, ".gitconfig"),
+      "[core]\n\tattributesFile = ~/attrs\n",
+    );
+    yield* fs.writeFileString(path.join(home, "attrs"), "*.lfs filter=missing\n");
+    yield* write("touching.json", '"/plugins를"\n');
+    yield* write("accent.ts", "let voilà = 1;\n");
+    yield* write("overlap.ts", "load red green blue\n");
+    yield* write("star.ts", "export  * from './a';\nimport * as p from './lib/plugins';\n");
+    yield* write("product.ts", "export const size = 2 * 3; // plugins_all\n");
+    yield* write("wide.txt", "");
+    yield* fs.writeFile(path.join(root, "wide.txt"), Buffer.from("use plugins\n", "utf16le"));
+    yield* write("asset.lfs", "pointer\n");
+    yield* write("asset.dat", "pointer\n");
+    yield* write(".gitattributes", "*.dat filter=local\n");
+    for (const name of ["edited.ts", "assumed.ts", "deleted.ts"]) yield* write(name, "plugins\n");
+    yield* git("add", ".");
+    yield* git("commit", "-m", "initial");
+    yield* git("config", "filter.local.clean", `touch '${marker}'; cat`);
+    yield* git("config", "grep.lineNumber", "true");
+    yield* git("update-index", "--assume-unchanged", "assumed.ts");
+    yield* write("edited.ts", "nothing\n");
+    yield* write("asset.dat", "changed\n");
+    yield* fs.remove(path.join(root, "deleted.ts"));
+    yield* write("untracked.ts", "plugins\n");
+    yield* write("staged.ts", "plugins\n");
+    yield* git("add", "staged.ts");
+    yield* fs.remove(marker, { force: true });
+
+    const reader = api.bind(root, { verify: Effect.void, association: {} });
+    const result = yield* reader.search([
+      ["plugins"],
+      ["voilà"],
+      ["red green"],
+      ["green blue"],
+      ["export *"],
+      ["* as", "from", "plugins'"],
+      ["* as", "plugins'", "from"],
+    ]);
+    expect(Object.fromEntries(result.found)).toEqual({
+      "touching.json": [0],
+      "accent.ts": [1],
+      "overlap.ts": [2, 3],
+      "star.ts": [0, 4, 5],
+      "staged.ts": [0],
+    });
+    expect(result.unsearched.toSorted()).toEqual([
+      "asset.dat",
+      "asset.lfs",
+      "assumed.ts",
+      "deleted.ts",
+      "edited.ts",
+      "wide.txt",
+    ]);
+    expect(yield* fs.exists(marker)).toBe(false);
+
+    // Objects that Git cannot read must not look like files without a match.
+    yield* fs.remove(path.join(root, ".git", "objects"), { recursive: true });
+    expect(yield* Effect.isFailure(reader.search([["plugins"]]))).toBe(true);
   }).pipe(Effect.provide(fixtureLayer)),
 );

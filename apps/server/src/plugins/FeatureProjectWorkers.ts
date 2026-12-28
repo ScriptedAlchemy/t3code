@@ -11,6 +11,9 @@ import {
   FeatureProjectWorker,
   FeatureProjectWorkerError,
   FeatureProjectWorkerResources,
+  type FeatureCheckoutBytesQuery,
+  type FeatureCheckoutExclusionsQuery,
+  type FeatureCheckoutSearchQuery,
   type FeatureProjectMemberPage,
   type FeatureProjectMemberQuery,
   type FeatureProjectWorkerImplementation,
@@ -49,6 +52,7 @@ import type * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import type * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as CheckoutGit from "./FeatureCheckoutGit.ts";
+import { admitSearch } from "./FeatureCheckoutSearch.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
@@ -706,20 +710,39 @@ const make = Effect.gen(function* () {
                               ),
                             })
                           : undefined;
+                      const readExclusions =
+                        exclusions &&
+                        ((query: FeatureCheckoutExclusionsQuery) =>
+                          admitted.pipe(
+                            Effect.andThen(exclusions.read(query)),
+                            Effect.orElseSucceed(() => ({ state: "unavailable" as const })),
+                          ));
+                      const readBytes =
+                        useBytes && checkoutBytes
+                          ? (query: FeatureCheckoutBytesQuery) => checkoutBytes(checkoutPath, query)
+                          : undefined;
                       const result = yield* channel(
                         resourceId,
                         worktreePath,
                         value,
                         repositoryRoot,
-                        useBytes && checkoutBytes
-                          ? { verify, read: (query) => checkoutBytes(checkoutPath, query) }
-                          : undefined,
-                        exclusions &&
-                          ((query) =>
-                            admitted.pipe(
-                              Effect.andThen(exclusions.read(query)),
-                              Effect.orElseSucceed(() => ({ state: "unavailable" as const })),
-                            )),
+                        readBytes && {
+                          verify,
+                          read: readBytes,
+                          // Only a release that asks for exclusions can be told what T3 withholds.
+                          ...(gitRead &&
+                            readExclusions && {
+                              search: ({ terms }: FeatureCheckoutSearchQuery) =>
+                                gitRead
+                                  .search(terms)
+                                  .pipe(
+                                    Effect.flatMap((found) =>
+                                      admitSearch(found, readExclusions, readBytes),
+                                    ),
+                                  ),
+                            }),
+                        },
+                        readExclusions,
                       ).pipe(Effect.provideService(CheckoutGit.BoundRead, gitRead));
                       if (gitRead && !(yield* gitRead.verify))
                         return yield* new FeatureResourceError({ code: "stale" });

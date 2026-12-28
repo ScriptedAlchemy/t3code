@@ -69,7 +69,9 @@ rs.mock("./preferences.ts", () => ({
 rs.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
+    readDocumentFile: async () => undefined,
     readCacheFile: async () => undefined,
+    writeDocumentFile: async () => {},
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},

@@ -25,7 +25,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
     ["stable", "1.2.3", 1],
     ["preview", "1.2.4-preview.20261019.50", 0],
   ])(
-    "finds the newest fork release for channel '%s' (%s) behind %i HTTP 504s",
+    "finds the newest fork release for channel '%s' (%s) in minified releases after %i HTTP 504s",
     async (channel, version, failures) => {
       const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-index-"));
       const target = NodePath.join(root, "home/runtime/versions", version);
@@ -37,13 +37,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
           request.headers.accept === "application/json"
             ? { tag_name: "v1.2.3" }
             : url.pathname === "/repos/ScriptedAlchemy/t3code/releases"
-              ? { "1": nightlies, "2": [{ tag_name: `v${version}` }, { tag_name: "v1.2.3" }] }[
-                  url.searchParams.get("page") ?? ""
-                ]
+              ? {
+                  "1": nightlies,
+                  "2": [{ tag_name: "v1.2.4-preview.20261019.50" }, { tag_name: "v1.2.3" }],
+                }[url.searchParams.get("page") ?? ""]
               : undefined;
         if (body === undefined) response.statusCode = 404;
-        // The API pretty-prints and the installer reads it line by line.
-        response.end(JSON.stringify(body ?? [], null, 2));
+        response.end(JSON.stringify(body ?? []));
       });
       try {
         // An existing completed install isolates release resolution from archive downloads.

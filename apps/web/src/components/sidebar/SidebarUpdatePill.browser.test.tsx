@@ -63,6 +63,7 @@ rs.mock("./useUpdateEverything", () => {
         rows: mocks.rows,
         machines: [],
         restarts: [],
+        uncheckedProvidersNote: null,
       };
     },
   };

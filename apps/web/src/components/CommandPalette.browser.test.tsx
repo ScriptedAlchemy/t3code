@@ -375,4 +375,39 @@ describe("CommandPalette open intents", () => {
       await act(() => useGrants.setState({ local: full }));
     }
   });
+
+  it.each([
+    { name: "opens the typed thread", text: "alpha 7", opens: "/local/alpha-7" },
+    {
+      name: "keeps a mouse choice that still matches",
+      settled: "alpha",
+      text: "alpha 1",
+      hover: /alpha 12/,
+      opens: "/local/alpha-12",
+    },
+  ])("Enter before the rows follow the text $name", async (row) => {
+    const { settled = "", text, hover, opens } = row;
+    setup({ projects: [makeProject("server")], threads: makeSearchableThreads(20) });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: settled });
+    const oldRow = page.getByRole("option", { name: hover ?? /New thread in server/ });
+    await expect.element(oldRow).toBeVisible();
+    const oldRowElement = within(document.body).getByRole("option", {
+      name: hover ?? /New thread in server/,
+    });
+
+    // One task: the browser gets no chance to render the deferred rows between the events.
+    const input = within(document.body).getByRole("combobox") as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setValue.call(input, text);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    if (hover) oldRowElement.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+
+    await expect.element(oldRow).not.toBeAttached();
+    expect(entities.handleNewThread).not.toHaveBeenCalled();
+    await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe(opens));
+  });
 });

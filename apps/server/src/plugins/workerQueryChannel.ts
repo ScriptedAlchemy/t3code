@@ -9,6 +9,8 @@ import {
   FeatureCheckoutFilesQuery,
   FeatureCheckoutGitQuery,
   FeatureCheckoutGitReply,
+  FeatureCheckoutSearchFrame,
+  FeatureCheckoutSearchQuery,
 } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +27,7 @@ import * as Stream from "effect/Stream";
 
 import type { CheckoutByteRead } from "../workspace/WorkspaceFileSystem.ts";
 import * as CheckoutGit from "./FeatureCheckoutGit.ts";
+import { type CheckoutSearchResult, searchFrames } from "./FeatureCheckoutSearch.ts";
 
 type Json = typeof PluginOperationJson.Type;
 
@@ -53,11 +56,17 @@ interface ReadCheckoutBytes {
     query: FeatureCheckoutBytesQuery,
   ) => Effect.Effect<ReadonlyArray<CheckoutByteRead>>;
   readonly verify: Effect.Effect<void, { readonly _tag: string }>;
+  /** Returns only paths the invocation may read. */
+  readonly search?: (
+    query: FeatureCheckoutSearchQuery,
+  ) => Effect.Effect<CheckoutSearchResult, { readonly _tag: string }>;
 }
 
 /** Reads one request may make. A page holds about 500 names, so this covers the largest snapshot. */
 const MAX_HOST_READS = 1_024;
 const MAX_HOST_READ_BYTES = 64 * 1024 * 1024;
+/** Each search reads every object in the index. */
+const MAX_HOST_SEARCHES = 8;
 /** Room for the fields around the names on a page. */
 const PAGE_OVERHEAD_BYTES = 1_024;
 
@@ -68,6 +77,7 @@ const encodeRequest = Schema.encodeSync(
       worktreePath: Schema.NullOr(Schema.String),
       repositoryRoot: Schema.optionalKey(Schema.String),
       checkoutGit: Schema.optionalKey(Schema.Literal(1)),
+      checkoutSearch: Schema.optionalKey(Schema.Literal(1)),
       input: PluginOperationJson,
     }),
   ),
@@ -94,6 +104,14 @@ const encodeBytes = Schema.encodeSync(
     }),
   ),
 );
+const encodeSearch = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Int,
+      read: Schema.Struct({ checkoutSearch: FeatureCheckoutSearchFrame }),
+    }),
+  ),
+);
 const encodeCancel = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Int, cancel: Schema.Literal(true) })),
 );
@@ -113,6 +131,10 @@ const decodeReply = Schema.decodeUnknownSync(
       id: Schema.Int,
       read: Schema.Struct({ checkoutBytes: FeatureCheckoutBytesQuery }),
     }),
+    Schema.Struct({
+      id: Schema.Int,
+      read: Schema.Struct({ checkoutSearch: FeatureCheckoutSearchQuery }),
+    }),
   ]),
   { onExcessProperty: "error" },
 );
@@ -123,9 +145,10 @@ type Pending = {
   /** Bound to this request's checkout. Absent when its worker does not read files. */
   readonly read?: (request: typeof HostRead.Type) => Effect.Effect<string> | undefined;
   readonly readBytes?: (query: FeatureCheckoutBytesQuery) => Stream.Stream<string>;
+  readonly search?: ((query: FeatureCheckoutSearchQuery) => Stream.Stream<string>) | undefined;
   cancelled: boolean;
   reads: number;
-  reading: "page" | "bytes" | undefined;
+  reading: "page" | "stream" | undefined;
   readFiber?: Fiber.Fiber<void>;
 };
 
@@ -182,13 +205,16 @@ export const makeWorkerQueryChannel = ({
             if (pending.cancelled) return;
             if (pending.reading || ++pending.reads > MAX_HOST_READS) return yield* refuse();
             const read = received.read;
-            const isBytes = "checkoutBytes" in read;
-            const page = isBytes ? undefined : pending.read?.(read);
-            const response = isBytes
-              ? pending.readBytes?.(read.checkoutBytes)
-              : page && Stream.fromEffect(page);
+            const streams = "checkoutBytes" in read || "checkoutSearch" in read;
+            const page = streams ? undefined : pending.read?.(read);
+            const response =
+              "checkoutBytes" in read
+                ? pending.readBytes?.(read.checkoutBytes)
+                : "checkoutSearch" in read
+                  ? pending.search?.(read.checkoutSearch)
+                  : page && Stream.fromEffect(page);
             if (!response) return yield* refuse();
-            pending.reading = isBytes ? "bytes" : "page";
+            pending.reading = streams ? "stream" : "page";
             pending.readFiber = yield* Stream.runForEach(response, (line) =>
               pending.cancelled || state.pending !== pending
                 ? Effect.interrupt
@@ -204,7 +230,7 @@ export const makeWorkerQueryChannel = ({
             );
             return;
           }
-          if (pending.reading === "bytes" && !pending.cancelled) return yield* refuse();
+          if (pending.reading === "stream" && !pending.cancelled) return yield* refuse();
           state.pending = undefined;
           state.answered = true;
           Deferred.doneUnsafe(pending.reply, Effect.succeed(received.value));
@@ -255,6 +281,7 @@ export const makeWorkerQueryChannel = ({
           worktreePath,
           ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
           ...(checkoutGit && { checkoutGit: 1 }),
+          ...(readBytes?.search && { checkoutSearch: 1 }),
           input,
         }) + "\n",
       catch: () => new FeatureResourceError({ code: "invalid-input" }),
@@ -318,6 +345,20 @@ export const makeWorkerQueryChannel = ({
             let remainingBytes = MAX_HOST_READ_BYTES;
             const bytesLine = (checkoutBytes: FeatureCheckoutBytesFrame) =>
               encodeBytes({ id, read: { checkoutBytes } }) + "\n";
+            let searches = 0;
+            const searchLine = (checkoutSearch: FeatureCheckoutSearchFrame) =>
+              encodeSearch({ id, read: { checkoutSearch } }) + "\n";
+            const searchLines = (result: CheckoutSearchResult) => {
+              const lines = searchFrames(result, limit - PAGE_OVERHEAD_BYTES).map(searchLine);
+              const sizes = lines.map((line) => encoder.encode(line).byteLength);
+              const total = sizes.reduce((sum, size) => sum + size, 0);
+              if (total > remainingBytes || sizes.some((size) => size > limit)) {
+                return [searchLine({ state: "unavailable" })];
+              }
+              remainingBytes -= total;
+              return [...lines, searchLine({ state: "ready" })];
+            };
+            const search = readBytes?.search;
             current.state.pending = {
               id,
               reply,
@@ -362,6 +403,26 @@ export const makeWorkerQueryChannel = ({
                     ),
                   ),
               }),
+              ...(readBytes &&
+                search && {
+                  search: (query: FeatureCheckoutSearchQuery) =>
+                    Stream.unwrap(
+                      Effect.gen(function* () {
+                        yield* readBytes.verify;
+                        const result =
+                          ++searches > MAX_HOST_SEARCHES
+                            ? undefined
+                            : yield* search(query).pipe(Effect.orElseSucceed(() => undefined));
+                        yield* readBytes.verify;
+                        return result
+                          ? searchLines(result)
+                          : [searchLine({ state: "unavailable" })];
+                      }).pipe(
+                        Effect.orElseSucceed(() => [searchLine({ state: "denied" })]),
+                        Effect.map((lines) => Stream.fromIterable(lines, { chunkSize: 1 })),
+                      ),
+                    ),
+                }),
               ...((readFiles || checkoutGit) && {
                 read: (request: typeof HostRead.Type) => {
                   const pageLimit = Math.max(0, limit - PAGE_OVERHEAD_BYTES);

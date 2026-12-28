@@ -1,3 +1,4 @@
+export { setBackgroundUse } from "./backgroundUse.ts";
 export * from "./catalog.ts";
 export { makeLanDiscoveryVerifier, verifyLoopbackDiscoveryProof } from "./lanDiscoveryProof.ts";
 export * from "./diagnosis.ts";

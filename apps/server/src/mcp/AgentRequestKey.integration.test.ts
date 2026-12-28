@@ -48,6 +48,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as AgentRequest from "../persistence/AgentRequest.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as AgentRequests from "./AgentRequests.ts";
+import * as LaunchNotices from "./LaunchNotices.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
@@ -192,6 +193,14 @@ const seedWorktreeProject = Effect.fn("seedWorktreeProject")(function* (repo: st
     },
   });
 });
+/** Launch notices that send through `threads`. */
+const noticesThrough = (threads: ThreadManagement.ThreadManagementService["Service"]) =>
+  Layer.build(
+    Layer.fresh(LaunchNotices.layer).pipe(
+      Layer.provide(Layer.succeed(ThreadManagement.ThreadManagementService, threads)),
+    ),
+  );
+
 /** A T3 thread's agent, as `McpSessionRegistry.issue` scopes each of its provider sessions. */
 const threadAgent = (providerSessionId: string): McpInvocationContext.McpInvocationScope => ({
   ...scopeBase,
@@ -1567,12 +1576,13 @@ describe("a request key for delegated work and links", () => {
               )
             : threads.dispatch(command),
       });
+      const notices = yield* noticesThrough(wrapped);
       const launch = () =>
         call(
           "t3_thread_launch",
           { message: "Work", notifyOnCompletion: true, clientRequestId: "notice" },
           threadAgent("session-1"),
-        ).pipe(Effect.provideService(ThreadManagement.ThreadManagementService, wrapped));
+        ).pipe(Effect.provide(notices));
       const first = yield* launch();
       accepted(first);
       const launchedId = ThreadId.make(first.value.threadId as string);
@@ -1610,10 +1620,10 @@ describe("a request key for delegated work and links", () => {
       assert.isTrue(
         Option.isSome(yield* Queue.take(dispatched).pipe(Effect.timeoutOption("1 second"))),
       );
-      const notices = (yield* textsOf(callerId)).filter((text) =>
+      const sent = (yield* textsOf(callerId)).filter((text) =>
         text.startsWith("The thread you launched"),
       );
-      assert.lengthOf(notices, 1);
+      assert.lengthOf(sent, 1);
     }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -1626,17 +1636,18 @@ describe("a request key for delegated work and links", () => {
       Effect.gen(function* () {
         const { call, orchestrator, textsOf } = yield* setup();
         const threads = yield* ThreadManagement.ThreadManagementService;
-        const notices = yield* Queue.unbounded<string>();
+        const attempted = yield* Queue.unbounded<string>();
         const wrapped = ThreadManagement.ThreadManagementService.of({
           ...threads,
           dispatch: (command) =>
             command.type === "message.dispatch" &&
             command.commandId.startsWith("server:launch-notice:")
-              ? Queue.offer(notices, command.commandId).pipe(
+              ? Queue.offer(attempted, command.commandId).pipe(
                   Effect.andThen(threads.dispatch(command)),
                 )
               : threads.dispatch(command),
         });
+        const notices = yield* noticesThrough(wrapped);
         const launch = () =>
           call(
             "t3_thread_launch",
@@ -1646,7 +1657,7 @@ describe("a request key for delegated work and links", () => {
               ...(notify === undefined ? {} : { notifyOnCompletion: notify }),
             },
             threadAgent("session-1"),
-          ).pipe(Effect.provideService(ThreadManagement.ThreadManagementService, wrapped));
+          ).pipe(Effect.provide(notices));
         const first = yield* launch();
         accepted(first);
         const launchedId = ThreadId.make(first.value.threadId as string);
@@ -1670,7 +1681,7 @@ describe("a request key for delegated work and links", () => {
         });
         replayed(yield* launch());
         assert.isTrue(
-          Option.isNone(yield* Queue.take(notices).pipe(Effect.timeoutOption("1 second"))),
+          Option.isNone(yield* Queue.take(attempted).pipe(Effect.timeoutOption("1 second"))),
         );
         const sent = (yield* textsOf(callerId)).filter((text) =>
           text.startsWith("The thread you launched"),

@@ -26,12 +26,18 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  pendingWorktreeSetupStage,
+  WORKTREE_SETUP_STAGE_ORDER,
+  type WorktreeSetupSnapshot,
+} from "@t3tools/contracts/worktreeSetup";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -46,6 +52,11 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
+import {
+  HTML_RENDER_SELECTION_SCRIPT,
+  injectHtmlRenderBootstrap,
+} from "@t3tools/shared/htmlRender";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -128,7 +139,7 @@ import {
 import { closeDraftTabs, openDraftTab } from "../../test/draftTab";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
-import { act, render, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
 import { within } from "@testing-library/dom";
 
@@ -340,6 +351,116 @@ it("a first New worktree send reaches launch while Git status is pending", async
   launch.release();
   await expect.element(projectCheck).not.toBeAttached();
   await expect.element(editor).toHaveText("Start without waiting for status");
+});
+
+/** A New worktree thread the server accepted and listed, whose setup still runs. */
+async function renderAcceptedWorktreeThread(
+  name: string,
+  message: Partial<OrchestrationV2ConversationMessage> = {},
+) {
+  await using stack = new AsyncDisposableStack();
+  stack.use(await resizeWindow(1400, 900));
+  const threadId = ThreadId.make(`thread-${name}`);
+  const history = threadWithHistory(threadId, 1);
+  const run = {
+    ...history.runs[0]!,
+    status: "preparing" as const,
+    startedAt: null,
+    completedAt: null,
+  };
+  const at = run.requestedAt;
+  const thread: FakeThread = {
+    ...history,
+    runs: [run],
+    items: history.items.slice(0, 1),
+    messages: [
+      {
+        id: run.userMessageId,
+        threadId,
+        runId: run.id,
+        nodeId: null,
+        role: "user",
+        text: "Original prompt",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: at,
+        updatedAt: at,
+        ...message,
+      },
+    ],
+  };
+  stack.use(installFakeEnvironment([thread]));
+  const startedAt = DateTime.formatIso(at);
+  const setup: WorktreeSetupSnapshot = {
+    threadId,
+    phase: "running",
+    startedAt,
+    endedAt: null,
+    branch: null,
+    baseRef: "main",
+    worktreePath: null,
+    setupScript: null,
+    stages: WORKTREE_SETUP_STAGE_ORDER.map(pendingWorktreeSetupStage),
+    error: null,
+    sequence: 1,
+    attemptId: "attempt-1",
+  };
+  stack.use(
+    answerRpc(WS_METHODS.subscribeWorktreeSetup, () =>
+      Stream.make(setup).pipe(Stream.concat(Stream.never)),
+    ),
+  );
+  const cancels: unknown[] = [];
+  const cancelAnswer = Promise.withResolvers<{ readonly cancelled: boolean }>();
+  stack.use(
+    answerRpc(WS_METHODS.worktreeSetupCancel, (input) => {
+      cancels.push(input);
+      return Effect.promise(() => cancelAnswer.promise);
+    }),
+  );
+  const app = stack.use(await openApp(`/${ENVIRONMENT_ID}/${threadId}`));
+  const workLocally = page.getByRole("button", { name: "Work locally", exact: true });
+  await expect.element(workLocally).toBeVisible();
+  const owned = stack.move();
+  return {
+    app,
+    cancels,
+    cancelAnswer,
+    thread,
+    workLocally,
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
+  };
+}
+
+it("Work locally sends an accepted thread's first message again once, in the project checkout", async () => {
+  await using setup = await renderAcceptedWorktreeThread("work-locally");
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  using _launch = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    (input: OrchestrationV2ThreadLaunchInput) => {
+      launches.push(input);
+      publishFakeThreads([setup.thread, threadWithHistory(input.threadId!, 1)]);
+      return Effect.succeed({ threadId: input.threadId });
+    },
+  );
+  await setup.workLocally.dblclick();
+  await rs.waitFor(() => expect(setup.cancels).toHaveLength(1));
+  expect(launches).toEqual([]);
+  setup.cancelAnswer.resolve({ cancelled: true });
+  await rs.waitFor(() =>
+    expect(setup.app.router.state.location.pathname).toBe(
+      `/${ENVIRONMENT_ID}/${launches[0]?.threadId}`,
+    ),
+  );
+  expect(setup.cancels).toHaveLength(1);
+  expect(launches).toHaveLength(1);
+  expect(launches[0]).toMatchObject({
+    workspaceStrategy: { type: "root" },
+    initialMessage: { text: "Original prompt" },
+  });
+  expect(launches[0]!.threadId).not.toBe(setup.thread.id);
 });
 
 it("reports a first send that stopped because the user left, and keeps the draft", async () => {
@@ -4491,6 +4612,37 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   expect(messages()).toEqual([sent]);
 });
 
+it("the context meter drops Claude's limit when Codex is picked, before any message is sent", async () => {
+  const thread = coldClaudeThread("thread-context-meter");
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [CLAUDE_PROVIDER, CODEX_PROVIDER],
+  });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, () =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      threadDetailsItems: { context: true },
+    }),
+  );
+  const toggleDetails = page.getByRole("button", { name: "Toggle thread details panel" });
+  await toggleDetails.click();
+  const claudeContext = page.getByText("250k / 1m", { exact: true });
+  await expect.element(claudeContext).toBeVisible();
+
+  await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
+  await typeKeys(page.getByPlaceholder("Search models..."), "GPT-5.4");
+  await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
+  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+  // Using the picker dismissed the details popover.
+  await pressKeys("{Escape}");
+  await expect.element(toggleDetails).toHaveAttribute("aria-pressed", "false");
+  await toggleDetails.click();
+  await expect.element(page.getByText("Local checkout", { exact: true })).toBeVisible();
+  await expect.element(claudeContext).not.toBeAttached();
+});
+
 async function openBootstrapThread(codex: Record<string, unknown>) {
   const thread = { ...threadWithHistory("thread-bootstrap", 0), title: "New thread" };
   await using stack = new AsyncDisposableStack();
@@ -4655,4 +4807,120 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
   );
   await expect.element(search).not.toBeAttached();
+});
+
+it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("cite-preview", 1);
+  const reply = thread.items[1]!;
+  const html =
+    injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;font:20px sans-serif"><span>Revenue</span><script>
+    parent.postMessage({ loaded: true }, "*");
+    addEventListener("message", ({ data }) => {
+      if (data.params?.shortcuts?.some(({ key }) => key === "u")) parent.postMessage({ canCite: true }, "*");
+    });
+  </script></body></html>`);
+  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({
+      // The open comment swallows the query the app adds to the URL.
+      relativeUrl: `data:text/html,${encodeURIComponent(`${html}${HTML_RENDER_SELECTION_SCRIPT}<!--`)}`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    }),
+  );
+  using _environment = installFakeEnvironment(
+    [
+      {
+        ...thread,
+        items: [
+          thread.items[0]!,
+          {
+            id: TurnItemId.make("cite-preview-render"),
+            threadId: thread.id,
+            runId: reply.runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: reply.startedAt,
+            completedAt: reply.completedAt,
+            updatedAt: reply.updatedAt,
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__html_render",
+            input: { title: "Chart", height: 200 },
+            output: {
+              structuredContent: {
+                htmlRender: { attachmentId: "cite-preview.html", title: "Chart", height: 200 },
+              },
+              content: [],
+            },
+          },
+          { ...reply, ordinal: 2 },
+        ],
+      },
+    ],
+    {
+      keybindings: [
+        ...DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          command: "chat.citeSelection",
+          shortcut: {
+            key: "u",
+            ctrlKey: true,
+            shiftKey: true,
+            altKey: false,
+            metaKey: false,
+            modKey: false,
+          },
+        },
+      ],
+    },
+  );
+  let loaded = false;
+  let canCite = false;
+  const listener = new AbortController();
+  using _listener = { [Symbol.dispose]: () => listener.abort() };
+  window.addEventListener(
+    "message",
+    ({ data }) => {
+      loaded ||= data?.loaded === true;
+      canCite ||= data?.canCite === true;
+    },
+    { signal: listener.signal },
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const chart = page.getByTitle("Chart");
+  await expect.element(chart).toBeAttached();
+  // The frame loads lazily, once it is on screen.
+  within(document.body).getByTitle("Chart").scrollIntoView();
+  await rs.waitFor(() => expect(loaded).toBe(true));
+  await page.getByText("ran the tests").click();
+  await chart.dblclick({ position: { x: 20, y: 10 } });
+  await expect
+    .element(page.getByRole("button", { name: "Cite selection in composer" }))
+    .toBeVisible();
+  await rs.waitFor(() => expect(canCite).toBe(true));
+
+  const windowFocused = new Promise((resolve) =>
+    window.addEventListener("focus", resolve, { once: true }),
+  );
+  const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
+  {
+    using _timers = fakeTimers();
+    await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await windowFocused;
+    // ChatView refocuses the composer two frames after window focus.
+    await act(() => {
+      rs.advanceTimersToNextFrame();
+      rs.advanceTimersToNextFrame();
+    });
+    await commands.sendCdp("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+  }
+
+  await expect.element(page.getByTestId("composer-editor")).toHaveText("Revenue");
+  // regression: #67468
+  await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });

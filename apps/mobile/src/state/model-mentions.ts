@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { composerModelMentionSources } from "@t3tools/client-runtime/composer-model-mentions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -41,9 +41,7 @@ const modelMentionsAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 export function useModelMentions(environmentId: EnvironmentId | undefined, markdown: string) {
-  const sources = [
-    ...new Set(collectComposerModelMentions(markdown).map((mention) => mention.source)),
-  ].sort();
+  const sources = composerModelMentionSources(markdown);
   return useAtomValue(
     environmentId && sources.length
       ? modelMentionsAtom(environmentId)(JSON.stringify(sources))

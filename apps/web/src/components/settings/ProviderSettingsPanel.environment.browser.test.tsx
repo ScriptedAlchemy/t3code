@@ -179,6 +179,7 @@ rs.mock(import("./UsageProviderSettings"), () => ({
 rs.mock(import("../ProviderUpdatesAction"), () => ({
   ...rs.requireActual<typeof import("../ProviderUpdatesAction")>("../ProviderUpdatesAction"),
   ProviderUpdatesAction: (() => null) as never,
+  UncheckedProvidersNote: (() => null) as never,
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";

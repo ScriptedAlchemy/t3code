@@ -25,11 +25,11 @@ About 80 conflicts is a reviewable step. Merge one step before starting the next
 ## Merge
 
 1. Branch from `origin/main`, then run `git merge --no-commit --no-ff <commit>`.
-2. Run `node scripts/merge-upstream-tests.ts --apply`. It converts upstream's Vitest changes to Rstest and lists what needs a person.
+2. Run `node scripts/merge-upstream-tests.ts --apply`. It converts upstream's Vitest changes to Rstest, including calls that merged cleanly into converted files, and lists what needs a person. After fixing the listed lines in a file, run `node scripts/convert-upstream-test.ts <file>` to print it with the rest converted.
 3. Run `node scripts/merge-upstream-translations.ts`, then `vp run i18n:generate` in each app that had conflicts. The script keeps keys from both sides and `generate` removes the unused ones.
 4. Resolve the rest with `git checkout --conflict=diff3 -- <file>`. Compare each side with the base and keep both intents. When the fork moved the code, port upstream's change to its new home.
 5. Renumber migrations as described below.
-6. Install dependencies, then type check. Cleanly merged tests that use old Vitest APIs only show up here.
+6. Install dependencies, then type check. This also finds Vitest calls the script cannot trace, such as `.element()` on a locator a helper returns.
 7. Run every test file the merge changed, and rerun failures alone before calling them load. A package without its own `rstack.config.ts` needs `-c ../../rstack.config.ts`, or its tests miss their setup files. Some conflicts compile: in the first step, a rule for confirming steers and a lazy import failed only in tests.
 
 Land the pull request with a merge commit. Squashing or rebasing drops upstream's commits from the history, and the next step then repeats every conflict.

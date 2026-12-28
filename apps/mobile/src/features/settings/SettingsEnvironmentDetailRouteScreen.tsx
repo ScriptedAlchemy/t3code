@@ -1,3 +1,4 @@
+import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -36,6 +37,7 @@ import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow
 import { LinkedEnvironmentsSection } from "../connection/LinkedEnvironmentsSection";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
+import { SharedThreadsSection } from "./SharedThreadsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -270,6 +272,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
               />
             </SettingsSection>
+            {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
             {connected ? (
               <LinkedEnvironmentsSection
                 environmentId={environmentId}
@@ -323,9 +326,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 <SettingsSection title="T3 Code">
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">
-                      <T>
-                        Version <Var>{version}</Var>
-                      </T>
+                      {connected ? (
+                        <T>
+                          Version <Var>{version}</Var>
+                        </T>
+                      ) : (
+                        gt`Last known host version ${{ version: config.environment.serverVersion }}`
+                      )}
                     </Text>
                     {managedPolicy ? (
                       <Text className="text-sm text-foreground-muted">
@@ -445,7 +452,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </Text>
                           </View>
                           <Text className="text-sm text-foreground-muted">
-                            {provider.versionAdvisory?.latestVersion
+                            {provider.versionAdvisory?.latestVersion &&
+                            !providerUpdateCheckFailed(
+                              provider.versionAdvisory,
+                              provider.compatibilityAdvisory,
+                            )
                               ? gt`${{
                                   version: provider.installed
                                     ? (provider.version ?? gt`Version unknown`)
@@ -478,6 +489,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                                   failed: gt`Update failed`,
                                   unchanged: gt`Update unchanged`,
                                 }[provider.updateState.status]}
+                            </Text>
+                          ) : null}
+                          {providerUpdateCheckFailed(
+                            provider.versionAdvisory,
+                            provider.compatibilityAdvisory,
+                          ) ? (
+                            <Text className="text-sm text-foreground-muted">
+                              {gt`Could not check for updates`}
                             </Text>
                           ) : null}
                           {provider.compatibilityAdvisory?.message ? (

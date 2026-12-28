@@ -5,6 +5,7 @@ import {
   pluginHostSurface,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
+  pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenReading,
   type PluginScreen,
@@ -23,8 +24,8 @@ import type {
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { Keyboard } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Keyboard, TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -114,13 +115,34 @@ function ScreenBody(props: {
         }),
   );
   // The last answer stays up while the next one loads.
-  const [answer, setAnswer] = useState<PluginScreenAnswer | null>(null);
+  const [answer, setAnswer] = useState<
+    (PluginScreenAnswer & { readonly asksForCorrection: boolean }) | null
+  >(null);
   if (query.data && query.data !== answer?.view) {
-    setAnswer({ view: query.data, parameters, locale });
+    setAnswer({
+      view: query.data,
+      parameters,
+      locale,
+      asksForCorrection:
+        answer !== null && pluginScreenAsksForCorrection(answer.view, inputs, query.data),
+    });
     // While it reads on, the user can already type the next search.
     if (answer?.view.continues === undefined) setInputs({});
   }
+  const submittedField = useRef<ReturnType<typeof TextInput.State.currentlyFocusedInput>>(null);
+  const asksForCorrection = answer?.asksForCorrection === true;
+  // An answer equal to the last one keeps its data, so only the settled response tells it arrived.
+  const settled = query.successResult;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Native focus returns to the submitted field once the answer that asks to correct it is on screen.
+  useEffect(() => {
+    if (settled === null) return;
+    const field = submittedField.current;
+    submittedField.current = null;
+    if (asksForCorrection && navigation.isFocused() && !TextInput.State.currentlyFocusedInput())
+      field?.focus();
+  }, [settled, asksForCorrection, navigation]);
   const submit = (shown: PluginScreenView, fixed: PluginScreenParameters | undefined) => {
+    submittedField.current = TextInput.State.currentlyFocusedInput();
     Keyboard.dismiss();
     const next = submittedScreenParameters(shown, inputs, fixed);
     if (JSON.stringify(next) !== JSON.stringify(parameters)) setParameters(next);

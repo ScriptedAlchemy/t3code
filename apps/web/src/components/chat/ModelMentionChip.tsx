@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import { modelMentionSlugCandidates } from "@t3tools/client-runtime/composer-model-mentions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
@@ -13,6 +14,8 @@ import { ProviderInstanceIcon, providerLogoColor } from "./ProviderInstanceIcon"
 import { getDisplayModelName, getProviderRowLabel } from "./providerIconUtils";
 
 interface ModelMentionPresentation {
+  /** The known model the mention names, which may leave a closing quote or `’s` of it as text. */
+  readonly slug: string;
   readonly label: string;
   readonly providerLabel: string;
   readonly driverKind: ProviderDriverKind;
@@ -23,6 +26,7 @@ interface ModelMentionPresentation {
 
 function presentationsEqual(left: ModelMentionPresentation, right: ModelMentionPresentation) {
   return (
+    left.slug === right.slug &&
     left.label === right.label &&
     left.providerLabel === right.providerLabel &&
     left.driverKind === right.driverKind &&
@@ -39,13 +43,17 @@ const modelMentionPresentationAtom = Atom.family((key: string) =>
     if (!environmentId) return null;
     const config = get(serverEnvironment.configValueAtom(environmentId as EnvironmentId));
     const provider = config?.providers.find((candidate) => candidate.instanceId === instanceId);
-    const option = provider?.models.find((candidate) => candidate.slug === model);
+    const slugs = modelMentionSlugCandidates(model);
+    const option = slugs
+      .map((slug) => provider?.models.find((candidate) => candidate.slug === slug))
+      .find((candidate) => candidate !== undefined);
     if (!config || !provider || !option) return null;
     const entry = applyProviderInstanceBranding(
       deriveProviderInstanceEntry(provider),
       config.settings,
     );
     const next: ModelMentionPresentation = {
+      slug: option.slug,
       label: getDisplayModelName(option),
       providerLabel: getProviderRowLabel(entry.displayName, option.subProvider),
       driverKind: entry.driverKind,
@@ -93,7 +101,9 @@ export function ModelMentionChip(props: {
     ),
   );
   if (!presentation) return props.source;
-  return (
+  const tail = props.model.slice(presentation.slug.length);
+  const source = props.source.slice(0, props.source.length - tail.length);
+  const chip = (
     <ContextChipPopover
       kind="neutral"
       accent={(() => {
@@ -112,13 +122,21 @@ export function ModelMentionChip(props: {
       }
       label={presentation.label}
       accessibleLabel={gt`Model ${{ label: presentation.label }}`}
-      copyMarkdown={props.source}
+      copyMarkdown={source}
     >
       <div className="space-y-1 p-2 text-sm">
         <p className="font-medium">{presentation.label}</p>
         <p className="text-muted-foreground">{presentation.providerLabel}</p>
-        <p className="font-mono text-xs text-muted-foreground">{props.source}</p>
+        <p className="font-mono text-xs text-muted-foreground">{source}</p>
       </div>
     </ContextChipPopover>
+  );
+  return tail ? (
+    <>
+      {chip}
+      {tail}
+    </>
+  ) : (
+    chip
   );
 }

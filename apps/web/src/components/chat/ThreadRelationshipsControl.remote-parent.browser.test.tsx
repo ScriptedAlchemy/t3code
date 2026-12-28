@@ -46,7 +46,7 @@ rs.mock(import("../../state/orchestration"), () => {
 });
 rs.mock(import("../../state/entities"), () => ({
   ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
-  useThreadProjection: () => null,
+  useThreadOutline: () => null,
   useThreadRelationshipShells: () => [child],
   // The parent is absent from this client's shell, as for a parent never loaded here.
   useQuietThreadShell: () => null,

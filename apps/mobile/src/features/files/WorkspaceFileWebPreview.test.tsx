@@ -44,7 +44,10 @@ rs.mock("../../components/ui/AppText", () => ({
 rs.mock("../../components/ui/LoadingStrip", () => ({ LoadingStrip: () => null }));
 rs.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
 rs.mock("../../components/PdfPreview", () => ({ PdfPreview: () => null }));
-rs.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 }));
+rs.mock("../../components/ui/useBarInset", () => ({
+  useContentTopInset: () => 0,
+  useUnadjustedBottomInset: () => 0,
+}));
 rs.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 rs.mock("../../lib/attachmentDownload", () => ({ downloadAttachmentForPreview: rs.fn() }));
 rs.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: () => null }));

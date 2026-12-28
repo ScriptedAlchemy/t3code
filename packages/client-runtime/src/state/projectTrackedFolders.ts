@@ -1,5 +1,6 @@
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { WorkspaceScannedFolder } from "@t3tools/contracts/workspaceFolders";
+import { normalizeFileMetadataPath } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 
 /** Why plugins cannot read one of a project's folders, and how to repair it. */
@@ -15,10 +16,11 @@ export function suggestedTrackedFolders(
   tracked: ReadonlyArray<ProjectTrackedFolder>,
   scanned: ReadonlyArray<WorkspaceScannedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> {
-  const seen = new Set(tracked.map((folder) => folder.path));
+  const seen = new Set(tracked.map((folder) => normalizeFileMetadataPath(folder.path)));
   return scanned.flatMap((folder) => {
-    if (folder.source !== "code-workspace" || seen.has(folder.path)) return [];
-    seen.add(folder.path);
+    const key = normalizeFileMetadataPath(folder.path);
+    if (folder.source !== "code-workspace" || seen.has(key)) return [];
+    seen.add(key);
     // The project schema caps a name's length.
     return [{ path: folder.path, name: folder.name.slice(0, 128).trim() || folder.path }];
   });
@@ -32,11 +34,12 @@ export function appendTrackedFolders(
   tracked: ReadonlyArray<ProjectTrackedFolder>,
   added: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> | null {
-  const seen = new Set(tracked.map((folder) => folder.path));
+  const seen = new Set(tracked.map((folder) => normalizeFileMetadataPath(folder.path)));
   const next = [...tracked];
   for (const folder of added) {
-    if (seen.has(folder.path)) continue;
-    seen.add(folder.path);
+    const key = normalizeFileMetadataPath(folder.path);
+    if (seen.has(key)) continue;
+    seen.add(key);
     next.push(folder);
   }
   return next.length > PROJECT_TRACKED_FOLDERS_MAX ? null : next;
