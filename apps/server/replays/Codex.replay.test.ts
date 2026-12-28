@@ -211,7 +211,7 @@ describe("Codex replay fixtures", () => {
     { order: ["root", "relay", "writer"], withdraws: true },
     { order: ["root", "relay", "writer"], withdraws: false },
   ] as const)(
-    "Stop cancels a nested approval once the turn that asked ends ($order, withdraws: $withdraws)",
+    "Stop cancels each subagent approval once the turn that asked ends ($order, withdraws: $withdraws)",
     ({ order, withdraws }) =>
       Effect.gen(function* () {
         const fixture = findReplayFixture("subagent_v2_nested_approval")!;
@@ -230,7 +230,8 @@ describe("Codex replay fixtures", () => {
           harness: CodexOrchestratorReplayHarness,
           materializeWorkspace: (transcript, workspace) =>
             Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
-          // The recording answers the approval, so the frames after Stop are written by hand.
+          // The recording answers its one approval, so the direct child's approval and the
+          // frames after Stop are written by hand.
           transformTranscript: (transcript) => {
             const asked = transcript.entries.findIndex(
               (entry) =>
@@ -251,7 +252,18 @@ describe("Codex replay fixtures", () => {
             return {
               ...transcript,
               entries: [
-                ...recorded,
+                ...recorded.slice(0, asked),
+                inbound("item/commandExecution/requestApproval", {
+                  method: "item/commandExecution/requestApproval",
+                  id: 1,
+                  params: {
+                    ...turns.relay,
+                    itemId: "relay-command",
+                    startedAtMs: 1790374269295,
+                    command: "pwd",
+                  },
+                }),
+                ...recorded.slice(asked),
                 ...[turns.root, turns.relay, turns.writer].flatMap((params, index) => [
                   {
                     type: "expect_outbound" as const,
@@ -263,11 +275,11 @@ describe("Codex replay fixtures", () => {
                 ...order.flatMap((name) => {
                   const { threadId, turnId } = turns[name];
                   return [
-                    ...(name === "writer" && withdraws
+                    ...(name !== "root" && withdraws
                       ? [
                           inbound("serverRequest/resolved", {
                             method: "serverRequest/resolved",
-                            params: { threadId, requestId: 0 },
+                            params: { threadId, requestId: name === "writer" ? 0 : 1 },
                           }),
                         ]
                       : []),
@@ -294,31 +306,38 @@ describe("Codex replay fixtures", () => {
           },
         });
         const projection = projectionFor(result, fixture.name);
-        const request = projection.runtimeRequests[0]!;
         assert.equal(projection.runs[0]?.status, "interrupted");
-        assert.equal(request.status, "cancelled");
-        assert.isUndefined(request.decision);
-        assert.equal(
-          projection.nodes.find((node) => node.id === request.nodeId)?.status,
-          "cancelled",
-        );
-        assert.equal(
-          projection.turnItems.find((item) => item.type === "approval_request")?.status,
-          "cancelled",
-        );
-        // Only the asking turn's end settles it: the root and the direct child may end first.
-        const settled = result.domainEvents.findIndex(
-          (event) =>
-            event.type === "runtime-request.updated" && event.payload.status === "cancelled",
-        );
-        const endedBefore = result.domainEvents
-          .slice(0, settled)
-          .flatMap((event) =>
-            event.type === "provider-turn.updated" && event.payload.status === "interrupted"
-              ? [event.payload.id]
-              : [],
+        assert.lengthOf(projection.runtimeRequests, 2);
+        for (const request of projection.runtimeRequests) {
+          assert.equal(request.status, "cancelled");
+          assert.isUndefined(request.decision);
+          assert.equal(
+            projection.nodes.find((node) => node.id === request.nodeId)?.status,
+            "cancelled",
           );
-        assert.equal(new Set(endedBefore).size, order.indexOf("writer"));
+          assert.equal(
+            projection.turnItems.find(
+              (item) => item.type === "approval_request" && item.requestId === request.id,
+            )?.status,
+            "cancelled",
+          );
+          // Only the asking turn's end settles it, whichever other turns end first.
+          const settled = result.domainEvents.findIndex(
+            (event) =>
+              event.type === "runtime-request.updated" &&
+              event.payload.id === request.id &&
+              event.payload.status === "cancelled",
+          );
+          const endedBefore = result.domainEvents
+            .slice(0, settled)
+            .flatMap((event) =>
+              event.type === "provider-turn.updated" && event.payload.status === "interrupted"
+                ? [event.payload.id]
+                : [],
+            );
+          const asker = request.nativeRequestRef?.nativeId === "relay-command" ? "relay" : "writer";
+          assert.equal(new Set(endedBefore).size, order.indexOf(asker));
+        }
       }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
 });

@@ -943,6 +943,24 @@ export const layer: Layer.Layer<
                   payload: input.event.runtimeRequest,
                   nodeId: input.event.runtimeRequest.nodeId,
                 }),
+                ...(input.event.cancelled === undefined
+                  ? []
+                  : [
+                      yield* makeDomainEvent(input, {
+                        type: "node.updated",
+                        threadId: input.event.cancelled.node.threadId,
+                        runId: input.event.cancelled.node.runId,
+                        nodeId: input.event.cancelled.node.id,
+                        payload: input.event.cancelled.node,
+                      }),
+                      yield* makeDomainEvent(input, {
+                        type: "turn-item.updated",
+                        threadId: input.event.cancelled.turnItem.threadId,
+                        runId: input.event.cancelled.turnItem.runId,
+                        nodeId: input.event.cancelled.turnItem.nodeId,
+                        payload: input.event.cancelled.turnItem,
+                      }),
+                    ]),
               ];
             case "plan.updated": {
               const occurredAt = yield* DateTime.now;
@@ -1145,7 +1163,8 @@ export const layer: Layer.Layer<
               input.event.type === "turn.terminal" ||
               input.event.type === "provider_turn.updated" ||
               (input.event.type === "runtime_request.updated" &&
-                input.event.runtimeRequest.kind === "user_input");
+                (input.event.runtimeRequest.kind === "user_input" ||
+                  input.event.cancelled !== undefined));
             const mapWriteError = (cause: unknown) =>
               new ProviderEventPublishError({
                 providerSessionId: input.providerSessionId,

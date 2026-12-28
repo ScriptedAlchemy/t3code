@@ -8792,20 +8792,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     status: "cancelled",
                     resolvedAt: input.completedAt,
                   },
-                });
-                yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver: CODEX_PROVIDER,
-                  node: { ...approval.node, status: "cancelled", completedAt: input.completedAt },
-                });
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver: CODEX_PROVIDER,
-                  turnItem: {
-                    ...approval.turnItem,
-                    status: "cancelled",
-                    completedAt: input.completedAt,
-                    updatedAt: input.completedAt,
+                  cancelled: {
+                    node: { ...approval.node, status: "cancelled", completedAt: input.completedAt },
+                    turnItem: {
+                      ...approval.turnItem,
+                      status: "cancelled",
+                      completedAt: input.completedAt,
+                      updatedAt: input.completedAt,
+                    },
                   },
                 });
               }
