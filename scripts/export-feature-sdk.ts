@@ -3,7 +3,6 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -12,7 +11,7 @@ import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as esbuild from "esbuild";
 
-import { inspectSdkTree } from "./lib/feature-sdk-tree.ts";
+import { inspectSdkTree, sdkBuildTarget } from "./lib/feature-sdk-tree.ts";
 
 const dependencies = Schema.optionalKey(Schema.Record(Schema.String, Schema.String));
 const manifest = Schema.fromJsonString(
@@ -49,6 +48,11 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.realPath(yield* path.fromFileUrl(new URL("../", import.meta.url)));
+  const target = yield* sdkBuildTarget;
+  if (target.platform === "linux" && !target.libc)
+    return yield* new ExportError({
+      message: `Feature SDK requires glibc or musl. Build machine reports linux-${target.arch}-unknown.`,
+    });
   const destination = path.resolve(output);
   if (yield* present(destination))
     return yield* new ExportError({ message: "Choose a new SDK directory." });
@@ -215,6 +219,16 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
       }),
     catch: (error) => new ExportError({ message: String(error) }),
   });
+  yield* Effect.tryPromise({
+    try: () =>
+      esbuild.build({
+        entryPoints: [path.join(root, "scripts/lib/feature-sdk-target.ts")],
+        platform: "node",
+        format: "esm",
+        outfile: path.join(stage, "feature-sdk-target.mjs"),
+      }),
+    catch: (error) => new ExportError({ message: String(error) }),
+  });
   yield* fs.copyFile(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
   yield* fs.makeDirectory(path.join(stage, "scripts/feature-types"), { recursive: true });
   yield* fs.copyFile(
@@ -226,8 +240,7 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
     path.join(stage, "feature-sdk.json"),
     yield* encodeDescriptor({
       format: 1,
-      platform: yield* HostProcess.Platform,
-      arch: yield* HostProcess.Architecture,
+      ...target,
       ...featureHostCompatibility,
     }),
   );
@@ -235,12 +248,13 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
   if (yield* present(destination))
     return yield* new ExportError({ message: "Choose a new SDK directory." });
   yield* fs.rename(stage, destination);
+  return target;
 }, Effect.scoped);
 
 const command = Command.make(
   "export-feature-sdk",
   { output: Argument.String("output") },
-  ({ output }) => exportFeatureSdk(output),
+  ({ output }) => exportFeatureSdk(output).pipe(Effect.asVoid),
 );
 if (import.meta.main) {
   Command.run(command, { version: "1.0.0" }).pipe(

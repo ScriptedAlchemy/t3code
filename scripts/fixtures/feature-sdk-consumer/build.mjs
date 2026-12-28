@@ -2,13 +2,20 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { createRslib } from "@rslib/core";
-import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
-import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-
-import { consumerConfig } from "./rslib.config.mjs";
-
 const [sdk, platform, architecture] = process.argv.slice(2);
+const { currentFeatureSdkTarget, featureSdkTargetProblem } = await import(
+  NodeURL.pathToFileURL(NodePath.join(sdk, "feature-sdk-target.mjs"))
+);
+const descriptor = JSON.parse(
+  await NodeFSP.readFile(NodePath.join(sdk, "feature-sdk.json"), "utf8"),
+);
+const problem = featureSdkTargetProblem(descriptor, currentFeatureSdkTarget(process));
+if (problem) throw new Error(problem);
+
+const { createRslib } = await import("@rslib/core");
+const { featureResourceDirectory } = await import("@t3tools/plugin-api/feature-resources");
+const { featureHostCompatibility } = await import("@t3tools/plugin-api/feature-sharing");
+const { consumerConfig } = await import("./rslib.config.mjs");
 const cwd = import.meta.dirname;
 for (const target of ["node", "web"]) {
   await (await createRslib({ cwd, config: consumerConfig(target) })).build();

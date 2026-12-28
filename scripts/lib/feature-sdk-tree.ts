@@ -1,7 +1,17 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+
+import { currentFeatureSdkTarget } from "./feature-sdk-target.ts";
+
+export const sdkBuildTarget = Effect.gen(function* () {
+  return currentFeatureSdkTarget({
+    platform: yield* HostProcess.Platform,
+    arch: yield* HostProcess.Architecture,
+  });
+});
 
 class SdkTreeError extends Schema.TaggedError<SdkTreeError>()("SdkTreeError", {
   message: Schema.String,
