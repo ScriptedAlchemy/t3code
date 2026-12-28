@@ -4,7 +4,6 @@ import * as NodeCrypto from "node:crypto";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -18,12 +17,14 @@ import * as Command from "effect/cli/Command";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { inspectSdkTree } from "./lib/feature-sdk-tree.ts";
+import { featureSdkPackageName, featureSdkTargetProblem } from "./lib/feature-sdk-target.ts";
+import { inspectSdkTree, sdkBuildTarget } from "./lib/feature-sdk-tree.ts";
 
 const PackageManifest = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.NonEmptyString,
     version: Schema.NonEmptyString,
+    libc: Schema.optionalKey(Schema.Array(Schema.String)),
     private: Schema.optionalKey(Schema.Literal(false)),
   }),
 );
@@ -32,6 +33,7 @@ const SdkDescriptor = Schema.fromJsonString(
     format: Schema.Literal(1),
     platform: Schema.String,
     arch: Schema.String,
+    libc: Schema.optionalKey(Schema.String),
     hostApiVersion: Schema.String,
     effectVersion: Schema.String,
     reactVersion: Schema.String,
@@ -110,11 +112,17 @@ export const checkFeatureSdkArchive = Effect.fn("checkFeatureSdkArchive")(functi
   const descriptor = yield* decodeSdkDescriptor(
     yield* fs.readFileString(path.join(sdk, "feature-sdk.json")),
   );
+  const problem = featureSdkTargetProblem(descriptor, yield* sdkBuildTarget);
+  if (problem) return yield* new ArchiveCheckError({ message: problem });
+  const expected = featureSdkPackageName(descriptor);
   if (
-    descriptor.platform !== (yield* HostProcess.Platform) ||
-    descriptor.arch !== (yield* HostProcess.Architecture)
+    manifest.name !== expected ||
+    manifest.libc?.[0] !== descriptor.libc ||
+    (manifest.libc !== undefined && manifest.libc.length !== 1)
   )
-    return yield* new ArchiveCheckError({ message: "The SDK targets another platform" });
+    return yield* new ArchiveCheckError({
+      message: `Expected ${expected} with matching libc metadata. Found ${manifest.name} (${manifest.libc ?? "no libc"}).`,
+    });
   const links = entries.filter(({ info }) => info.type === "SymbolicLink").length;
   for (const [name, version] of [
     ["effect", descriptor.effectVersion],
