@@ -20,7 +20,8 @@ const queryUnavailable: PluginSearchQuery = async () => ({
   retryable: false,
 });
 
-/** Delivers each bounded page separately so a later failure leaves earlier matches visible. */
+/** Delivers each bounded page separately so a later failure leaves earlier matches visible.
+ * Resolves to the last page's empty message when no page had a usable result. */
 export async function queryPluginSource(
   search: PluginSearch,
   query: string,
@@ -32,10 +33,11 @@ export async function queryPluginSource(
     input: Input,
     signal: AbortSignal,
   ) => Promise<FeatureResult<Output, Error>> = queryUnavailable,
-): Promise<void> {
+): Promise<string | undefined> {
   const cursors = new Set<string>();
   const ids = new Set<string>();
   let cursor: string | undefined;
+  let emptyMessage: string | undefined;
   for (let index = 0; index < MAX_PAGES; index++) {
     signal.throwIfAborted();
     const invocation = new AbortController();
@@ -77,8 +79,11 @@ export async function queryPluginSource(
       results.push({ id: item.id, title: item.title, ...destination });
     }
     if (results.length > 0) onPage(results);
+    emptyMessage =
+      ids.size === 0 && validString(page.emptyMessage, 200) ? page.emptyMessage : undefined;
     cursor = page.nextCursor;
-    if (!validString(cursor, 4096) || cursors.has(cursor)) return;
+    if (!validString(cursor, 4096) || cursors.has(cursor)) break;
     cursors.add(cursor);
   }
+  return emptyMessage;
 }
