@@ -1,6 +1,9 @@
 import { assert, describe, it } from "effect-rstest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { GitRefName, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
 
 describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   const story = Story.make({ name: "thread-fork", threadGroupsEnabled: true });
@@ -77,6 +80,96 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       );
     },
   );
+
+  it.effect("a fork of a stopped turn replays it as history, without the turns after it", () => {
+    const parent = Thread.ref("fork-stopped-parent");
+    const child = Thread.ref("fork-stopped-child");
+    const fork = Thread.fork(parent, child);
+    return story(
+      Story.runningTurn(parent, "KEPT_FIRST"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(parent, "FORKED_HERE")),
+      Story.turnStarts(parent, "FORKED_HERE"),
+      Story.when(Thread.stop(parent)),
+      Story.turnInterrupts(parent),
+      Story.when(Thread.send(parent, "LATER_TURN")),
+      Story.turnStarts(parent, "LATER_TURN"),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when({
+        ...fork,
+        peerId: parent,
+        build: Effect.fnUntraced(function* (ctx, target: ThreadId, source: ThreadId) {
+          const command = yield* fork.build(ctx, target, source);
+          const { runs } = yield* ctx.orchestrator.getThreadProjection(source).pipe(Effect.orDie);
+          const runId = runs.find((run) => run.ordinal === 2)!.id;
+          return command.type === "thread.fork"
+            ? { ...command, sourcePoint: { type: "run" as const, runId } }
+            : command;
+        }),
+      }),
+      Story.when(Thread.send(child, "carry on")),
+      // A native fork could keep the later turn, so none is called.
+      Story.turnStarts(
+        child,
+        /^(?![\s\S]*LATER_TURN)[\s\S]*KEPT_FIRST[\s\S]*FORKED_HERE[\s\S]*carry on/,
+      ),
+    );
+  });
+
+  it.effect("a side chat waits for its parent's new worktree, also after the setup failed", () => {
+    const parent = Thread.ref("side-worktree-parent");
+    const side = Thread.ref("side-worktree-side");
+    const send = Thread.send(parent, "work in a new worktree");
+    const refused = [
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.rejected("OrchestratorDispatchError", /has no worktree yet/),
+    ];
+    return story(
+      Story.when(Thread.create(parent)),
+      Story.when({
+        ...send,
+        build: Effect.fnUntraced(function* (ctx, threadId: ThreadId) {
+          const command = yield* send.build(ctx, threadId, threadId);
+          return command.type === "message.dispatch"
+            ? {
+                ...command,
+                dispatchMode: {
+                  type: "defer_start" as const,
+                  workspaceStrategy: {
+                    type: "worktree" as const,
+                    baseRef: GitRefName.make("main"),
+                  },
+                },
+              }
+            : command;
+        }),
+      }),
+      Story.runs(parent, ["preparing"]),
+      ...refused,
+      Story.when({
+        ...send,
+        label: "prepared-run.fail",
+        build: Effect.fnUntraced(function* (ctx, threadId: ThreadId) {
+          const { runs } = yield* ctx.orchestrator.getThreadProjection(threadId).pipe(Effect.orDie);
+          return {
+            type: "prepared-run.fail" as const,
+            commandId: ctx.nextCommandId("prepared-run-fail"),
+            threadId,
+            runId: runs[0]!.id,
+            failure: {
+              class: "unknown" as const,
+              message: "The worktree could not be created.",
+              code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+              retryable: null,
+            },
+          };
+        }),
+      }),
+      Story.runs(parent, ["failed"]),
+      ...refused,
+    );
+  });
 
   it.effect.each([
     { target: "codex", history: "no", rejected: true },

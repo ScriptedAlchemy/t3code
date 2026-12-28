@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -37,11 +38,13 @@ import {
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import { resolveCodexRollbackTurnCount } from "./Adapters/CodexAdapter.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -56,6 +59,7 @@ const providerInstanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId: providerInstanceId, model: "test" };
 const branch = "feature/rewind";
+const providerHome = "codex:home:rewind";
 
 interface Options {
   /** The project folder is a repository, so the task folder checks it out; otherwise it is linked. */
@@ -65,6 +69,9 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  /** The native conversation each provider session was opened on, and each provider rewind. */
+  readonly opened: Array<string | undefined>;
+  readonly providerRewinds: Array<ProviderAdapter.ProviderAdapterRollbackThreadInput>;
 }
 
 const layerFor = (state: State) => {
@@ -93,11 +100,26 @@ const layerFor = (state: State) => {
   const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(Layer.provide(layerGit));
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerProjects = ProjectStore.layer.pipe(Layer.provide(layerDatabase));
+  const adapter = makeRollbackAdapter({
+    instanceId: providerInstanceId,
+    driver,
+    onRollbackThread: (input) => Effect.sync(() => void state.providerRewinds.push(input)),
+  });
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
-    ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
-    ]),
+    ProviderAdapterRegistry.layerFromAdapters(
+      [
+        {
+          ...adapter,
+          openSession: (input) =>
+            Effect.suspend(() => {
+              state.opened.push(input.initialNativeThreadId);
+              return adapter.openSession(input);
+            }),
+        },
+      ],
+      { continuationKeys: { [providerInstanceId]: providerHome } },
+    ),
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
@@ -161,6 +183,7 @@ const layerFor = (state: State) => {
   return Layer.mergeAll(
     layerGit,
     layerTaskFolders,
+    layerDatabase,
     layerRuntime,
     layerCheckpoints,
     IdAllocator.layer,
@@ -295,18 +318,20 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       activeProviderThreadId: providerThreadId,
     }),
   });
-  yield* apply({
-    type: "provider-thread.updated",
-    payload: makeProviderThread(threadId, providerThreadId, now, {
-      driver,
-      providerInstanceId,
-      providerSessionId: ProviderSessionId.make("provider-session:rewind"),
-    }),
+  const providerThread = makeProviderThread(threadId, providerThreadId, now, {
+    driver,
+    providerInstanceId,
+    providerSessionId: ProviderSessionId.make("provider-session:rewind"),
   });
+  yield* apply({ type: "provider-thread.updated", payload: providerThread });
   yield* apply({ type: "checkpoint-scope.created", payload: rootScope });
 
   /** One turn: baseline, the turn's edits, then the capture. Returns the files each folder recorded. */
-  const turn = Effect.fnUntraced(function* (ordinal: number, edits: Effect.Effect<void>) {
+  const turn = Effect.fnUntraced(function* (
+    ordinal: number,
+    edits: Effect.Effect<void>,
+    nativeThreadId?: string,
+  ) {
     const key = String(ordinal);
     const runId = RunId.make(`run:rewind:${key}`);
     const nodeId = NodeId.make(`node:rewind:${key}`);
@@ -345,6 +370,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
         providerInstanceId,
         providerThreadId,
         providerTurnId: turnId,
+        ...(nativeThreadId === undefined ? {} : { nativeThreadId }),
         reason: "initial",
         status: "completed",
         startedAt: now,
@@ -359,7 +385,8 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
         nodeId,
         runAttemptId: attemptId,
         nativeTurnRef: { driver, nativeId: `native-turn:${key}`, strength: "strong" },
-        ordinal,
+        // Leaves room for a continuation turn between two runs.
+        ordinal: ordinal * 2,
         status: "completed",
         startedAt: now,
         completedAt: now,
@@ -389,7 +416,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     );
   });
   const records = store
-    .getThreadRecords(threadId, ["runs", "checkpoints", "checkpointScopes"])
+    .getThreadRecords(threadId, ["runs", "checkpoints", "checkpointScopes", "providerThreads"])
     .pipe(Effect.orDie);
   const recordedScopes = records.pipe(
     Effect.map(
@@ -441,7 +468,10 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     recorded,
     records,
     apply,
+    providerThread,
     committed,
+    opened: state.opened,
+    providerRewinds: state.providerRewinds,
   };
 });
 
@@ -451,7 +481,14 @@ const withThread = <A, E>(
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const state: State = {
+    workspaceRoot: "/unset",
+    trackedFolders: [],
+    thread: null,
+    committed: [],
+    opened: [],
+    providerRewinds: [],
+  };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
     Effect.provide(layerFor(state)),
@@ -763,6 +800,162 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
         2: "stale",
         3: "stale",
       });
+    }),
+  ),
+);
+
+it.live.each(["commit", "ref cleanup"] as const)(
+  "keeps the later snapshots when a rewind's %s fails",
+  (failure) =>
+    withThread({ projectIsRepository: true }, (thread) =>
+      Effect.gen(function* () {
+        const { path, folders, write, read } = thread;
+        const sql = yield* SqlClient.SqlClient;
+        const file = path.join(folders.shop, "a.txt");
+        for (const ordinal of [1, 2, 3]) yield* thread.turn(ordinal, write(file, String(ordinal)));
+        const refs = new Map(
+          (yield* thread.records).checkpoints.map((checkpoint) => [
+            checkpoint.ordinalWithinScope,
+            checkpoint.ref,
+          ]),
+        );
+        const savedOrdinals = thread
+          .run(folders.shop, "for-each-ref", "--format=%(refname)", "refs/t3")
+          .pipe(
+            Effect.map((output) =>
+              [...refs].flatMap(([ordinal, ref]) =>
+                output.split("\n").includes(ref) ? [ordinal] : [],
+              ),
+            ),
+          );
+        assert.sameMembers(yield* savedOrdinals, [0, 1, 2, 3]);
+
+        if (failure === "commit") {
+          yield* sql`CREATE TEMP TRIGGER fail_rewind_commit
+            BEFORE UPDATE ON orchestration_v2_projection_checkpoints
+            WHEN NEW.status = 'stale'
+            BEGIN SELECT RAISE(ABORT, 'rewind storage unavailable'); END`;
+          yield* thread.rewind(1).pipe(Effect.flip);
+          assert.deepEqual(yield* thread.recorded, {
+            runs: ["completed", "completed", "completed"],
+            checkpoints: { shop: { 0: "ready", 1: "ready", 2: "ready", 3: "ready" } },
+          });
+          assert.sameMembers(yield* savedOrdinals, [0, 1, 2, 3]);
+          assert.equal(yield* thread.run(folders.shop, "show", `${refs.get(3)}:a.txt`), "3");
+          yield* sql`DROP TRIGGER fail_rewind_commit`;
+        } else {
+          const lock = yield* thread.run(
+            folders.shop,
+            "rev-parse",
+            "--git-path",
+            `${refs.get(3)}.lock`,
+          );
+          yield* write(path.resolve(folders.shop, lock), "held");
+        }
+
+        yield* thread.rewind(1);
+
+        assert.equal(yield* read(file), "1");
+        assert.deepEqual(yield* thread.recorded, {
+          runs: ["completed", "rolled_back", "rolled_back"],
+          checkpoints: { shop: { 0: "ready", 1: "ready", 2: "stale", 3: "stale" } },
+        });
+        assert.sameMembers(yield* savedOrdinals, failure === "commit" ? [0, 1] : [0, 1, 3]);
+      }),
+    ),
+);
+
+it.live("rewinds the native conversation that holds a target from before a restart", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      for (const ordinal of [1, 2, 3, 4, 5]) {
+        yield* thread.turn(ordinal, Effect.void, ordinal < 4 ? "native-before" : "native-after");
+      }
+      const { attempts, providerTurns } = yield* (yield* ProjectionStore.ProjectionStoreV2)
+        .getThreadRecords(threadId, ["attempts", "providerTurns"])
+        .pipe(Effect.orDie);
+      const second = attempts.find((attempt) => attempt.providerTurnId === "turn:rewind:2")!;
+      // A continuation shares run 2's attempt, so run 2 ends at this turn, not at its first.
+      const continued = providerTurns.find((turn) => turn.runAttemptId === second.id)!;
+      yield* thread.apply({
+        type: "provider-turn.updated",
+        payload: {
+          ...continued,
+          id: ProviderTurnId.make("turn:rewind:2-continued"),
+          nativeTurnRef: { driver, nativeId: "native-turn:2-continued", strength: "strong" },
+          ordinal: 5,
+        },
+      });
+      const nativeThreadRef = { driver, nativeId: "native-after", strength: "strong" } as const;
+      const row = {
+        ...thread.providerThread,
+        nativeThreadRef,
+        nativeHistory: { origin: "native-origin" },
+      };
+      const stored = Effect.map(thread.records, ({ providerThreads }) => ({
+        native: providerThreads[0]?.nativeThreadRef?.nativeId,
+        origin: providerThreads[0]?.nativeHistory?.origin,
+      }));
+
+      // The conversation is refused before a session opens on another provider home.
+      yield* thread.apply({
+        type: "provider-thread.updated",
+        payload: { ...row, nativeMetadata: { continuationKey: "codex:home:other" } },
+      });
+      yield* thread.rewind(4).pipe(Effect.flip);
+      assert.deepEqual([thread.opened, thread.providerRewinds], [[], []]);
+
+      yield* thread.apply({
+        type: "provider-thread.updated",
+        payload: { ...row, nativeMetadata: { continuationKey: providerHome } },
+      });
+      yield* thread.rewind(4);
+      assert.deepEqual(yield* stored, { native: "native-after", origin: "native-origin" });
+      yield* thread.rewind(2);
+      assert.deepEqual(yield* stored, { native: "native-before", origin: "native-before" });
+      yield* thread.rewind(0);
+
+      assert.deepEqual(
+        yield* Effect.forEach(thread.providerRewinds, (input) =>
+          Effect.map(resolveCodexRollbackTurnCount(input), (turns) => [
+            input.providerThread.nativeThreadRef?.nativeId,
+            turns,
+          ]),
+        ),
+        // Only run 3 follows run 2 in the conversation that holds it. The start of the thread
+        // then drops what is left there.
+        [
+          ["native-after", 1],
+          ["native-before", 1],
+          ["native-before", 3],
+        ],
+      );
+    }),
+  ),
+);
+
+it.live("rewinds past a kept turn whose saved records no longer decode", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const file = thread.path.join(thread.folders.shop, "a.txt");
+      for (const ordinal of [1, 2, 3]) {
+        yield* thread.turn(ordinal, thread.write(file, String(ordinal)));
+      }
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json = '{"obsolete":"run"}' WHERE run_id = 'run:rewind:1'`;
+      yield* sql`UPDATE orchestration_v2_projection_nodes
+        SET payload_json = '{"obsolete":"node"}' WHERE node_id = 'node:rewind:1'`;
+
+      yield* thread.rewind(2);
+
+      assert.equal(yield* thread.read(file), "2");
+      const runs = yield* sql<{ status: string }>`
+        SELECT status FROM orchestration_v2_projection_runs ORDER BY ordinal`;
+      assert.deepEqual(
+        runs.map((run) => run.status),
+        ["completed", "completed", "rolled_back"],
+      );
     }),
   ),
 );
