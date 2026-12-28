@@ -415,6 +415,8 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.runningTurn(parent, "delegate a review"),
       Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
       Story.turnStarts(child, /review diff/),
+      Story.when(Thread.watchPr(child, 42)),
+      Story.rejected("OrchestratorDispatchError", /its parent thread watches pull requests/),
       Story.emit(Provider.turnCompleted(parent)),
       Story.when(Thread.send(parent, "something else")),
       Story.turnStarts(parent, "something else"),
