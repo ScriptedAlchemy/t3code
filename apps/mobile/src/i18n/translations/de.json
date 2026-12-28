@@ -7666,12 +7666,12 @@
       "status",
       "select",
       {
-        "completed": "Handed off thread to a git worktree",
-        "declined": "Declined to hand off thread to a git worktree",
-        "failed": "Failed to hand off thread to a git worktree",
-        "inProgress": "Handing off thread to a git worktree",
-        "other": "Handing off thread to a git worktree",
-        "stopped": "Started handing off thread to a git worktree"
+        "completed": "Thread an einen Git-Worktree übergeben",
+        "declined": "Übergeben des Threads an einen Git-Worktree abgelehnt",
+        "failed": "Thread konnte nicht an einen Git-Worktree übergeben werden",
+        "inProgress": "Thread wird an einen Git-Worktree übergeben",
+        "other": "Thread wird an einen Git-Worktree übergeben",
+        "stopped": "Übergeben des Threads an einen Git-Worktree gestartet"
       }
     ]
   ],
@@ -7820,8 +7820,8 @@
   "7129ba5ad787fcb6": "scores",
   "28a399cb455464c4": "guidance",
   "adad88a46a47b44b": "orchestration",
-  "be71d48743f55486": "Link a machine this app does not know, by its HTTPS, Tailscale, or SSH address.",
-  "749817ad02afc47d": ["This app has no address for ", { "i": 1, "v": "v" }, " that another machine can reach. Enter its HTTPS, Tailscale, or SSH address."],
+  "be71d48743f55486": "Verknüpfe einen Rechner, den diese App nicht kennt, über seine HTTPS-, Tailscale- oder SSH-Adresse.",
+  "749817ad02afc47d": ["Diese App hat keine Adresse für ", { "i": 1, "v": "v" }, ", die ein anderer Rechner erreichen kann. Gib die HTTPS-, Tailscale- oder SSH-Adresse ein."],
   "f5797c28e7d6cd99": "Resume after turn",
   "3bc13a296658e856": "Resume goal after turn",
   "aaaf73309545746c": "Could not resume goal",

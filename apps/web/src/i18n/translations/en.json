@@ -12180,7 +12180,6 @@
   "bb131215712faa48": "Compact context",
   "abc0e5804d7d832a": "This app has no address for a machine that another machine can reach. Enter its HTTPS, Tailscale, or ssh://user@host address.",
   "b2052aa87f4dab3b": ["This app has no address for ", { "i": 1, "v": "v" }, " that another machine can reach. Enter its HTTPS, Tailscale, or ssh://user@host address."],
-  "00a83051d77b8461": ["This environment is already linked to ", { "i": 1, "v": "v" }, ". The agent can use that link as it is; change its access in Settings → Connections."],
   "04a989ea33654f1c": "Resume after turn",
   "077ec446d7cd1a4c": "Code index",
   "229317c0629b6961": "Usage reset",

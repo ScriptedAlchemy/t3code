@@ -5304,7 +5304,7 @@
   "d4471bc42477dbff": "Поиск в интернете выполнен",
   "9e804a6f336ca577": "Запрошено подтверждение",
   "b18e3e588eda37c4": "Одобрено",
-  "3b920b9d4a91546f": "Истекло",
+  "3b920b9d4a91546f": "Истёк",
   "07f0df035a3cea89": "Запрошен ввод",
   "8ddb4a77c3d05bb4": "Контрольная точка сохранена",
   "e2927f34730718d0": "Запрошено прерывание",
@@ -7929,12 +7929,12 @@
       "status",
       "select",
       {
-        "completed": "Handed off thread to a git worktree",
-        "declined": "Declined to hand off thread to a git worktree",
-        "failed": "Failed to hand off thread to a git worktree",
-        "inProgress": "Handing off thread to a git worktree",
-        "other": "Handing off thread to a git worktree",
-        "stopped": "Started handing off thread to a git worktree"
+        "completed": "Тред передан в рабочее дерево git",
+        "declined": "Отклонено: передача треда в рабочее дерево git",
+        "failed": "Не удалось передать тред в рабочее дерево git",
+        "inProgress": "Передача треда в рабочее дерево git",
+        "other": "Передача треда в рабочее дерево git",
+        "stopped": "Начата передача треда в рабочее дерево git"
       }
     ]
   ],
@@ -8083,8 +8083,8 @@
   "7129ba5ad787fcb6": "scores",
   "28a399cb455464c4": "guidance",
   "adad88a46a47b44b": "orchestration",
-  "be71d48743f55486": "Link a machine this app does not know, by its HTTPS, Tailscale, or SSH address.",
-  "749817ad02afc47d": ["This app has no address for ", { "i": 1, "v": "v" }, " that another machine can reach. Enter its HTTPS, Tailscale, or SSH address."],
+  "be71d48743f55486": "Свяжите машину, которую это приложение не знает, по её адресу HTTPS, Tailscale или SSH.",
+  "749817ad02afc47d": ["У приложения нет адреса ", { "i": 1, "v": "v" }, ", доступного другой машине. Введите его адрес HTTPS, Tailscale или SSH."],
   "f5797c28e7d6cd99": "Resume after turn",
   "3bc13a296658e856": "Resume goal after turn",
   "aaaf73309545746c": "Could not resume goal",
