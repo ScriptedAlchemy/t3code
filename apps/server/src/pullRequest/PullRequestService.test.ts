@@ -1765,12 +1765,13 @@ it.effect.each(["github", "gitlab"])(
               Effect.sync(() => {
                 listCalls += 1;
               }).pipe(
-                Effect.andThen(
+                Effect.andThen(() =>
                   Effect.fail(
                     new PullRequestProviderError({
                       provider: SourceControlProviderKind.make(kind),
                       operation: "listChangeRequests",
                       reason: "rate-limited",
+                      rateLimitResource: listCalls === 1 ? "graphql" : undefined,
                       detail: "GitHub API rate limit exceeded.",
                     }),
                   ),
@@ -1784,6 +1785,7 @@ it.effect.each(["github", "gitlab"])(
         ],
       });
 
+      const scoped = yield* service.list({ state: "closed", involvement: "all" });
       const first = yield* service.list({ state: "open", involvement: "all" });
       const paused = yield* service.list({ state: "open", involvement: "authored" });
       const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
@@ -1795,7 +1797,8 @@ it.effect.each(["github", "gitlab"])(
         assert.include(pinned.message, "paused due to a rate limit");
       }
 
-      assert.strictEqual(listCalls, kind === "github" ? 2 : 1);
+      assert.lengthOf(scoped.errors, 1);
+      assert.strictEqual(listCalls, kind === "github" ? 3 : 2);
       assert.strictEqual(actionCalls, 1);
       assert.lengthOf(first.errors, 1);
       assert.lengthOf(paused.errors, 1);
