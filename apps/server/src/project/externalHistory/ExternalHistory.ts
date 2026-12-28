@@ -368,17 +368,12 @@ const make = Effect.gen(function* () {
                 operation: "list",
                 reason: "unavailable",
               });
-            const page = yield* source.native.list({
+            return yield* source.native.list({
               cwd: config.cwd,
               archived,
-              limit: 1,
               ...(input.filterCwd === undefined ? {} : { filterCwd: input.filterCwd }),
               ...(cursor === null ? {} : { cursor }),
             });
-            return {
-              ...page,
-              threads: page.threads.filter((thread) => thread.originator !== "T3 Code"),
-            };
           }),
           items: Effect.fn("ExternalHistory.items")(function* (nativeThreadId, cursor) {
             if (!active())

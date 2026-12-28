@@ -18,6 +18,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_PAGE_ITEMS = 20;
 const MAX_CURSOR_CHARS = 16_000;
+const MAX_LIST_READS = 50;
 const INTERACTIVE_SOURCES = ["cli", "vscode", "appServer"] as const;
 
 /** Only these read methods are available to the history reader. */
@@ -430,40 +431,53 @@ export const makeCodexNativeHistory = Effect.fn("CodexHistory.make")(function* <
 
   const list: ProviderNativeHistory["list"] = Effect.fn("CodexHistory.list")(function* (request) {
     yield* checkCursor("list", request.cursor);
-    const limit = bounded(request.limit, 20, 50);
+    const visible = (thread: CodexSchema.V2ThreadListResponse["data"][number]) =>
+      !thread.ephemeral &&
+      thread.originator !== "T3 Code" &&
+      typeof thread.source === "string" &&
+      INTERACTIVE_SOURCES.some((source) => source === thread.source) &&
+      (request.filterCwd === undefined ||
+        normalizeProjectPathForComparison(thread.cwd) ===
+          normalizeProjectPathForComparison(request.filterCwd));
     return yield* run("list", request.cwd, (client) =>
       Effect.gen(function* () {
-        const response = yield* client.list({
-          ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
-          ...(request.filterCwd === undefined ? {} : { cwd: request.filterCwd }),
-          archived: request.archived ?? false,
-          limit,
-          sortKey: "updated_at",
-          sortDirection: "desc",
-          sourceKinds: [...INTERACTIVE_SOURCES],
-          modelProviders: [],
-          useStateDbOnly: true,
-        });
-        yield* checkResponse("list", response, response.data.length, limit);
-        const threads = yield* Effect.try({
-          try: () =>
-            response.data
-              .filter(
-                (thread) =>
-                  !thread.ephemeral &&
-                  typeof thread.source === "string" &&
-                  INTERACTIVE_SOURCES.some((source) => source === thread.source) &&
-                  (request.filterCwd === undefined ||
-                    normalizeProjectPathForComparison(thread.cwd) ===
-                      normalizeProjectPathForComparison(request.filterCwd)),
-              )
-              .map(threadMetadata),
-          catch: (cause) => failure("list", "unsupported", cause),
-        });
-        return {
-          threads,
-          nextCursor: yield* continuation("list", request.cursor, response.nextCursor),
-        };
+        let cursor = request.cursor;
+        let previousTime: string | undefined;
+        for (let reads = 1; ; reads++) {
+          const response = yield* client.list({
+            ...(cursor === undefined ? {} : { cursor }),
+            ...(request.filterCwd === undefined ? {} : { cwd: request.filterCwd }),
+            archived: request.archived ?? false,
+            limit: 1,
+            sortKey: "updated_at",
+            sortDirection: "desc",
+            sourceKinds: [...INTERACTIVE_SOURCES],
+            modelProviders: [],
+            useStateDbOnly: true,
+          });
+          yield* checkResponse("list", response, response.data.length, 1);
+          const nextCursor = yield* continuation("list", cursor, response.nextCursor);
+          const thread = response.data[0];
+          if (thread === undefined || visible(thread)) {
+            const threads = yield* Effect.try({
+              try: () => (thread === undefined ? [] : [threadMetadata(thread)]),
+              catch: (cause) => failure("list", "unsupported", cause),
+            });
+            return { threads, nextCursor };
+          }
+          if (nextCursor === null) return { threads: [], nextCursor };
+          // Codex's cursor is `<updated time>|<thread ID>`, so this one names the excluded
+          // conversation. The time alone also works but skips the rest of a tie, so stop only where
+          // the time changes and resume at this conversation, after the previous one.
+          const suffix = `|${thread.id}`;
+          const time = nextCursor.endsWith(suffix)
+            ? nextCursor.slice(0, -suffix.length)
+            : nextCursor;
+          if (reads >= MAX_LIST_READS && previousTime !== undefined && previousTime !== time)
+            return { threads: [], nextCursor: previousTime };
+          previousTime = time;
+          cursor = nextCursor;
+        }
       }),
     );
   });
