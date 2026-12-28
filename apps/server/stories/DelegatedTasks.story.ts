@@ -122,7 +122,12 @@ describe("Spec: Delegated Completion Delivery", () => {
           const wakeMessage = p.messages.find((m) => m.id === queuedWake.userMessageId);
           assert.isDefined(wakeMessage);
           assert.notInclude(wakeMessage.text, "RESULT_ONE");
+          assert.include(wakeMessage.text, "[child run completed, assignment outcome unverified]");
           assert.include(wakeMessage.text, "RESULT_TWO");
+          assert.deepEqual(
+            wakeMessage.delegatedCompletion?.taskIds,
+            p.subagents.slice(1).map((task) => task.id),
+          );
         }),
 
         // Acknowledging the second child cancels the queued wake completely.
@@ -130,6 +135,10 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.runs(parent, ["running", "cancelled"]),
         Story.projection(parent, (p) => {
           assert.isNull(p.runs[0]?.delegatedCompletion?.delivery ?? null);
+          assert.equal(
+            p.nodes.find((node) => node.id === p.runs[1]?.rootNodeId)?.status,
+            "cancelled",
+          );
         }),
 
         Story.emit(Provider.turnCompleted(parent)),
@@ -157,7 +166,10 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.when(Thread.acknowledgeDelegated(parent, child)),
         Story.when(Thread.acknowledgeDelegated(parent, child)),
         Story.projection(parent, (p) => {
-          assert.equal(p.subagents[0]?.completionDelivery?.state, "acknowledged");
+          assert.deepEqual(p.subagents[0]?.completionDelivery, {
+            state: "acknowledged",
+            observedByRunId: p.runs[1]?.id ?? null,
+          });
         }),
 
         // Repeated dispose stays disposed, and a stale acknowledge after dispose never revives it.
@@ -165,7 +177,10 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.when(Thread.disposeDelegated(parent, child)),
         Story.when(Thread.acknowledgeDelegated(parent, child)),
         Story.projection(parent, (p) => {
-          assert.equal(p.subagents[0]?.completionDelivery?.state, "disposed");
+          assert.deepEqual(p.subagents[0]?.completionDelivery, {
+            state: "disposed",
+            observedByRunId: null,
+          });
         }),
       );
     },
