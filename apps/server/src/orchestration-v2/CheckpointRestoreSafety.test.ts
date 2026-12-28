@@ -21,7 +21,9 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -34,6 +36,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -173,6 +176,8 @@ const makeRealGitRollbackLayer = (options: {
   readonly worktreesDir: string;
   readonly instanceId: ProviderInstanceId;
   readonly onRollbackThread?: () => Effect.Effect<void>;
+  /** Runs once the rewind is recorded, before the rewind goes on. */
+  readonly onCommitted?: () => Effect.Effect<void>;
 }) => {
   const databaseLayer = SqlitePersistence.layerMemory;
   const serverConfigLayer = Layer.effect(
@@ -234,6 +239,15 @@ const makeRealGitRollbackLayer = (options: {
     },
   ).pipe(Layer.provide(NodeCrypto.layer), Layer.provide(NodeServices.layer));
 
+  const rollbackEventSinkLayer = Layer.effect(
+    EventSink.EventSinkV2,
+    Effect.map(EventSink.EventSinkV2, (sink) => ({
+      ...sink,
+      write: (input) =>
+        sink.write(input).pipe(Effect.tap(() => options.onCommitted?.() ?? Effect.void)),
+    })),
+  ).pipe(Layer.provide(runtimeLayer));
+
   return Layer.mergeAll(
     NodeServices.layer,
     vcsProcessLayer,
@@ -252,6 +266,7 @@ const makeRealGitRollbackLayer = (options: {
           workflowLayer,
           projectStoreLayer,
           runtimeLayer,
+          rollbackEventSinkLayer,
           checkpointsLayer,
         ),
       ),
@@ -1030,9 +1045,18 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 
-it.effect(
-  "keeps ignored files when a file rewind recreates a worktree that lost its checkout",
-  () =>
+it.effect.each([
+  { outcome: "succeeds", recreated: true },
+  { outcome: "is cancelled once recorded", recreated: true },
+  { outcome: "cannot create the checkout", recreated: false },
+  { outcome: "is outside the worktrees folder", recreated: false },
+  { outcome: "finds the instance on another driver", recreated: false },
+  { outcome: "is refused by the provider", recreated: false },
+  { outcome: "is cancelled at the provider", recreated: false },
+  { outcome: "cannot restore the files", recreated: false },
+] as const)(
+  "keeps ignored files when a file rewind of a worktree that lost its checkout $outcome",
+  ({ outcome, recreated }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1049,7 +1073,29 @@ it.effect(
       const instanceId = ProviderInstanceId.make("restore-instance");
       const checkpointId = CheckpointId.make("restore-checkpoint");
       const scopeId = CheckpointScopeId.make("restore-scope");
-      const layerTest = makeRealGitRollbackLayer({ worktreesDir, instanceId });
+      const committed = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      const layerTest = makeRealGitRollbackLayer({
+        worktreesDir:
+          outcome === "is outside the worktrees folder"
+            ? path.join(parent, "elsewhere")
+            : worktreesDir,
+        instanceId,
+        onRollbackThread: () =>
+          outcome === "is refused by the provider"
+            ? Effect.die("the provider refused the rewind")
+            : outcome === "is cancelled at the provider"
+              ? Effect.interrupt
+              : Effect.void,
+        ...(outcome === "is cancelled once recorded"
+          ? {
+              onCommitted: () =>
+                Deferred.succeed(committed, undefined).pipe(
+                  Effect.andThen(Deferred.await(cancelled)),
+                ),
+            }
+          : {}),
+      });
 
       yield* Effect.gen(function* () {
         const git = yield* initGitRepo(repoDir, {
@@ -1080,20 +1126,236 @@ it.effect(
         yield* fs.remove(path.join(worktreePath, ".git"), { recursive: true, force: true });
         yield* fs.writeFileString(path.join(worktreePath, ".env.local"), "SECRET=1\n");
 
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        if (outcome === "cannot create the checkout") {
+          yield* git("worktree", "prune");
+          yield* git("branch", "-D", "feature");
+        } else if (outcome === "finds the instance on another driver") {
+          const { providerThreads } = yield* projections.getThreadRecords(threadId, [
+            "providerThreads",
+          ]);
+          const driver = ProviderDriverKind.make("grok");
+          yield* projections.apply(
+            providerThreadUpdatedEvent("seed:leftover:other-driver", {
+              ...providerThreads[0]!,
+              driver,
+              nativeThreadRef: { driver, nativeId: "leftover-native-thread", strength: "strong" },
+            }),
+          );
+        } else if (outcome === "cannot restore the files") {
+          // With no run to discard, the provider is not rewound and nothing is recorded.
+          yield* projections.apply(
+            runEvent(
+              "seed:leftover:run-discarded",
+              "run.updated",
+              makeRun(threadId, RunId.make("later-run"), NOW, {
+                ordinal: 1,
+                status: "rolled_back",
+                providerInstanceId: instanceId,
+                modelSelection: { instanceId, model: "test" },
+                providerThreadId,
+              }),
+            ),
+          );
+          const ref = yield* CheckpointService.checkpointRefForScopeOrdinal({
+            scopeId,
+            ordinalWithinScope: 0,
+          });
+          yield* git("update-ref", "-d", ref);
+        }
+
         const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
-        yield* service.execute({
-          threadId,
-          providerThreadId,
-          checkpointId,
-          scopeId,
-          restoreFiles: true,
-        });
-        assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+        const rewind = yield* service
+          .execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles: true })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        if (outcome === "is cancelled once recorded") {
+          yield* Deferred.await(committed);
+          const interrupt = yield* Fiber.interrupt(rewind).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.succeed(cancelled, undefined);
+          yield* Fiber.join(interrupt);
+        }
+        const exit = yield* Fiber.await(rewind);
+
+        assert.equal(exit._tag, outcome === "succeeds" ? "Success" : "Failure");
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        // Once the provider has rewound, that is recorded even if the files cannot follow.
+        assert.equal(
+          runs[0]?.status,
+          recreated ||
+            outcome === "cannot restore the files" ||
+            outcome === "is outside the worktrees folder"
+            ? "rolled_back"
+            : "completed",
+        );
+        assert.equal(yield* fs.exists(path.join(worktreePath, ".git")), recreated);
         assert.equal(yield* fs.readFileString(path.join(worktreePath, ".env.local")), "SECRET=1\n");
         assert.equal(
           yield* fs.readFileString(path.join(worktreePath, "README.md")),
-          "checkpoint\n",
+          recreated ? "checkpoint\n" : "dirty\n",
         );
+        assert.deepEqual(yield* fs.readDirectory(path.dirname(worktreePath)), ["feature"]);
       }).pipe(Effect.provide(layerTest));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+/** A worktree on real Git whose checkpoint 0 has "checkpoint" in README.md, edited since. */
+const seedEditedWorktree = Effect.fn(function* (input: {
+  readonly repoDir: string;
+  readonly worktreePath: string;
+  readonly instanceId: ProviderInstanceId;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const target = {
+    threadId: ThreadId.make("restore-edited"),
+    providerThreadId: ProviderThreadId.make("restore-provider"),
+    checkpointId: CheckpointId.make("restore-checkpoint"),
+    scopeId: CheckpointScopeId.make("restore-scope"),
+  };
+  const readme = path.join(input.worktreePath, "README.md");
+  const git = yield* initGitRepo(input.repoDir, { "README.md": "start\n" });
+  yield* git("worktree", "add", "-b", "feature", input.worktreePath);
+  yield* fs.writeFileString(readme, "checkpoint\n");
+  yield* seedRealGitRollbackThread({
+    prefix: "edited",
+    projectId: ProjectId.make("restore-project"),
+    workspaceRoot: input.repoDir,
+    instanceId: input.instanceId,
+    providerSessionId: ProviderSessionId.make("restore-session"),
+    worktreePath: input.worktreePath,
+    branch: "feature",
+    ...target,
+  });
+  yield* fs.writeFileString(readme, "edited\n");
+  // Git takes longer than the path lookup before a lease, so work that would not wait has run.
+  return { target, readme, letOthersRun: git("status") };
+});
+
+it.effect("a file rewind holds off cleanup and turn starts until the files are restored", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-restore-holds-" }),
+    );
+    const worktreesDir = path.join(parent, "worktrees");
+    const worktreePath = path.join(worktreesDir, "feature");
+    const instanceId = ProviderInstanceId.make("restore-instance");
+    const rewinding = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const { target, readme, letOthersRun } = yield* seedEditedWorktree({
+        repoDir: path.join(parent, "repo"),
+        worktreePath,
+        instanceId,
+      });
+      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+      const rewind = yield* service
+        .execute({ ...target, restoreFiles: true })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(rewinding);
+      const seen = fs.readFileString(readme);
+      const cleanup = yield* withWorkspaceLease(worktreePath, seen).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const turnStart = yield* withTurnStartReservation(
+        fs,
+        path,
+        path.join(worktreePath, "packages", "app"),
+        seen,
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* letOthersRun;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(rewind);
+      assert.equal(yield* Fiber.join(cleanup), "checkpoint\n");
+      assert.equal(yield* Fiber.join(turnStart), "checkpoint\n");
+    }).pipe(
+      Effect.provide(
+        makeRealGitRollbackLayer({
+          worktreesDir,
+          instanceId,
+          onRollbackThread: () =>
+            Deferred.succeed(rewinding, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        }),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { change: "its checkpoint goes stale", restoreFiles: true, exit: "Failure", rewinds: 0 },
+  { change: "the thread is deleted", restoreFiles: true, exit: "Success", rewinds: 0 },
+  { change: "its snapshot failed", restoreFiles: true, exit: "Failure", rewinds: 0 },
+  { change: "its snapshot failed", restoreFiles: false, exit: "Success", rewinds: 1 },
+] as const)(
+  "a rewind waiting for the worktree acts on what it finds: $change, restoreFiles=$restoreFiles",
+  ({ change, restoreFiles, exit, rewinds }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-restore-waits-" }),
+      );
+      const worktreesDir = path.join(parent, "worktrees");
+      const worktreePath = path.join(worktreesDir, "feature");
+      const instanceId = ProviderInstanceId.make("restore-instance");
+      const release = yield* Deferred.make<void>();
+      let providerRewinds = 0;
+      yield* Effect.gen(function* () {
+        const { target, readme, letOthersRun } = yield* seedEditedWorktree({
+          repoDir: path.join(parent, "repo"),
+          worktreePath,
+          instanceId,
+        });
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+        const holder = yield* withWorkspaceLease(worktreePath, Deferred.await(release)).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* letOthersRun;
+        const rewind = yield* service
+          .execute({ ...target, restoreFiles })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* letOthersRun;
+        const { checkpoints } = yield* projections.getThreadRecords(target.threadId, [
+          "checkpoints",
+        ]);
+        if (change === "the thread is deleted") {
+          const thread = yield* projections.getThread(target.threadId);
+          yield* projections.apply({
+            id: EventId.make("seed:edited:deleted"),
+            type: "thread.deleted",
+            threadId: target.threadId,
+            providerInstanceId: instanceId,
+            occurredAt: NOW,
+            payload: { ...thread, deletedAt: NOW },
+          });
+        } else {
+          yield* projections.apply(
+            checkpointCapturedEvent("seed:edited:checkpoint-changed", {
+              ...checkpoints[0]!,
+              status: change === "its snapshot failed" ? "error" : "stale",
+            }),
+          );
+        }
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(holder);
+
+        assert.equal((yield* Fiber.await(rewind))._tag, exit);
+        assert.equal(providerRewinds, rewinds);
+        assert.equal(yield* fs.readFileString(readme), "edited\n");
+        const { runs } = yield* projections.getThreadRecords(target.threadId, ["runs"]);
+        assert.equal(runs[0]?.status, rewinds === 1 ? "rolled_back" : "completed");
+      }).pipe(
+        Effect.provide(
+          makeRealGitRollbackLayer({
+            worktreesDir,
+            instanceId,
+            onRollbackThread: () => Effect.sync(() => void providerRewinds++),
+          }),
+        ),
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
