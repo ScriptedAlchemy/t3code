@@ -24,11 +24,9 @@ export const FeatureProjectWorkerResource = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
   kind: Schema.Literals(["data", "node-worker", "native-worker"]),
   /**
-   * Keep stdin open after the launch envelope for correlated, sequential operation requests.
-   * On cancellation, `query-v2` and `query-v3` receive `{ id, cancel: true }`. Stop the matching request,
-   * reply once with its ID and a null value, and ignore cancellation after replying.
-   * `query-v2` and `query-v3` can read T3's file index. `query-v3` also requires checkout
-   * byte reads. Older hosts reject the protocol during release validation.
+   * Keep stdin open after the launch envelope for sequential requests. On `{ id, cancel: true }`, a `query-v2`
+   * or `query-v3` worker stops that request and replies once with its ID and null. Both can read T3's file
+   * index. `query-v3` also requires checkout byte reads. Older hosts reject it during release validation.
    */
   protocol: Schema.optionalKey(Schema.Literals(["query-v1", "query-v2", "query-v3"])),
   path: FeatureResourceDeclaration.fields.path,

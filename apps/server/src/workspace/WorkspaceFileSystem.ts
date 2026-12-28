@@ -776,8 +776,7 @@ export const make = Effect.gen(function* () {
       return { state: "denied" } as const;
 
     const resolveRealpath = yield* Realpath;
-    const cancellation = new AbortController();
-    const { signal } = cancellation;
+    const signal = yield* Effect.abortSignal;
     const read = Effect.gen(function* () {
       const root = yield* Effect.tryPromise({
         try: () => resolveRealpath(cwd),
@@ -860,11 +859,12 @@ export const make = Effect.gen(function* () {
     });
     // An OS call can outlive cancellation and keeps its lane. Stop before starting more I/O.
     return yield* inReadLane(read).pipe(
-      Effect.catchTag("TimeoutError", () => Effect.succeed({ state: "unavailable" } as const)),
+      Effect.catchTags({
+        TimeoutError: () => Effect.succeed({ state: "unavailable" } as const),
+      }),
       Effect.catch((result) => Effect.succeed(result)),
-      Effect.ensuring(Effect.sync(() => cancellation.abort())),
     );
-  });
+  }, Effect.scoped);
 
   const readCheckoutBytes: WorkspaceFileSystem["Service"]["readCheckoutBytes"] = Effect.fn(
     "WorkspaceFileSystem.readCheckoutBytes",

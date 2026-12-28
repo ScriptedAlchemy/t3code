@@ -221,7 +221,7 @@ it.live("limits thread checkout selection to the cwd worktree and its thread sco
     assert.deepEqual(yield* authority.threadRepositories(onlyCwd), [selected]);
     assert.deepEqual(
       yield* authority.threadRepositories({ ...onlyCwd, repositoryId: selected.id }),
-      [selected],
+      [{ ...selected, sourceRoot: path.join(tmp, "tracked") }],
     );
     const other = makeThread(ThreadId.make("thread:other"), now, {
       projectId,
