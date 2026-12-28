@@ -167,11 +167,19 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const otherSource = yield* fs.makeTempDirectoryScoped();
           const stateDir = yield* fs.makeTempDirectoryScoped();
           const settingsPath = path.join(stateDir, "settings.json");
+          const updateSource = yield* fs.makeTempDirectoryScoped();
           const pstack = yield* writeCompanion(source, { hosted: true, pluginId: "t3/pstack" });
+          const update = yield* writeCompanion(updateSource, {
+            hosted: true,
+            pluginId: "t3/pstack",
+            releaseId: "companion-v2",
+          });
           const other = yield* writeCompanion(otherSource, { hosted: true });
           const service = yield* installer(stateDir);
           yield* service.enable(source, pstack.pin);
           yield* service.enable(otherSource, other.pin);
+          // The CLI can update pstack before the new server first starts.
+          yield* service.enable(updateSource, update.pin);
           yield* fs.writeFileString(
             settingsPath,
             JSON.stringify({ pstackEnabled: false, defaultAutoPull: true }),
@@ -192,10 +200,76 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             defaultAutoPull: true,
           });
 
+          for (const releaseId of [pstack.releaseId, update.releaseId]) {
+            expect(identities(yield* service.rollback())).toEqual([
+              { enabled: false, pluginId: "t3/pstack", releaseId },
+              { enabled: true, pluginId: other.pluginId, releaseId: other.releaseId },
+            ]);
+          }
+
           yield* service.enableInstalled(pstack.pluginId);
           expect(yield* service.migratePstackOptOut(settingsPath)).toBeUndefined();
           expect((yield* service.status())?.plugins.every(({ enabled }) => enabled)).toBe(true);
         }).pipe(Effect.scoped),
+      );
+
+      it.effect(
+        "starts without plugins and keeps a pstack opt-out when the selection is unreadable",
+        () =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const home = yield* fs.makeTempDirectoryScoped();
+            const source = yield* fs.makeTempDirectoryScoped();
+            const updateSource = yield* fs.makeTempDirectoryScoped();
+            const otherSource = yield* fs.makeTempDirectoryScoped();
+            const pstack = yield* writeCompanion(source, { hosted: true, pluginId: "t3/pstack" });
+            const update = yield* writeCompanion(updateSource, {
+              hosted: true,
+              pluginId: "t3/pstack",
+              releaseId: "companion-v2",
+            });
+            const other = yield* writeCompanion(otherSource, { hosted: true });
+            const config = yield* ServerConfig.ServerConfig.pipe(
+              Effect.provide(ServerConfig.layerTest(home, path.join(home, "state"))),
+            );
+            const service = yield* installer(config.stateDir);
+            yield* service.enable(otherSource, other.pin);
+            yield* service.enable(source, pstack.pin);
+            yield* service.enable(updateSource, update.pin);
+            const settings = JSON.stringify({ pstackEnabled: false });
+            yield* fs.writeFileString(config.settingsPath, settings);
+            const start = FeatureRuntime.InstalledFeatures.pipe(
+              Effect.provide(FeatureRuntime.layerInstalled),
+              Effect.provideService(ServerConfig.ServerConfig, config),
+              Effect.provideService(HostProcess.Environment, {}),
+              onHost,
+              Effect.map((installation) => installation && identities(installation.selection)),
+            );
+            const locks = path.join(config.stateDir, "feature-artifacts", "locks");
+            yield* fs.rename(locks, `${locks}-hidden`);
+            expect(yield* start).toBeUndefined();
+            expect(yield* fs.readFileString(config.settingsPath)).toBe(settings);
+
+            // The next settings save drops the retired key, before the files can be read again.
+            yield* fs.writeFileString(config.settingsPath, "{}");
+            expect(yield* start).toBeUndefined();
+            yield* fs.rename(`${locks}-hidden`, locks);
+
+            const selected = (releaseId: string, enabled: boolean) => [
+              { enabled: true, pluginId: other.pluginId, releaseId: other.releaseId },
+              { enabled, pluginId: "t3/pstack", releaseId },
+            ];
+            expect(yield* start).toEqual(selected(update.releaseId, false));
+            for (const releaseId of [pstack.releaseId, update.releaseId]) {
+              yield* service.rollback();
+              expect(yield* start).toEqual(selected(releaseId, false));
+            }
+
+            yield* service.enableInstalled("t3/pstack");
+            expect(yield* start).toEqual(selected(update.releaseId, true));
+            expect(yield* start).toEqual(selected(update.releaseId, true));
+          }).pipe(Effect.scoped),
       );
 
       it.effect.each([
