@@ -216,14 +216,16 @@ export const followPluginScreen = Effect.fn("PluginScreens.follow")(function* <E
   emit: (view: PluginScreenView) => Effect.Effect<void>,
 ): Effect.fn.Return<PluginScreenView, E, R> {
   let current = parameters;
-  for (let answers = 1; ; answers++) {
+  const steps = [parameters];
+  while (true) {
     const view = yield* read(current);
     const { continues, ...settled } = view;
     if (continues === undefined) return view;
-    // The same step again would never end.
-    if (Equal.equals(continues, current)) return settled;
-    if (answers === MAX_FOLLOWED_ANSWERS) return view;
+    // Going back to a step, directly or through others, would never end.
+    if (steps.some((step) => Equal.equals(step, continues))) return settled;
+    if (steps.length === MAX_FOLLOWED_ANSWERS) return view;
     yield* emit(view);
+    steps.push(continues);
     current = continues;
   }
 });

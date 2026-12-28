@@ -132,6 +132,9 @@ it.effect("follows a screen until it ends, stops at once, and never repeats a st
     );
     expect(shown.splice(0)).toEqual(["0", "1"]);
     expect(yield* follow((at) => at)).toEqual(step("0"));
+    // 0, 1, 2, then 1 again.
+    expect(yield* follow((at) => (at === "2" ? "1" : String(Number(at) + 1)))).toEqual(step("2"));
+    expect(shown.splice(0)).toEqual(["0", "1"]);
     // A scan without an end pauses with where to resume.
     const paused = yield* follow((at) => String(Number(at) + 1));
     expect(paused.continues).toEqual({ at: String(Number(paused.title) + 1) });

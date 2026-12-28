@@ -144,6 +144,7 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
     instances: [instance] as Array<ProviderInstance>,
     settings: { enabled: true } as ExternalHistorySettings,
     registryReads: 0,
+    discovering: Effect.void as Effect.Effect<void>,
     installed: true,
     pluginQuery: undefined as
       | Parameters<NonNullable<FeatureRuntime["Service"]["bindHistory"]>>[0]
@@ -189,9 +190,9 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({ findOwnedNativeThreadIds }),
             Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-              listInstances: Effect.sync(() => {
+              listInstances: Effect.suspend(() => {
                 state.registryReads++;
-                return state.instances;
+                return Effect.as(state.discovering, state.instances);
               }),
             }),
           ).pipe(Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, countingFs))),
@@ -460,7 +461,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
     }),
   );
 
-  it.effect("withholds a search or message that was being read when the user opted out", () =>
+  it.effect("withholds sources, a search or a message being read when the user opted out", () =>
     Effect.gen(function* () {
       const { service, state, instance, native } = yield* makeFixture();
       const optOut = Effect.sync(() => {
@@ -488,6 +489,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
         state.settings = { enabled: true };
         expect((yield* service.query(input).pipe(Effect.flip)).reason).toBe("disabled");
       }
+      state.settings = { enabled: true };
+      state.discovering = optOut;
+      const sources = { operation: "sources", catalogVersion: 2 } as const;
+      expect((yield* service.query(sources).pipe(Effect.flip)).reason).toBe("disabled");
+      expect(yield* service.query(sources)).toMatchObject({ enabled: false, sources: [] });
     }),
   );
 
@@ -516,6 +522,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
       yield* optOut;
       expect((yield* Fiber.join(read)).reason).toBe("disabled");
       yield* Deferred.await(ended);
+    }),
+  );
+
+  it.effect("stops discovery when the user opts out, even if they opt back in before it ends", () =>
+    Effect.gen(function* () {
+      const { service, state, home, enumerations, optOut } = yield* makeFixture();
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(`${home}/.claude/projects/p`, { recursive: true });
+      const sources = { operation: "sources", catalogVersion: 2 } as const;
+      const discovering = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      state.discovering = Deferred.succeed(discovering, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      const discovery = yield* service.query(sources).pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(discovering);
+      yield* optOut;
+      state.settings = { enabled: true };
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(discovery)).reason).toBe("disabled");
+      expect(enumerations).toEqual([]);
+      const catalog = yield* service.query(sources);
+      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
+      expect(catalog.sources.map((source) => source.provider)).toContain("claudeAgent");
     }),
   );
 

@@ -454,7 +454,6 @@ const make = Effect.gen(function* () {
     };
   });
   const query = Effect.fn("ExternalHistory.query")(function* (input: ExternalHistoryRequest) {
-    if (input.operation === "sources") return yield* answer(input);
     const changes = yield* settings.subscribeChanges;
     const turnedOff = changes.pipe(
       Stream.filter((next) => !next.externalHistory.enabled),
@@ -466,8 +465,9 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    // Turning the permission off also stops what is being read.
+    // Turning the permission off also stops discovery and reads, even if it is back on by the end.
     const response = yield* Effect.raceFirst(answer(input), turnedOff);
+    if (response.operation === "sources" && !response.enabled) return response;
     // Reading takes a while, and the user can turn the permission off in the meantime.
     const { externalHistory } = yield* settings.getSettings.pipe(
       Effect.mapError((cause) => new ExternalHistoryError({ reason: "unavailable", cause })),
