@@ -153,6 +153,7 @@ const legacyModules: Readonly<Record<string, string>> = {
   "vitest/browser": "@rstest/browser",
   "vite-plus/test/browser": "@rstest/browser",
 };
+const runnerModules = new Set(Object.values(legacyModules));
 const isLegacyModule = (name: string) =>
   /^(?:vitest(?:\/|$)|@vitest\/|@effect\/vitest(?:\/|$)|vite-plus\/test(?:\/|$))/.test(name);
 
@@ -176,6 +177,12 @@ interface Edit {
   readonly start: number;
   readonly end: number;
   readonly text: string;
+}
+
+interface Binding {
+  readonly imported: string;
+  readonly local: string;
+  readonly legacy: boolean;
 }
 
 type BrowserHelper = "asLocator" | "pressKeys" | "typeKeys" | "commands" | "page";
@@ -235,7 +242,9 @@ export function convertUpstreamTest(file: string, source: string) {
     return name;
   };
 
-  const legacyBindings = new Map<ts.Symbol, { imported: string; local: string }>();
+  const runnerBindings = new Map<ts.Symbol, Binding>();
+  // Helpers a converted file already imports, by exported name.
+  const rstestImports = new Map<string, ts.ImportSpecifier>();
   const browserImports = new Map<ts.ImportDeclaration, ts.ImportSpecifier[]>();
   const browserHelpers = new Map<BrowserHelper, string>();
   const browser =
@@ -244,7 +253,8 @@ export function convertUpstreamTest(file: string, source: string) {
       (statement) =>
         ts.isImportDeclaration(statement) &&
         ts.isStringLiteral(statement.moduleSpecifier) &&
-        legacyModules[statement.moduleSpecifier.text] === "@rstest/browser",
+        (legacyModules[statement.moduleSpecifier.text] ?? statement.moduleSpecifier.text) ===
+          "@rstest/browser",
     );
   const webBrowser = browser && file.startsWith("apps/web/");
   const hasLegacyImport = tree.statements.some(
@@ -272,6 +282,18 @@ export function convertUpstreamTest(file: string, source: string) {
         const symbol = checker.getSymbolAtLocation(spec.name);
         if (symbol) renderBindings.add(symbol);
       }
+    }
+    if (runnerModules.has(from) || /(?:^|\/)browserActions(?:\.ts)?$/.test(from)) {
+      if (!clause || clause.isTypeOnly || !named || !ts.isNamedImports(named)) continue;
+      for (const spec of named.elements) {
+        const symbol = checker.getSymbolAtLocation(spec.name);
+        if (spec.isTypeOnly || !symbol) continue;
+        const imported = (spec.propertyName ?? spec.name).text;
+        rstestImports.set(imported, spec);
+        if (runnerModules.has(from))
+          runnerBindings.set(symbol, { imported, local: spec.name.text, legacy: false });
+      }
+      continue;
     }
     if (!isLegacyModule(from)) continue;
     const to = legacyModules[from];
@@ -313,21 +335,53 @@ export function convertUpstreamTest(file: string, source: string) {
         report(spec, `verify the Rstest export for ${imported}`);
       }
       const symbol = checker.getSymbolAtLocation(spec.name);
-      if (symbol) legacyBindings.set(symbol, { imported, local });
+      if (symbol) runnerBindings.set(symbol, { imported, local, legacy: true });
     }
   }
 
-  function bindingOf(node: ts.Node) {
-    if (!ts.isIdentifier(node)) return undefined;
-    const symbol =
-      ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
-        ? checker.getShorthandAssignmentValueSymbol(node.parent)
-        : checker.getSymbolAtLocation(node);
-    return symbol && legacyBindings.get(symbol);
+  function symbolOf(node: ts.Identifier) {
+    return ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
   }
 
-  function helper(name: BrowserHelper) {
-    const existing = browserHelpers.get(name);
+  function isUndeclared(node: ts.Identifier) {
+    const { parent } = node;
+    const isMemberName =
+      !ts.isShorthandPropertyAssignment(parent) &&
+      (("name" in parent && parent.name === node) ||
+        ("propertyName" in parent && parent.propertyName === node) ||
+        ("label" in parent && parent.label === node) ||
+        (ts.isQualifiedName(parent) && parent.right === node));
+    return !isMemberName && !symbolOf(node);
+  }
+
+  function rstestLocal(imported: string, at: ts.Node) {
+    const spec = rstestImports.get(imported);
+    const symbol = spec && checker.getSymbolAtLocation(spec.name);
+    if (!symbol) return undefined;
+    const name = spec.name.text;
+    // A parameter or local can shadow the import at this node.
+    return checker.resolveName(name, at, ts.SymbolFlags.Value, false) === symbol ? name : undefined;
+  }
+
+  function bindingOf(node: ts.Node): Binding | undefined {
+    if (!ts.isIdentifier(node)) return undefined;
+    const symbol = symbolOf(node);
+    if (symbol) return runnerBindings.get(symbol);
+    // Upstream lines merged into a converted file use Vitest names that nothing imports.
+    if (!isUndeclared(node)) return undefined;
+    if (node.text === "vi" || node.text === "vitest") {
+      const local = rstestLocal("rs", node);
+      return local ? { imported: "vi", local, legacy: true } : undefined;
+    }
+    return browser && (node.text === "userEvent" || node.text === "cdp")
+      ? { imported: node.text, local: node.text, legacy: true }
+      : undefined;
+  }
+
+  function helper(name: BrowserHelper, at: ts.Node) {
+    const existing = rstestLocal(name, at) ?? browserHelpers.get(name);
     if (existing) return existing;
     const local = uniqueName(name);
     browserHelpers.set(name, local);
@@ -379,11 +433,11 @@ export function convertUpstreamTest(file: string, source: string) {
     ) {
       report(access, `review browser action userEvent.${action}`);
     } else if (action === "keyboard" && target && call.arguments.length === 1) {
-      replace(access, helper("pressKeys"));
+      replace(access, helper("pressKeys", access));
     } else if (action === "type" && call.arguments.length === 2 && value) {
-      replace(access, helper("typeKeys"));
+      replace(access, helper("typeKeys", access));
     } else if (action === "tab" && call.arguments.length <= 1) {
-      replace(access, `${helper("page")}.keyboard.tab`);
+      replace(access, `${helper("page", access)}.keyboard.tab`);
     } else if (
       target &&
       Object.hasOwn(browserActions, action) &&
@@ -391,7 +445,7 @@ export function convertUpstreamTest(file: string, source: string) {
     ) {
       const method = action === "dblClick" ? "dblclick" : action;
       // Keep the target expression available for locator rewrites.
-      const prefix = receiverOf(target, browserReceivers) ? "" : helper("asLocator") + "(";
+      const prefix = receiverOf(target, browserReceivers) ? "" : helper("asLocator", access) + "(";
       edit(access.getStart(tree), target.getStart(tree), prefix);
       const suffix = (prefix ? ")" : "") + "." + method + "(";
       if (value) edit(target.getEnd(), value.getStart(tree), suffix);
@@ -414,11 +468,14 @@ export function convertUpstreamTest(file: string, source: string) {
     if (
       !ts.isCallExpression(base) ||
       !ts.isPropertyAccessExpression(base.expression) ||
-      base.expression.name.text !== "element" ||
-      bindingOf(base.expression.expression)?.imported !== "expect"
+      base.expression.name.text !== "element"
     )
       return;
+    const expectBinding = bindingOf(base.expression.expression);
+    if (expectBinding?.imported !== "expect") return;
     const name = access.name.text;
+    // Both runners have toHaveClass, so a converted file means Rstest's.
+    if (name === "toHaveClass" && !expectBinding.legacy) return;
     const mapped = Object.hasOwn(browserMatcherNames, name) ? browserMatcherNames[name]! : name;
     const [expected] = call.arguments;
     if (
@@ -660,13 +717,15 @@ export function convertUpstreamTest(file: string, source: string) {
           }
         }
         if (binding?.imported === "userEvent") convertBrowserAction(node, access);
-        if (browser && hasLegacyImport) {
+        if (browser) {
           convertBrowserMatcher(node, access);
           if (name === "getByLabelText" && receiverOf(access.expression, browserReceivers)) {
             replace(access.name, "getByLabel");
           }
           if (
-            ["element", "elements", "query", "all"].includes(name) &&
+            // Rstest locators have all() too.
+            (["element", "elements", "query"].includes(name) ||
+              (name === "all" && hasLegacyImport)) &&
             receiverOf(access.expression, browserReceivers)
           ) {
             report(access, `review the Rstest locator equivalent for .${name}()`);
@@ -681,7 +740,7 @@ export function convertUpstreamTest(file: string, source: string) {
           first &&
           ts.isStringLiteralLike(first)
         ) {
-          replace(access, `${helper("commands")}.sendCdp`);
+          replace(access, `${helper("commands", node)}.sendCdp`);
         }
       }
     }
@@ -729,13 +788,7 @@ export function convertUpstreamTest(file: string, source: string) {
           report(node, "review the browser CDP session or event listener");
         }
       }
-      if (
-        !binding &&
-        ["vi", "vitest"].includes(node.text) &&
-        !checker.getSymbolAtLocation(node) &&
-        ts.isPropertyAccessExpression(node.parent) &&
-        node.parent.expression === node
-      ) {
+      if (!binding && ["vi", "vitest"].includes(node.text) && isUndeclared(node)) {
         report(node, "add an explicit test runner import for the global mock API");
       }
     }

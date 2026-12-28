@@ -37,6 +37,71 @@ function unrelated(vi: { fn(): void }) { vi.fn(); }
     expect(convertUpstreamTest("example.test.ts", after)).toEqual(result);
   });
 
+  it("renames mock calls that a merge left in a converted file", () => {
+    const code = (
+      name: string,
+      hook: string,
+      factory: string,
+    ) => `import { afterEach, rs as mocks } from "@rstest/core";
+afterEach(() => ${hook});
+${name}.mock("./db", ${factory});
+const spy = ${name}.fn();
+expect({ vi: editor.vi }).toEqual({ vi: 1 });
+function command(vi: { fn(): void }) { vi.fn(); }
+`;
+    const after = code("mocks", "{ mocks.useRealTimers(); }", "() => ({ read: 1 })");
+    const result = { code: after, diagnostics: [] };
+    const before = code("vi", "vi.useRealTimers()", "async () => ({ read: 1 })");
+    expect(convertUpstreamTest("example.test.ts", before)).toEqual(result);
+    expect(convertUpstreamTest("example.test.ts", after)).toEqual(result);
+
+    const unsafe = `import { rs } from "@rstest/core";
+function scoped(rs: string) { vi.fn(rs); }
+setup(vi);
+`;
+    expect(convertUpstreamTest("example.test.ts", unsafe)).toEqual({
+      code: unsafe,
+      diagnostics: [
+        { line: 2, message: "add an explicit test runner import for the global mock API" },
+        { line: 3, message: "review unsupported or indirect use of vi" },
+      ],
+    });
+  });
+
+  it("converts or reports Vitest browser calls that a merge left in a converted file", () => {
+    const convert = (code: string) => convertUpstreamTest("apps/web/src/ui.browser.test.ts", code);
+    const source = (body: string) => `import { expect } from "@rstest/core";
+import { page } from "@rstest/browser";
+import { render } from "../test/render";
+import { pressKeys } from "../test/browserActions";
+const screen = await render(ui);
+await pressKeys("{Enter}");
+await expect.element(toast).toHaveClass("exact value");
+expect(await page.getByRole("row").all()).toHaveLength(1);
+expect(registry.element()).toBe(await navigator.locks.query());
+${body}`;
+    const after = source(`await pressKeys(" ");
+await page.keyboard.tab();
+await expect.element(screen.getByLabel("clip")).not.toBeAttached();
+`);
+    const before = source(`await userEvent.keyboard(" ");
+await userEvent.tab();
+await expect.element(screen.getByLabelText("clip")).not.toBeInTheDocument();
+`);
+    expect(convert(before)).toEqual({ code: after, diagnostics: [] });
+    expect(convert(after)).toEqual({ code: after, diagnostics: [] });
+
+    const element = source('const video = screen.getByLabelText("clip").element();\n');
+    expect(convert(element)).toEqual({
+      code: element,
+      diagnostics: [{ line: 10, message: "review the Rstest locator equivalent for .element()" }],
+    });
+    const library = `import userEvent from "@testing-library/user-event";
+await userEvent.keyboard("a");
+`;
+    expect(convert(library)).toEqual({ code: library, diagnostics: [] });
+  });
+
   it("uses locator actions and moves the timeout onto the browser matcher", () => {
     const source = `import { expect } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -171,6 +236,12 @@ describe("upstream test merge", () => {
           git("config", "user.email", "test@example.com");
           for (const file of ["clean.test.ts", "edited.test.ts", "overlap.test.ts"])
             write(file, testSource(vitest, "base"));
+          const mockSource = (module: string, name: string, last: string) =>
+            `import { it, ${name} } from "${module}";\nit("base", () => {});\n${name}.fn();\n\n\n\n${last}`;
+          write("stale.test.ts", mockSource(vitest, "vi", ""));
+          const browserSource = (module: string, matcher: string, last: string) =>
+            `import { expect } from "${module}";\nawait expect.element(toast).not.${matcher}("a");\n\n\n\n${last}`;
+          write("class.browser.test.ts", browserSource(vitest, "toHaveClass", ""));
           write("main.ts", "before\n");
           write("package.json", '{"scripts":{"test":"vp test"}}\n');
           git("add", ".");
@@ -180,6 +251,8 @@ describe("upstream test merge", () => {
           for (const file of ["clean.test.ts", "edited.test.ts"])
             write(file, testSource(rstest, "base"));
           write("overlap.test.ts", testSource(rstest, "fork"));
+          write("stale.test.ts", mockSource(rstest, "rs", ""));
+          write("class.browser.test.ts", browserSource(rstest, "toContainClass", ""));
           write("main.ts", "fork\n");
           write("package.json", '{"scripts":{"test":"rs test"}}\n');
           git("commit", "-am", "fork");
@@ -192,6 +265,9 @@ describe("upstream test merge", () => {
           ]) {
             write(file, testSource(vitest, "updated"));
           }
+          write("stale.test.ts", mockSource(vitest, "vi", "vi.spyOn(a, 'b');\n"));
+          const addedClass = 'await expect.element(toast).not.toHaveClass("b");\n';
+          write("class.browser.test.ts", browserSource(vitest, "toHaveClass", addedClass));
           write("computed.test.ts", testSource(vitest, "computed") + "await import(file);\n");
           write("main.ts", "upstream\n");
           write("package.json", '{"scripts":{"test":"vitest run"}}\n');
@@ -205,12 +281,16 @@ describe("upstream test merge", () => {
           const run = (apply: boolean) =>
             mergeUpstreamTests(root, apply).pipe(Effect.provide(NodeServices.layer));
 
-          expect(yield* run(false)).toEqual({ remaining: 2, cleanReview: 1, otherConflicts: 2 });
+          expect(yield* run(false)).toEqual({ remaining: 2, cleanReview: 2, otherConflicts: 2 });
           expect(git("ls-files", "--stage")).toBe(initial);
 
-          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 1, otherConflicts: 2 });
+          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 2, otherConflicts: 2 });
           expect(git("show", ":clean.test.ts")).toBe(testSource(rstest, "updated"));
           expect(git("show", ":added.test.ts")).toBe(testSource(rstest, "updated"));
+          expect(git("show", ":stale.test.ts")).toBe(
+            mockSource(rstest, "rs", "rs.spyOn(a, 'b');\n"),
+          );
+          expect(read("class.browser.test.ts")).toContain(addedClass);
           expect(read("computed.test.ts")).toContain(vitest);
           expect(read("edited.test.ts")).toBe("// hand-edited conflict\n");
           expect(read("main.ts")).toBe(productConflict);
@@ -223,7 +303,7 @@ describe("upstream test merge", () => {
             "package.json",
           ]);
           const final = git("ls-files", "--stage");
-          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 1, otherConflicts: 2 });
+          expect(yield* run(true)).toEqual({ remaining: 2, cleanReview: 2, otherConflicts: 2 });
           expect(git("ls-files", "--stage")).toBe(final);
         } finally {
           NodeFS.rmSync(root, { recursive: true, force: true });
