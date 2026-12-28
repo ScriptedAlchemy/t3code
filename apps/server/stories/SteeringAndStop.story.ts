@@ -259,19 +259,25 @@ describe("Spec: Steering & Completion Races", () => {
     "queues a steering message until turn completion when the provider declines steering",
     () => {
       const t1 = Thread.ref("steer-declined");
+      const instanceId = ProviderInstanceId.make("codex");
       return story(
         Story.runningTurn(t1, "first"),
 
-        Story.when(Thread.steer(t1, "second")),
+        Story.when(
+          Thread.steer(t1, "second", { modelSelection: { instanceId, model: "alt-model" } }),
+        ),
         Story.call(Provider.steerTurn, { threadId: t1, text: "second" }),
+        Story.when(Thread.setModel(t1, { instanceId, model: "later-model" })),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.call(Provider.applyModelSelection, { threadId: t1 }),
+        Story.succeed(Provider.applyModelSelection),
 
         // Still on turn 1 while running, with the declined steer queued behind it.
         Story.runs(t1, ["running", "queued"]),
 
-        // Once turn 1 finishes, the queued steer starts automatically.
+        // Once turn 1 finishes, the queued steer starts automatically on the model it was sent with.
         Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "second"),
+        Story.turnStarts(t1, "second", { model: "alt-model" }),
         Story.runs(t1, ["completed", "running"]),
       );
     },
@@ -688,11 +694,13 @@ describe("Spec: Every Steer Is Sent Once, Runs Next, or Is Reported", () => {
     story(
       Story.runningTurn(t, "first"),
       Story.whenBeforeEffects(
-        Thread.steer(t, "redirect"),
+        Thread.steer(t, "redirect", { modelSelection: altModel }),
         Provider.turnFailed(t, { message: "provider disconnected" }),
       ),
       settled("pending"),
       Story.runs(t, ["failed", "queued:held"]),
+      Story.when(Thread.resumeQueue(t)),
+      ...Story.turnStarts(t, "redirect", { model: "alt-model" }),
     ),
   );
 
@@ -733,9 +741,13 @@ describe("Spec: Every Steer Is Sent Once, Runs Next, or Is Reported", () => {
     ),
   );
 
-  it.effect.each(["Delegated task has a question", "/review is ready"])(
-    "steers a delegated task's question with its source, then queues it when refused: %s",
-    (summary) => {
+  it.effect.each([
+    { summary: "Delegated task has a question", refusal: "queues it when refused" },
+    { summary: "/review is ready", refusal: "queues it when refused" },
+    { summary: "Delegated task has a question", refusal: "drops it when refused after Stop" },
+  ] as const)(
+    "steers a delegated task's question with its source, then $refusal: $summary",
+    ({ summary, refusal }) => {
       const text = `${summary}\nName a branch.`;
       const attributed = new RegExp(
         `^\\[T3 message source: agent \\(server;[\\s\\S]*\\n\\n${text}$`,
@@ -754,10 +766,19 @@ describe("Spec: Every Steer Is Sent Once, Runs Next, or Is Reported", () => {
           }),
         ),
         Story.call(Provider.steerTurn, { threadId: t, text: attributed }),
-        refused,
-        completed,
-        Story.turnStarts(t, attributed),
-        Story.runs(t, ["completed", "running"]),
+        ...(refusal === "queues it when refused"
+          ? [
+              refused,
+              completed,
+              ...Story.turnStarts(t, attributed),
+              Story.runs(t, ["completed", "running"]),
+            ]
+          : [
+              Story.when(Thread.stop(t)),
+              ...Story.turnInterrupts(t),
+              refused,
+              Story.runs(t, ["interrupted"]),
+            ]),
       );
     },
   );
