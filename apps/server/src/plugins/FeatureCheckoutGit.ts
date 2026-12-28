@@ -61,6 +61,8 @@ const invalid = new GitEvidenceError({ state: "invalid-input" });
 const SCAN_BYTES = 2 * 1024 * 1024;
 const PAGE_ROWS = 128;
 const RENAME_LIMIT = 500;
+const CONTENT_CONFIG =
+  "^(core\\.(excludesfile|attributesfile|autocrlf|eol)|filter\\..*\\.(clean|process))$";
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 const validPath = (path: string) =>
@@ -207,7 +209,12 @@ const make = Effect.gen(function* () {
       }
     >();
 
-    const run = (checkout: Checkout, args: ReadonlyArray<string>, maxOutputBytes = SCAN_BYTES) =>
+    const run = (
+      checkout: Checkout,
+      args: ReadonlyArray<string>,
+      maxOutputBytes = SCAN_BYTES,
+      config: "isolated" | "user" = "isolated",
+    ) =>
       git.run({
         operation: "FeatureCheckoutGit.read",
         command: "git",
@@ -224,8 +231,10 @@ const make = Effect.gen(function* () {
           ...args,
         ],
         env: {
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
+          ...(config === "isolated" && {
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
+          }),
           GIT_CONFIG_COUNT: "0",
           GIT_CONFIG_PARAMETERS: undefined,
           GIT_CONFIG: undefined,
@@ -296,6 +305,58 @@ const make = Effect.gen(function* () {
         return yield* stale;
     });
 
+    // Isolated reads miss the user's own Git config. Its data settings are safe to apply, but its
+    // filters are commands, so a file that needs one makes the status incomplete instead.
+    const readStatus = Effect.fn("FeatureCheckoutGit.status")(function* (checkout: Checkout) {
+      const config = yield* run(
+        checkout,
+        ["config", "--null", "--type=path", "--get-regexp", CONTENT_CONFIG],
+        65_536,
+        "user",
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      const known =
+        config !== undefined && (complete(config) || (config.exitCode === 1 && !config.stderr));
+      const entries = known ? records(config.stdout, "\0") : [];
+      const settings = entries.flatMap((entry) =>
+        entry.startsWith("core.") ? ["-c", entry.replace("\n", "=")] : [],
+      );
+      const [status, unfiltered] = yield* Effect.all(
+        [
+          run(checkout, [
+            ...settings,
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--no-ahead-behind",
+            "--untracked-files=all",
+            "--ignore-submodules=dirty",
+            "--renames",
+            "-z",
+          ]).pipe(Effect.orElseSucceed(() => undefined)),
+          entries.some((entry) => entry.startsWith("filter."))
+            ? run(checkout, [
+                ...settings,
+                "--no-literal-pathspecs",
+                "diff-files",
+                "--name-only",
+                "-z",
+                "--diff-filter=d",
+                "--ignore-submodules=all",
+                "--",
+                ":(exclude,attr:!filter)",
+                ":(exclude,attr:-filter)",
+                ":(exclude,attr:filter)",
+              ]).pipe(
+                Effect.map((output) => !complete(output) || output.stdout !== ""),
+                Effect.orElseSucceed(() => true),
+              )
+            : Effect.succeed(false),
+        ],
+        { concurrency: 2 },
+      );
+      return { status, partial: !known || unfiltered };
+    });
+
     const collect = Effect.fn("FeatureCheckoutGit.snapshot")(function* () {
       yield* current();
       const checkout = yield* observe;
@@ -349,20 +410,11 @@ const make = Effect.gen(function* () {
         if (match)
           divergence = { ref: target.ref, ahead: Number(match[1]), behind: Number(match[2]) };
       }
-      const status =
-        filterConfig.exitCode === 1 && !filterConfig.stdout && !filterConfig.stderr
-          ? yield* run(checkout, [
-              "status",
-              "--porcelain=v2",
-              "--branch",
-              "--no-ahead-behind",
-              "--untracked-files=all",
-              "--ignore-submodules=dirty",
-              "--renames",
-              "-z",
-            ]).pipe(Effect.orElseSucceed(() => undefined))
-          : undefined;
       // Custom clean filters are executables. There is no safe completeness claim for them.
+      const { status, partial: statusPartial } =
+        filterConfig.exitCode === 1 && !filterConfig.stdout && !filterConfig.stderr
+          ? yield* readStatus(checkout)
+          : { status: undefined, partial: true };
       const working = status ? changedPaths(status) : { changes: [], partial: true };
       const statusOid = status && /^# branch\.oid ([^\0]+)/.exec(status.stdout)?.[1];
       if (statusOid && statusOid !== (head.oid ?? "(initial)")) return yield* stale;
@@ -379,7 +431,7 @@ const make = Effect.gen(function* () {
           ref.startsWith("refs/heads/") && !symref ? [{ ref, oid, at }] : [],
         ),
         changes: working.changes,
-        partial: partial || working.partial,
+        partial: partial || statusPartial || working.partial,
       };
       saved = { checkout, stamp, refStamp: refKeys.join(""), data };
       yield* current();
