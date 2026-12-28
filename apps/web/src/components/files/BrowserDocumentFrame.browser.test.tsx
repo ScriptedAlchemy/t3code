@@ -114,7 +114,7 @@ describe("HtmlRenderDocument", () => {
     await pressKeys("{Tab}");
     await expect.element(cite).toBeFocused();
     await pressKeys("{Enter}");
-    expect(onCite).toHaveBeenCalledWith("Revenue");
+    expect(onCite).toHaveBeenCalledWith("Revenue", undefined);
     await expect.element(cite).not.toBeAttached();
 
     await selectRevenue();
@@ -164,6 +164,40 @@ describe("HtmlRenderDocument", () => {
     await expect.element(cite).toBeVisible();
     await pressKeys("{Escape}");
     await rs.waitFor(() => expect(pressed).toHaveBeenCalledWith("Escape"));
+    await expect.element(cite).not.toBeAttached();
+  });
+
+  it("closes the selection toolbar when the preview scrolls while the toolbar has focus", async () => {
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body style="margin:0;height:3000px"><span style="position:absolute;top:100px">Revenue</span><script>
+        addEventListener("message", ({ data }) => data === "scroll" && scrollBy(0, 40));
+        addEventListener("scroll", () => parent.postMessage({ scrolledTo: scrollY }, "*"));
+      </script></body></html>`,
+    );
+    const scrolled = rs.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", ({ data }) => data?.scrolledTo && scrolled(), {
+      signal: listener.signal,
+    });
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(
+      <div style={{ height: 300 }}>
+        <HtmlRenderDocument src={src} title="Chart" onCite={() => true} />
+      </div>,
+    );
+    await page.frameLocator('iframe[title="Chart"]').getByText("Revenue").dblclick();
+    const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    await pressKeys("{Tab}");
+    await expect.element(cite).toBeFocused();
+    within(screen.container)
+      .getByTitle<HTMLIFrameElement>("Chart")
+      .contentWindow?.postMessage("scroll", "*");
+    await rs.waitFor(() => expect(scrolled).toHaveBeenCalled());
     await expect.element(cite).not.toBeAttached();
   });
 

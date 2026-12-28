@@ -2730,11 +2730,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect.each([
-    { initialBranch: "main", expectedBranch: "feature/initial-commit" },
-    { initialBranch: "feature/initial-commit", expectedBranch: "feature/initial-commit-2" },
+    {
+      initialBranch: "main",
+      commitMessage: "Initial commit",
+      expectedBranch: "feature/initial-commit",
+    },
+    {
+      initialBranch: "feature/initial-commit",
+      commitMessage: "Initial commit",
+      expectedBranch: "feature/initial-commit-2",
+    },
+    {
+      initialBranch: "main",
+      commitMessage: "Fix apps/web crash",
+      expectedBranch: "feature/fix-apps-web-crash",
+    },
   ])(
-    "creates a feature branch and initial commit from unborn $initialBranch",
-    ({ initialBranch, expectedBranch }) =>
+    "creates $expectedBranch and commits $commitMessage from unborn $initialBranch",
+    ({ initialBranch, commitMessage, expectedBranch }) =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* runGit(repoDir, ["init", "-b", initialBranch]);
@@ -2749,7 +2762,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           cwd: repoDir,
           action: "commit",
           featureBranch: true,
-          commitMessage: "Initial commit",
+          commitMessage,
         });
 
         expect(result.branch).toEqual({ status: "created", name: expectedBranch });
@@ -2758,7 +2771,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           expectedBranch,
         );
         expect((yield* runGit(repoDir, ["log", "-1", "--format=%s"])).stdout.trim()).toBe(
-          "Initial commit",
+          commitMessage,
         );
         expect((yield* runGit(repoDir, ["branch", "--list", initialBranch])).stdout.trim()).toBe(
           "",
@@ -6315,11 +6328,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
       yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
       yield* runGit(repoDir, ["remote", "add", "fork-seed", forkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/pr-reused-fork"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/user’s-reused-fork"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "reused-fork.txt"), "reused fork\n");
       yield* runGit(repoDir, ["add", "reused-fork.txt"]);
       yield* runGit(repoDir, ["commit", "-m", "Reused fork PR branch"]);
-      yield* runGit(repoDir, ["push", "-u", "fork-seed", "feature/pr-reused-fork"]);
+      yield* runGit(repoDir, ["push", "-u", "fork-seed", "feature/user’s-reused-fork"]);
       yield* runGit(repoDir, ["checkout", "main"]);
       const worktreePath = NodePath.join(
         repoDir,
@@ -6330,9 +6343,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "worktree",
         "add",
         "-b",
-        "t3code/pr-83/feature/pr-reused-fork",
+        "t3code/pr-83/feature/user-s-reused-fork",
         worktreePath,
-        "feature/pr-reused-fork",
+        "feature/user’s-reused-fork",
       ]);
       yield* runGit(worktreePath, ["branch", "--unset-upstream"], true);
 
@@ -6343,7 +6356,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             title: "Reused Fork PR",
             url: "https://github.com/pingdotgg/codething-mvp/pull/83",
             baseRefName: "main",
-            headRefName: "feature/pr-reused-fork",
+            headRefName: "feature/user’s-reused-fork",
             state: "open",
             isCrossRepository: true,
             headRepositoryNameWithOwner: "octocat/codething-mvp",
@@ -6367,13 +6380,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(result.worktreePath && NodeFS.realpathSync.native(result.worktreePath)).toBe(
         NodeFS.realpathSync.native(worktreePath),
       );
-      expect(result.branch).toBe("t3code/pr-83/feature/pr-reused-fork");
+      expect(result.branch).toBe("t3code/pr-83/feature/user-s-reused-fork");
       expect((yield* runGit(worktreePath, ["branch", "--show-current"])).stdout.trim()).toBe(
         result.branch,
       );
       expect(
         (yield* runGit(worktreePath, ["rev-parse", "--abbrev-ref", "@{upstream}"])).stdout.trim(),
-      ).toBe("fork-seed/feature/pr-reused-fork");
+      ).toBe("fork-seed/feature/user’s-reused-fork");
     }),
   );
 

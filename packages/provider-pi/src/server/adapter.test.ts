@@ -73,6 +73,7 @@ import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -1168,6 +1169,23 @@ describe("PiAdapter", () => {
           .flatMap((r) => (String(r["message"]).startsWith(tierCmd) ? [r["message"]] : [])),
         [`${tierCmd} priority`, `${tierCmd} priority`, `${tierCmd} ultrafast`, tierCmd],
       );
+    }),
+  );
+
+  piTest(
+    "tells Pi where handed-off history ends before the prompt",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
+      const text = `${history}$review this`;
+      yield* thread.startTurn(text, { inlineContextLength: history.length });
+      const command = yield* fake.takeRequest("prompt");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.equal(
+        command["message"],
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length}`,
+      );
+      assert.equal(prompt["message"], text);
     }),
   );
 
@@ -3246,8 +3264,13 @@ describe("PiAdapter", () => {
       yield* fake.closeStdout;
       yield* turn.awaitTerminal();
       assert.deepEqual(
-        harness.eventsOf("steer.updated").map((event) => [event.messageId, event.status]),
-        [[messageId, "pending"]],
+        harness
+          .eventsOf("steer.updated")
+          .map((event) => [event.messageId, event.status, event.declined]),
+        [
+          [messageId, "pending", undefined],
+          [messageId, "pending", true],
+        ],
       );
     }),
   );
@@ -4282,11 +4305,23 @@ describe("PiAdapter", () => {
       fake.setCompacting(true);
       yield* fake.emit(pi.compactStart());
       yield* awaitItem(harness, "compaction");
-      yield* turn.steer("Steer during compaction");
+      const messageId = yield* turn.steer("Steer during compaction");
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId,
+        status: "pending",
+      });
       fake.setCompacting(false);
       const compactionEnded = fake.allRequests().length;
       yield* fake.emit(pi.compactEnd());
       assert.equal((yield* fake.takeRequest("prompt"))["message"], "Steer during compaction");
+      yield* fake.emit({
+        type: "message_start",
+        message: { role: "user", content: "Steer during compaction" },
+      });
+      assert.deepInclude(
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status !== "pending"),
+        { messageId, status: "completed" },
+      );
 
       fake.queueState(IDLE_STATE_PATCH);
       yield* fake.emitAll(pi.agentStart, pi.settled());

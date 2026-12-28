@@ -93,10 +93,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     return { result, ...presentation };
   }
   const page = yield* broker
-    .invoke<PreviewAutomationStatus>({
+    .invoke<Pick<PreviewAutomationStatus, "url">>({
       scope,
       operation: "status",
-      input: {},
+      input: { urlOnly: true },
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(resolvedTabId === undefined ? {} : { tabId: resolvedTabId }),

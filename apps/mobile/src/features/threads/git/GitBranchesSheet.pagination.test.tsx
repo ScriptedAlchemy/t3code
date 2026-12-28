@@ -80,9 +80,6 @@ rs.mock("../../../state/use-selected-thread-git-actions", () => ({
 rs.mock("../../../state/use-vcs-action-state", () => ({
   useVcsActionState: () => ({ currentLabel: null, hookName: null }),
 }));
-rs.mock("../../../state/sourceControl", () => ({
-  sourceControlEnvironment: { discovery: () => null },
-}));
 rs.mock("../../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
 rs.mock("../../../state/session", () => ({ environmentSession: {} }));
 rs.mock("../../../state/presentation", () => ({ useEnvironmentPresentation: () => ({}) }));

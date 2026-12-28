@@ -27,6 +27,8 @@ export interface VcsCaptureCheckpointInput {
     readonly checkout: string;
     readonly commit: string;
   }) => void;
+  /** Saves the folder whatever it adds, for a snapshot that must not be lost. */
+  readonly anySize?: true;
 }
 
 /**
@@ -130,6 +132,15 @@ export interface VcsCheckpointOps {
   readonly captureHeadCheckpoint: (
     input: VcsCaptureHeadCheckpointInput,
   ) => Effect.Effect<void, VcsError>;
+  /**
+   * Names some checkpoint saved next to `checkpointRef` `markRef` too. Only the name means anything,
+   * so this stores nothing and works before a first commit. Does nothing when none is saved.
+   */
+  readonly markCheckpointScope: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+    readonly markRef: CheckpointRef;
+  }) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;

@@ -188,6 +188,7 @@ describe("mobile model mentions", () => {
           type: "model",
           option: modelOption,
           label: modelOption.label,
+          modelSearchText: modelOption.label,
           description: modelOption.providerLabel,
         },
         allowInteractionMode: true,

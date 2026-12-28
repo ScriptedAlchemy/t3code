@@ -141,6 +141,8 @@ const upstreamHistory = [
     "ResumingMessageIndex",
     "RunningNativeSubagentIndex",
     "RefreshMultilineInlineCodeSearchText",
+    "SharedSessionSubagentIndexes",
+    "LaunchNotices",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -503,6 +505,8 @@ describe("V2 preview upgrade", () => {
         [211, "RunningNativeSubagentIndex"],
         [212, "RefreshMultilineInlineCodeSearchText"],
         [213, "LatestCompactionIndex"],
+        [214, "SharedSessionSubagentIndexes"],
+        [215, "LaunchNotices"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -516,7 +520,7 @@ describe("V2 preview upgrade", () => {
         for (const through of [
           102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
           161, 162, 163, 165, 168, 169, 170, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183,
-          184, 185, 186, 187, 188,
+          184, 185, 186, 187, 188, 189, 190,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -579,6 +583,8 @@ describe("V2 preview upgrade", () => {
     { source: "upstream", through: 186 },
     { source: "upstream", through: 187 },
     { source: "upstream", through: 188 },
+    { source: "upstream", through: 189 },
+    { source: "upstream", through: 190 },
     { source: "fork", through: 173 },
     { source: "fork", through: 184 },
     { source: "fork", through: 186 },
@@ -589,6 +595,7 @@ describe("V2 preview upgrade", () => {
     { source: "fork", through: 207 },
     { source: "fork", through: 210 },
     { source: "fork", through: 211 },
+    { source: "fork", through: 213 },
   ] as const)(
     "gives a $source database at $through the schema of a new one and keeps its rows on reopen",
     ({ source, through }) =>
@@ -682,11 +689,11 @@ describe("V2 preview upgrade", () => {
   );
 
   it("refuses an upstream database newer than the last reconciled migration", () => {
-    const next = [...upstreamHistory, { id: 189, name: "NotReconciledYet" }];
+    const next = [...upstreamHistory, { id: 191, name: "NotReconciledYet" }];
     assert.isDefined(checkMigrationHistory(next).reason);
   });
 
-  it.effect.each([121, 128, 143, 159, 173, 184, 186, 193, 197, 202, 205, 210])(
+  it.effect.each([121, 128, 143, 159, 173, 184, 186, 193, 197, 202, 205, 210, 213])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {

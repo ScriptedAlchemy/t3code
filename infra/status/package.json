@@ -1,0 +1,22 @@
+{
+  "name": "@t3tools/status",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "alchemy dev",
+    "plan": "alchemy plan",
+    "deploy": "alchemy deploy",
+    "test": "rs test run -c ../../rstack.config.ts"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@rstest/core": "catalog:",
+    "@types/node": "catalog:",
+    "effect-rstest": "catalog:"
+  }
+}
