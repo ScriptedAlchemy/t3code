@@ -21569,6 +21569,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   type PendingRestartStop = Pick<Parameters<typeof markStoppedRun>[0], "thread" | "run">;
 
+  /** Whether a Stop names an attempt its run no longer has. The caller holds the thread's lock. */
+  const stopsReplacedAttempt = Effect.fnUntraced(function* (command: DispatchCommand) {
+    if (command.type !== "run.interrupt" || command.expectedAttemptId === undefined) return false;
+    const {
+      runs: [run],
+    } = yield* loadProjectionForCommand(command, ["runs"], { runIds: [command.runId] });
+    return run !== undefined && run.activeAttemptId !== command.expectedAttemptId;
+  });
+
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId>,
@@ -21592,6 +21601,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.command_type": command.type,
       "orchestration_v2.thread_id": commandThreadId(command),
     });
+    if (yield* stopsReplacedAttempt(command)) return { events: [], effects: [] };
 
     const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
     const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
@@ -22717,7 +22727,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.stop" ||
           // Stop finds the queued run it names already held.
           (command.type === "run.interrupt" &&
-            (command.allowAlreadySettled === true || command.holdQueue === true)) ||
+            (command.allowAlreadySettled === true ||
+              command.holdQueue === true ||
+              command.expectedAttemptId !== undefined)) ||
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
@@ -23360,8 +23372,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return yield* threadDispatch.withLock(
         command.threadId,
-        withDelegatedChildLocks(command.threadId, (children) =>
-          dispatchWithReceiptEffect(command, [], undefined, undefined, children),
+        Effect.flatMap(stopsReplacedAttempt(command), (replaced) =>
+          replaced
+            ? dispatchWithReceiptEffect(command)
+            : withDelegatedChildLocks(command.threadId, (children) =>
+                dispatchWithReceiptEffect(command, [], undefined, undefined, children),
+              ),
         ),
       );
     // Taken before the lineage read, so a message whose read yields keeps its
