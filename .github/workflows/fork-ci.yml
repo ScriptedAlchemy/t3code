@@ -1,8 +1,8 @@
 name: Fork CI
+run-name: ${{ github.event.label.name == 't3-linux-ready' && format('T3 Linux PR {0}', github.event.pull_request.number) || github.event.pull_request.title || github.event.head_commit.message || github.ref_name }}
 
 on:
-  # Pull requests run only when someone adds the run-ci label. Remove and add it
-  # again to test a newer commit.
+  # The bridge adds t3-linux-ready once per owner revision. run-ci remains a manual hosted run.
   pull_request:
     types: [labeled]
   push:
@@ -12,18 +12,21 @@ on:
 permissions:
   contents: read
 
-# An unrelated label gets its own group, so it cannot cancel or replace a real run.
 concurrency:
-  group: fork-ci-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && format('-ignored-{0}', github.run_id) || '' }}
+  group: fork-ci-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && github.event.label.name != 't3-linux-ready' && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Changes
-    if: github.repository != 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci')
+    if: github.repository != 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || github.event.label.name == 't3-linux-ready')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      statuses: read
     timeout-minutes: 5
     outputs:
+      use_xyops: ${{ steps.route.outputs.use_xyops }}
       build: ${{ steps.detect.outputs.build }}
       desktop_launch: ${{ steps.detect.outputs.desktop_launch }}
       test: ${{ steps.detect.outputs.test }}
@@ -34,6 +37,40 @@ jobs:
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
     steps:
+      # Read the decision before checking out anything from the PR. A label alone cannot skip tests.
+      - name: Verify the bridge decision for this PR, head and base
+        id: route
+        if: github.event_name == 'pull_request' && github.event.label.name == 't3-linux-ready'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const { pull_request: pr, repository, sender } = context.payload;
+            const ownerId = repository.owner.id;
+            if (repository.full_name !== 'ScriptedAlchemy/t3code' || sender.id !== ownerId ||
+                pr.user.id !== ownerId || pr.head.repo?.full_name !== repository.full_name) {
+              throw new Error('Only the owner bridge can select a runner for an owner PR');
+            }
+            const scope = require('crypto').createHash('sha256')
+              .update(pr.head.ref + '\0' + pr.base.ref).digest('hex').slice(0, 16);
+            const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, {
+              ...context.repo, ref: pr.head.sha, per_page: 100,
+            });
+            const route = statuses.find(s => s.creator?.id === ownerId &&
+              s.context === `T3 Linux route (#${pr.number}, ${scope})`);
+            if (route?.state !== 'success') throw new Error('Missing or failed Linux route for this revision');
+            if (route.description === 'GitHub hosted') {
+              core.info('Using GitHub-hosted Linux runners');
+              return;
+            }
+            if (route.description !== 'xyOps passed' ||
+                !/^http:\/\/100\.125\.144\.4:5522\/#Job\?id=[a-z0-9]+$/.test(route.target_url)) {
+              throw new Error('Expected a successful xyOps job');
+            }
+            const linux = statuses.find(s => s.creator?.id === ownerId &&
+              s.context === 'xyOps / T3 Code Linux CI' && s.target_url === route.target_url);
+            if (linux?.state !== 'success') throw new Error('No matching Linux pass for this job');
+            core.setOutput('use_xyops', 'true');
+
       # Manual checkout avoids credential cleanup traversing orphaned vendored gitlinks.
       - name: Checkout
         env:
@@ -46,6 +83,7 @@ jobs:
           git checkout --detach FETCH_HEAD
 
       - name: Check workflow runner labels
+        if: steps.route.outputs.use_xyops != 'true'
         run: |
           python3 -B .github/scripts/check-runner-labels.test.py
           python3 -B .github/scripts/check-runner-labels.py
@@ -55,8 +93,9 @@ jobs:
         uses: ./.github/actions/ci-changes
 
   checks:
-    name: Checks and build
+    name: ${{ needs.changes.outputs.use_xyops == 'true' && 'Build bundle for hosted macOS' || 'Checks and build' }}
     needs: changes
+    if: needs.changes.outputs.use_xyops != 'true' || needs.changes.outputs.desktop_launch != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -82,9 +121,10 @@ jobs:
       - name: Ensure Electron
         run: vp run --filter @t3tools/desktop ensure:electron
       - name: Install Chromium
+        if: needs.changes.outputs.use_xyops != 'true'
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - name: Validate changed files
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.use_xyops != 'true'
         # The test jobs run the full suites; a large merge has too many tests beside changes for one step.
         run: vp run check:changed HEAD^1 --concurrency 1 --skip-tests
       - name: Validate full repository
@@ -102,7 +142,7 @@ jobs:
         if: needs.changes.outputs.build != 'false'
         run: node apps/desktop/scripts/verify-preload-bundle.mjs
       - name: Exercise release workflow steps
-        if: needs.changes.outputs.release_smoke != 'false'
+        if: needs.changes.outputs.use_xyops != 'true' && needs.changes.outputs.release_smoke != 'false'
         run: node scripts/release-smoke.ts
       - name: Stage packaged desktop check
         id: desktop_bundle
@@ -154,7 +194,7 @@ jobs:
   clients:
     name: Client and package tests
     needs: changes
-    if: needs.changes.outputs.test != 'false'
+    if: needs.changes.outputs.use_xyops != 'true' && needs.changes.outputs.test != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -275,7 +315,7 @@ jobs:
   web:
     name: Web tests ${{ matrix.shard }}
     needs: changes
-    if: needs.changes.outputs.test_web != 'false'
+    if: needs.changes.outputs.use_xyops != 'true' && needs.changes.outputs.test_web != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -303,8 +343,8 @@ jobs:
     name: Server tests ${{ matrix.shard }}
     needs: [changes]
     if: >-
-      !cancelled() && needs.changes.outputs.test_server != 'false' &&
-      (github.event_name != 'pull_request' || github.event.label.name == 'run-ci')
+      !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.use_xyops != 'true' && needs.changes.outputs.test_server != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -328,7 +368,7 @@ jobs:
   rust:
     name: Rust
     needs: changes
-    if: needs.changes.outputs.rust != 'false'
+    if: needs.changes.outputs.use_xyops != 'true' && needs.changes.outputs.rust != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -423,9 +463,8 @@ jobs:
 
   check:
     # A skipped job satisfies a required check, so an ignored label reports another name.
-    name: ${{ (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') && 'Fork Check' || 'Fork Check (label ignored)' }}
-    # `always()` so a cancelled run fails this check instead of skipping it.
-    if: ${{ always() && github.repository != 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci') }}
+    name: ${{ (github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || github.event.label.name == 't3-linux-ready') && 'Fork Check' || 'Fork Check (label ignored)' }}
+    if: ${{ always() && github.repository != 'pingdotgg/t3code' && (github.event_name != 'pull_request' || github.event.label.name == 'run-ci' || github.event.label.name == 't3-linux-ready') }}
     needs: [changes, checks, desktop_launch, clients, web, server, rust, mobile_native]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -433,11 +472,15 @@ jobs:
       - name: Require every affected job to pass
         env:
           RESULTS: ${{ toJSON(needs) }}
+          USE_XYOPS: ${{ needs.changes.outputs.use_xyops == 'true' }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e '.changes.outputs as $gates
+          echo "$RESULTS" | jq -e --argjson xyops "$USE_XYOPS" '.changes.outputs as $gates
             | {clients: ["test"], web: ["test_web"], server: ["test_server"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"
-                  and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null
+                  and ((($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))
+                    or ($xyops and (.key == "clients" or .key == "web" or .key == "server"
+                                    or .key == "rust"))
+                    or ($xyops and .key == "checks" and $gates.desktop_launch == "false"))))' > /dev/null

@@ -38,3 +38,13 @@ isolated launcher in TraceDecay's `.github/tools/xyops`. It follows the
 The simulator, its logs and the prepared dev client belong to the `xyops-ci`
 account. Evidence stays there for 14 days under `~/cache/t3code/ios-evidence`.
 GitHub still runs the same job under `run-ci`.
+
+## Automatic Linux overflow
+
+The bridge gives xyOps 90 seconds to start an owner PR's Linux job. Only a
+full queue or an expired, unassigned job goes to GitHub. The bridge posts a
+decision for the PR, head and base, then applies `t3-linux-ready` to trigger
+Fork CI. A hosted decision runs the regular Ubuntu matrices. A local decision
+must match a successful owner status for that exact xyOps job before Fork CI
+can skip Linux tests. Both routes still require Fork Check, including affected
+Mac jobs. The existing `run-ci` label remains a manual hosted run.
