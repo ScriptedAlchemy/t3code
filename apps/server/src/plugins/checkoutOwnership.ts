@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Matches the hashing used beside it for checkout versions.
+import * as NodeCrypto from "node:crypto";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -32,6 +35,8 @@ export const isMissing = (error: FeatureProjectRepositoryError) =>
 const unproven = () => new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
 
 const MAX_ANSWERS = 256;
+/** Git adds a section per tracked branch, so the config of a long-lived repository passes 100 KB. */
+const MAX_WITNESS_BYTES = 1024 * 1024;
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -67,8 +72,9 @@ const make = Effect.gen(function* () {
       kept.push(Option.getOrUndefined(stat.uid));
       if (!content || stat.type === "Directory") return kept.join(":");
       // Git follows a linked config, whose target this would not see change.
-      if (stat.type !== "File" || stat.size > 65_536n) return yield* unproven();
-      return [...kept, Buffer.from(yield* fs.readFile(file)).toString("base64")].join(":");
+      if (stat.type !== "File" || stat.size > MAX_WITNESS_BYTES) return yield* unproven();
+      const digest = NodeCrypto.createHash("sha256").update(yield* fs.readFile(file));
+      return [...kept, digest.digest("hex")].join(":");
     },
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("missing")),
   );
