@@ -469,7 +469,8 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     }),
   );
   const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
-  await rs.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
+  // Registration returns before the second connection and its resource sample are ready.
+  await rs.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID), LATE);
   await asLocator(editor).click();
   await insertText("run where there is room");
   busy = ENVIRONMENT_ID;
