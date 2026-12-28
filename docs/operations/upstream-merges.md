@@ -1,6 +1,6 @@
 # Merging upstream
 
-This fork takes changes from `pingdotgg/t3code` in steps. Each step merges a prefix of upstream's history, so Git's record of what is merged always matches what was reconciled. Never merge the tip and leave files for later, and never use `-s ours` or `-X theirs`.
+This fork takes changes from `pingdotgg/t3code` in steps. Each step merges a prefix of upstream's history, so Git's record of what is merged always matches what was reconciled. [What this fork changes](./fork-differences.md) lists the differences to keep. Never merge the tip and leave files for later, and never use `-s ours` or `-X theirs`.
 
 ## Pick a step
 

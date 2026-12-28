@@ -1,16 +1,5 @@
-import { num } from "gt-i18n";
-import type {
-  ExternalHistoryMatch,
-  ExternalHistorySource,
-  ExternalHistoryRequest,
-} from "@t3tools/contracts/externalHistory";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type * as Atom from "effect/reactivity/Atom";
-import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import { msg } from "gt-i18n";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcQueryAtomFamily } from "../state/runtime.ts";
 
 export const EXTERNAL_HISTORY_PLUGIN_ID = "t3/external-history";
 export const EXTERNAL_HISTORY_SCREEN_ID = "search";
@@ -25,73 +14,3 @@ export const externalHistoryNeedsPlugin = (
 export const externalHistoryPluginNotice = msg(
   "External history search now needs a plugin. Install or enable External history in Settings → Plugins, then restart T3 Code. Your permission is kept.",
 );
-
-export function createExternalHistoryAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
-) {
-  return {
-    query: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "external-history:query",
-      tag: WS_METHODS.externalHistoryQuery,
-      staleTimeMs: 0,
-      idleTtlMs: 0,
-    }),
-  };
-}
-
-export function externalHistoryRangeLabel(
-  source: {
-    readonly textOffset: number;
-    readonly text: string;
-    readonly totalChars: number;
-  },
-  resolve: M = mSource,
-): string {
-  const start = source.text.length === 0 ? source.textOffset : source.textOffset + 1;
-  return resolve(
-    msg`Characters ${num({
-      start,
-    })}–${num({
-      end: source.textOffset + source.text.length,
-    })} of ${num({
-      total: source.totalChars,
-    })}`,
-  );
-}
-
-export function externalHistorySearchFilters(
-  capabilities: ExternalHistorySource["capabilities"],
-  wanted: { readonly filterCwd: string; readonly includeArchived: boolean },
-): Pick<Extract<ExternalHistoryRequest, { operation: "search" }>, "filterCwd" | "includeArchived"> {
-  return {
-    ...(capabilities.cwdFilter && wanted.filterCwd.trim()
-      ? { filterCwd: wanted.filterCwd.trim() }
-      : {}),
-    ...(capabilities.archived ? { includeArchived: wanted.includeArchived } : {}),
-  };
-}
-
-export function externalHistorySourceStatusLabel(
-  status: ExternalHistorySource["status"],
-  resolve: M = mSource,
-): string {
-  return resolve(
-    {
-      ready: msg("Ready"),
-      unavailable: msg("Cannot read"),
-      unsupported_format: msg("Unsupported history format"),
-    }[status],
-  );
-}
-
-export function externalHistoryRoleLabel(
-  role: ExternalHistoryMatch["role"],
-  resolve: M = mSource,
-): string {
-  return resolve({ user: msg("User"), assistant: msg("Assistant"), tool: msg("Tool") }[role]);
-}
-
-export {
-  externalHistoryPagingReducer,
-  initialExternalHistoryPaging,
-} from "./searchPaging.logic.ts";

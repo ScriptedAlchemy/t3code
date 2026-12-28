@@ -4,9 +4,15 @@ In **Settings → Plugins**, select the environment that holds the conversations
 
 This search was built in before it became a plugin. If you had turned it on, the server keeps your setting, and Settings tells you to install the plugin.
 
-Return to **Settings → Plugins**. Under **LCM (lossless context management)**, select the environment name beside **External history**. On mobile, select the environment under **LCM: external history**. In the Nitro mobile trial, open **External history** in the plugin list instead. Turn on **Allow external history search**. Web, desktop, and mobile search the selected server's sources, including when you connect remotely. You can also open **External history** in **Settings → Plugins** and choose **Search external history** on any client. This screen is in English.
+Then turn on **Allow external history search** for that environment:
 
-External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a ready source, enter text, and search. **Refresh sources** checks for newly available stores.
+- On web and desktop, it is in **Settings → Plugins** under **LCM (lossless context management)**, beside **External history**.
+- On mobile, select the environment under **LCM: external history**.
+- In the Nitro mobile trial, open **External history** in the plugin list.
+
+To search on any client, open **External history** in **Settings → Plugins** and choose **Search external history**. The search covers the selected server's sources, including when you connect remotely. This screen is in English.
+
+External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a source, enter text, and search. Open the screen again to check for newly available stores.
 
 ## Automatically discovered history
 
@@ -14,7 +20,7 @@ T3 checks the default and configured homes for Claude Code, Codex, Pi, and OpenC
 
 Claude sessions marked as T3 conversations and Codex conversations with a T3 originator are excluded. T3's managed homes are excluded from local discovery. Older sessions without an origin marker can still appear. T3 never scans Downloads.
 
-Directory filters appear when the selected source supports them. Archived conversations are available only for sources that support that filter. Providers without a verified readable history format appear with a reason under the source list.
+The directory and archive filters appear when a source supports them, and apply only to sources that do. Providers without a verified readable history format appear with a reason under **Not available**.
 
 ## Search and verify evidence
 

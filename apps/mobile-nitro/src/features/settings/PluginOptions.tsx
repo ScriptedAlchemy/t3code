@@ -22,6 +22,7 @@ import {
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { settingSecretSources } from "@t3tools/client-runtime/secret-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PluginCatalogEntry,
@@ -42,7 +43,7 @@ import { View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
@@ -141,7 +142,7 @@ function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentI
   const { environmentId } = props;
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const canWrite = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   if (!config) return null;
