@@ -140,6 +140,7 @@ it.effect("offers the judge high confidence only when the evidence is complete",
         "IsolatedFixture",
         (request) => {
           offered = toJsonSchemaObject(request.outputSchema);
+          expect(request.prompt).toContain(`Required JSON Schema: ${JSON.stringify(offered)}\n`);
           return decodeJsonReply(
             request,
             "Fixture",

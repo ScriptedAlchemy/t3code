@@ -417,13 +417,14 @@ export function validateModelEvaluationVerdict(
 }
 
 export function buildModelEvaluationPrompt(packet: BlindModelEvaluationPacket, rubric: string) {
+  const outputSchema = hasIncompleteEvidence(packet)
+    ? IncompleteEvidenceVerdict
+    : ModelEvaluationVerdict;
   return {
-    outputSchema: hasIncompleteEvidence(packet)
-      ? IncompleteEvidenceVerdict
-      : ModelEvaluationVerdict,
+    outputSchema,
     prompt: [
       rubric,
-      `Required JSON Schema: ${JSON.stringify(toJsonSchemaObject(ModelEvaluationVerdict))}`,
+      `Required JSON Schema: ${JSON.stringify(toJsonSchemaObject(outputSchema))}`,
       JSON.stringify(packet),
     ].join("\n\n"),
   };
