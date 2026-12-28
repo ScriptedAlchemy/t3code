@@ -106,6 +106,8 @@ export function makeTestAdapter(input: {
   readonly loseNativeSessionOnce?: Ref.Ref<boolean>;
   readonly nativeThreadGeneration?: Ref.Ref<number>;
   readonly failResumeOnce?: Ref.Ref<boolean>;
+  /** Refuses a prompt before the provider consumes it, like a rate limit. */
+  readonly refuseStartOnce?: Ref.Ref<boolean>;
   /** Like a replacement runtime whose initialize timed out. */
   readonly failForcedNativeThreadOnce?: Ref.Ref<boolean>;
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
@@ -267,6 +269,18 @@ export function makeTestAdapter(input: {
                     },
                     { method: "session/load" },
                   ),
+                });
+              if (
+                input.refuseStartOnce !== undefined &&
+                (yield* Ref.getAndSet(input.refuseStartOnce, false))
+              )
+                return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver: input.driver,
+                  threadId: turnInput.threadId,
+                  providerThreadId: turnInput.providerThread.id,
+                  runId: turnInput.runId,
+                  refusedBeforePrompt: true,
+                  cause: "rate limit exceeded",
                 });
               yield* turnInput.onPromptOffer ?? Effect.void;
               yield* Effect.yieldNow;

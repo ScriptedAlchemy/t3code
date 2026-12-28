@@ -661,8 +661,13 @@ const make = Effect.gen(function* () {
                       }
                       const checkoutPath = repositoryRoot ?? worktreePath ?? project.workspaceRoot;
                       const useBytes = bound.queryReadsBytes(resourceId);
+                      const gitScope = yield* CheckoutGit.InvocationScope;
+                      const callerProvesCheckout =
+                        gitScope !== undefined &&
+                        gitScope.verify === verifyCheckout &&
+                        gitScope.checkout?.path === checkoutPath;
                       const checkout =
-                        useBytes && checkoutIdentity
+                        useBytes && checkoutIdentity && !callerProvesCheckout
                           ? yield* checkoutIdentity
                               .capture(checkoutPath)
                               .pipe(Effect.mapError(unavailable))
@@ -691,7 +696,6 @@ const make = Effect.gen(function* () {
                                 project.workspaceRoot,
                             )
                           : undefined;
-                      const gitScope = yield* CheckoutGit.InvocationScope;
                       const gitRead =
                         gitScope && bound.queryReadsFiles(resourceId)
                           ? checkoutGit?.bind(checkoutPath, {

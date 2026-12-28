@@ -2166,6 +2166,7 @@ const interceptProjectGit = (run: VcsProcess.VcsProcess["Service"]["run"]) =>
 it.live("proves only the workspaces used by a thread or worker page", () =>
   Effect.gen(function* () {
     const { at, root, fs } = yield* fixture;
+    const path = yield* Path.Path;
     const nested = Array.from({ length: 8 }, (_, i) => at("primary", "repo-" + i));
     yield* Effect.forEach(nested, init, { concurrency: 2 });
     const paths = ["first", "second"].map((name) => at(name));
@@ -2186,17 +2187,27 @@ it.live("proves only the workspaces used by a thread or worker page", () =>
       }
       return vcs.run(input);
     });
+    // Git's answers are reused while a repository's config is unchanged, so its calls show the proofs.
+    const changeConfigs = Effect.forEach([root, ...nested], (folder) => {
+      const config = path.join(folder, ".git", "config");
+      return Effect.flatMap(fs.readFileString(config), (text) =>
+        fs.writeFileString(config, `${text}\n`),
+      );
+    });
     const inventory = yield* scoped.projectInventory(project, true);
+    yield* changeConfigs;
     calls.length = 0;
     const bindings = yield* inventory.checkouts([...paths, ...paths]);
     expect(paths.map((folder) => bindings.get(folder)?.[0]?.checkout)).toEqual(paths);
     expect(calls.filter((path) => nested.includes(path))).toEqual([]);
     expect(calls.length).toBeLessThanOrEqual(6);
+    yield* changeConfigs;
     calls.length = 0;
     const grant = yield* scoped.workspaceAccess(primaryProjectId, at("first"));
     yield* grant.verify;
     expect(calls.length).toBeLessThanOrEqual(4);
     expect(calls.filter((path) => nested.includes(path))).toEqual([]);
+    yield* changeConfigs;
     calls.length = 0;
     const shared = yield* inventory.checkouts([null, null]);
     expect(shared.get(null)).toHaveLength(nested.length + 1);
@@ -2205,8 +2216,10 @@ it.live("proves only the workspaces used by a thread or worker page", () =>
     yield* fs.makeDirectory(subfolder);
     const mixed = yield* inventory.checkouts([null, subfolder]);
     expect(mixed.get(subfolder)).toEqual([]);
+    yield* changeConfigs;
     transfer = true;
     expect(yield* Effect.isFailure(inventory.checkouts(paths))).toBe(true);
+    expect(transfer).toBe(false);
   }).pipe(Effect.provide(testLayer)),
 );
 

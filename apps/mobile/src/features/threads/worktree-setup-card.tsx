@@ -317,7 +317,11 @@ export function WorktreeSetupDetails({
 }: WorktreeSetupCardProps & { readonly onClose: () => void }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const canCancel = snapshot.phase === "running" && !turnStarted;
+  // The server refuses to cancel once the agent stage begins; the composer's Stop takes over.
+  const canCancel =
+    snapshot.phase === "running" &&
+    !turnStarted &&
+    !snapshot.stages.some((stage) => stage.id === "agent" && stage.status !== "pending");
   return (
     <Sheet title={gt`Worktree setup`} onClose={onClose}>
       <ScrollView

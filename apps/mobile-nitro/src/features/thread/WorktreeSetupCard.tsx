@@ -424,7 +424,11 @@ function SetupDetailsSheet(props: WorktreeSetupCardProps & { readonly onClose: (
   const { snapshot, turnStarted, onCancel, onWorkLocally, onClose } = props;
   const theme = useTheme();
   const m = useMessages();
-  const canCancel = snapshot.phase === "running" && !turnStarted;
+  // The server refuses to cancel once the agent stage begins; the composer's Stop takes over.
+  const canCancel =
+    snapshot.phase === "running" &&
+    !turnStarted &&
+    !snapshot.stages.some((stage) => stage.id === "agent" && stage.status !== "pending");
 
   return (
     <ScrollPage

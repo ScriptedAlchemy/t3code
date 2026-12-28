@@ -31,6 +31,8 @@ export const isMissing = (error: FeatureProjectRepositoryError) =>
 
 const unproven = () => new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
 
+const MAX_ANSWERS = 256;
+
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -55,13 +57,43 @@ const make = Effect.gen(function* () {
     return { path: canonical, identity: [stat.dev, stat.ino.value, born].join(":") };
   });
 
-  const resolveCheckout = Effect.fn("CheckoutOwnership.resolveCheckout")(function* (
-    candidate: string,
-  ) {
-    if (!path.isAbsolute(candidate) || path.resolve(candidate) !== candidate) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
-    const root = yield* directory(candidate);
+  type GitAnswer = { readonly top: string; readonly common: string; readonly gitDirectory: string };
+  const answers = new Map<string, { answer: GitAnswer; witness: string; trusted: boolean }>();
+
+  const readEntry = Effect.fn("CheckoutOwnership.readEntry")(
+    function* (file: string, content: boolean) {
+      const stat = yield* fs.lstat(file);
+      const kept = [stat.type, stat.dev, Option.getOrUndefined(stat.ino), stat.mode];
+      kept.push(Option.getOrUndefined(stat.uid));
+      if (!content || stat.type === "Directory") return kept.join(":");
+      // Git follows a linked config, whose target this would not see change.
+      if (stat.type !== "File" || stat.size > 65_536n) return yield* unproven();
+      return [...kept, Buffer.from(yield* fs.readFile(file)).toString("base64")].join(":");
+    },
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("missing")),
+  );
+
+  /** Everything on disk that Git's answer for this folder depends on, or undefined if unreadable. */
+  const readWitness = (root: string, { common, gitDirectory }: GitAnswer) =>
+    Effect.all(
+      [
+        readEntry(path.join(root, ".git"), true),
+        readEntry(gitDirectory, false),
+        readEntry(path.join(gitDirectory, "HEAD"), false),
+        readEntry(path.join(gitDirectory, "commondir"), true),
+        readEntry(path.join(gitDirectory, "config.worktree"), true),
+        readEntry(common, false),
+        readEntry(path.join(common, "config"), true),
+        readEntry(path.join(common, "objects"), false),
+        readEntry(path.join(common, "refs"), false),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.map((entries) => [common, gitDirectory, ...entries].join("\n")),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  const askGit = Effect.fn("CheckoutOwnership.askGit")(function* (root: { readonly path: string }) {
     const result = yield* git
       .run({
         operation: "CheckoutOwnership.resolveCheckout",
@@ -100,6 +132,23 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
     }
+    return { top, common, gitDirectory };
+  });
+
+  const resolveCheckout = Effect.fn("CheckoutOwnership.resolveCheckout")(function* (
+    candidate: string,
+  ) {
+    if (!path.isAbsolute(candidate) || path.resolve(candidate) !== candidate) {
+      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+    }
+    const root = yield* directory(candidate);
+    // A worker query checks its checkout before and after every batch, and starting Git costs far
+    // more than reading these files. Folder identities are still read on every call.
+    const saved = answers.get(root.path);
+    const before = saved && (yield* readWitness(root.path, saved.answer));
+    const unchanged = before !== undefined && before === saved?.witness;
+    const answer = saved?.trusted && unchanged ? saved.answer : yield* askGit(root);
+    const { top, common, gitDirectory } = answer;
     const named = yield* directory(top).pipe(Effect.catchIf(isMissing, () => Effect.undefined));
     if (named?.identity !== root.identity) {
       // A folder below a checkout has no `.git`. One with its own was sent elsewhere by its config.
@@ -107,11 +156,27 @@ const make = Effect.gen(function* () {
       return yield* unproven();
     }
     const commonDirectory = yield* directory(common);
-    return {
+    const checkout = {
       root,
       common: commonDirectory,
       gitDirectory: gitDirectory === common ? commonDirectory : yield* directory(gitDirectory),
     };
+    if (answer !== saved?.answer) {
+      const witness = yield* readWitness(root.path, answer);
+      answers.delete(root.path);
+      if (witness !== undefined) {
+        // Files can change while Git runs. Trust an answer once Git repeats it over the same files.
+        const trusted =
+          unchanged &&
+          witness === before &&
+          (["top", "common", "gitDirectory"] as const).every(
+            (key) => answer[key] === saved?.answer[key],
+          );
+        answers.set(root.path, { answer, witness, trusted });
+        if (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value!);
+      }
+    }
+    return checkout;
   });
 
   type Checkout = Effect.Success<ReturnType<typeof resolveCheckout>>;

@@ -135,8 +135,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           })
           .pipe(
             Effect.provideService(WorkspaceFileSystem.Realpath, async (candidate) => {
-              // The third resolution of the target is after its descriptor has been read.
-              if (candidate === target && ++checks === 3) await NodeFSP.writeFile(target, "edited");
+              // The second resolution of the target is after its descriptor has been read.
+              if (candidate === target && ++checks === 2) await NodeFSP.writeFile(target, "edited");
               return NodeFSP.realpath(candidate);
             }),
           );
