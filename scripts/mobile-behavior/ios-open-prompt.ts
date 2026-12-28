@@ -56,9 +56,9 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
   const observations: Array<ReadonlyArray<AxNode>> = [];
   let openRef: string | undefined;
   let alertRead = false;
-  // iOS can ask over the home screen before the app runs. There is no app tree to snapshot
-  // then, so only the alert command sees the question.
-  const acceptWithoutApp = Effect.fn("device.acceptIosOpenPromptWithoutApp")(function* () {
+  // iOS can ask over the home screen before the app runs. XCTest may time out
+  // reading the app tree even when the system alert is available separately.
+  const inspectSystemAlert = Effect.fn("device.inspectIosSystemAlert")(function* () {
     const alert = yield* device
       .runOnce(["alert", "get", "--json"], Math.min(yield* remaining, MAX_READ_MILLIS))
       .pipe(Effect.flatMap(decodeAlert), Effect.option);
@@ -82,11 +82,11 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
     const snapshot = yield* device.snapshotOnce(Math.min(yield* remaining, MAX_READ_MILLIS)).pipe(
       Effect.catchIf(
         (error) => error.message.includes("APP_NOT_RUNNING") || readTimedOut(error),
-        (error) =>
-          (openRef === undefined && error.message.includes("APP_NOT_RUNNING")
-            ? acceptWithoutApp()
-            : Effect.void
-          ).pipe(Effect.as(null)),
+        (error) => {
+          if (openRef !== undefined) return Effect.succeed(null);
+          if (observations.length > 0 && readTimedOut(error)) return Effect.succeed(null);
+          return inspectSystemAlert().pipe(Effect.as(null));
+        },
       ),
     );
     if (!snapshot) return false;
