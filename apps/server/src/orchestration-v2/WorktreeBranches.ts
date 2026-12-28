@@ -226,7 +226,8 @@ const make = Effect.gen(function* () {
     readonly runId: RunId | undefined;
   }) {
     const { paths, branch, runId } = input;
-    // Oldest first so parents are written before children; reread for threads created mid-write.
+    // Same order as the shell snapshot: each update stamps updatedAt, so this keeps recency order.
+    // A child created mid-write can inherit the old branch from its parent, so reread until none do.
     const visited = new Set<string>();
     while (true) {
       const members = yield* readMembers(paths);
@@ -237,7 +238,9 @@ const make = Effect.gen(function* () {
         .filter((member) => !visited.has(member.id) && member.branch !== branch)
         .toSorted(
           (left, right) =>
-            DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
+            Number(left.archivedAt !== null) - Number(right.archivedAt !== null) ||
+            DateTime.toEpochMillis(left.updatedAt) - DateTime.toEpochMillis(right.updatedAt) ||
+            (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
         );
       if (pending.length === 0) return;
       for (const member of pending) {
