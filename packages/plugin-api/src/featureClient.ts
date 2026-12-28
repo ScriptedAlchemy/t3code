@@ -1,6 +1,7 @@
 import type {
   PluginCommandError,
   PluginOperationError,
+  PluginProjectCollectionWatchFrame,
   PluginSubscriptionError,
 } from "@t3tools/contracts/plugins";
 import type { ProjectCodeSymbol } from "@t3tools/contracts/projectCode";
@@ -60,6 +61,23 @@ export type FeatureSubscriptionResult =
       readonly code: FeatureFailureCode | PluginSubscriptionError["code"];
       readonly retryable: boolean;
     };
+
+export type FeatureProjectCollectionUpdate = PluginProjectCollectionWatchFrame;
+
+export interface FeatureProjectCollectionWatchOptions {
+  readonly scope: FeatureReadScope;
+  readonly signal?: AbortSignal;
+  readonly cursor?: string;
+  /**
+   * Apply updates before returning, and honor the attempt signal on asynchronous work.
+   * Snapshot and resume carry the latest revision (including zero for an empty collection).
+   * Live updates may skip intermediate revisions. Resync discards the cursor and starts over.
+   */
+  readonly onUpdate: (
+    update: FeatureProjectCollectionUpdate,
+    context: { readonly signal: AbortSignal },
+  ) => void | Promise<void>;
+}
 
 export type FeatureAvailability =
   | { readonly available: true }
@@ -179,6 +197,17 @@ export interface FeatureClient {
     identity: FeaturePluginIdentity,
     subscription: FeatureSubscription<State>,
     options: FeatureSubscriptionOptions<State>,
+  ) => Promise<FeatureSubscriptionResult>;
+  readonly projectCollectionAvailability: (
+    identity: FeaturePluginIdentity,
+    collectionId: string,
+    scope: FeatureReadScope,
+  ) => FeatureAvailability;
+  /** Watches a declared collection for a release that requires projectStorageWatch. */
+  readonly watchProjectCollection: (
+    identity: FeaturePluginIdentity,
+    collectionId: string,
+    options: FeatureProjectCollectionWatchOptions,
   ) => Promise<FeatureSubscriptionResult>;
   readonly threadPolicy: FeatureThreadPolicyClient;
   readonly commandAvailability: (

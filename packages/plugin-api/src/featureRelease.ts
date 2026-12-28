@@ -81,6 +81,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   optionalServices: unsupportedDeclaration,
   threadKinds: unsupportedDeclaration,
   projectStorage: unsupportedDeclaration,
+  projectStorageWatch: unsupportedDeclaration,
   projectWorkers: unsupportedDeclaration,
   domains: unsupportedDeclaration,
   tools: unsupportedDeclaration,
@@ -165,6 +166,7 @@ const newerReleaseFields = {
   projectStorage: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureProjectCollectionDeclaration).check(Schema.isMaxLength(16)),
   ),
+  projectStorageWatch: Schema.optionalKey(Schema.Literal("1")),
   projectWorkers: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureProjectWorkerDeclaration).check(Schema.isMaxLength(16)),
   ),
@@ -462,6 +464,10 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   }
   if (release.projectStorage !== undefined && release.format < 23)
     throw new Error("Project collections require manifest format 23 or later.");
+  if (release.projectStorageWatch && (release.format < 29 || !release.projectStorage))
+    throw new Error(
+      "Project collection watches require format 29 and declared project collections.",
+    );
   const collectionIds = new Set<string>();
   for (const declaration of release.projectStorage ?? []) {
     validateFeatureProjectCollectionDeclaration(declaration);

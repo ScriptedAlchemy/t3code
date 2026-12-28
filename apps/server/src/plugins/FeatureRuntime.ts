@@ -18,6 +18,8 @@ import {
   PluginOperationJson,
   PluginSubscriptionError,
   PluginSubscriptionInput,
+  PluginProjectCollectionWatchInput,
+  type PluginProjectCollectionWatchFrame,
   type PluginSubscriptionDeclaration,
   type PluginSubscriptionFrame,
   type PluginOperationResult,
@@ -126,7 +128,7 @@ import { registerFeatureContributions, type ReadDomain } from "./FeatureContribu
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
 import { DomainStore } from "./DomainStore.ts";
-import { subscribeFeatureDomain } from "./FeatureSubscriptions.ts";
+import { subscribeFeatureDomain, subscribeProjectCollection } from "./FeatureSubscriptions.ts";
 import {
   FeatureEvidenceHost,
   unavailableEvidence,
@@ -300,6 +302,10 @@ export class FeatureRuntime extends Context.Service<
       input: PluginSubscriptionInput,
       principal: FeaturePrincipal,
     ) => Stream.Stream<PluginSubscriptionFrame, PluginSubscriptionError>;
+    readonly watchProjectCollection: (
+      input: PluginProjectCollectionWatchInput,
+      principal: FeaturePrincipal,
+    ) => Stream.Stream<PluginProjectCollectionWatchFrame, PluginSubscriptionError>;
     /** Folders of this project that plugins are refused until someone repairs them. */
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
   }
@@ -364,6 +370,7 @@ interface Activation {
   readonly operations: ReadonlyMap<string, ReturnType<typeof compileOperation>>;
   readonly queryWorker: ProjectWorkers.QueryProjectWorker | undefined;
   readonly projectStorage?: ProjectStorageBinding;
+  readonly watchedCollections?: NonNullable<ServerFeaturePlugin["projectStorageWatch"]>;
   readonly readDomain?: ReadDomain;
   readonly openIssues?: boolean;
   readonly openPullRequests?: boolean;
@@ -1061,6 +1068,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         isPublished: () => published,
         isOpen: () => !closed && scope.state._tag !== "Closed",
       }).pipe(Scope.provide(scope));
+      const [firstCollection, ...otherCollections] = release.projectStorage ?? [];
       return {
         releaseId: release.releaseId,
         generation,
@@ -1077,6 +1085,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         hasGenerationTasks: advertise(release).usesModels === true,
         queryWorker,
         projectStorage,
+        ...(release.projectStorageWatch &&
+          firstCollection !== undefined && {
+            watchedCollections: Object.freeze([
+              firstCollection.localId,
+              ...otherCollections.map(({ localId }) => localId),
+            ] as const),
+          }),
         subscriptions: new Map(release.subscriptions?.map((entry) => [entry.localId, entry])),
         ...provider,
         ...contributions,
@@ -1131,6 +1146,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           navigationPageSearchTerms: Object.freeze(navigationPageSearchTerms),
         }),
         ...(activation.domains && { domains: activation.domains }),
+        ...(activation.watchedCollections && {
+          projectStorageWatch: activation.watchedCollections,
+        }),
         ...(release.subscriptions && {
           subscriptions: Object.freeze(
             release.subscriptions.map((subscription) => Object.freeze({ ...subscription })),
@@ -1361,6 +1379,55 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         );
       }),
     );
+  const decodeCollectionWatch = Schema.decodeUnknownEffect(PluginProjectCollectionWatchInput);
+  const openCollectionWatch = Effect.fn("FeatureRuntime.watchProjectCollection")(function* (
+    input: PluginProjectCollectionWatchInput,
+    principal: FeaturePrincipal,
+  ) {
+    const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
+    const failure = (code: PluginSubscriptionError["code"]) =>
+      new PluginSubscriptionError({ requestId, code, retryable: false });
+    if (!principal.scopes.includes(AuthOrchestrationReadScope)) return yield* failure("forbidden");
+    const request = yield* decodeCollectionWatch(input).pipe(
+      Effect.mapError(() => failure("invalid-input")),
+    );
+    const { scope, pluginId, collectionId } = request;
+    const activation = activations.get(pluginId);
+    if (closed || activation === undefined || activation.projectStorage === undefined)
+      return yield* failure("unavailable");
+    if (
+      request.releaseId !== activation.releaseId ||
+      request.generation !== activation.generation ||
+      !activation.watchedCollections?.includes(collectionId)
+    )
+      return yield* failure("incompatible");
+    const authorize = Effect.fn("FeatureRuntime.authorizeCollectionWatch")(function* () {
+      if (!principal.scopes.includes(AuthOrchestrationReadScope))
+        return yield* failure("forbidden");
+      if (
+        closed ||
+        activation.scope.state._tag === "Closed" ||
+        activations.get(pluginId) !== activation
+      )
+        return yield* failure("unavailable");
+      if (scope.environmentId !== environmentId) return yield* failure("invalid-scope");
+      const project = yield* projects
+        .get(scope.projectId)
+        .pipe(Effect.mapError(() => failure("internal")));
+      if (Option.isNone(project)) return yield* failure("invalid-scope");
+      if (scope.threadId !== undefined) {
+        const thread = yield* threads
+          .findThread(scope.threadId)
+          .pipe(Effect.mapError(() => failure("internal")));
+        if (thread === null || thread.deletedAt !== null || thread.projectId !== scope.projectId)
+          return yield* failure("invalid-scope");
+      }
+    });
+    yield* authorize();
+    return subscribeProjectCollection(activation.projectStorage, request, authorize).pipe(
+      Stream.interruptWhen(Deferred.await(activation.closed)),
+    );
+  });
   const invokeEnvironmentService = Effect.fn("FeatureRuntime.invokeEnvironmentService")(function* <
     I,
     O,
@@ -1424,6 +1491,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     ...(distributionDefault && { distributionThreadPolicyDefault: distributionDefault }),
     distributionThreadPolicyDefaultAvailable,
     subscribe,
+    watchProjectCollection: (input, principal) =>
+      Stream.unwrap(openCollectionWatch(input, principal)),
     refusedFolders: Option.match(repositories, {
       onNone: () => noRefusedFolders,
       onSome: (service) => service.refusedFolders,
@@ -2571,6 +2640,8 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
     Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false })),
   ),
   subscribe: ({ requestId }: PluginSubscriptionInput) =>
+    Stream.fail(new PluginSubscriptionError({ requestId, code: "unavailable", retryable: false })),
+  watchProjectCollection: ({ requestId }) =>
     Stream.fail(new PluginSubscriptionError({ requestId, code: "unavailable", retryable: false })),
   refusedFolders: noRefusedFolders,
 });

@@ -21,6 +21,8 @@ import {
 } from "@t3tools/client-runtime/rpc/feature-operations";
 import {
   resolveFeatureSubscription,
+  resolveProjectCollectionWatch,
+  watchProjectCollection as watchCollection,
   watchFeatureSubscription,
 } from "@t3tools/client-runtime/rpc/feature-subscriptions";
 import { requestInSession, type RpcSession } from "@t3tools/client-runtime/rpc";
@@ -347,30 +349,23 @@ export function createHostFeatureClient(
     if (!canRead) return { available: false, code: "forbidden" };
     return resolveFeatureSubscription(config, identity, subscription, scope);
   };
-  const watch: FeatureClient["watch"] = async (identity, subscription, options) => {
+  const watchInLifetime = async (
+    options: { readonly signal?: AbortSignal },
+    checkScope: () => boolean,
+    watch: ReturnType<typeof watchCollection>,
+  ): ReturnType<FeatureClient["watch"]> => {
     const stopped = (code: "cancelled" | "invalid-scope" | "forbidden" | "unavailable") => ({
       ok: false as const,
       code,
       retryable: false,
     });
     if (!lifetime.isActive() || options.signal?.aborted) return stopped("cancelled");
-    const scope = { ...options.scope };
-    if (!ownsThread(scope)) return stopped("invalid-scope");
+    if (!checkScope()) return stopped("invalid-scope");
     if (!canRead) return stopped("forbidden");
     const lifetimeRequest = lifetime.begin(options.signal);
     if (lifetimeRequest === null) return stopped("cancelled");
     const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
-      Effect.flatMap((registry) =>
-        registry.run(
-          EnvironmentId.make(owner.environmentId),
-          watchFeatureSubscription(identity, subscription, {
-            scope,
-            createRequestId: SecureRandom.uuidV4Unsafe,
-            onUpdate: options.onUpdate,
-            ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
-          }),
-        ),
-      ),
+      Effect.flatMap((registry) => registry.run(environmentId, watch)),
       provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
     );
     const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
@@ -378,6 +373,47 @@ export function createHostFeatureClient(
     if (lifetimeRequest.signal.aborted || !lifetime.isActive()) return stopped("cancelled");
     if (Exit.isSuccess(result)) return result.value;
     return stopped(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable");
+  };
+  const watch: FeatureClient["watch"] = (identity, subscription, options) => {
+    const scope = { ...options.scope };
+    return watchInLifetime(
+      options,
+      () => ownsThread(scope),
+      watchFeatureSubscription(identity, subscription, {
+        ...options,
+        scope,
+        createRequestId: SecureRandom.uuidV4Unsafe,
+      }),
+    );
+  };
+  const projectCollectionAvailability: FeatureClient["projectCollectionAvailability"] = (
+    identity,
+    collectionId,
+    scope,
+  ) => {
+    if (!lifetime.isActive() || session === null) return { available: false, code: "unavailable" };
+    if (!ownsInProject(scope)) return { available: false, code: "invalid-scope" };
+    if (!canRead || (pluginId !== undefined && pluginId !== identity.pluginId))
+      return { available: false, code: "forbidden" };
+    return resolveProjectCollectionWatch(config, identity, collectionId, scope);
+  };
+  const watchProjectCollection: FeatureClient["watchProjectCollection"] = async (
+    identity,
+    collectionId,
+    options,
+  ) => {
+    if (pluginId !== undefined && pluginId !== identity.pluginId)
+      return { ok: false, code: "forbidden", retryable: false };
+    const scope = { ...options.scope };
+    return watchInLifetime(
+      options,
+      () => ownsInProject(scope),
+      watchCollection(identity, collectionId, {
+        ...options,
+        scope,
+        createRequestId: SecureRandom.uuidV4Unsafe,
+      }),
+    );
   };
   const projectSymbolSearch: FeatureClient["projectSymbolSearch"] =
     projectId !== null &&
@@ -443,6 +479,8 @@ export function createHostFeatureClient(
     command,
     subscriptionAvailability,
     watch,
+    projectCollectionAvailability,
+    watchProjectCollection,
   };
 }
 
