@@ -1,5 +1,5 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { accessibleName, asLocator, pressKeys } from "../../test/browserActions";
+import { asLocator, pressKeys } from "../../test/browserActions";
 import { expect, it, rs } from "@rstest/core";
 import { commands, page } from "@rstest/browser";
 
@@ -190,10 +190,10 @@ it("widens the header icon buttons' touch targets without covering each other", 
   const projectsLocator = page.getByRole("combobox", { name: "Projects" });
   await expect.element(projectsLocator).toBeVisible();
   const projects = within(document.body).getByRole("combobox", {
-    name: accessibleName("Projects", false),
+    name: "Projects",
   });
   const newThread = within(document.body).getByRole("button", {
-    name: accessibleName("New thread", false),
+    name: "New thread",
   });
   const hit = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button");
   const box = newThread.getBoundingClientRect();

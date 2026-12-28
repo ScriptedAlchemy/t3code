@@ -25,7 +25,7 @@ import {
 import { act, render } from "../../../test/render";
 
 import { within } from "@testing-library/dom";
-import { pressKeys, accessibleName } from "../../../test/browserActions";
+import { pressKeys } from "../../../test/browserActions";
 
 rs.mock("../../../../../packages/client-runtime/src/connection/driver.ts", () => {
   const [actual, { fakeDriver }, Layer] = [
@@ -182,9 +182,7 @@ it("searches, sorts, and filters linked items and unlinks an issue", async () =>
   const unlink = page.getByRole("menuitem", { name: "Unlink from thread" });
   await expect.element(unlink).toBeVisible();
   await pressKeys("{Escape}");
-  await within(document.body)
-    .getByRole("button", { name: accessibleName("Actions for #42", false) })
-    .focus();
+  await within(document.body).getByRole("button", { name: "Actions for #42" }).focus();
   await pressKeys("{Enter}");
   await expect.element(unlink).toBeVisible();
   await unlink.click();

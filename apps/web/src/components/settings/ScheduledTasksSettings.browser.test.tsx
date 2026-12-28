@@ -22,7 +22,6 @@ import { act, render } from "../../../test/render";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
-import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -334,9 +333,7 @@ describe("ScheduledTasksSettings", () => {
     await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
     await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
     await page.getByRole("option", { name: /Plain model/ }).click();
-    expect(
-      within(document.body).queryByRole("button", { name: accessibleName("High", true) }),
-    ).toBeNull();
+    expect(within(document.body).queryByRole("button", { name: "High" })).toBeNull();
     await page.getByRole("button", { name: "Save task" }).click();
     await rs.waitFor(() =>
       expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {

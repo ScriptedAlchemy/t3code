@@ -16,7 +16,6 @@ import {
 } from "./WorkspaceResourceView";
 import { WorkspaceHostContext, type WorkspaceHost } from "./workspaceHostContext";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
-import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 function createHost() {
@@ -140,7 +139,7 @@ it("retains paused source bytes, updates without stealing focus, and withdraws o
   await screen.rerender(view(changed, true));
   await expect.element(changedLine).toBeVisible();
   expect(document.activeElement).toBe(
-    within(screen.container).getByRole("textbox", { name: accessibleName("Composer", false) }),
+    within(screen.container).getByRole("textbox", { name: "Composer" }),
   );
   const latest = observations.mock.lastCall![0]!;
   expect(captures.resolve(latest, current)).toMatchObject({ text: changed });
@@ -170,7 +169,7 @@ it("stops and resumes live frame work when the document or panel is hidden", asy
   await using screen = await render(view({ live: true }));
   await rs.waitFor(() => expect(source).toHaveBeenCalledTimes(1));
   const canvas = within(screen.container)
-    .getByRole("img", { name: accessibleName("Browser frame", false) })
+    .getByRole("img", { name: "Browser frame" })
     .querySelector("canvas")!;
   expect(readPixel(canvas)).toEqual([36, 160, 80, 255]);
 
@@ -201,9 +200,7 @@ it("stops and resumes live frame work when the document or panel is hidden", asy
   await screen.rerender(view({ live: true }));
   await rs.waitFor(() => expect(source).toHaveBeenCalledTimes(3));
   expect(
-    within(screen.container)
-      .getByRole("img", { name: accessibleName("Browser frame", false) })
-      .querySelector("canvas"),
+    within(screen.container).getByRole("img", { name: "Browser frame" }).querySelector("canvas"),
   ).toBe(canvas);
   expect(observations).toHaveBeenCalled();
   expect(observations.mock.calls.every(([observation]) => observation === null)).toBe(true);
@@ -228,9 +225,7 @@ it("holds and captures the first paused frame without restarting on a new source
   expect(replacement).not.toHaveBeenCalled();
   expect(
     readPixel(
-      within(screen.container)
-        .getByRole("img", { name: accessibleName("Browser frame", false) })
-        .querySelector("canvas")!,
+      within(screen.container).getByRole("img", { name: "Browser frame" }).querySelector("canvas")!,
     ),
   ).toEqual([36, 160, 80, 255]);
   expect(captures.resolve(observation, current)).toBe(captured);
@@ -312,11 +307,7 @@ it("retains the URL label and timestamp of the pixels painted before pause", asy
   await screen.rerender(view({ live: false, label: next }));
   await expect.element(screen.getByText("Paused frame")).toBeVisible();
   expect(
-    readPixel(
-      within(screen.container)
-        .getByRole("img", { name: accessibleName(first, false) })
-        .querySelector("canvas")!,
-    ),
+    readPixel(within(screen.container).getByRole("img", { name: first }).querySelector("canvas")!),
   ).toEqual([36, 160, 80, 255]);
   const observation = observations.mock.lastCall![0]!;
   expect(observation.label).toBe(first);

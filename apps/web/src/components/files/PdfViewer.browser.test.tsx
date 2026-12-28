@@ -37,7 +37,7 @@ rs.mock(import("./pdfDocument"), () => {
 import PdfViewer, { type PdfViewState } from "./PdfViewer";
 import { readPdfBinaryAsset } from "./pdfDocument";
 
-import { pressKeys, accessibleName } from "../../../test/browserActions";
+import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 // Page 1 is a short banner whose title is drawn in two runs with a font change, so pdf.js
@@ -209,7 +209,7 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     await expect.element(screen.getByRole("button", { name: "Zoom in" })).not.toBeAttached();
     (
       within(screen.container).getByRole("region", {
-        name: accessibleName("Remote PDF", false),
+        name: "Remote PDF",
       }) as HTMLElement
     ).focus();
     await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");

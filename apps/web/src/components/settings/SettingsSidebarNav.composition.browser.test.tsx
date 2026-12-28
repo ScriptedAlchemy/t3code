@@ -5,7 +5,7 @@ import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { filterAvailableSettingsSearchItems, type SettingsSearchItem } from "./settingsSearch";
-import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
@@ -46,9 +46,7 @@ it("ignores composing keys in the search", async () => {
   ]) {
     const event = new KeyboardEvent("keydown", { ...composition, bubbles: true, cancelable: true });
     await act(() =>
-      within(document.body)
-        .getByRole("combobox", { name: accessibleName("Search settings", false) })
-        .dispatchEvent(event),
+      within(document.body).getByRole("combobox", { name: "Search settings" }).dispatchEvent(event),
     );
     expect(event.defaultPrevented, JSON.stringify(composition)).toBe(false);
     expect(screen.router?.state.location.pathname).toBe("/settings/general");

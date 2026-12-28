@@ -26,7 +26,6 @@ import {
 } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 
-import { accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const mocks = rs.hoisted(() => ({
@@ -466,7 +465,7 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
     // The indicator stays away while the recording's own editor is on screen.
     expect(
       within(document.body).queryByRole("button", {
-        name: accessibleName("Stop voice input", false),
+        name: "Stop voice input",
       }),
     ).toBeNull();
 

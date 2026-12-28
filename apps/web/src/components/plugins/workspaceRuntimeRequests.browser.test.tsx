@@ -180,9 +180,7 @@ it.each([
         }}
       />,
     );
-    const frame = within(screen.container).getByTitle("Pop-out", {
-      exact: false,
-    }) as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Pop-out") as HTMLIFrameElement;
     const popoutDocument = frame.contentDocument!;
     const [originDocument, destinationDocument] =
       originIn === "main" ? [document, popoutDocument] : [popoutDocument, document];

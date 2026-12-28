@@ -4,7 +4,7 @@ import JSZip from "jszip";
 import "~/index.css";
 import { act, render } from "../../../../test/render";
 import Spreadsheet from "./Spreadsheet";
-import { accessibleName, pressKeys } from "../../../../test/browserActions";
+import { pressKeys } from "../../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 it("only a plain click or Enter inside the cells follows a hyperlink", async () => {
@@ -41,7 +41,7 @@ it("only a plain click or Enter inside the cells follows a hyperlink", async () 
   const summary = screen.getByRole("grid", { name: "Summary" });
   await expect.element(summary).toBeVisible();
   const root = within(screen.container).getByRole("grid", {
-    name: accessibleName("Summary", false),
+    name: "Summary",
   });
   const canvas = root.querySelector("canvas")!;
   await rs.waitFor(() => {

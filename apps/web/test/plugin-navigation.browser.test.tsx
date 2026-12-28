@@ -73,7 +73,7 @@ import {
 } from "./fakeEnvironment";
 import { act, render, stubGlobal } from "./render";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "~/components/files/fileSurfaceChrome";
-import { accessibleName, pressKeys } from "./browserActions";
+import { pressKeys } from "./browserActions";
 import { within } from "@testing-library/dom";
 
 function pending(id: string): OrchestrationV2RuntimeRequest {
@@ -252,7 +252,7 @@ it("opens the root approval from a grandchild in a project page and workspace pa
   await act(() =>
     within(screen.container)
       .getByRole("button", {
-        name: accessibleName("Review grandchild approval from project", false),
+        name: "Review grandchild approval from project",
       })
       .focus(),
   );
@@ -281,7 +281,7 @@ it("opens the root approval from a grandchild in a project page and workspace pa
   await act(() =>
     within(screen.container)
       .getByRole("button", {
-        name: accessibleName("Review grandchild approval from workspace", false),
+        name: "Review grandchild approval from workspace",
       })
       .focus(),
   );
@@ -529,7 +529,7 @@ it("checks the cited line and revision, then returns focus to the invoking selec
     });
   });
   await selection.click();
-  const invoker = within(document.body).getByRole("button", { name: /Select location/i });
+  const invoker = within(document.body).getByRole("button", { name: "Select location" });
   const open = presented.mock.lastCall![0].actions!.openSource!;
   await expect(open({ ...location, sha256: "c".repeat(64) })).resolves.toEqual({
     status: "refused",

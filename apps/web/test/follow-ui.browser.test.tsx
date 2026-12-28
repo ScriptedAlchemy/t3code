@@ -51,7 +51,6 @@ import { act, render } from "./render";
 import { createTestFederationHost } from "./federationHost";
 import { within } from "@testing-library/dom";
 import { commands } from "@rstest/browser";
-import { accessibleName } from "./browserActions";
 
 const labels: WorkspaceLabels = {
   agents: "Agents",
@@ -744,7 +743,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   const openFollow = async () => {
     if (
       within(screen.container).queryByRole("button", {
-        name: accessibleName("Add panel surface", true),
+        name: "Add panel surface",
       }) === null
     ) {
       await screen.getByRole("button", { name: "Toggle right panel", exact: true }).click();

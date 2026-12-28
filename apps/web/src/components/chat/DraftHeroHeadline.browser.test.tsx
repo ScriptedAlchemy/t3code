@@ -16,7 +16,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
 
-import { accessibleName, pressKeys, requiredElement } from "../../../test/browserActions";
+import { pressKeys, requiredElement } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 // The socket is the only fake layer.
@@ -52,9 +52,7 @@ it("starting without a project moves focus to the newly mounted No project trigg
 
   const startScratchButton = page.getByRole("button", { name: "or start without a project" });
   await expect.element(startScratchButton).toBeVisible();
-  within(document.body)
-    .getByRole("button", { name: accessibleName("or start without a project", false) })
-    .focus();
+  within(document.body).getByRole("button", { name: "or start without a project" }).focus();
   await pressKeys("{Enter}");
 
   await expect

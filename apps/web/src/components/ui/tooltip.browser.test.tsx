@@ -12,7 +12,7 @@ import { DeviceControlsRail } from "../device/DeviceControlsRail";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
 import { within } from "@testing-library/dom";
-import { accessibleName, asLocator, pressKeys } from "../../../test/browserActions";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 function TimelineAction({ shared }: { shared: boolean }) {
   if (shared) {
@@ -190,16 +190,14 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   const label = page.getByText("Linked pull request");
   await expect.element(label).toBeVisible();
   const popup = within(document.body)
-    .getByText("Linked pull request", { exact: false })
+    .getByText("Linked pull request")
     .closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
   const triggerLeft = within(screen.container)
-    .getByRole("button", { name: accessibleName("Badge", false) })
+    .getByRole("button", { name: "Badge" })
     .getBoundingClientRect().left;
   await rs.waitFor(() =>
     expect(popup.getBoundingClientRect().left).toBeCloseTo(
-      within(screen.container)
-        .getByRole("button", { name: accessibleName("Badge", false) })
-        .getBoundingClientRect().right,
+      within(screen.container).getByRole("button", { name: "Badge" }).getBoundingClientRect().right,
       0,
     ),
   );
@@ -208,9 +206,7 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   await asLocator(popup).hover();
   await rs.waitFor(() =>
     expect(
-      within(screen.container)
-        .getByRole("button", { name: accessibleName("Badge", false) })
-        .getBoundingClientRect().left,
+      within(screen.container).getByRole("button", { name: "Badge" }).getBoundingClientRect().left,
     ).toBeGreaterThan(triggerLeft),
   );
   await expect.element(label).toBeVisible();
