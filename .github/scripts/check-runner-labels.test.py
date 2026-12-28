@@ -67,9 +67,8 @@ class ScanWorkflowsTests(unittest.TestCase):
         """), [])
 
     def test_macbook_requires_the_owner_and_same_repository_code(self):
-        for selector in labels.OWNER_MACS:
-            self.assertEqual(self.scan("build.yml", f"runs-on: ${{{{ {selector} }}}}\n"), [])
-        selector = "${{ " + labels.OWNER_MACS[0] + " }}"
+        selector = "${{ " + labels.OWNER_MAC + " }}"
+        self.assertEqual(self.scan("build.yml", f"runs-on: {selector}\n"), [])
         for runner in (
             "macbook-pro",
             "macbook-pro-small",
