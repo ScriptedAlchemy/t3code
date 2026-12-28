@@ -1,9 +1,9 @@
-import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunAttemptId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
 import { describe, expect, it } from "@rstest/core";
 import * as DateTime from "effect/DateTime";
-import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
+import { resolveSetupStop, resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
 
 const threadId = ThreadId.make("setup-thread");
 const hold = (snapshot: WorktreeSetupSnapshot) => ({ snapshot, released: false });
@@ -95,4 +95,17 @@ describe("mobile worktree setup handoff", () => {
     const other = { ...running, threadId: otherId };
     expect(resolveWorktreeSetupSnapshot(otherId, other, hold(running))?.snapshot).toBe(other);
   });
+});
+
+it("Stop names the retried run's attempt while the ended setup is still on screen", () => {
+  const run = (attempt: string, status: "preparing" | "running" = "preparing") => ({
+    id: RunId.make("run-1"),
+    status,
+    activeAttemptId: RunAttemptId.make(attempt),
+  });
+  const cancelled = { ...running, phase: "cancelled" as const };
+
+  expect(resolveSetupStop(running, [run("a")])).toEqual({ setup: running, run: run("a") });
+  expect(resolveSetupStop(cancelled, [run("b")])).toEqual({ setup: null, run: run("b") });
+  expect(resolveSetupStop(cancelled, [run("b", "running")])).toBeNull();
 });
