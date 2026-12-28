@@ -14,6 +14,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckoutOwnership from "./checkoutOwnership.ts";
+import type { CheckoutIdentity } from "./FeatureCheckoutIdentity.ts";
 
 type Snapshot = Extract<FeatureCheckoutGitReply, { kind: "snapshot" }>;
 type Comparison = Extract<FeatureCheckoutGitReply, { kind: "compare" }>;
@@ -22,6 +23,8 @@ type GitOutput = VcsProcess.VcsProcessOutput;
 export interface CheckoutGitScope {
   readonly verify: Effect.Effect<void, { readonly _tag: string }>;
   readonly association: Snapshot["association"];
+  /** The checkout `verify` proves unchanged, so a query of the same path need not prove it again. */
+  readonly checkout?: CheckoutIdentity;
 }
 
 export interface CheckoutGitRead {
