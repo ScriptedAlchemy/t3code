@@ -112,7 +112,7 @@ it.each([
       },
     },
   );
-  const exited = next(server, "exit");
+  const exited = next<[number | null, NodeJS.Signals | null]>(server, "exit");
   try {
     const [request, response] = await Promise.race([
       report,
@@ -121,7 +121,11 @@ it.each([
     response.end();
     assert.strictEqual(request.url, "/true");
     server.kill();
-    await exited;
+    assert.deepStrictEqual(
+      await exited,
+      [0, null],
+      "the server must quit by itself; a killed server cannot remove its staging folder",
+    );
     // Provider CLIs the server probes may use Node's own default cache in the same temp folder.
     const files = await NodeFSP.readdir(NodePath.join(cache, "t3code"), {
       recursive: true,
