@@ -371,6 +371,26 @@ const make = Effect.gen(function* () {
   const readEvidenceRecords = Effect.fn("FeatureEvidenceHost.readEvidenceRecords")(function* (
     input: EvidenceSelection,
   ) {
+    if (input.turnItemFilter === "messages") {
+      // Plan the page from index columns before reading any bodies, even for a tool-heavy run.
+      const index =
+        input.runId === undefined
+          ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx`
+          : sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx`;
+      return yield* sql<FeatureEvidencePage["items"][number]>`
+        WITH page AS MATERIALIZED (
+          SELECT rowid AS item FROM orchestration_v2_projection_turn_items ${index}
+          WHERE thread_id = ${input.threadId} AND type IN ('user_message', 'assistant_message')
+            ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId} AND inline_work_output >= 0`}
+            ${input.afterId === undefined ? sql`` : sql`AND turn_item_id > ${input.afterId}`}
+          ORDER BY turn_item_id LIMIT ${input.limit}
+        )
+        SELECT turn_item_id AS id, run_id AS "runId", length(payload_json) AS characters,
+          evidence_revision AS "recordRevision"
+        FROM page CROSS JOIN orchestration_v2_projection_turn_items AS record ON record.rowid = page.item
+        ORDER BY turn_item_id
+      `;
+    }
     const table = evidenceTable(input.kind);
     const index =
       input.activeOnly === true

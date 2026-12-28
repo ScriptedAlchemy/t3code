@@ -39,6 +39,8 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   projectFolder: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to `FeatureProjectEvidence` in operations and context: every thread of the project. */
   projectThreads: Schema.optionalKey(Schema.Literal(true)),
+  /** Require support for filtering turn items to user and assistant messages before paging. */
+  messageTurnItems: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 
@@ -81,9 +83,9 @@ export const FeatureEvidenceQuery = Schema.Struct({
   activeOnly: Schema.optionalKey(Schema.Literal(true)),
   /** Version 3, turn-item only. File changes include checkpoints. Active tools
    * include open edits, commands, searches and dynamic tools. Finished tools
-   * exclude edits. Compactions include every observed status. */
+   * exclude edits. Compactions and messages include every observed status. */
   turnItemFilter: Schema.optionalKey(
-    Schema.Literals(["file-changes", "active-tools", "finished-tools", "compactions"]),
+    Schema.Literals(["file-changes", "active-tools", "finished-tools", "compactions", "messages"]),
   ),
   /** Version 3, message only. Requires the evidence revision. Sender IDs describe provenance. */
   messageMetadata: Schema.optionalKey(Schema.Literal(true)),
@@ -120,7 +122,7 @@ export const FeatureEvidencePage = Schema.Struct({
       runId: Schema.NullOr(RunId),
       characters: position,
       message: Schema.optionalKey(messageMetadata),
-      /** Opaque body revision on filtered tool and file rows. Compare within the same binding and item ID. */
+      /** Opaque body revision on filtered tool, file and message turn item rows. Compare within the same binding and item ID. */
       recordRevision: Schema.optionalKey(turnItemRecordRevision),
       /** Available on filtered compaction rows without materializing the provider summary. */
       turnItemStatus: Schema.optionalKey(OrchestrationV2TurnItemStatus),
