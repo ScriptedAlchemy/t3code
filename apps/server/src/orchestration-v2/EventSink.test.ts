@@ -29,6 +29,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -1076,6 +1077,67 @@ describe("EventSinkV2 batching and isolation", () => {
 });
 
 it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
+  it.effect("lets only the active attempt of a live run claim its steer, once", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:steer-claim");
+      const attemptId = RunAttemptId.make("attempt:steer-claim");
+      const waitingSteer = Effect.fnUntraced(function* (
+        name: string,
+        ordinal: number,
+        status: "running" | "completed",
+      ) {
+        const run = makeRun(threadId, RunId.make(`run:${name}`), now, {
+          activeAttemptId: attemptId,
+          ordinal,
+          status,
+        });
+        const messageId = MessageId.make(`message:${name}`);
+        const steer = makeTurnItem(threadId, IdAllocator.derive.userTurnItem({ messageId }), now, {
+          type: "user_message",
+          runId: run.id,
+          status: "pending",
+          createdBy: "user",
+          creationSource: "web",
+          messageId,
+          inputIntent: "steer",
+          steerUnsent: true,
+          text: "also check this",
+          attachments: [],
+        });
+        yield* sink.write({
+          events: [
+            runEvent(`run:${name}`, "run.created", run),
+            turnItemUpdatedEvent(`steer:${name}`, steer),
+          ],
+        });
+        return {
+          itemId: steer.id,
+          signal: (transition: EventSink.SteerTransition) =>
+            sink.updateSteer({ threadId, messageId, providerTurnId: null, ...transition }),
+        };
+      });
+      yield* sink.write({
+        events: [threadCreatedEvent("steer-claim", makeThread(threadId, now))],
+      });
+
+      const ended = yield* waitingSteer("ended", 1, "completed");
+      assert.isFalse(yield* ended.signal({ signal: "offer", attemptId }));
+      const live = yield* waitingSteer("live", 2, "running");
+      const retired = RunAttemptId.make("attempt:retired");
+      assert.isFalse(yield* live.signal({ signal: "offer", attemptId: retired }));
+      assert.isTrue(yield* live.signal({ signal: "offer", attemptId }));
+
+      // The provider may hold it now, so a second claim reports it. A late read cannot reopen it.
+      assert.isFalse(yield* live.signal({ signal: "offer", attemptId }));
+      yield* live.signal({ signal: "read" });
+      const settled = yield* projections.getTurnItem({ threadId, itemId: live.itemId });
+      assert.equal(settled?.status, "cancelled");
+    }),
+  );
+
   it.effect("projects oversized tool bodies once before replay and live RPC retention", () =>
     Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
