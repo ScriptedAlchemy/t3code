@@ -53,7 +53,9 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         VALUES
         ('project-kept', 'Kept', '/tmp/kept', ${scripts}, '2026-08-01', '2026-08-01', NULL),
         ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02'),
-        ('project-forks', 'Forks', '/tmp/forks', '[]', '2026-08-01', '2026-08-01', NULL)`;
+        ('project-forks', 'Forks', '/tmp/forks', '[]', '2026-08-01', '2026-08-01', NULL),
+        ('project-adopted', 'Adopted', '/tmp/adopted', '[]', '2026-08-01', '2026-08-01', NULL),
+        ('project-over-limit', 'Over limit', '/tmp/over', '[]', '2026-08-01', '2026-08-01', NULL)`;
 
       const forkPayload =
         '{"lineage":{"parentThreadId":"stopped-thread","relationshipToParent":"fork","rootThreadId":"stopped-thread"}}';
@@ -86,7 +88,8 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
       });
       const threads = [
         ["stopped-thread", "project-kept", "completed", watchedPayload, "2026-08-01"],
-        ["fork-thread", "project-kept", "completed", forkPayload, "2026-08-02"],
+        // Adopting a folder moved this fork out of its root's project.
+        ["fork-thread", "project-adopted", "completed", forkPayload, "2026-08-02"],
         ["running-thread", "project-kept", "running", "{}", "2026-08-05"],
         ["settled-thread", "project-kept", "completed", '{"settledAt":"2026-08-01"}', "2026-08-05"],
         [
@@ -281,7 +284,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       );
 
       const result = yield* runMigrateDevDb(
-        { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
+        { baseDir: destDir, source, projects: 2, threadsPerProject: 2 },
         { sharedHome: sourceDir },
       );
 
@@ -419,8 +422,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       // Asserted across whatever tables carry a project, so a later migration's table is covered.
       assert.deepStrictEqual(
         [...new Set(Object.values(kept.projectRows).flat())].sort(),
-        ["project-forks", "project-kept"],
+        ["project-adopted", "project-forks", "project-kept"],
         "rows of a dropped project go with it",
+      );
+      assert.deepStrictEqual(
+        kept.projectRows["projection_projects"],
+        ["project-adopted", "project-forks", "project-kept"],
+        "a family split across projects keeps every project its threads name",
       );
       for (const table of [
         "model_evaluation_resets",
