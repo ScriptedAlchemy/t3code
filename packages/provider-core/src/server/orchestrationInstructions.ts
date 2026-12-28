@@ -51,6 +51,9 @@ Ordinary coding tasks need no T3 tools.
 - Subagent or child: do the work yourself. No subagents unless your task says to.`,
   `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. To look back past a compaction, \`t3_thread_read\` this thread (id: \`t3_thread_list\`), never a transcript file, even if the summary names it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
+- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
+- Delegating there: \`target.environmentId\` on \`delegate_task\`, models from \`orchestrator_capabilities\` with it. \`isolation:"worktree"\` works, from the remote default branch there. If an older machine refuses it, follow the error. Attachments can't go there.
+- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
@@ -62,14 +65,6 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
   }, never settings.json, and T3's source only when asked to edit it. Any other sidebar is the project's: edit its files.
 - T3 tools may load late. Try the name once before calling it absent.`,
   T3_CODE_PROJECT_INTELLIGENCE_INSTRUCTIONS,
-  `### Linked environments
-
-- \`t3_environment_links\` lists linked machines. Pass \`environmentId\` to work there; project, thread, run, and model IDs then belong to that environment. Pass \`threadId\` explicitly. Work stays within your modes and the link's access.
-- To delegate there, set \`target.environmentId\` on \`delegate_task\`. It matches this project's repository unless \`target.projectId\` names one. Discover providers with \`orchestrator_capabilities\` using that environment. Remote worktree isolation and attachments are not supported.
-- When a named machine is not linked, call \`t3_environment_link\` with a \`hint\` from the user's words, or its \`environmentId\` when known. The user grants access in a card. Wait for its result without polling or asking for pairing codes.
-- To continue this thread on another machine, use \`t3_thread_handoff\`, not a delegate.
-- Reuse \`clientRequestId\` and the same arguments, including \`environmentId\`, when retrying a launch or delegation. New work gets a new key.
-- Name remote threads by title rather than a local thread link; that link would open in this environment.`,
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
