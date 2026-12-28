@@ -1,4 +1,4 @@
-import { beforeEach, expect } from "@rstest/core";
+import { beforeEach, expect, rs } from "@rstest/core";
 import * as domMatchers from "@testing-library/jest-dom/matchers";
 import type { TestingLibraryMatchers } from "@testing-library/jest-dom/matchers";
 import { commands, Locator, page } from "@rstest/browser";
@@ -33,6 +33,15 @@ for (const target of [page, Locator.prototype]) {
     Object.assign(target, { [method]: exactQuery });
   }
 }
+
+// `expect.poll` gets its limit from rstack.browser.ts, but `rs.waitFor` has no such setting and
+// gives up after one second. First loads of workers and lazy viewers take longer on a busy CI machine.
+const waitFor = rs.waitFor;
+rs.waitFor = (callback, options) =>
+  waitFor(callback, {
+    timeout: 14_000,
+    ...(typeof options === "number" ? { timeout: options } : options),
+  });
 
 // Files in one browser session share an origin, so storage a previous file persisted (a collapsed
 // sidebar folder, say, or a cached server config) would seed this file's stores when they load.
