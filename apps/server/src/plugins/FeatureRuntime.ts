@@ -962,6 +962,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             hostApiVersion: release.hostApiVersion,
             workers: plugin.projectWorkers,
             projectFolder: release.evidence?.projectFolder === true,
+            latestCompaction: release.evidence?.latestCompaction === true,
             resourceRoot: resourceRoots.get(release.pluginId),
             state,
             projectStorage,
@@ -1442,6 +1443,7 @@ function makeEvidenceBinding(
     host.bind({
       scope,
       version,
+      latestCompaction: release.evidence?.latestCompaction === true,
       ...(workspaceAccess && { workspaceAccess }),
       isCurrent: Effect.map(current, (ok) => ok && admitted()),
     });
@@ -1460,6 +1462,7 @@ function makeProjectEvidenceBinding(
       // Cursors name their reader. A worker's local ID cannot contain a space.
       workerId: `${release.pluginId} reads`,
       version: "2",
+      latestCompaction: release.evidence?.latestCompaction === true,
       ...(workspaceAccess && { workspaceAccess }),
       isCurrent: Effect.map(current, (ok) => ok && admitted()),
     });
@@ -2246,6 +2249,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                 readWorkspace: boundEvidence.readWorkspace,
                 query: boundEvidence.query,
                 readRecord: boundEvidence.readRecord,
+                ...(boundEvidence.readLatestCompaction && {
+                  readLatestCompaction: boundEvidence.readLatestCompaction,
+                }),
                 ...(boundEvidence.readRecords && { readRecords: boundEvidence.readRecords }),
                 readChanges: boundEvidence.readChanges,
               }

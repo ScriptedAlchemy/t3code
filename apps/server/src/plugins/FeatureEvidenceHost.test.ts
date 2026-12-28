@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
@@ -35,6 +36,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   makeDynamicToolItem,
+  makeRun,
   makeTurnItem,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -269,6 +271,170 @@ const createSourceThread = commit([
 ]);
 
 describe("scope-bound canonical feature evidence", () => {
+  it.effect("reads the latest compaction status at one authorized revision", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const binding = { scope, version: "3", isCurrent: Effect.succeed(true) } as const;
+      expect(host.bind(binding).readLatestCompaction).toBeUndefined();
+      const evidence = host.bind({ ...binding, latestCompaction: true });
+      const read = evidence.readLatestCompaction!;
+      const revision = evidence.readWorkspace.pipe(Effect.map((workspace) => workspace.revision));
+      const initial = yield* revision;
+      expect(yield* read({ revision: initial })).toEqual({ _tag: "absent", revision: initial });
+
+      const owner = provider("compaction-owner");
+      const run = makeRun(scope.threadId, runId, now, {
+        providerInstanceId,
+        providerThreadId: owner.id,
+        modelSelection: thread().modelSelection,
+      });
+      yield* commit([
+        event("compaction-owner", {
+          type: "provider-thread.updated",
+          payload: { ...owner, appThreadId: scope.threadId },
+        }),
+        event("compaction-run", { type: "run.updated", payload: run }),
+      ]);
+      const at = (offset: number) => DateTime.add(now, { seconds: offset });
+      const compaction = (
+        eventId: string,
+        index: number,
+        status: OrchestrationV2TurnItemStatus,
+        updatedAt: DateTime.Utc,
+      ) => ({
+        ...event(eventId, {
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make(`compaction-${String(index).padStart(3, "0")}`),
+            threadId: scope.threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: owner.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index + 1,
+            status,
+            title: null,
+            startedAt: now,
+            completedAt: status === "running" ? null : updatedAt,
+            updatedAt,
+            type: "compaction",
+            driver: ProviderDriverKind.make("codex"),
+            summary: "Private provider summary",
+          },
+        }),
+        occurredAt: updatedAt,
+      });
+      const latestTime = at(101);
+      yield* commit(
+        Array.from({ length: 101 }, (_, index) =>
+          compaction(
+            `initial-compaction-${index}`,
+            index,
+            index === 49 ? "running" : "completed",
+            index === 49 ? latestTime : at(100 - index),
+          ),
+        ),
+      );
+      const running = yield* revision;
+      const observed = {
+        _tag: "observed",
+        revision: running,
+        status: "running",
+        updatedAt: DateTime.formatIso(latestTime),
+        providerInstanceId: null,
+      };
+      expect(yield* read({ revision: running })).toEqual(observed);
+      const history = yield* evidence.query({
+        kind: "turn-item",
+        turnItemFilter: "compactions",
+        limit: 100,
+        revision: running,
+      });
+      expect(history.completeness).toBe("more");
+      expect(history.items[0]?.id).toBe("compaction-000");
+      expect(history.items.at(-1)?.id).toBe("compaction-099");
+
+      yield* commit([
+        compaction("completed-in-place", 49, "completed", latestTime),
+        compaction("same-status-tie", 0, "completed", latestTime),
+      ]);
+      expect((yield* read({ revision: running }).pipe(Effect.flip)).reason).toBe("stale");
+      const completed = yield* revision;
+      expect(yield* read({ revision: completed })).toEqual({
+        ...observed,
+        revision: completed,
+        status: "completed",
+      });
+
+      const nextInstance = ProviderInstanceId.make("new-provider");
+      const modelSelection = { instanceId: nextInstance, model: "fixture" };
+      const switched = {
+        ...thread(),
+        updatedAt: latestTime,
+        providerInstanceId: nextInstance,
+        modelSelection,
+      };
+      yield* commit([
+        event("provider-switched", { type: "thread.provider-switched", payload: switched }),
+        event("run-switched", {
+          type: "run.updated",
+          payload: { ...run, providerInstanceId: nextInstance, modelSelection },
+        }),
+      ]);
+      const worker = host.bindProject({
+        projectId: scope.projectId,
+        workerId: "latest-compaction",
+        version: "2",
+        isCurrent: Effect.succeed(true),
+        latestCompaction: true,
+      });
+      const workerEvidence = yield* worker.thread(scope.threadId);
+      const switchedRevision = yield* revision;
+      expect(yield* workerEvidence.readLatestCompaction!({ revision: switchedRevision })).toEqual({
+        ...observed,
+        revision: switchedRevision,
+        status: "completed",
+        providerInstanceId: null,
+      });
+
+      yield* commit([compaction("conflicting-tie", 100, "failed", latestTime)]);
+      const ambiguous = yield* revision;
+      expect(yield* read({ revision: ambiguous })).toEqual({
+        _tag: "ambiguous",
+        revision: ambiguous,
+        updatedAt: DateTime.formatIso(latestTime),
+      });
+      const outside = host.bind({
+        ...binding,
+        latestCompaction: true,
+        scope: { ...scope, projectId: ProjectId.make("unauthorized-project") },
+      });
+      expect(
+        (yield* outside.readLatestCompaction!({ revision: ambiguous }).pipe(Effect.flip)).reason,
+      ).toBe("invalid-scope");
+      const revoked = host.bind({
+        ...binding,
+        latestCompaction: true,
+        isCurrent: Effect.succeed(false),
+      });
+      expect(
+        (yield* revoked.readLatestCompaction!({ revision: ambiguous }).pipe(Effect.flip)).reason,
+      ).toBe("stale");
+      yield* commit([
+        event("compaction-owner-deleted", {
+          type: "thread.deleted",
+          payload: { ...switched, deletedAt: latestTime },
+        }),
+      ]);
+      expect((yield* read({ revision: yield* revision }).pipe(Effect.flip)).reason).toBe(
+        "invalid-scope",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("versions the exact authorized turn-item body across reads and transfers", () =>
     Effect.gen(function* () {
       yield* createProject(scope.projectId);

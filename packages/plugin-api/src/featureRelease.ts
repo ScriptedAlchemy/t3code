@@ -547,6 +547,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     if (!release.projectWorkers?.length)
       throw new Error("Project worktree evidence requires a project worker to query.");
   }
+  if (release.evidence?.latestCompaction && release.evidence.version !== "3")
+    throw new Error("Latest compaction evidence requires version 3.");
   if (release.evidence?.projectFolder) {
     if (release.evidence.version !== "3")
       throw new Error("Project folder evidence requires version 3.");
