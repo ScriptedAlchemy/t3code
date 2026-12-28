@@ -82,11 +82,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 185
     permissions:
+      pull-requests: write
       statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
     steps:
+      # The bridge starts the simulator for this label only. Linux overflow can add run-ci by itself.
+      - name: Ask xyOps for the simulator run
+        run: gh api "$LABELS" -f "labels[]=t3-ios-ready" --silent
       - name: Require the MacBook xyOps result
         env:
-          GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           OWNER_ID: ${{ github.repository_owner_id }}
         run: |
@@ -107,6 +113,9 @@ jobs:
           done
           echo "::error::xyOps did not finish iOS interactions for $HEAD_SHA"
           exit 1
+      - name: Withdraw the request
+        if: always()
+        run: gh api -X DELETE "$LABELS/t3-ios-ready" --silent || true
 
   ios-interactions:
     name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || 'Actual T3 Code iOS interactions' }}

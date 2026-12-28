@@ -1806,6 +1806,9 @@ function ThreadRouteContent(
         onSendCommand={composer.onSendCommand}
         onReconnectEnvironment={handleReconnectEnvironment}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
+        onUpdateThreadInteractionMode={
+          composer.interactionMode === "plan" ? composer.onUpdateInteractionMode : undefined
+        }
         onRespondToApproval={requests.onRespondToApproval}
         onSelectUserInputOption={requests.onSelectUserInputOption}
         onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}

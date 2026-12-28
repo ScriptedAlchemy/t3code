@@ -10,7 +10,7 @@ PRs and cancels obsolete runs.
 The worker fetches only branches in ScriptedAlchemy/t3code. It loads the job
 script from main and merges the requested commit into its base in a fresh
 checkout, then applies Fork CI's change detector. The build, affected-package
-tests, and 4 Web and 8 Server shards share one dependency install. The event log
+tests, and 4 Web and 12 Server shards share one dependency install. The event log
 lists the change decisions, each job's elapsed time, and the tail of any failing
 job's output. Each Web shard uses an OS-assigned browser port so the shards can
 share the same checkout.
@@ -37,6 +37,18 @@ isolated launcher in TraceDecay's `.github/tools/xyops`. It follows the
 `ios-interactions` job of native-federation-build.yml, so change both together.
 The simulator, its logs and the prepared dev client belong to the `xyops-ci`
 account. Evidence stays there for 14 days under `~/cache/t3code/ios-evidence`.
-On the owner's pull requests, the GitHub job `ios-xyops` waits for this result.
-GitHub still runs the original job for manual dispatches and everyone else, so
-dispatch native-federation-build.yml on the branch if the MacBook is unavailable.
+When someone adds `run-ci` to the owner's pull request, the GitHub job `ios-xyops`
+sets `t3-ios-ready`, waits for this result and removes the label. The bridge starts
+the simulator only for that label, so Linux overflow cannot. GitHub still runs the
+original job for manual dispatches and everyone else, so dispatch
+native-federation-build.yml on the branch if the MacBook is unavailable.
+
+## Automatic Linux overflow
+
+The bridge gives xyOps 90 seconds to start an owner PR's Linux job. Only a
+full queue or an expired, unassigned job goes to GitHub. The bridge posts a
+decision for the PR, head and base, then applies `t3-linux-ready` to trigger
+Fork CI. A hosted decision runs the regular Ubuntu matrices. A local decision
+must match a successful owner status for that exact xyOps job before Fork CI
+can skip Linux tests. Both routes still require Fork Check, including affected
+Mac jobs. The existing `run-ci` label remains a manual hosted run.

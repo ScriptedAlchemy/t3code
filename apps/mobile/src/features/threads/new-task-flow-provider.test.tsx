@@ -27,6 +27,7 @@ const mocks = rs.hoisted(() => ({
   session: rs.fn(),
   presentation: rs.fn(),
   registry: rs.fn(),
+  preferences: rs.fn(),
   drafts: rs.fn(),
   snapshot: rs.fn(),
   createDraft: rs.fn(),
@@ -70,7 +71,7 @@ rs.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 rs.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 rs.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
 rs.mock("../../state/preferences", () => ({
-  mobilePreferencesAtom: Atom.make(AsyncResult.success({ planModeEnabled: false })),
+  mobilePreferencesAtom: Atom.make(() => mocks.preferences()),
 }));
 rs.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
@@ -159,6 +160,7 @@ function setup() {
   mocks.registry.mockReturnValue(registry);
   const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
   mocks.projects.mockReturnValue(projects);
+  mocks.preferences.mockReturnValue(AsyncResult.success({ planModeEnabled: false }));
   mocks.presentation.mockReturnValue({
     isReady: true,
     connection: { phase: "connected", error: null },
@@ -383,6 +385,88 @@ it.each(["new", "saved"])("blocks a %s draft after its project is removed", asyn
     creation: { projectId: originalProject.id },
   });
 });
+
+const planOff = AsyncResult.success({ planModeEnabled: false });
+const planOn = AsyncResult.success({ planModeEnabled: true });
+it.each([
+  { name: "off", preferences: planOff, saved: "plan", toggle: true, sends: "plan", offers: true },
+  {
+    name: "loading",
+    preferences: AsyncResult.initial(true),
+    saved: "plan",
+    toggle: true,
+    sends: "plan",
+    offers: true,
+  },
+  { name: "on", preferences: planOn, saved: "plan", toggle: true, sends: "plan", offers: true },
+  {
+    name: "off without a provider mode toggle",
+    preferences: planOff,
+    saved: "plan",
+    toggle: false,
+    sends: undefined,
+    offers: false,
+  },
+  {
+    name: "off",
+    preferences: planOff,
+    saved: undefined,
+    toggle: true,
+    sends: "default",
+    offers: false,
+  },
+  {
+    name: "on",
+    preferences: planOn,
+    saved: undefined,
+    toggle: true,
+    sends: "default",
+    offers: true,
+  },
+] as const)(
+  "a draft saved as $saved with plan mode $name sends $sends",
+  async ({ preferences, saved, toggle, sends, offers }) => {
+    using screen = setup();
+    mocks.preferences.mockReturnValue(preferences);
+    mocks.serverConfig.mockReturnValue({
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          showInteractionModeToggle: toggle,
+          auth: { status: "authenticated" },
+          models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+        },
+      ],
+    });
+    await screen.render(true);
+    act(() =>
+      mocks.writeSettings(screen.current.draftKey, {
+        text: "Fix billing",
+        modelSelection: { instanceId: "codex", model: "test-model" },
+        interactionMode: saved,
+      }),
+    );
+    const sentMode = () =>
+      screen.current.buildPendingTaskMessage({
+        commandId: "command-1",
+        messageId: "message-1",
+        threadId: "thread-1",
+        createdAt: "2026-10-26T00:00:00Z",
+      })?.interactionMode;
+    expect(sentMode()).toBe(sends);
+    // The mode the composer shows is the mode that is sent.
+    if (sends !== undefined) expect(screen.current.interactionMode).toBe(sends);
+    expect(screen.current.planModeEnabled).toBe(offers);
+
+    act(() => screen.current.setInteractionMode("default"));
+    expect(sentMode()).toBe("default");
+  },
+);
 
 it("selects the checkout an open draft moved to when its own was removed", async () => {
   using screen = setup();

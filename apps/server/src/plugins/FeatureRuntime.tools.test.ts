@@ -321,6 +321,7 @@ const services = Layer.merge(DomainCommit.layer, FeatureEvidenceHost.layer).pipe
           }),
         workspaceAccess: () => Effect.die("unexpected workspace grant"),
         projectRepositories: () => Effect.succeed([]),
+        isPlainFolder: () => Effect.succeed(true),
         projectFolder: () =>
           Effect.succeed({ files: [], repositories: [], truncated: false, partial: false }),
         readableFolders: () => Effect.succeed({ folders: new Map(), complete: true }),

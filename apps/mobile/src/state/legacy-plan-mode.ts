@@ -22,13 +22,10 @@ export function resolveLegacyPlanModeEnabled(input: {
   return input.loaded && input.preference === true;
 }
 
-export function resolvePendingTaskInteractionMode(input: {
-  readonly planModeEnabled: boolean;
-  readonly draftInteractionMode: ProviderInteractionMode | undefined;
-  readonly provider?: InteractionModeProvider | null;
-}): ProviderInteractionMode {
-  if (input.provider?.showInteractionModeToggle === false || !input.planModeEnabled) {
-    return DEFAULT_PROVIDER_INTERACTION_MODE;
-  }
-  return input.draftInteractionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE;
+/** A saved plan whose model cannot plan. Sending it anyway would run the task instead. */
+export function isSavedPlanUnsupported(
+  provider: InteractionModeProvider | null | undefined,
+  interactionMode: ProviderInteractionMode | null | undefined,
+): boolean {
+  return interactionMode === "plan" && provider?.showInteractionModeToggle === false;
 }

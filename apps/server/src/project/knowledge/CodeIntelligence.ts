@@ -4,6 +4,7 @@ import {
   type ProjectCodeQueryInput as ProjectCodeQueryInputType,
   type ProjectCodeQueryResult as ProjectCodeQueryResultType,
 } from "@t3tools/contracts/projectCode";
+import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,9 +15,10 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import type {
+  CodeReader,
+  CodeRepositoryScope,
   ThreadCodePermissionDenied,
   ThreadCodePluginFailed,
-  ThreadCodeReader,
 } from "./threadCodeReader.ts";
 
 export class CodeIntelligenceProjectNotFound extends Schema.TaggedError<CodeIntelligenceProjectNotFound>()(
@@ -46,18 +48,52 @@ export class CodeIntelligenceInvalidResult extends Schema.TaggedError<CodeIntell
   }
 }
 
-/** Resolves a project or thread to its checkout and asks the selected plugin about it. */
+/** The query named no single checkout. Nothing was read, and `repositories` are the ones to name. */
+export class CodeIntelligenceRepositoryRequired extends Schema.TaggedError<CodeIntelligenceRepositoryRequired>()(
+  "CodeIntelligenceRepositoryRequired",
+  {
+    reason: Schema.Literals(["ambiguous", "unknown"]),
+    owner: Schema.Literals(["project", "thread"]),
+    repositories: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  },
+) {
+  override get message(): string {
+    return this.reason === "ambiguous"
+      ? `The ${this.owner} folder is not a Git repository, so there is no single checkout to query.`
+      : `Nothing was queried: that repositoryId selects no repository registered for this ${this.owner}, or its checkout was replaced.`;
+  }
+}
+
+export class CodeIntelligenceRepositoriesUnavailable extends Schema.TaggedError<CodeIntelligenceRepositoriesUnavailable>()(
+  "CodeIntelligenceRepositoriesUnavailable",
+  { unproven: Schema.Boolean },
+) {
+  override get message(): string {
+    return this.unproven
+      ? "T3 Code could not verify that this repository's folder belongs to it. Check Repositories in the project's settings."
+      : "T3 Code could not read the repositories registered for this query. The project or thread may be archived, or a folder may have changed. Retry once edits have settled.";
+  }
+}
+
+export interface CodeQueryInput extends ProjectCodeQueryInputType {
+  /** A repository registered for this project or thread, instead of its default checkout. */
+  readonly repositoryId?: string | undefined;
+}
+
+/** Selects the one checkout a query may read, whoever asks, and has the selected plugin about it. */
 export class CodeIntelligence extends Context.Service<
   CodeIntelligence,
   {
     readonly query: (
-      input: ProjectCodeQueryInputType,
-      read: ThreadCodeReader,
+      input: CodeQueryInput,
+      reader: CodeReader,
     ) => Effect.Effect<
       ProjectCodeQueryResultType,
       | CodeIntelligenceProjectNotFound
       | CodeIntelligenceThreadMismatch
       | CodeIntelligenceInvalidResult
+      | CodeIntelligenceRepositoryRequired
+      | CodeIntelligenceRepositoriesUnavailable
       | ThreadCodePluginFailed
       | ThreadCodePermissionDenied
       | ProjectStore.ProjectStoreV2Error
@@ -67,6 +103,7 @@ export class CodeIntelligence extends Context.Service<
   }
 >()("t3/project/knowledge/CodeIntelligence") {}
 
+const isServiceError = Schema.is(FeatureServiceError);
 const decodeResult = Schema.decodeUnknownOption(ProjectCodeQueryResult);
 
 function normalizeQueryPaths(
@@ -140,13 +177,40 @@ function normalizeQueryPaths(
   return Effect.succeed(query);
 }
 
+const readable = <A, E>(read: Effect.Effect<A, E | FeatureServiceError>) =>
+  read.pipe(
+    Effect.mapError((error) =>
+      isServiceError(error)
+        ? new CodeIntelligenceRepositoriesUnavailable({
+            unproven: error.reason === "unproven-checkout",
+          })
+        : error,
+    ),
+  );
+
+const repositoryRequired = (
+  reason: CodeIntelligenceRepositoryRequired["reason"],
+  { threadId }: CodeRepositoryScope,
+  repositories: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+) =>
+  new CodeIntelligenceRepositoryRequired({
+    reason,
+    owner: threadId === undefined ? "project" : "thread",
+    // A name that looks like a path would disclose the checkout location.
+    repositories: repositories.map(({ id, name }) => ({
+      id,
+      name: /[/\\]/.test(name) ? "Repository" : name,
+    })),
+  });
+
 const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
 
   const resolveCheckout = Effect.fn("CodeIntelligence.resolveCheckout")(function* (
-    input: Pick<ProjectCodeQueryInputType, "projectId" | "threadId">,
+    input: CodeQueryInput,
+    repositories: CodeReader["repositories"],
   ) {
     const projectOption = yield* projects.get(input.projectId);
     if (Option.isNone(projectOption) || projectOption.value.deletedAt !== null) {
@@ -163,16 +227,35 @@ const make = Effect.gen(function* () {
       }
       registeredRoot = thread.worktreePath ?? registeredRoot;
     }
-    return yield* workspacePaths.normalizeWorkspaceRoot(registeredRoot);
+    // Fork-only: upstream has no plugin code queries. Keep this selection in upstream syncs until
+    // upstream resolves the same registered repository and thread worktree. Without it, a
+    // multi-repository workspace gets a Git error or an answer about the wrong checkout.
+    const scope = { projectId: input.projectId, threadId: input.threadId };
+    if (input.repositoryId === undefined) {
+      const checkoutPath = yield* workspacePaths.normalizeWorkspaceRoot(registeredRoot);
+      const choices = yield* repositories.choices(scope).pipe(readable);
+      if (choices !== undefined) return yield* repositoryRequired("ambiguous", scope, choices);
+      return checkoutPath;
+    }
+    const [selected] = yield* repositories.list(scope, input.repositoryId).pipe(readable);
+    if (selected === undefined)
+      return yield* repositoryRequired(
+        "unknown",
+        scope,
+        yield* repositories.list(scope).pipe(readable),
+      );
+    return selected.root;
   });
 
   const query: CodeIntelligence["Service"]["query"] = Effect.fn("CodeIntelligence.query")(
-    function* (input, read) {
-      const checkoutPath = yield* resolveCheckout(input);
+    function* (input, { read, repositories }) {
+      const { projectId, threadId, repositoryId } = input;
+      const checkoutPath = yield* resolveCheckout(input, repositories);
       const normalizedQuery = yield* normalizeQueryPaths(input.query, checkoutPath, workspacePaths);
       const value = yield* read({
-        projectId: input.projectId,
-        threadId: input.threadId,
+        projectId,
+        threadId,
+        repositoryId,
         checkoutPath,
         query: normalizedQuery,
       });

@@ -109,6 +109,10 @@ export class FeatureProjectRepositories extends Context.Service<
       ReadonlyArray<Repository> & { readonly incomplete?: boolean },
       FeatureProjectRepositoryError
     >;
+    /** Whether no Git repository contains this folder. Looks at names only and never starts Git. */
+    readonly isPlainFolder: (
+      folder: string,
+    ) => Effect.Effect<boolean, FeatureProjectRepositoryError>;
     /** Names and sizes in a project folder that is not in a Git repository. */
     readonly projectFolder: (
       project: ProjectStore.ProjectRow,
@@ -1069,6 +1073,13 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const isPlainFolder = Effect.fn("FeatureProjectRepositories.isPlainFolder")(function* (
+    folder: string,
+  ) {
+    const { path: root } = yield* directory(folder);
+    return (yield* plainFolder.enclosingRepository(root)) === undefined;
+  });
+
   const readableFolders = Effect.fn("FeatureProjectRepositories.readableFolders")(function* (
     project: ProjectStore.ProjectRow,
     primaryOnly = false,
@@ -1762,6 +1773,7 @@ const make = Effect.gen(function* () {
   return FeatureProjectRepositories.of({
     projectRepositories,
     workspaceAccess,
+    isPlainFolder,
     projectFolder,
     readableFolders,
     projectWorktrees,

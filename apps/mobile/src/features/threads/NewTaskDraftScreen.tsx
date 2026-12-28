@@ -5,6 +5,7 @@ import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
+import { isSavedPlanUnsupported } from "../../state/legacy-plan-mode";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
@@ -716,6 +717,24 @@ export function NewTaskDraftScreen(props: {
         m,
       );
       Dialog.alert(title, detail);
+      return null;
+    }
+    if (
+      isSavedPlanUnsupported(
+        selectedEnvironmentServerConfig?.providers.find(
+          (provider) => provider.instanceId === modelSelection.instanceId,
+        ),
+        draft.interactionMode,
+      )
+    ) {
+      Dialog.alert(
+        gt`Plan mode unavailable`,
+        gt`This draft was saved in plan mode, but the selected model does not support it. Choose another model, or turn off plan mode for this draft.`,
+        [
+          { text: gt`Cancel`, style: "cancel" },
+          { text: gt`Turn off plan mode`, onPress: () => flow.setInteractionMode("default") },
+        ],
+      );
       return null;
     }
     // Recovery may retain over-cap attachments; block send before uploading a turn the server would reject.
