@@ -2827,7 +2827,16 @@ async function renderNewThreadSend(name: string, options: { readonly elsewhere?:
     submit,
     fail,
     saved: () => Object.values(useComposerDraftStore.getState().savedSendsByThreadKey).flat(),
-    path: () => router.state.location.pathname,
+    /** Waits for the app to open the started thread, however long the server takes to answer. */
+    async opened() {
+      const path = `/${ENVIRONMENT_ID}/${threadId}`;
+      if (router.state.location.pathname === path) return;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const stop = router.subscribe("onResolved", ({ toLocation }) => {
+        if (toLocation.pathname === path) resolve();
+      });
+      await promise.finally(stop);
+    },
     /** The server has the thread with this message. */
     publishThread() {
       const thread = threadWithHistory(threadId, 1);
@@ -2928,7 +2937,7 @@ it.each([{ typed: "" }, { typed: "Next step" }])(
     if (typed) send.store.setPrompt(send.draftId, typed);
     await send.reload();
     // The list of threads is not here yet, but the server says that it has the message.
-    await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+    await send.opened();
     await rs.waitFor(() => expect(send.saved()).toEqual([]));
     expect(readComposerDraftPrompt(send.threadRef)).toBe(typed);
     expect(useComposerDraftStore.getState().getDraftSession(send.draftId)).toBeNull();
@@ -2968,7 +2977,7 @@ it("a launch that fails after the server has the message opens the thread", asyn
   await using send = await renderNewThreadSend("error-after-save");
   messageIds.push(send.launches[0]!.initialMessage!.messageId!);
   await send.fail("OrchestratorProjectionError");
-  await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+  await send.opened();
   expect(readComposerDraftPrompt(send.threadRef)).toBe("");
   expect(send.launches).toHaveLength(1);
 });
@@ -3005,7 +3014,7 @@ it("a taken thread id that already holds this message opens the thread and settl
   });
   using _stop = { [Symbol.dispose]: stop };
   await send.fail("OrchestratorThreadAlreadyExistsError", { threadIdTaken: true });
-  await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+  await send.opened();
   expect(send.saved()).toEqual([]);
   expect(readComposerDraftPrompt(send.threadRef)).toBe("");
   expect(cameBack).toBe(false);
@@ -3019,7 +3028,7 @@ it.each([{ exists: false }, { exists: true }])(
     await send.fail("OrchestratorThreadAlreadyExistsError", { threadIdTaken: true });
     if (exists) {
       // The text goes to that thread's composer, for the user to compare.
-      await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+      await send.opened();
       expect(readComposerDraftPrompt(send.threadRef)).toBe(send.text);
       // Sent there, it is the same message still.
       expect(send.saved()).toMatchObject([{ deliveries: [ids(send.launches[0]!)] }]);
