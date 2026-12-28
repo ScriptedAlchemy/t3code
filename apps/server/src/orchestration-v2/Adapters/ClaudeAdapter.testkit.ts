@@ -218,30 +218,10 @@ interface ClaudePermissionResponseFrame {
   readonly result: PermissionResult;
 }
 
-interface ClaudeSessionForkFrame {
-  readonly type: "session.fork";
-  readonly sessionId: string;
-  readonly options: {
-    readonly dir?: string;
-    readonly upToMessageId?: string;
-    readonly title?: string;
-  };
-}
-
-interface ClaudeSessionForkedFrame {
-  readonly type: "session.forked";
-  readonly sessionId: string;
-}
-
 interface ClaudeSubagentLookupFrame {
   readonly type: "subagent.lookup";
   readonly sessionId: string;
   readonly agentId: string;
-}
-
-interface ClaudeSubagentFoundFrame {
-  readonly type: "subagent.found";
-  readonly toolUseId: string | null;
 }
 
 type ClaudeOutboundFrame =
@@ -259,16 +239,12 @@ type ClaudeOutboundFrame =
   | ClaudeQuerySetPermissionModeFrame
   | ClaudeQueryInterruptFrame
   | ClaudePermissionResponseFrame
-  | ClaudeSessionForkFrame
   | ClaudeSubagentLookupFrame;
 
 interface ClaudeQueryRunner {
   readonly open: (
     input: ClaudeAdapter.ClaudeAgentSdkQueryOpenInput,
   ) => ClaudeAdapter.ClaudeAgentSdkQuerySession;
-  readonly forkSession: (
-    input: ClaudeAdapter.ClaudeAgentSdkSessionForkInput,
-  ) => ClaudeSessionForkedFrame;
   readonly subagentLaunchToolUseId: (
     input: ClaudeAdapter.ClaudeAgentSdkSubagentLookupInput,
   ) => string | null;
@@ -467,23 +443,6 @@ function makeClaudePromptOfferFrame(message: SDKUserMessage): ClaudePromptOfferF
   return {
     type: "prompt.offer",
     message,
-  };
-}
-
-function makeClaudeSessionForkFrame(
-  input: ClaudeAdapter.ClaudeAgentSdkSessionForkInput,
-  scenario: string,
-): ClaudeSessionForkFrame {
-  return {
-    type: "session.fork",
-    sessionId: input.sessionId,
-    options: {
-      ...(input.options.dir === undefined ? {} : { dir: sanitizedReplayCwd(scenario) }),
-      ...(input.options.upToMessageId === undefined
-        ? {}
-        : { upToMessageId: input.options.upToMessageId }),
-      ...(input.options.title === undefined ? {} : { title: input.options.title }),
-    },
   };
 }
 
@@ -754,10 +713,8 @@ function makeReplayQueryRunner(
     advance();
   };
 
-  const assertNextReplyFrame = <Frame extends ClaudeSessionForkedFrame | ClaudeSubagentFoundFrame>(
-    type: Frame["type"],
-    isValid: (frame: object) => boolean,
-  ): Frame => {
+  const nextSubagentFoundToolUseId = (): string | null => {
+    const type = "subagent.found";
     const entry = transcript.entries[cursor];
     if (entry === undefined) {
       return fail(
@@ -778,25 +735,24 @@ function makeReplayQueryRunner(
         }),
       );
     }
-    if (
-      typeof entry.frame !== "object" ||
-      entry.frame === null ||
-      Reflect.get(entry.frame, "type") !== type ||
-      !isValid(entry.frame)
-    ) {
+    const { frame } = entry;
+    const toolUseId: unknown =
+      typeof frame === "object" && frame !== null && Reflect.get(frame, "type") === type
+        ? Reflect.get(frame, "toolUseId")
+        : undefined;
+    if (toolUseId !== null && typeof toolUseId !== "string") {
       return fail(
         new ClaudeReplayFrameMismatchError({
           scenario: transcript.scenario,
           cursor,
           expected: { type },
-          actual: entry.frame,
+          actual: frame,
         }),
       );
     }
 
-    const frame = entry.frame as Frame;
     advance();
-    return frame;
+    return toolUseId;
   };
 
   const replayEffect = (tryEffect: () => void) =>
@@ -863,23 +819,13 @@ function makeReplayQueryRunner(
         close: Effect.void,
       };
     },
-    forkSession: (input) => {
-      assertNextOutboundFrame(makeClaudeSessionForkFrame(input, transcript.scenario));
-      return assertNextReplyFrame<ClaudeSessionForkedFrame>(
-        "session.forked",
-        (frame) => typeof Reflect.get(frame, "sessionId") === "string",
-      );
-    },
     subagentLaunchToolUseId: (input) => {
       assertNextOutboundFrame({
         type: "subagent.lookup",
         sessionId: input.sessionId,
         agentId: input.agentId,
       });
-      return assertNextReplyFrame<ClaudeSubagentFoundFrame>("subagent.found", (frame) => {
-        const toolUseId = Reflect.get(frame, "toolUseId");
-        return toolUseId === null || typeof toolUseId === "string";
-      }).toolUseId;
+      return nextSubagentFoundToolUseId();
     },
     assertComplete: () => {
       if (failure !== null) {
@@ -947,7 +893,7 @@ function replayQueryRunnerService(
   return ClaudeAdapter.ClaudeAgentSdkQueryRunner.of({
     allocateSessionId: Effect.succeed(nativeSessionIdFor(transcript)),
     open: (input) => replay(() => queryRunner.open(input)),
-    forkSession: (input) => replay(() => queryRunner.forkSession(input)),
+    forkSession: () => Effect.die("unexpected session fork in replay"),
     subagentLaunchToolUseId: (input) => replay(() => queryRunner.subagentLaunchToolUseId(input)),
     subagentModel: () => Effect.succeed(null),
     assertComplete: replay(() => queryRunner.assertComplete()),
