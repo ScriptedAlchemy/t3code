@@ -453,8 +453,9 @@ it.live.each(cases)(
           }
         });
         yield* finishAll;
-        if (kind === "delegated" || sender === "busy") {
-          // The child's end wakes the parent in a second run. A busy sender finishes its turn first.
+        if (kind === "delegated" || sender === "busy" || sender === "cut by the same restart") {
+          // The child's end wakes the parent in a second run. A sender with a turn of its own, new or
+          // resumed, finishes that first, and the queued wake starts outside the effect worker.
           yield* awaitParentWake;
           yield* finishAll;
         }
