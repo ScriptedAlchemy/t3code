@@ -4,11 +4,9 @@ const mocks = rs.hoisted(() => ({ showBootError: rs.fn().mockName("showBootError
 
 rs.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
 
-rs.mock("./main", () => ({
-  get startup() {
-    throw Object.assign(new Error("Loading chunk app-main failed."), { name: "ChunkLoadError" });
-  },
-}));
+rs.mock("./main", () => {
+  throw Object.assign(new Error("Loading chunk app-main failed."), { name: "ChunkLoadError" });
+});
 
 function createStorageStub(initial: Record<string, string> = {}): Storage {
   const store = new Map(Object.entries(initial));
