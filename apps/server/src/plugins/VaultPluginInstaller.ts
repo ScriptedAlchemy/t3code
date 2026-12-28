@@ -21,6 +21,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -43,6 +44,16 @@ const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
 });
 type Status = ReturnType<typeof describe>;
+
+/** The lock entry of each vault that cannot run. It pins the exact release and files. */
+const unavailablePins = ({ lockBytes, installation }: Verified) =>
+  new Map(
+    readPluginLock(lockBytes)
+      .plugins.filter((entry) =>
+        installation.unavailable.some(({ pluginId }) => pluginId === entry.pluginId),
+      )
+      .map((entry) => [entry.pluginId, canonicalizeJson(entry)]),
+  );
 
 export class VaultPluginInstaller extends Context.Service<
   VaultPluginInstaller,
@@ -123,15 +134,17 @@ const make = Effect.fn("VaultPluginInstaller.make")(function* (stateDir: string)
     });
   });
 
-  /** Checks one plugin, so another that this T3 Code cannot run does not block the change. */
+  /** Checks only what a change affects, so a vault that was already broken does not block it. */
   const requireRunnable = Effect.fn("VaultPluginInstaller.requireRunnable")(function* (
     verified: Verified,
-    pluginId?: string,
+    affects: (pluginId: string) => boolean,
   ) {
-    const damaged = verified.installation.unavailable.find(
-      (entry) => pluginId === undefined || entry.pluginId === pluginId,
-    );
-    if (damaged) return yield* new ProviderInstallationError({ problem: damaged.reason });
+    const damaged = verified.installation.unavailable.find((entry) => affects(entry.pluginId));
+    if (damaged) {
+      return yield* new ProviderInstallationError({
+        problem: `Vault plugin '${damaged.pluginId}' can't run: ${damaged.reason}`,
+      });
+    }
     yield* requireOwnership(verified.requestedSelection);
   });
 
@@ -194,7 +207,7 @@ const make = Effect.fn("VaultPluginInstaller.make")(function* (stateDir: string)
             verifyVaultArtifact,
           );
           const next = yield* verifyVaultInstallation(root, pointer);
-          yield* requireRunnable(next, pluginId);
+          yield* requireRunnable(next, (id) => id === pluginId);
           return yield* select(next, current?.activation);
         }),
       );
@@ -229,7 +242,7 @@ const make = Effect.fn("VaultPluginInstaller.make")(function* (stateDir: string)
           root,
           pointerFor(current.pointer.lockSha256, plugins),
         );
-        if (enabled) yield* requireRunnable(next, pluginId);
+        if (enabled) yield* requireRunnable(next, (id) => id === pluginId);
         return yield* select(next, current.activation);
       }),
     );
@@ -246,7 +259,14 @@ const make = Effect.fn("VaultPluginInstaller.make")(function* (stateDir: string)
           });
         }
         const next = yield* verifyVaultInstallation(root, activation.previous);
-        yield* requireRunnable(next);
+        // A selection that cannot be read excuses nothing, but can still be rolled back.
+        const current = yield* Effect.option(verifyVaultInstallation(root, activation.active));
+        const before = Option.match(current, {
+          onNone: () => new Map<string, string>(),
+          onSome: unavailablePins,
+        });
+        const after = unavailablePins(next);
+        yield* requireRunnable(next, (id) => after.get(id) !== before.get(id));
         return yield* select(next, activation);
       }),
     );
