@@ -14,11 +14,9 @@ import type {
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
-  OrchestrationV2LinkedSender,
-} from "@t3tools/contracts/messageProvenance";
-import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2UserMessageInputIntent,
+  OrchestrationV2LinkedSender,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript as ContractProjectScript } from "@t3tools/contracts/project";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
