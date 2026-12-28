@@ -2655,9 +2655,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           };
           pendingRequests.set(String(requestId), pending);
           pendingRequestsByNativeId.set(nativeRequestId, pending);
+          const initiatorThreadId = threads.get(request.value.sessionID)?.parentSubagent
+            ?.childThreadId;
           const runtimeRequest: OrchestrationV2RuntimeRequest = {
             id: requestId,
             nodeId,
+            ...(initiatorThreadId == null ? {} : { initiatorThreadId }),
             providerTurnId: turn.providerTurnId,
             nativeRequestRef: providerRef(nativeRequestId),
             kind: requestKind,

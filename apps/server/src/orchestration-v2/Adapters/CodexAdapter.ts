@@ -6330,6 +6330,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const request: OrchestrationV2RuntimeRequest = {
             id: requestId,
             nodeId,
+            ...(input.context.subagent === null
+              ? {}
+              : { initiatorThreadId: input.context.subagent.childThreadId }),
             providerTurnId: owner.providerTurnId,
             nativeRequestRef: {
               driver: CODEX_PROVIDER,

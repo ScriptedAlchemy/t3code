@@ -357,6 +357,8 @@ describe("execution evidence", () => {
           ),
         );
         expect(delegated.childThreadId).toBe(child.childThreadId);
+        const grandchild = result.projections.get(child.childThreadId!)!.subagents[0]!;
+        expect(request.initiatorThreadId).toBe(grandchild.childThreadId);
         const childEvidence = host.bind({
           scope: { ...scope, projectId: owner.thread.projectId, threadId: child.childThreadId! },
           version: "3",

@@ -44,6 +44,7 @@ export function assertSubagentV2NestedApprovalOutput(
     projection,
     subagent: child,
     descendants: [childProjection, grandchildProjection],
+    initiatorThreadId: grandchildProjection.thread.id,
     prompt: "nested-approval.txt",
     pendingShellKey: NESTED_SUBAGENT_APPROVAL_PENDING_SHELL_KEY,
   });

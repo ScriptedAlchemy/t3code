@@ -1727,6 +1727,11 @@ export function isQueuedProviderThreadPlaceholder(
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
+  /**
+   * The subagent thread that asked, when its provider reported it and another thread owns the
+   * request. Attribution only: the owning thread still answers. Absent means not recorded.
+   */
+  initiatorThreadId: Schema.optional(ThreadId),
   providerTurnId: Schema.NullOr(ProviderTurnId),
   nativeRequestRef: Schema.NullOr(OrchestrationV2ProviderRef),
   kind: Schema.Union([
