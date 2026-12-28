@@ -44,6 +44,7 @@ export type BoundWorkerResources = FeatureProjectWorkerResources["Service"] & {
   readonly queryInputLimit: (localId: string) => number | undefined;
   /** Whether a query worker speaks the protocol that reads T3's file index. */
   readonly queryReadsFiles: (localId: string) => boolean;
+  readonly queryReadsBytes: (localId: string) => boolean;
 };
 
 export interface PreparedWorkerResources {
@@ -440,7 +441,11 @@ const make = Effect.gen(function* () {
               ? resource.maxInputBytes
               : undefined;
           },
-          queryReadsFiles: (localId) => resources.get(localId)?.declaration.protocol === "query-v2",
+          queryReadsFiles: (localId) => {
+            const protocol = resources.get(localId)?.declaration.protocol;
+            return protocol === "query-v2" || protocol === "query-v3";
+          },
+          queryReadsBytes: (localId) => resources.get(localId)?.declaration.protocol === "query-v3",
           dataPath: Effect.fn("FeatureWorkerResources.dataPath")(function* (localId) {
             if (!current()) return yield* new FeatureResourceError({ code: "stale" });
             if (resources.get(localId)?.declaration.kind !== "data") {

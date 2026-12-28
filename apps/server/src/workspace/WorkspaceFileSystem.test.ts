@@ -78,6 +78,92 @@ const writeTextFile = Effect.fn("writeTextFile")(function* (
 });
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
+  describe("readCheckoutBytes", () => {
+    it.effect("reads exact binary bytes and reuses only a current file version", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const digest = yield* Digest.Digest;
+        const cwd = yield* makeTempDir;
+        const name = "source.ts";
+        const file = path.join(cwd, name);
+        const bytes = Buffer.from([0xef, 0xbb, 0xbf, 0xff, 0, 0x0a]);
+        yield* fs.writeFile(file, bytes);
+        const [first, budget, missing, denied] = yield* service.readCheckoutBytes(cwd, {
+          files: [{ path: name }, { path: name }, { path: "missing.ts" }, { path: "../other.ts" }],
+          maxBytes: bytes.length,
+        });
+        if (first?.state !== "read") return yield* Effect.die("expected raw bytes");
+        expect(first.bytes).toEqual(bytes);
+        expect(first.sha256).toBe(yield* digest.digestHex(Digest.sha256, bytes));
+        expect(budget).toEqual({ state: "oversized", size: bytes.length, reason: "budget" });
+        expect(missing).toEqual({ state: "missing" });
+        expect(denied).toEqual({ state: "denied" });
+
+        const version = first.version;
+        const files = [{ path: name, version }] as const;
+        const validate = service.readCheckoutBytes(cwd, { files, maxBytes: 0, validateOnly: true });
+        expect(yield* validate).toEqual([{ state: "unchanged", size: bytes.length, version }]);
+        const edited = Buffer.alloc(bytes.length, 0x61);
+        yield* fs.writeFile(file, edited);
+        expect(yield* validate).toEqual([{ state: "changed" }]);
+        const [refreshed] = yield* service.readCheckoutBytes(cwd, {
+          files,
+          maxBytes: edited.length,
+        });
+        if (refreshed?.state !== "read") return yield* Effect.die("expected edited bytes");
+        expect(refreshed.bytes).toEqual(edited);
+        expect(refreshed.sha256).toBe(yield* digest.digestHex(Digest.sha256, edited));
+        expect(refreshed.version).not.toBe(version);
+      }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+    );
+
+    it.effect("withholds bytes when an equal-size edit lands during a read", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.realPath(yield* makeTempDir);
+        const target = path.join(cwd, "source.ts");
+        yield* fs.writeFileString(target, "before");
+        let checks = 0;
+        const result = yield* service
+          .readCheckoutBytes(cwd, {
+            files: [{ path: "source.ts" }],
+            maxBytes: 6,
+          })
+          .pipe(
+            Effect.provideService(WorkspaceFileSystem.Realpath, async (candidate) => {
+              // The third resolution of the target is after its descriptor has been read.
+              if (candidate === target && ++checks === 3) await NodeFSP.writeFile(target, "edited");
+              return NodeFSP.realpath(candidate);
+            }),
+          );
+        expect(result).toEqual([{ state: "changed" }]);
+      }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "refuses files behind a symlink outside the checkout",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const outside = yield* makeTempDir;
+          yield* fs.writeFileString(path.join(outside, "source.ts"), "outside");
+          yield* fs.symlink(outside, path.join(cwd, "linked"));
+          const result = yield* service.readCheckoutBytes(cwd, {
+            files: [{ path: "linked/source.ts" }],
+            maxBytes: 100,
+          });
+          expect(result).toEqual([{ state: "denied" }]);
+        }),
+    );
+  });
+
   describe("getMetadata", () => {
     it.effect(
       "reports actual kinds for extensionless files, dotfiles, and dotted directories",

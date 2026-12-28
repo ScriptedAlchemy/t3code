@@ -459,6 +459,134 @@ describe("workerQueryChannel", () => {
     }),
   );
 
+  it.effect("streams one batch in bounded frames and accounts for exact bytes in file order", () =>
+    Effect.gen(function* () {
+      const limit = 8192;
+      const worker = yield* makeWorker({ limit });
+      const first = Buffer.from([0xef, 0xbb, 0xbf, 0xff]);
+      const second = Buffer.alloc(13_000, 0xa7);
+      const version = "a".repeat(64);
+      const sha256 = "b".repeat(64);
+      const metadata = { state: "read" as const, version, sha256 };
+      const total = first.length + second.length;
+      const checkoutBytes = { files: [{ path: "one" }, { path: "two" }], maxBytes: total };
+      const query = yield* worker
+        .query("query", null, null, undefined, {
+          verify: Effect.void,
+          read: () =>
+            Effect.succeed([
+              { ...metadata, size: first.length, bytes: first },
+              { ...metadata, size: second.length, bytes: second },
+            ]),
+        })
+        .pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const { id } = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, { id, read: { checkoutBytes } });
+      const chunks: Buffer[] = [];
+      // A payload of 13 KB requires three frames at this input limit.
+      for (let index = 0; index < 3; index++) {
+        const line = yield* Queue.take(worker.requests);
+        expect(Buffer.byteLength(line)).toBeLessThanOrEqual(limit);
+        const frame = JSON.parse(line);
+        expect(frame.id).toBe(id);
+        chunks.push(Buffer.from(frame.read.checkoutBytes.data, "base64"));
+      }
+      expect(Buffer.concat(chunks)).toEqual(Buffer.concat([first, second]));
+      expect(yield* worker.takeRequest).toEqual({
+        id,
+        read: {
+          checkoutBytes: {
+            state: "ready",
+            results: [
+              { ...metadata, size: first.length },
+              { ...metadata, size: second.length },
+            ],
+          },
+        },
+      });
+      yield* Queue.offer(session.frames, { id, value: "done" });
+      expect(yield* Fiber.join(query)).toBe("done");
+    }),
+  );
+
+  it.effect("withholds a complete byte batch if the checkout was revoked while it ran", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker({ limit: 8192 });
+      const began = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let granted = true;
+      const query = yield* worker
+        .query("query", null, null, undefined, {
+          verify: Effect.suspend(() =>
+            granted ? Effect.void : Effect.fail(new FeatureResourceError({ code: "stale" })),
+          ),
+          read: () =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(began, undefined);
+              yield* Deferred.await(resume);
+              return [
+                {
+                  state: "read" as const,
+                  size: 1,
+                  bytes: Buffer.from([0xff]),
+                  version: "a".repeat(64),
+                  sha256: "b".repeat(64),
+                },
+              ];
+            }),
+        })
+        .pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const { id } = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, {
+        id,
+        read: { checkoutBytes: { files: [{ path: "source.ts" }], maxBytes: 1 } },
+      });
+      yield* Deferred.await(began);
+      granted = false;
+      yield* Deferred.succeed(resume, undefined);
+      expect(yield* worker.takeRequest).toEqual({
+        id,
+        read: { checkoutBytes: { state: "denied" } },
+      });
+      yield* Queue.offer(session.frames, { id, value: null });
+      expect(yield* Fiber.join(query)).toBeNull();
+    }),
+  );
+
+  it.effect("interrupts an active byte batch and drops its output", () =>
+    Effect.gen(function* () {
+      const began = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const worker = yield* makeWorker({ limit: 8192 });
+      const query = yield* worker
+        .query("query", null, null, undefined, {
+          verify: Effect.void,
+          read: () =>
+            Deferred.succeed(began, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Deferred.succeed(stopped, undefined)),
+            ),
+        })
+        .pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const { id } = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, {
+        id,
+        read: {
+          checkoutBytes: { files: [{ path: "source.ts" }, { path: "second.ts" }], maxBytes: 99 },
+        },
+      });
+      yield* Deferred.await(began);
+      yield* Fiber.interrupt(query);
+      expect(yield* worker.takeRequest).toEqual({ id, cancel: true });
+      expect(yield* Deferred.isDone(stopped)).toBe(true);
+      expect(yield* Queue.size(worker.requests)).toBe(0);
+      yield* Queue.offer(session.frames, { id, value: null });
+    }),
+  );
+
   it.effect("ends a query-v1 worker that reads files", () =>
     Effect.gen(function* () {
       const worker = yield* makeWorker({ limit: 65_536 });
