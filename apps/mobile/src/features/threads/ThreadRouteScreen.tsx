@@ -1130,17 +1130,25 @@ function ThreadRouteContent(
     void navigation.navigate("Connections");
   };
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedStopKey: string) => {
+  const handleStopThread = useStableCallback((threadKey: string, confirmedKey: string | null) => {
     const target = composer.stopTarget;
     if (
       !selectedThread ||
       scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
       !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      target === null ||
-      target.key !== confirmedStopKey
+      target === null
     ) {
       return;
     }
+    // Setup can be stopped before its run reaches this client. Only that run records workspace
+    // preparation, so a newer message's run is never stopped in its place.
+    const confirmed =
+      confirmedKey === null
+        ? selectedThreadDetail?.runs.some(
+            (run) => run.id === target.runId && run.workspacePreparation !== undefined,
+          )
+        : target.key === confirmedKey;
+    if (!confirmed) return;
     return interruptThreadTurn({
       environmentId: selectedThread.environmentId,
       input: {
@@ -1413,18 +1421,16 @@ function ThreadRouteContent(
       : null;
   const stopConfirmedRun = useStableCallback(async (target: string) => {
     if (!selectedThread || target !== stopTarget) return;
-    const confirmedStopKey = composer.stopTarget?.key;
+    const confirmedStopKey = composer.stopTarget?.key ?? null;
     confirmedStopTargetsRef.current.add(target);
     if (awaitingBootstrapTurn) {
       const result = await handleCancelWorktreeSetup();
       if (result?._tag !== "Success" || result.value.cancelled) return;
     }
-    if (confirmedStopKey !== undefined) {
-      void handleStopThread(
-        scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-        confirmedStopKey,
-      );
-    }
+    void handleStopThread(
+      scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+      confirmedStopKey,
+    );
   });
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
