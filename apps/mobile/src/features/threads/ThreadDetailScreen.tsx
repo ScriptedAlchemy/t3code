@@ -1875,7 +1875,6 @@ function ThreadDetailBody(
   };
 
   const feedProps = {
-    composerDraftKey: props.composerDraftKey ?? selectedThreadKey,
     toolCallVisibility,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
     environmentId: props.environmentId,
