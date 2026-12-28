@@ -1693,7 +1693,11 @@ describe("durable domain tasks", () => {
         if (scenario === "moved-before") yield* move("/other");
         yield* worker.runOnce();
         const absent = scenario === "ordinary" || scenario === "moved-before";
-        expect(calls).toEqual(absent ? [] : [[projectId, "/worktree", "index", "facts", "foo"]]);
+        expect(calls).toEqual(
+          absent
+            ? []
+            : [[projectId, "/worktree", "index", "facts", "foo", undefined, expect.anything()]],
+        );
         expect(results).toEqual([
           absent ? "absent" : scenario === "allowed" ? "ok" : "unavailable",
         ]);
