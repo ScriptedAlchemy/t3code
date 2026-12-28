@@ -1,4 +1,4 @@
-import { useAtom } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { lazy, Suspense, useEffect } from "react";
 import { T } from "gt-react";
@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { projectCode } from "~/state/projectCode";
 import { codeExplorerRequestAtom } from "./openCodeExplorer";
 
 // Ordinary chat never loads the explorer; its chunk arrives the first time one opens.
@@ -22,9 +23,14 @@ export function CodeExplorerDialogHost(props: {
   readonly projectId: ProjectId;
 }) {
   const [request, setRequest] = useAtom(codeExplorerRequestAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the keep-alive request atom on unmount so a stale request cannot reopen the dialog
-  useEffect(() => () => setRequest(null), [setRequest]);
+  const canQuery = useAtomValue(projectCode.query.permissionAtom(props.environmentId));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the keep-alive request atom on unmount or revoked access so a stale request cannot reopen the dialog
+  useEffect(() => {
+    if (!canQuery) setRequest(null);
+    return () => setRequest(null);
+  }, [canQuery, setRequest]);
   const active =
+    canQuery &&
     request !== null &&
     request.environmentId === props.environmentId &&
     request.projectId === props.projectId

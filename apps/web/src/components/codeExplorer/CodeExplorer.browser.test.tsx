@@ -24,6 +24,7 @@ const state = rs.hoisted(() => ({
   queries: [] as unknown[],
   capabilities: {} as Record<string, boolean>,
   freshnessRequests: 0,
+  canQuery: null as unknown,
 }));
 rs.mock(
   import("../../state/server"),
@@ -53,7 +54,7 @@ rs.mock(
             }
             return atom;
           },
-          { permissionAtom: () => Atom.make(true) },
+          { permissionAtom: () => state.canQuery },
         ),
         freshness: Object.assign(
           () => {
@@ -64,7 +65,7 @@ rs.mock(
                 : AsyncResult.success(state.freshness),
             );
           },
-          { permissionAtom: () => Atom.make(true) },
+          { permissionAtom: () => state.canQuery },
         ),
       },
     }) as never,
@@ -258,6 +259,7 @@ function setup(options?: {
   };
   state.freshness = result("freshness", { index: index(options?.index ?? "ready") });
   useRightPanelStore.setState({ byThreadKey: {} });
+  state.canQuery = Atom.make(true);
   const registry = AtomRegistry.make();
   registry.set(codeExplorerRequestAtom, {
     environmentId,
@@ -454,6 +456,38 @@ it("says the index is not ready instead of drawing an empty graph", async () => 
     }),
   ).toBeNull();
   await expect.element(page.getByText("Not indexed")).toBeVisible();
+});
+
+it("clears code while file access is revoked, even when a reply arrives late", async () => {
+  const registry = setup();
+  const answer = state.respond;
+  // The second hop stays pending until after access is gone.
+  state.respond = (query) =>
+    (query as { depth?: number }).depth === 2 ? undefined : answer(query);
+  const canQuery = state.canQuery as Atom.Writable<boolean>;
+  const request = registry.get(codeExplorerRequestAtom)!;
+  await using _screen = await renderHost(registry);
+  await expect.element(graph("greet")).toBeVisible();
+  await page.getByRole("button", { name: "2 hops" }).click();
+  await expect.element(page.getByText("Reading the second hop…")).toBeVisible();
+
+  registry.set(canQuery, false);
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  const sent = state.queries.length;
+  for (const [key, atom] of state.atoms) {
+    registry.set(
+      atom as Atom.Writable<AsyncResult.AsyncResult<unknown>>,
+      AsyncResult.success(answer(JSON.parse(key))),
+    );
+  }
+  expect(within2(document.body).queryByText("greet")).toBeNull();
+  expect(state.queries).toHaveLength(sent);
+
+  // Regained access waits for the user to open the explorer again.
+  registry.set(canQuery, true);
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  registry.set(codeExplorerRequestAtom, { ...request, key: 2 });
+  await expect.element(graph("greet")).toBeVisible();
 });
 
 it("keeps the legacy explorer usable without sending unsupported path or freshness queries", async () => {
