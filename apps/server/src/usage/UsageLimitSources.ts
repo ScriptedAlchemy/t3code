@@ -52,7 +52,9 @@ import * as Settings from "../serverSettings.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
+import type { UsageLimitSourceClaim } from "../plugins/providerPlugins.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
+import { makeCliproxyApi } from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -276,26 +278,30 @@ export const make = Effect.gen(function* () {
   const claim = (yield* ProviderDriverCatalog.ProviderDriverCatalog).usageLimitSources?.get(
     "cliproxy",
   );
-  const unavailable = unavailableReader(
-    claim
-      ? (claim.heldReason ??
-          `The selected hub reader plugin '${claim.pluginId}' is unavailable on this device.`)
-      : "Install or enable a CLIProxyAPI usage plugin and restart T3 Code.",
+  // T3's own reader serves every hub until an enabled plugin claims them.
+  const builtInReader = makeCliproxyApi.pipe(
+    Effect.map(({ readAccounts, consume }): UsageLimitSourceReader => ({
+      read: readAccounts,
+      consumeResetCredit: consume,
+    })),
   );
-  const implementation = claim?.implementation;
-  const hubReader = implementation
-    ? yield* Effect.suspend(() => implementation.make(usageLimitSourceHost)).pipe(
-        Effect.provideService(HttpClient.HttpClient, hubHttp),
-        Effect.timeout("10 seconds"),
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("Hub reader is unavailable", { cause }).pipe(
-                Effect.as(unavailable),
-              ),
-        ),
-      )
-    : unavailable;
+  const pluginReader = ({ pluginId, implementation }: UsageLimitSourceClaim) => {
+    const unavailable = unavailableReader(
+      `The selected hub reader plugin '${pluginId}' is unavailable on this device.`,
+    );
+    if (!implementation) return Effect.succeed(unavailable);
+    return Effect.suspend(() => implementation.make(usageLimitSourceHost)).pipe(
+      Effect.timeout("10 seconds"),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Hub reader is unavailable", { cause }).pipe(Effect.as(unavailable)),
+      ),
+    );
+  };
+  const hubReader = yield* (claim ? pluginReader(claim) : builtInReader).pipe(
+    Effect.provideService(HttpClient.HttpClient, hubHttp),
+  );
   const readHub = (hub: { readonly url: string; readonly managementKey: string }) =>
     guardReader(() => hubReader.read(hub), decodeReading, {
       managementKey: hub.managementKey,

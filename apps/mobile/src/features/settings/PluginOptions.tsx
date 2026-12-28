@@ -1,6 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
-import { externalHistoryUpdateNotice } from "@t3tools/client-runtime/externalHistory";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -17,12 +16,10 @@ import {
   settlePluginForm,
 } from "@t3tools/client-runtime/pluginCatalog/forms";
 import {
-  externalHistoryNeedsUpdate,
   pluginHostSurface,
   pluginSurfaceUsesProjects,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { settingSecretSources } from "@t3tools/client-runtime/secret-request";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PluginCatalogEntry,
@@ -30,7 +27,6 @@ import type {
   PluginSettingsChangeInput,
   PluginSettingsField,
 } from "@t3tools/contracts/pluginCatalog";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useGT, useMessages } from "gt-react-native";
 import { Fragment, useState, type ReactNode } from "react";
@@ -40,11 +36,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
-import { Notice } from "../../components/ui/Notice";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -132,59 +126,6 @@ export function PluginOptions(props: {
           disabled={plugin.installed?.enabled !== true}
         />
       ) : null}
-    </>
-  );
-}
-
-/** The host's own permission: the server refuses every search and read while it is off. */
-export function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentId }) {
-  const { environmentId } = props;
-  const gt = useGT();
-  const m = useMessages();
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const [pending, setPending] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
-  if (config?.environment.capabilities.externalHistory !== 1) return null;
-  const policy = config.managedPolicy;
-  const managed = isManagedSettingPath(policy, "externalHistory.enabled");
-  const save = async (enabled: boolean) => {
-    setPending(true);
-    setProblem(undefined);
-    const result = await update({
-      environmentId,
-      input: { patch: { externalHistory: { enabled } } },
-    });
-    setPending(false);
-    setProblem(pluginCommandProblem(result, m) ?? undefined);
-  };
-  return (
-    <>
-      {externalHistoryNeedsUpdate(config) ? (
-        <Notice
-          tone="warning"
-          icon="exclamationmark.triangle"
-          message={m(externalHistoryUpdateNotice)}
-        />
-      ) : null}
-      <SettingsSection
-        problem={problem}
-        footer={
-          managed
-            ? gt`Managed by ${{ organization: policy?.organization }}.`
-            : canWrite
-              ? gt`Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.`
-              : gt`This connection cannot change environment settings.`
-        }
-      >
-        <SettingsSwitchRow
-          label={gt`Allow external history search`}
-          value={config.settings.externalHistory.enabled}
-          disabled={managed || !canWrite || pending}
-          onValueChange={(enabled) => void save(enabled)}
-        />
-      </SettingsSection>
     </>
   );
 }

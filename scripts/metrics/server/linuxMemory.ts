@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { descendantProcesses, parseLinuxStat } from "../core/run.ts";
+import type { MemorySample, SoakRetirement } from "./report.ts";
 
 const bytes = (text: string, field: RegExp, unit = 1) => {
   const value = field.exec(text)?.[1];
@@ -33,6 +34,48 @@ export function cgroupMemory(
     peakSwapBytes: bytes(swapPeak, /^(\d+)$/m),
     anonBytes: bytes(stat, /^anon (\d+)$/m),
     fileBytes: bytes(stat, /^file (\d+)$/m),
+  };
+}
+
+/**
+ * Splits the processes sampled before a thread's retirement into its own, with whether each has
+ * exited since, and others that exited meanwhile, such as another thread's idle provider.
+ */
+export function retirementExits(
+  threadId: string,
+  before: MemorySample,
+  after: MemorySample,
+): SoakRetirement | null {
+  if (
+    before.children === null ||
+    after.children === null ||
+    before.server.startTicks === null ||
+    before.server.startTicks !== after.server.startTicks ||
+    before.server.pid !== after.server.pid
+  )
+    return null;
+  const alive = new Map(after.children.map((child) => [child.pid, child.startTicks]));
+  const retiring: Array<SoakRetirement["retiring"][number]> = [];
+  const unrelatedExits: Array<SoakRetirement["unrelatedExits"][number]> = [];
+  const unattributedExits: Array<{ pid: number; startTicks: number }> = [];
+  for (const { pid, startTicks, threadId: owner } of before.children) {
+    if (startTicks === null) continue;
+    // A missing PID and a reused PID both indicate an exit. A failed identity read
+    // on a PID that is still present leaves the comparison inconclusive.
+    const observed = alive.get(pid);
+    if (observed === null) return null;
+    const exited = observed !== startTicks;
+    if (owner === threadId) retiring.push({ pid, startTicks, exited });
+    else if (exited && owner === null) unattributedExits.push({ pid, startTicks });
+    else if (exited) unrelatedExits.push({ pid, startTicks });
+  }
+  return {
+    threadId,
+    beforeMs: before.elapsedMs,
+    afterMs: after.elapsedMs,
+    retiring,
+    unrelatedExits,
+    unattributedExits,
   };
 }
 

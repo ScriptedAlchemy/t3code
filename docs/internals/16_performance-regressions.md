@@ -67,8 +67,8 @@ Core wire invariants:
 `report:server` measures server CPU, wakeups, RSS, heap, and first-request latency against a fake
 Anthropic API and the real `claude` CLI:
 
-- Use `scaling` to separate per-thread cost from fixed server overhead. Use
-  `run --quick --only pipeline` to check 15 turns on one thread.
+- Use `scaling` to separate per-thread cost from fixed server overhead. For a memory check,
+  use `--quick --only working` and compare the same thread count before and after completion.
 - Steer server work by `working`: many worktree threads editing files at once with one client
   subscribed to all of them. Turns per minute that stay flat as threads are added mean the
   server, not the agents, is the bottleneck.
@@ -85,6 +85,15 @@ cgroup. Reading them wrongly is easy:
 - Compare `working.active` with `working.completed` at the same thread count. The client stays
   connected for both, but only the completed sample waits for the idle time before its forced GC.
   Threads outside that window sit idle, so their providers can exit between the two samples.
+- Compare `soak.beforeRetire` with the next `soak.retired`, using the matching `soakRetirements`
+  entry. Providers exit after a while idle, so the retiring thread runs one more turn first to keep
+  its process live. Other threads’ providers can still exit between the samples: subtract the
+  processes in `unrelatedExits` from the first sample. Leave `unattributedExits` out of the
+  comparison because their thread is unknown. Older reports include them in `unrelatedExits`.
+  A missing comparison means the server changed or a process identity could not be verified.
+  An empty `retiring` list means no process
+  could be tied to the thread (an older checkout, or an unreadable environment), so do not credit
+  that pair’s savings to retirement.
 - Match processes by pid and `startTicks`, since the kernel reuses pids. Missing counters are null.
 - Subtracting exits corrects process memory, not everything. The server’s own heap also drops when
   an unrelated provider ends, PSS moves to the remaining sharers when one exits, and processes that
@@ -96,7 +105,7 @@ cgroup. Reading them wrongly is easy:
   `VmSwap` excludes shared memory. The cgroup reports current swap and, where available,
   `peakSwapBytes`. Older reports omit these fields.
 - A cgroup peak covers the group’s entire lifetime. Never add it to process memory, or sum process
-  high-water marks as a simultaneous peak.
+  high-water marks as a simultaneous peak. Heap snapshots also raise RSS.
 
 ## Client switch metrics
 

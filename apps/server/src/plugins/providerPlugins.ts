@@ -80,12 +80,10 @@ const decodeUsageSources = Schema.decodeUnknownSync(
   Schema.Array(Schema.Struct({ kind: Schema.Literal("cliproxy"), make: Callable })),
 );
 
-/** A selected plugin owns its usage source kinds; `implementation` is absent while it cannot load. */
+/** An enabled plugin owns its usage source kinds; `implementation` is absent while it cannot load. */
 export interface UsageLimitSourceClaim {
   readonly pluginId: string;
   readonly implementation?: UsageLimitSourceImplementation;
-  /** Why it waits for the user, so its hubs say so. */
-  readonly heldReason?: string;
 }
 const decodePresets = Schema.decodeUnknownEffect(ProviderPreparationPresets);
 
@@ -235,13 +233,12 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
         driverKinds,
       });
     }
-    // Keep the claim while paused so the hub can explain why its reader is unavailable.
-    for (const kind of release.usageLimitSources ?? []) {
+    // A disabled or waiting plugin claims nothing, so T3's own reader keeps serving its hubs.
+    for (const kind of enabled && !waits ? (release.usageLimitSources ?? []) : []) {
       const implementation = contribution?.usageLimitSources?.find((item) => item.kind === kind);
       usageLimitSources.set(kind, {
         pluginId: release.pluginId,
         ...(implementation ? { implementation } : {}),
-        ...(waits ? { heldReason } : {}),
       });
     }
     const preparationPresets: NonNullable<ServerProviderPlugin["preparationPresets"]>[number][] =

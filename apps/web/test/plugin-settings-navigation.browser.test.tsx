@@ -1,6 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PluginCatalog } from "@t3tools/contracts/pluginCatalog";
 import type { PluginOperationInput, ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import type { PluginScreenView } from "@t3tools/contracts/pluginScreens";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -9,6 +11,7 @@ import type { PluginPageProps, PluginPageScope, PluginSearch } from "@t3tools/pl
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import { threadContextPagesRelease } from "@t3tools/plugin-thread-context/release";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
@@ -30,7 +33,9 @@ import {
   PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
+  makeServerConfig,
   publishFeaturePlugins,
+  publishServerConfig,
   threadWithHistory,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
@@ -750,4 +755,77 @@ it("opens two paginated results from the emitted search source on the same proje
       operationId: "thread-context",
     });
   }
+});
+
+it("keeps a plugin screen's pressed button focused when its answer adds a message", async () => {
+  await using stack = new AsyncDisposableStack();
+  const limits: ServerFeaturePlugin = {
+    ...featurePlugin({ pluginId: "example/limits", releaseId: "v1" }),
+    operations: [{ localId: "read", version: "1", scope: "environment", access: "read" }],
+    screens: [{ localId: "limits", title: "Limits", operationId: "read" }],
+  };
+  const catalog: PluginCatalog = {
+    registries: [],
+    plugins: [
+      {
+        pluginId: limits.pluginId,
+        kind: "feature",
+        title: "Limits",
+        description: "Sets a limit.",
+        installed: { releaseId: limits.releaseId, enabled: true },
+        update: "none",
+        usedBy: [],
+        hasSettings: false,
+      },
+    ],
+    restartRequired: false,
+    canRollback: { provider: false, feature: false },
+    overridden: { provider: false, feature: false },
+  };
+  const view = (limit: string, problem?: string): PluginScreenView => ({
+    sections: [
+      {
+        items: [
+          ...(problem ? [{ kind: "text", text: problem, tone: "danger" } as const] : []),
+          { kind: "text-input", id: "limit", label: "Limit", value: limit },
+          { kind: "submit", label: "Review", parameters: { review: true } },
+        ],
+      },
+    ],
+  });
+  const answered = Deferred.makeUnsafe<void>();
+  let reviews = 0;
+  using _catalog = answerRpc(WS_METHODS.serverListPlugins, () => Effect.succeed(catalog));
+  using _reads = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) =>
+    Effect.gen(function* () {
+      const { parameters } = input.input as { parameters: { limit?: string; review?: boolean } };
+      if (!parameters.review) return { requestId: input.requestId, value: view("20") };
+      reviews += 1;
+      yield* Deferred.await(answered);
+      return { requestId: input.requestId, value: view(parameters.limit ?? "", "Too high.") };
+    }),
+  );
+  const { router } = await mountHost(stack, [limits]);
+  const { environment } = makeServerConfig([], false);
+  await act(() =>
+    publishServerConfig({
+      environment: {
+        ...environment,
+        capabilities: { ...environment.capabilities, pluginCatalog: true },
+      },
+    }),
+  );
+  await act(() => router.history.push(`/settings/plugins/${limits.pluginId}`));
+
+  await page.getByRole("button", { name: "Open Limits" }).click();
+  await page.getByRole("textbox", { name: "Limit" }).fill("99");
+  const review = page.getByRole("button", { name: "Review" });
+  await review.click();
+  await expect.poll(() => reviews).toBe(1);
+  await expect.element(review).toBeFocused();
+
+  Deferred.doneUnsafe(answered, Effect.void);
+  await expect.element(page.getByText("Too high.")).toBeVisible();
+  await expect.element(review).toBeFocused();
+  await expect.element(page.getByRole("textbox", { name: "Limit" })).toHaveValue("99");
 });

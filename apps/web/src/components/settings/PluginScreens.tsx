@@ -354,8 +354,14 @@ function ScreenPanel({
                   {section.title ? <h3 className="text-sm font-medium">{section.title}</h3> : null}
                   {section.items.map((item, position) => (
                     <ScreenItem
-                      // Validation messages can move a field without taking focus from it.
-                      key={"id" in item ? item.id : position}
+                      // Validation messages can move a field or button without taking focus from it.
+                      key={
+                        "id" in item
+                          ? item.id
+                          : item.kind === "submit"
+                            ? `submit:${submits.indexOf(item)}`
+                            : position
+                      }
                       item={item}
                       value={"id" in item ? (inputs[item.id] ?? item.value) : undefined}
                       // While it reads on, another search can take over.
@@ -530,8 +536,12 @@ function ScreenItem({
         <Button
           size="sm"
           type={primary ? "submit" : "button"}
-          disabled={pending}
-          onClick={primary ? undefined : () => onSubmit(item.parameters)}
+          // A disabled button would lose focus while its answer loads.
+          aria-disabled={pending}
+          onClick={(event) => {
+            if (pending) event.preventDefault();
+            else if (!primary) onSubmit(item.parameters);
+          }}
         >
           {item.label}
         </Button>
