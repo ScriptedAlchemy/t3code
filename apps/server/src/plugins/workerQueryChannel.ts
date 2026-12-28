@@ -196,6 +196,11 @@ export const makeWorkerQueryChannel = ({
     // checkout's folders, T3's file index is all it can answer from without another scan. Remove it
     // only once upstream gives workers a file index or TraceDecay no longer declares `query-v2`.
     const readFiles = readFilesFor?.(resourceId);
+    // A query-v2 worker must be able to receive even the smallest refusal.
+    const unavailable = encodePage({ id, read: { state: "unavailable" } }) + "\n";
+    if (readFiles && encoder.encode(unavailable).byteLength > limit) {
+      return yield* new FeatureResourceError({ code: "invalid-input" });
+    }
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Queries are serialized, so a request still pending here was abandoned. Wait only for a
@@ -240,9 +245,19 @@ export const makeWorkerQueryChannel = ({
               reading: false,
               ...(readFiles && {
                 readFiles: (query: FeatureCheckoutFilesQuery) =>
-                  readFiles(worktreePath, repositoryRoot, query, limit - PAGE_OVERHEAD_BYTES).pipe(
-                    Effect.map((read) => encodePage({ id, read }) + "\n"),
-                  ),
+                  limit <= PAGE_OVERHEAD_BYTES
+                    ? Effect.succeed(unavailable)
+                    : readFiles(
+                        worktreePath,
+                        repositoryRoot,
+                        query,
+                        limit - PAGE_OVERHEAD_BYTES,
+                      ).pipe(
+                        Effect.map((read) => {
+                          const page = encodePage({ id, read }) + "\n";
+                          return encoder.encode(page).byteLength <= limit ? page : unavailable;
+                        }),
+                      ),
               }),
             };
             if (!Queue.offerUnsafe(current.lines, line)) {
