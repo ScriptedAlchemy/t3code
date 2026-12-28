@@ -102,7 +102,6 @@
   "apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.test.tsx",
   "apps/mobile/src/features/settings/SkillsLibrarySettings.test.tsx",
   "apps/mobile/src/features/settings/components/BranchNamingSettings.test.tsx",
-  "apps/mobile/src/features/settings/modelEvaluationApiModels.test.ts",
   "apps/mobile/src/features/sharing/incoming-share-model.test.ts",
   "apps/mobile/src/features/sharing/incoming-share-storage.test.ts",
   "apps/mobile/src/features/shortcuts/appShortcutsRuntime.test.ts",
