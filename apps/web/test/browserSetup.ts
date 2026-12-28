@@ -1,13 +1,38 @@
 import { beforeEach, expect } from "@rstest/core";
 import * as domMatchers from "@testing-library/jest-dom/matchers";
 import type { TestingLibraryMatchers } from "@testing-library/jest-dom/matchers";
-import { commands } from "@rstest/browser";
+import { commands, Locator, page } from "@rstest/browser";
 
 declare module "@rstest/core" {
   interface Matchers<T> extends TestingLibraryMatchers<unknown, T> {}
 }
 
 expect.extend(domMatchers);
+
+// Upstream's Vitest matches locator strings exactly unless a query passes `exact: false`. Rstest
+// has no such setting and inherits Playwright's case-insensitive substring match. `page` binds its
+// queries when it loads, so patching the prototype alone would miss it.
+type LocatorQuery = (
+  this: unknown,
+  value: string | RegExp,
+  options?: { readonly exact?: boolean },
+) => Locator;
+for (const target of [page, Locator.prototype]) {
+  for (const method of [
+    "getByRole",
+    "getByText",
+    "getByLabel",
+    "getByPlaceholder",
+    "getByAltText",
+    "getByTitle",
+  ] as const) {
+    const query = target[method] as LocatorQuery;
+    const exactQuery: LocatorQuery = function (value, options) {
+      return query.call(this, value, { ...options, exact: options?.exact ?? true });
+    };
+    Object.assign(target, { [method]: exactQuery });
+  }
+}
 
 // Files in one browser session share an origin, so storage a previous file persisted (a collapsed
 // sidebar folder, say, or a cached server config) would seed this file's stores when they load.
