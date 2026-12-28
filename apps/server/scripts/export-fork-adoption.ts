@@ -85,7 +85,6 @@ const inputSchema = Schema.Struct({
   targetEnvironment: id,
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
 }).check(Schema.makeFilter((input) => input.sourceEnvironment !== input.targetEnvironment));
-// A capture is one reviewed artifact. Individual rows still have to fit the converter.
 const maxRowBytes = 262_144;
 const maxBytes = 64 * 1024 * 1024;
 
@@ -502,7 +501,7 @@ if (import.meta.main) {
       ),
   ).pipe(
     Command.withDescription(
-      "Export one project from a closed fork snapshot to a new file. Keep the JSON receipt on stdout separately for TraceDecay review.",
+      "Export one project from a closed fork snapshot to a new file. Keep the JSON receipt on stdout separately to verify the archive.",
     ),
   );
   Command.run(command, { version: "0.0.0" }).pipe(
