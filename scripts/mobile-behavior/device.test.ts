@@ -387,6 +387,54 @@ it.effect("selects one iOS menu action exposed as a labelled cell or its content
   }),
 );
 
+it.effect("selects an iOS menu action from snapshots that carry no roles", () =>
+  Effect.gen(function* () {
+    const usable = { enabled: true, hittable: true };
+    const cell = (index: number, label?: string): AxNode => ({
+      ...usable,
+      index,
+      parentIndex: 1,
+      ref: `e${index + 1}`,
+      type: "Cell",
+      ...(label === undefined ? {} : { label }),
+    });
+    const button = (index: number, label: string): AxNode => ({
+      ...usable,
+      index,
+      parentIndex: index - 1,
+      ref: `e${index + 1}`,
+      type: "Button",
+      label,
+    });
+    const menu: AxNode = { ...usable, index: 1, ref: "e2", type: "CollectionView" };
+    const outside: AxNode = { ...button(9, "Federated notes"), parentIndex: 0 };
+    const pressed = Effect.fn(function* (nodes: ReadonlyArray<AxNode>) {
+      const selectors: string[] = [];
+      yield* pressIosMenuItem(
+        {
+          nodes: Effect.succeed(nodes),
+          press: (selector) =>
+            Effect.sync(() => {
+              selectors.push(selector);
+              return "";
+            }),
+        },
+        "Federated notes",
+      );
+      return selectors;
+    });
+    // iOS 27.3 has reported the same menu both ways, with the label on the cell or only inside it.
+    for (const labelled of [false, true]) {
+      const items = ["Native note", "Federated notes"].flatMap((label, item) => [
+        cell(2 + item * 2, labelled ? label : undefined),
+        button(3 + item * 2, label),
+      ]);
+      expect(yield* pressed([menu, ...items])).toEqual(["@e6"]);
+      expect(yield* pressed([menu, ...items, outside])).toEqual(["@e6"]);
+    }
+  }),
+);
+
 it.effect("waits for an opening iOS menu and presses its item once", () =>
   Effect.gen(function* () {
     const item: AxNode = {
