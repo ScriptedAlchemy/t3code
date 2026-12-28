@@ -113,9 +113,11 @@ const homeScreen = (input: {
   readonly alert: string;
   readonly accept?: Effect.Effect<string, DeviceError>;
   readonly runsAfterMillis?: number;
+  readonly snapshotFailure?: string;
 }) => {
   const actions: string[] = [];
   let startsAt = Infinity;
+  const message = "snapshot failed: " + (input.snapshotFailure ?? "APP_NOT_RUNNING");
   return {
     actions,
     snapshotOnce: () =>
@@ -125,7 +127,7 @@ const homeScreen = (input: {
             ? Effect.succeed<AxNode[]>([
                 { label: "Federated notes", enabled: true, hittable: true },
               ])
-            : Effect.fail(new DeviceError({ message: "snapshot failed: APP_NOT_RUNNING" })),
+            : Effect.fail(new DeviceError({ message })),
         ),
       ),
     runOnce: (args: ReadonlyArray<string>) =>
@@ -138,22 +140,24 @@ const homeScreen = (input: {
   };
 };
 
-it.effect("accepts the launch alert before the app runs, then waits for the app to open", () =>
-  Effect.gen(function* () {
-    const device = homeScreen({ alert: launchAlert, runsAfterMillis: 5_000 });
-    const accepting = yield* acceptIosOpenPrompt(device, launch, {
-      label: "Federated notes",
-      enabled: true,
-    }).pipe(Effect.forkScoped({ startImmediately: true }));
-    yield* TestClock.adjust("4 seconds");
-    expect(accepting.pollUnsafe()).toBeUndefined();
-    yield* TestClock.adjust("2 seconds");
-    expect(yield* Fiber.join(accepting)).toMatchObject({
-      decision: "accepted",
-      nodes: [{ label: "Federated notes" }],
-    });
-    expect(device.actions).toEqual(["alert get --json", "alert accept"]);
-  }),
+it.effect.each(["APP_NOT_RUNNING", "MAIN_THREAD_TIMEOUT", "ETIMEDOUT"])(
+  "accepts the exact system prompt once after %s and waits for the app",
+  (snapshotFailure) =>
+    Effect.gen(function* () {
+      const device = homeScreen({ alert: launchAlert, runsAfterMillis: 5_000, snapshotFailure });
+      const accepting = yield* acceptIosOpenPrompt(device, launch, {
+        label: "Federated notes",
+        enabled: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("4 seconds");
+      expect(accepting.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(accepting)).toMatchObject({
+        decision: "accepted",
+        nodes: [{ label: "Federated notes" }],
+      });
+      expect(device.actions).toEqual(["alert get --json", "alert accept"]);
+    }),
 );
 
 it.effect("fails without accepting again when the app never opens after the alert", () =>
@@ -729,6 +733,7 @@ it.layer(NodeServices.layer)("native client launch", (it) => {
                   ? Effect.fail(new DeviceError({ message: "Launch acknowledgement lost." }))
                   : Effect.succeed("");
               }
+              if (args[0] === "alert" && args[1] === "get") return Effect.succeed("null");
               calls.press++;
               return Effect.fail(new DeviceError({ message: `Unexpected ${args.join(" ")}.` }));
             },
