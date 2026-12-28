@@ -6,6 +6,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import type { SecretProviderPluginRelease } from "@t3tools/plugin-api/secret-provider-release";
 import {
   WEB_INSTALLED_PREFIX,
   type LocalRelease,
@@ -20,7 +21,7 @@ import * as Option from "effect/Option";
 import { ProviderPluginError } from "./ProviderPluginError.ts";
 
 export const serveInstalledNode = Effect.fn("InstalledNodeArtifacts.serve")(function* <
-  Release extends LocalRelease | FeaturePluginRelease,
+  Release extends LocalRelease | FeaturePluginRelease | SecretProviderPluginRelease,
 >({
   nodeFiles,
   selection,
@@ -64,7 +65,8 @@ export const serveInstalledNode = Effect.fn("InstalledNodeArtifacts.serve")(func
     .pipe(Effect.provideService(HttpMiddleware.TracerDisabledWhen, () => true));
   const plugins = selection.plugins.map((plugin) => {
     const { release } = plugin;
-    const { node, web } = release.artifacts;
+    const { node } = release.artifacts;
+    const web = "web" in release.artifacts ? release.artifacts.web : undefined;
     if (!plugin.enabled) return plugin;
     const path =
       web === undefined

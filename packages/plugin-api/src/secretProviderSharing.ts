@@ -1,12 +1,23 @@
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
-import { SECRET_PROVIDER_PLUGIN_API_VERSION } from "./secretProviderRelease.ts";
+import {
+  SECRET_PROVIDER_PLUGIN_API_VERSION,
+  type SecretProviderPluginRelease,
+} from "./secretProviderRelease.ts";
 import { makeProviderHostShares, providerShareConfig } from "./sharing.ts";
 
 export const secretProviderHostCompatibility = {
   hostApiVersion: SECRET_PROVIDER_PLUGIN_API_VERSION,
   effectVersion: effectPackageJson.version,
 } as const;
+
+export function validateSecretProviderCompatibility(release: SecretProviderPluginRelease) {
+  if (
+    release.hostApiVersion !== secretProviderHostCompatibility.hostApiVersion ||
+    release.effectVersion !== secretProviderHostCompatibility.effectVersion
+  )
+    throw new Error("The secret provider release is incompatible with this host.");
+}
 
 export const secretProviderNodeShareKeys = [
   "@t3tools/contracts",

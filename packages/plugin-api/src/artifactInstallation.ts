@@ -11,6 +11,7 @@ import {
   featureNodeShareKeys,
   featureShareConfig,
 } from "./featureSharing.ts";
+import { secretProviderNodeShareKeys } from "./secretProviderSharing.ts";
 import { providerClientShareKeys, providerNodeShareKeys } from "./sharing.ts";
 
 export { WEB_INSTALLED_PREFIX } from "./federation.ts";
@@ -171,13 +172,15 @@ export function validateManifest(
   manifest: string,
   expose: string,
   files: ReadonlyMap<string, Uint8Array>,
-  kind: "feature" | "provider",
+  kind: "feature" | "provider" | "vault",
 ) {
   const shares: readonly string[] = manifest.startsWith("web/")
     ? [...featureClientShareKeys, ...providerClientShareKeys]
     : kind === "provider"
       ? providerNodeShareKeys
-      : featureNodeShareKeys;
+      : kind === "vault"
+        ? secretProviderNodeShareKeys
+        : featureNodeShareKeys;
   const checked = new Map<string, ReturnType<typeof checkManifest>>();
   const containers = new Set<string>();
   function visit(path: string, contents: Uint8Array) {
@@ -186,7 +189,7 @@ export function validateManifest(
     const result = checkManifest(contents, path, files);
     const { name, remotes } = result;
     const nested = path !== manifest || remotes.length > 0;
-    if (nested || kind === "feature") validateShares(result.shared, shares, nested);
+    if (nested || kind !== "provider") validateShares(result.shared, shares, nested);
     if (typeof name === "string") {
       if (name === appRemoteName || containers.has(name)) {
         throw new Error("Federation container names must be unique.");

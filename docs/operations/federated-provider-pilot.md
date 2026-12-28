@@ -983,23 +983,37 @@ See the [browser and secret provider boundary](../internals/01_architecture.md#b
 
 ## Secret provider plugins
 
-The server loads Node secret-provider artifacts before Settings. Set
-`T3CODE_SECRET_PROVIDER_PLUGINS` to a format-1 secret-provider selection on the owning server; the
-selected release supplies the public field and reference metadata, and its Node artifact supplies
+The server loads Node secret-provider artifacts before Settings, from the vaults installed with
+`t3 plugins vault` or from a format-1 selection in `T3CODE_SECRET_PROVIDER_PLUGINS`. The selected
+release supplies the public field and reference metadata, and its Node artifact supplies
 the driver. Settings and clients use the existing transport, the resolver calls the loaded driver
 directly, and provider IDs and references keep their format. Selection changes take effect on
 restart. An unavailable or disabled release keeps its saved instances, private configuration and
 references.
 
-The variable is the only way to load a vault plugin. The plugin registry, `t3 plugins` and packaged
-desktop defaults carry provider and feature plugins only. The selection has no artifact digest, so
-whoever controls the manifest URL controls code on the server. Setup for each kind of server is in
-[Load another vault](../user/secrets.md#load-another-vault).
+A set variable wins over the installed vaults, even when it is empty. Its selection has no artifact
+digest, so whoever controls the manifest URL controls code on the server. Installed vaults are pinned:
+the server verifies the saved copy at every start and loads it over loopback. The plugin registry,
+Settings and packaged desktop defaults carry provider and feature plugins only. Setup is in
+[Install another vault](../user/secrets.md#install-another-vault).
 
-An artifact that fails to load only makes its vault unavailable. A malformed selection or an ownership
-conflict stops the server from starting. Ownership outlives the selection: once a release has claimed a
+An artifact that fails to load only makes its vault unavailable. A malformed variable or an ownership
+conflict in it stops the server from starting. The same trouble with installed vaults leaves the server
+running without them. Ownership outlives the selection: once a release has claimed a
 provider kind, another plugin ID cannot use that kind in the same T3 home, even after the variable is
 removed. Try a new plugin in a disposable home first.
+
+To package a vault, put its release in `vault.json` beside `node/`. There is no `web/`. Install the
+result with the digest that `pack` prints:
+
+```sh
+vp run --filter @t3tools/secret-provider-fixture build:federation
+t3 plugins pack examples/secret-provider-fixture/dist/federation ./vault
+t3 plugins vault install ./vault --lock-sha256 "$TRUSTED_LOCK_SHA256" --base-dir <disposable-home>
+```
+
+An installed vault cannot use the `t3/builtin` owner. Replacing the bundled 1Password driver still
+needs the variable. T3 versions without `t3 plugins vault` ignore the installed vaults.
 
 Build and exercise the independent vault fixture with:
 

@@ -1,12 +1,13 @@
 import { SecretProviderDescriptor } from "@t3tools/contracts/secretProvider";
 import { SecretProviderKind } from "@t3tools/contracts/settings";
+import { readVaultInstallation } from "@t3tools/plugin-api/installation";
 import {
   decodeSecretProviderPluginSelection,
   planSecretProviderOwnership,
   SecretProviderOwnership,
   SecretProviderPluginRelease,
 } from "@t3tools/plugin-api/secret-provider-release";
-import { secretProviderHostCompatibility } from "@t3tools/plugin-api/secret-provider-sharing";
+import { validateSecretProviderCompatibility } from "@t3tools/plugin-api/secret-provider-sharing";
 import type { ServerSecretProviderPlugin } from "@t3tools/plugin-api/secret-provider-server";
 import type {
   SecretProviderDriver,
@@ -25,10 +26,14 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 
+import * as ServerConfig from "../config.ts";
+import { serveInstalledNode } from "../plugins/installedNodeArtifacts.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "../plugins/nodeArtifact.ts";
 import { reservePluginOwnership } from "../plugins/pluginOwnership.ts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import { BUILT_IN_SECRET_PROVIDER_DRIVER_LIST } from "./secretProviderDefinitions.ts";
+
+export const SECRET_PROVIDER_OWNERS_FILE = "secret-provider-plugin-owners.json";
 
 export class SecretProviderPluginError extends Schema.TaggedError<SecretProviderPluginError>()(
   "SecretProviderPluginError",
@@ -149,11 +154,7 @@ const loadRelease = Effect.fn("SecretProviderCatalog.loadRelease")(function* (
 ) {
   yield* Effect.try({
     try: () => {
-      if (
-        release.hostApiVersion !== secretProviderHostCompatibility.hostApiVersion ||
-        release.effectVersion !== secretProviderHostCompatibility.effectVersion
-      )
-        throw new Error("The secret provider release is incompatible with this host.");
+      validateSecretProviderCompatibility(release);
       validateNodePluginArtifact(release.artifacts.node);
     },
     catch: (cause) => new SecretProviderPluginError({ stage: "compatibility", cause }),
@@ -205,7 +206,7 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
     catch: (cause) => new SecretProviderPluginError({ stage: "selection", cause }),
   });
   yield* reservePluginOwnership({
-    fileName: "secret-provider-plugin-owners.json",
+    fileName: SECRET_PROVIDER_OWNERS_FILE,
     decode: decodeOwners,
     encode: encodeOwners,
     plan: (retained) =>
@@ -315,15 +316,40 @@ export const layerFromSelection = (
   loader: SecretProviderRemoteLoader = loadRemote,
 ) => Layer.effect(SecretProviderCatalog, make(selection, loader));
 
+const noPlugins = { format: 1, plugins: [] };
+
+/** The verified files `t3 plugins vault` saved. Trouble with them never stops the server. */
+const layerInstalled = Layer.unwrap(
+  Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const installation = yield* readVaultInstallation(stateDir);
+    for (const unavailable of installation?.unavailable ?? [])
+      yield* Effect.logWarning("Selected secret provider plugin is unavailable", unavailable);
+    if (!installation?.selection.plugins.some(({ enabled }) => enabled))
+      return layerFromSelection(installation?.selection ?? noPlugins);
+    return layerFromSelection(yield* serveInstalledNode(installation));
+  }),
+).pipe(
+  Layer.catch((cause) =>
+    Layer.unwrap(
+      Effect.logWarning("Cannot use the installed secret provider plugins", { cause }).pipe(
+        Effect.as(layerFromSelection(noPlugins)),
+      ),
+    ),
+  ),
+);
+
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
-    const configured = environment.T3CODE_SECRET_PROVIDER_PLUGINS?.trim();
+    // An empty variable still replaces the installed vaults, so an operator can start without them.
+    if (environment.T3CODE_SECRET_PROVIDER_PLUGINS === undefined) return layerInstalled;
+    const configured = environment.T3CODE_SECRET_PROVIDER_PLUGINS.trim();
     const selection = configured
       ? yield* decodeSelectionJson(configured).pipe(
           Effect.mapError((cause) => new SecretProviderPluginError({ stage: "selection", cause })),
         )
-      : { format: 1, plugins: [] };
+      : noPlugins;
     return layerFromSelection(selection);
   }),
 );

@@ -177,6 +177,9 @@ t3 plugins registry add <address>
 `get` installs a plugin or updates it. Restart T3 Code after you change a plugin. Run
 `t3 plugins --help` for the other commands.
 
+Vaults that supply secrets have their own commands. See
+[Install another vault](./secrets.md#install-another-vault).
+
 ## On your phone
 
 Choose a plugin's models in the web or desktop app. Your choices also apply to threads you start on
