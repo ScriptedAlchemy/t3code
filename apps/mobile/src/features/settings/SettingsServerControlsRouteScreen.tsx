@@ -700,7 +700,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                           key={target.environmentId}
                           icon="magnifyingglass"
                           label={target.label}
-                          value="Find and search local agent conversations"
+                          value={m(msg("Allow external history search"))}
                           onPress={() =>
                             navigation.navigate("SettingsExternalHistory", {
                               environmentId: target.environmentId,

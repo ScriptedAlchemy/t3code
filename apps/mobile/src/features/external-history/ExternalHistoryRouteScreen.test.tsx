@@ -1,83 +1,48 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, rs } from "@rstest/core";
-import { RegistryContext } from "@effect/atom-react";
-import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import type {
-  ExternalHistoryRequest,
-  ExternalHistoryResponse,
-} from "@t3tools/contracts/externalHistory";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
 const state = rs.hoisted(() => ({
   config: null as unknown,
-  allowed: null as unknown,
-  focused: false,
-  requests: [] as ExternalHistoryRequest[],
+  scopes: [] as string[],
+  navigate: rs.fn(),
   update: rs.fn(),
 }));
-rs.mock("react-native", () => ({
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-}));
 rs.mock("@react-navigation/native", () => ({
-  useIsFocused: () => state.focused,
-  useNavigation: () => ({ goBack: rs.fn(), navigate: rs.fn() }),
+  useNavigation: () => ({ navigate: state.navigate }),
 }));
-rs.mock("../../components/ui/AppBar", () => ({ AppBar: () => <header>External history</header> }));
 rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  AppTextInput: ({
-    accessibilityLabel,
-    value,
-    editable,
-    onChangeText,
-  }: {
-    accessibilityLabel: string;
-    value: string;
-    editable?: boolean;
-    onChangeText: (value: string) => void;
-  }) => (
-    <input
-      aria-label={accessibilityLabel}
-      value={value}
-      disabled={editable === false}
-      onInput={(event) => onChangeText(event.currentTarget.value)}
-      onChange={() => {}}
-    />
+}));
+rs.mock("../../components/ui/ScreenScrollView", () => ({
+  ScreenScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+rs.mock("../settings/components/SettingsScreen", () => ({
+  SettingsScreen: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+rs.mock("../settings/components/SettingsSection", () => ({
+  SettingsSection: (props: { children?: ReactNode; problem?: string; footer?: string }) => (
+    <section>
+      {props.children}
+      {props.problem ? <p role="alert">{props.problem}</p> : null}
+      {props.footer}
+    </section>
   ),
 }));
-rs.mock("../../components/ui/ScreenContent", () => ({
-  ScreenContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-}));
-rs.mock("../../components/ui/Button", () => ({
-  Button: ({
-    label,
-    disabled,
-    onPress,
-  }: {
-    label: string;
-    disabled?: boolean;
-    onPress: () => void;
-  }) => (
-    <button disabled={disabled} onClick={onPress}>
-      {label}
+rs.mock("../settings/components/SettingsRow", () => ({
+  SettingsRow: (props: { label: string; value?: string; onPress: () => void }) => (
+    <button onClick={props.onPress}>
+      {props.label}
+      {props.value}
     </button>
   ),
 }));
-rs.mock("../../components/ui/SelectionRow", () => ({
-  SelectionRow: ({ title, onPress }: { title: string; onPress: () => void }) => (
-    <button onClick={onPress}>{title}</button>
-  ),
-}));
 rs.mock("../settings/components/SettingsSwitchRow", () => ({
-  SettingsSwitchRow: ({
-    label,
-    value,
-    disabled,
-    onValueChange,
-  }: {
+  SettingsSwitchRow: (props: {
     label: string;
     value: boolean;
     disabled?: boolean;
@@ -85,172 +50,81 @@ rs.mock("../settings/components/SettingsSwitchRow", () => ({
   }) => (
     <button
       role="switch"
-      aria-checked={value}
-      disabled={disabled}
-      onClick={() => onValueChange(!value)}
+      aria-checked={props.value}
+      disabled={props.disabled}
+      onClick={() => props.onValueChange(!props.value)}
     >
-      {label}
+      {props.label}
     </button>
   ),
 }));
-rs.mock("../../state/entities", () => ({ useProject: () => null }));
-rs.mock("../../state/server", () => ({
-  serverEnvironment: {
-    configValueAtom: () => state.config,
-    updateSettings: { permissionAtom: () => state.allowed },
-  },
+rs.mock("../../state/environments", () => ({
+  useEnvironments: () => ({
+    environments: [{ environmentId: "remote", label: "Laptop", serverConfig: state.config }],
+  }),
+}));
+rs.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+rs.mock("../../state/session", () => ({
+  useEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.includes(scope),
 }));
 rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.update }));
-rs.mock("../../state/externalHistory", () => ({
-  externalHistory: { query: ({ input }: { input: ExternalHistoryRequest }) => input },
-}));
-const ref = {
-  sourceId: "codex-history",
-  threadId: "native-thread",
-  readCursor: "native-read-locator",
-  digest: "a".repeat(64),
-};
-rs.mock("../../state/query", () => ({
-  useEnvironmentQuery: (request: ExternalHistoryRequest | null) => {
-    if (request === null)
-      return { data: null, error: null, isPending: false, isSuccess: false, refresh: rs.fn() };
-    state.requests.push(request);
-    const data: ExternalHistoryResponse =
-      request.operation === "sources"
-        ? {
-            operation: "sources",
-            enabled: true,
-            sources: [
-              {
-                id: "codex-history",
-                label: "Native Codex",
-                kind: "codex",
-                capabilities: { cwdFilter: true, archived: true },
-                status: "ready",
-              },
-            ],
-            unsupported: [],
-          }
-        : request.operation === "search"
-          ? {
-              operation: "search",
-              examinedItems: 20,
-              matches: request.cursor
-                ? [
-                    {
-                      ref,
-                      threadTitle: "Compiler investigation",
-                      itemId: "tool-output",
-                      role: "tool",
-                      excerpt: "First exact page",
-                      textOffset: 0,
-                      totalChars: 33,
-                    },
-                  ]
-                : [],
-              nextCursor: request.cursor ? null : "more-native-history",
-            }
-          : {
-              operation: "read",
-              ref,
-              threadTitle: "Compiler investigation",
-              role: "tool",
-              text: request.textOffset ? "Second exact page" : "First exact page",
-              textOffset: request.textOffset ?? 0,
-              totalChars: 33,
-              nextTextOffset: request.textOffset ? null : 16,
-            };
-    return { data, error: null, isPending: false, isSuccess: true, refresh: rs.fn() };
-  },
-}));
 
 import { ExternalHistoryRouteScreen } from "./ExternalHistoryRouteScreen";
 
-const configFor = (supported: boolean, enabled = true) => ({
-  environment: { capabilities: supported ? { externalHistory: 1 as const } : {} },
-  settings: {
-    ...DEFAULT_SERVER_SETTINGS,
-    externalHistory: { enabled },
-  },
+const configFor = (running: boolean, enabled: boolean) => ({
+  environment: { capabilities: running ? { externalHistory: 1 as const } : {} },
+  settings: { ...DEFAULT_SERVER_SETTINGS, externalHistory: { enabled } },
 });
 
-it("keeps remote history read-only without settings permission and stops reads when hidden, disabled or unsupported", async () => {
-  const registry = AtomRegistry.make();
-  const config = Atom.make(configFor(true));
-  state.config = config;
-  state.allowed = Atom.make(false);
-  state.focused = false;
-  state.requests = [];
+it("keeps the history permission and opens the plugin whether or not it is installed", async () => {
+  state.scopes = [];
+  state.config = configFor(true, true);
+  state.navigate.mockReset();
   state.update.mockReset();
   rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
   const render = () =>
     act(() =>
-      root.render(
-        <RegistryContext.Provider value={registry}>
-          <ExternalHistoryRouteScreen
-            route={{ params: { environmentId: "remote", currentProjectPath: "/remote/project" } }}
-          />
-        </RegistryContext.Provider>,
-      ),
+      root.render(<ExternalHistoryRouteScreen route={{ params: { environmentId: "remote" } }} />),
     );
-  const button = (label: string) => {
-    const value = [...container.querySelectorAll("button")].find(
-      (node) => node.textContent === label,
+  const permission = () => container.querySelector<HTMLButtonElement>('[role="switch"]');
+  const alert = () => container.querySelector('[role="alert"]')?.textContent;
+  const openPlugin = () =>
+    act(async () =>
+      [...container.querySelectorAll("button")]
+        .find((node) => node.textContent?.startsWith("Open the plugin on Laptop"))!
+        .click(),
     );
-    if (!value) throw new Error("Missing button: " + label);
-    return value;
-  };
-  const click = (label: string) => act(async () => button(label).click());
+  const plugin = ["SettingsPlugin", { environmentId: "remote", pluginId: "t3/external-history" }];
   try {
     render();
-    expect(state.requests).toEqual([]);
-    state.focused = true;
-    act(() => registry.set(config, configFor(false)));
-    expect(state.requests).toEqual([]);
-    expect(container.textContent).toContain("Update this server");
-    act(() => registry.set(config, configFor(true)));
-    expect(button("Allow external history search").disabled).toBe(true);
-    const input = container.querySelector<HTMLInputElement>(
-      '[aria-label="Search external history"]',
-    )!;
-    await act(async () => {
-      input.value = "exact";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await click("This project");
-    await click("Search");
-    expect(container.textContent).toContain("Compiler investigation");
-    expect(state.requests).toContainEqual({
-      operation: "search",
-      sourceId: ref.sourceId,
-      query: "exact",
-      filterCwd: "/remote/project",
-      includeArchived: false,
-      cursor: "more-native-history",
-    });
-    await click("Open source");
-    expect(container.textContent).toContain("First exact page");
-    await click("More source text");
-    expect(container.textContent).toContain("Second exact page");
-    expect(container.textContent).not.toContain("First exact page");
-    await click("Search");
-    expect(container.textContent).toContain("Compiler investigation");
-    expect(container.textContent).not.toContain("Second exact page");
-    expect(state.update).not.toHaveBeenCalled();
-    act(() => registry.set(config, configFor(true, false)));
-    expect(container.textContent).toContain("External history search is off");
-    const readsBeforeDisable = state.requests.length;
+    expect(permission()!.disabled).toBe(true);
+    expect(container.textContent).toContain("This connection cannot change environment settings.");
+    await openPlugin();
+    expect(state.navigate.mock.calls).toEqual([plugin]);
+
+    state.scopes = [AuthSettingsWriteScope];
     render();
-    expect(state.requests).toHaveLength(readsBeforeDisable);
-    state.focused = false;
-    act(() => registry.set(config, configFor(true)));
+    state.update.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Disk full"))));
+    await act(async () => permission()!.click());
+    expect(alert()).toContain("Disk full");
+    state.update.mockResolvedValueOnce(AsyncResult.success(undefined));
+    await act(async () => permission()!.click());
+    expect(alert()).toBeUndefined();
+    expect(state.update).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: { patch: { externalHistory: { enabled: false } } },
+    });
+
+    state.config = configFor(false, false);
     render();
-    expect(state.requests).toHaveLength(readsBeforeDisable);
+    expect(permission()).toBeNull();
+    expect(container.textContent).toContain("External history search now needs a plugin.");
+    await openPlugin();
+    expect(state.navigate.mock.calls).toEqual([plugin, plugin]);
   } finally {
     act(() => root.unmount());
-    registry.dispose();
     rs.unstubAllGlobals();
   }
 });

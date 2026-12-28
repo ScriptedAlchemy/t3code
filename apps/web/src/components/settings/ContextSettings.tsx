@@ -1,15 +1,24 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
   MAX_CONTEXT_RESTART_ABOVE_TOKENS,
   MIN_CONTEXT_RESTART_ABOVE_TOKENS,
 } from "@t3tools/contracts/settings";
 import {
+  EXTERNAL_HISTORY_PLUGIN_ID,
   externalHistoryNeedsPlugin,
   externalHistoryPluginNotice,
 } from "@t3tools/client-runtime/externalHistory";
-import { useGT, useMessages } from "gt-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { msg, useGT, useMessages } from "gt-react";
+import { useState } from "react";
 
-import { ExternalHistoryButton } from "../externalHistory/ExternalHistoryDialog";
+import type { EnvironmentPresentation } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
+import { PluginDetailsLink } from "./PluginsLink";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -19,7 +28,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
-/** Continuing large threads from summaries, and searching conversations outside T3. */
+/** Continuing large threads from summaries, and the permission to search conversations outside T3. */
 export function ContextSettings() {
   const gt = useGT();
   return (
@@ -90,38 +99,86 @@ function ExternalHistoryRow() {
   const { connectedEnvironments, scope } = useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
 
-  const missing = connectedEnvironments.filter(({ serverConfig }) =>
-    externalHistoryNeedsPlugin(serverConfig),
+  const shown = connectedEnvironments.filter(
+    ({ serverConfig }) =>
+      serverConfig?.environment.capabilities.externalHistory === 1 ||
+      externalHistoryNeedsPlugin(serverConfig),
   );
-  if (
-    isProjectScope ||
-    (missing.length === 0 &&
-      !connectedEnvironments.some(
-        (environment) => environment.serverConfig?.environment.capabilities.externalHistory === 1,
-      ))
-  ) {
-    return null;
-  }
+  if (isProjectScope || shown.length === 0) return null;
   return (
     <SettingsRow
       {...setting("external-history")}
-      description={gt`Automatically find and search agent conversations on an environment. Sources stay in place.`}
-      status={
-        missing.length === 0
-          ? null
-          : `${missing.map(({ label }) => label).join(", ")}: ${m(externalHistoryPluginNotice)}`
+      description={
+        <>
+          {gt`Automatically find and search agent conversations on an environment. Sources stay in place.`}
+          <span className="mt-1 block">
+            {m(
+              msg(
+                "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
+              ),
+            )}
+          </span>
+        </>
       }
-      control={
-        <div className="flex flex-wrap gap-2">
-          {connectedEnvironments.map((environment) => (
-            <ExternalHistoryButton
-              key={environment.environmentId}
-              environmentId={environment.environmentId}
-              label={environment.label}
+    >
+      {shown.map((environment) => (
+        <ExternalHistoryPermission key={environment.environmentId} environment={environment} />
+      ))}
+    </SettingsRow>
+  );
+}
+
+/** The plugin draws the search. The host only keeps the permission that every read needs. */
+function ExternalHistoryPermission({
+  environment: { environmentId, label, serverConfig },
+}: {
+  readonly environment: EnvironmentPresentation;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (enabled: boolean) => {
+    setPending(true);
+    setError(null);
+    const result = await update({
+      environmentId,
+      input: { patch: { externalHistory: { enabled } } },
+    });
+    setPending(false);
+    if (result._tag === "Failure") setError(String(squashAtomCommandFailure(result)));
+  };
+  const allow = m(msg("Allow external history search"));
+  return (
+    <div className="space-y-1 py-2 text-xs text-muted-foreground">
+      {externalHistoryNeedsPlugin(serverConfig) ? (
+        <p>{`${label}: ${m(externalHistoryPluginNotice)}`}</p>
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-3 text-sm text-foreground">
+            <span>{allow}</span>
+            <Switch
+              aria-label={`${allow} · ${label}`}
+              checked={serverConfig?.settings.externalHistory.enabled === true}
+              disabled={pending || !canWrite}
+              onCheckedChange={(enabled) => void save(enabled)}
             />
-          ))}
-        </div>
-      }
-    />
+          </div>
+          {!canWrite ? (
+            <p>{m(msg("This connection cannot change environment settings."))}</p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </>
+      )}
+      <PluginDetailsLink environmentId={environmentId} pluginId={EXTERNAL_HISTORY_PLUGIN_ID}>
+        {gt`Open the plugin on ${{ environment: label }}`}
+      </PluginDetailsLink>
+    </div>
   );
 }
