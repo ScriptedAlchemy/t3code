@@ -62,6 +62,12 @@ rs.mock(import("@effect/atom-react"), () => ({
   useAtomValue: (() => false) as never,
 }));
 
+rs.mock(import("../../state/session"), () => ({
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
+  useEnvironmentScope: ((id: EnvironmentId, scope: string) =>
+    useGrants((grants) => grants[id]?.includes(scope) ?? false)) as never,
+}));
+
 rs.mock(import("../../state/entities"), () => ({
   useReopenedRemoteTasks: () => new Set(),
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
@@ -112,8 +118,10 @@ rs.mock(import("../../state/use-atom-command"), () => ({
 }));
 
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { create } from "zustand";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
@@ -125,9 +133,11 @@ import { requiredElement } from "../../../test/browserActions";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
+const useGrants = create<Record<string, ReadonlyArray<string>>>(() => ({}));
 
 function setup() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  useGrants.setState({ [environmentId]: [AuthOrchestrationOperateScope] }, true);
   state.commandSucceeds = false;
   state.relatedShells = [];
   state.remoteShells.clear();
@@ -198,6 +208,42 @@ it.each([["merge", "Could not merge back"]])(
     }
   },
 );
+
+it("withdraws Merge back and an open Disconnect menu while this environment's grant is revoked", async () => {
+  setup();
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+    { router: "/environment/fork" },
+  );
+  const merge = screen.getByRole("button", { name: "Merge back to source conversation" });
+  const actions = screen.getByRole("button", { name: "More thread actions" });
+  const disconnect = page.getByRole("menuitem", { name: "Disconnect agent session" });
+  await expect.element(merge).toBeVisible();
+  await actions.click();
+  await expect.element(disconnect).toBeVisible();
+
+  await act(() =>
+    useGrants.setState({ [environmentId]: [], other: [AuthOrchestrationOperateScope] }),
+  );
+  await expect.element(disconnect).not.toBeAttached();
+  await expect.element(actions).not.toBeAttached();
+  await expect.element(merge).not.toBeAttached();
+
+  await act(() => useGrants.setState({ [environmentId]: [AuthOrchestrationOperateScope] }));
+  await expect.element(merge).toBeVisible();
+  await expect.element(actions).toBeEnabled();
+
+  await act(() => useGrants.setState({ [environmentId]: [] }));
+  await screen.getByRole("button", { name: /^Source/ }).click();
+  await rs.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/environment/source"),
+  );
+});
 
 it("waits for the title lookup before showing a transfer whose thread has no shell", async () => {
   setup();
