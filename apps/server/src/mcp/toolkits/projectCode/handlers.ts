@@ -12,6 +12,22 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { ProjectCodeToolkit } from "./tools.ts";
 
+const MAX_LISTED_REPOSITORIES = 32;
+
+const describeRepositories = ({
+  owner,
+  repositories,
+}: CodeIntelligence.CodeIntelligenceRepositoryRequired) => {
+  if (repositories.length === 0)
+    return `No readable Git repository is registered for this ${owner}. Add one to the project in T3 Code, or search the files directly.`;
+  const more = repositories.length - MAX_LISTED_REPOSITORIES;
+  return [
+    `Retry with the repositoryId of the one you mean. These ids work only for this ${owner}:`,
+    ...repositories.slice(0, MAX_LISTED_REPOSITORIES).map(({ id, name }) => `- ${name}: ${id}`),
+    ...(more > 0 ? [`(${more} more not shown)`] : []),
+  ].join("\n");
+};
+
 const queryFailure = (
   error: Effect.Error<ReturnType<CodeIntelligence.CodeIntelligence["Service"]["query"]>>,
 ) => {
@@ -33,6 +49,12 @@ const queryFailure = (
       });
     case "ThreadCodePermissionDenied":
       return new OrchestratorMcpFailure({ code: "capability_denied", message: error.message });
+    case "CodeIntelligenceRepositoryRequired":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `${error.message} ${describeRepositories(error)}`,
+      });
+    case "CodeIntelligenceRepositoriesUnavailable":
     case "CodeIntelligenceInvalidResult":
     case "ThreadCodePluginFailed":
       return new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
@@ -86,7 +108,7 @@ const handlers = (
             message: "A plugin code query requires an authenticated caller.",
           });
         }
-        const readThread = reader.bind(
+        const codeReader = reader.bind(
           scope.environmentId,
           {
             sessionId,
@@ -96,7 +118,7 @@ const handlers = (
           },
           scope.isSessionCurrent,
         );
-        const result = yield* code.query(input, readThread).pipe(Effect.mapError(queryFailure));
+        const result = yield* code.query(input, codeReader).pipe(Effect.mapError(queryFailure));
         // Digests are most of a large answer and agents never compare them. The empty string keeps
         // the result valid for a linked server that decodes it with the full schema.
         return {

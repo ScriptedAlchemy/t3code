@@ -94,7 +94,12 @@ const call = (name: string, input: Record<string, unknown>, scope = caller()) =>
 it.effect.each([
   [
     "t3_project_code_query",
-    { projectId: "project", threadId: "thread", query: { operation: "status" } },
+    {
+      projectId: "project",
+      threadId: "thread",
+      repositoryId: "there",
+      query: { operation: "status" },
+    },
   ],
   ["t3_project_file_history", { projectId: "project", path: "src/cache.ts" }],
 ] as const)("routes %s to its selected environment before reading local ids", ([tool, input]) =>
@@ -216,7 +221,7 @@ it.effect.each([
       return pluginAnswer;
     });
     const code = Layer.mock(CodeIntelligence.CodeIntelligence)({
-      query: (input, read) =>
+      query: (input, { read }) =>
         read({ ...input, checkoutPath: "/checkout", threadId: input.threadId }).pipe(
           Effect.map(decodePluginAnswer),
         ),

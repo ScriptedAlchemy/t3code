@@ -3,7 +3,7 @@ import {
   AuthOrchestrationReadScope,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import { PluginPreviewError } from "@t3tools/contracts/pluginPreview";
 import {
@@ -223,6 +223,27 @@ class FeatureHandlerError extends Schema.TaggedError<FeatureHandlerError>()("Fea
 
 type HistoryQueryRunner = NonNullable<Context.Service.Shape<typeof FeatureHistory>>;
 
+export interface BoundRepository {
+  readonly id: string;
+  readonly name: string;
+  readonly root: string;
+}
+
+export interface BoundRepositories {
+  /** All of them, or the one an id still selects. */
+  readonly list: (
+    repositoryId?: string,
+  ) => Effect.Effect<ReadonlyArray<BoundRepository>, FeatureServiceError>;
+  /** The ones to choose from when the default folder is in no Git repository, else undefined. */
+  readonly choices: Effect.Effect<ReadonlyArray<BoundRepository> | undefined, FeatureServiceError>;
+  readonly query: (
+    workerId: string,
+    resourceId: string,
+    input: unknown,
+    repositoryId: string,
+  ) => Effect.Effect<Schema.Json, FeatureServiceError>;
+}
+
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
@@ -261,6 +282,20 @@ export class FeatureRuntime extends Context.Service<
       resourceId: string,
       input: unknown,
     ) => Effect.Effect<Schema.Json, FeatureServiceError>;
+    /**
+     * The repositories registered for a project, or for a thread when the scope names one. An id
+     * from one scope selects nothing in another.
+     */
+    readonly bindRepositories: (
+      tool: FeatureToolBinding,
+      scope: {
+        readonly environmentId: EnvironmentId;
+        readonly projectId: ProjectId;
+        readonly threadId?: ThreadId | undefined;
+      },
+      principal: FeaturePrincipal,
+      isSessionCurrent: Effect.Effect<boolean>,
+    ) => Effect.Effect<BoundRepositories, FeatureServiceError>;
     readonly subscribe: (
       input: PluginSubscriptionInput,
       principal: FeaturePrincipal,
@@ -1497,6 +1532,11 @@ interface HostReads {
   readonly previews?: FeaturePreviews.FeaturePreviews["Service"] | undefined;
 }
 
+const codeReadUnavailable = () => new FeatureServiceError({ reason: "unavailable" });
+/** Only an unproven checkout is named, because someone can repair it. */
+const toCodeReadError = ({ reason }: { readonly reason: string }) =>
+  reason === "unproven-checkout" ? new FeatureServiceError({ reason }) : codeReadUnavailable();
+
 const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   activations: ReadonlyMap<string, Activation>,
   isClosed: () => boolean,
@@ -2321,10 +2361,13 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       Fiber.interrupt,
     );
   });
-  const queryProjectRoot: FeatureRuntime["Service"]["queryProjectRoot"] = Effect.fn(
-    "FeatureRuntime.queryProjectRoot",
-  )(function* (tool, scope, principal, isSessionCurrent, workerId, resourceId, input) {
-    const unavailable = () => new FeatureServiceError({ reason: "unavailable" });
+  /** The checks every host code read shares: the tool, the caller and the project. */
+  const admitCodeRead = Effect.fn("FeatureRuntime.admitCodeRead")(function* (
+    tool: FeatureToolBinding,
+    scope: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+    principal: FeaturePrincipal,
+    isSessionCurrent: Effect.Effect<boolean>,
+  ) {
     const activation = activations.get(tool.pluginId);
     if (
       scope.environmentId !== environmentId ||
@@ -2335,7 +2378,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       Option.isNone(checkouts) ||
       Option.isNone(repositories)
     )
-      return yield* unavailable();
+      return yield* codeReadUnavailable();
     const sessionId = principal.sessionId;
     const current = Effect.map(
       isSessionCurrent,
@@ -2347,29 +2390,114 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         principal.scopes.includes(AuthOrchestrationReadScope) &&
         principal.scopes.includes(AuthFilesystemReadScope),
     );
-    if (!(yield* current)) return yield* unavailable();
-    const project = yield* projects.get(scope.projectId).pipe(Effect.mapError(unavailable));
+    if (!(yield* current)) return yield* codeReadUnavailable();
+    const project = yield* projects.get(scope.projectId).pipe(Effect.mapError(codeReadUnavailable));
     if (
       Option.isNone(project) ||
       project.value.projectId !== scope.projectId ||
       project.value.archivedAt !== null ||
       project.value.deletedAt !== null
     )
-      return yield* unavailable();
-    const queries = makeProjectWorkerQueries({
-      query: activation.queryWorker,
+      return yield* codeReadUnavailable();
+    return {
       project: project.value,
       verifyProject: verifyAdmittedProject(project.value, projects, current),
+      query: activation.queryWorker,
+      projectFolder: activation.projectFolder === true,
       checkouts: checkouts.value,
       repositories: repositories.value,
-      withholdOthers: activation.projectFolder === true,
-    });
-    const value = yield* decodeJson(input).pipe(Effect.mapError(unavailable));
+    };
+  });
+  const queryProjectRoot: FeatureRuntime["Service"]["queryProjectRoot"] = Effect.fn(
+    "FeatureRuntime.queryProjectRoot",
+  )(function* (tool, scope, principal, isSessionCurrent, workerId, resourceId, input) {
+    const { projectFolder, ...admitted } = yield* admitCodeRead(
+      tool,
+      scope,
+      principal,
+      isSessionCurrent,
+    );
+    const queries = makeProjectWorkerQueries({ ...admitted, withholdOthers: projectFolder });
+    const value = yield* decodeJson(input).pipe(Effect.mapError(codeReadUnavailable));
     return yield* queries.queryProjectRoot(workerId, resourceId, value);
+  });
+  const bindRepositories: FeatureRuntime["Service"]["bindRepositories"] = Effect.fn(
+    "FeatureRuntime.bindRepositories",
+  )(function* (tool, { threadId, ...scope }, principal, isSessionCurrent) {
+    const { projectFolder: _, ...admitted } = yield* admitCodeRead(
+      tool,
+      scope,
+      principal,
+      isSessionCurrent,
+    );
+    const { project, verifyProject, repositories } = admitted;
+    const thread =
+      threadId === undefined
+        ? undefined
+        : yield* threads.findThread(threadId).pipe(Effect.mapError(codeReadUnavailable));
+    if (
+      thread === null ||
+      (thread &&
+        (thread.projectId !== project.projectId ||
+          thread.deletedAt !== null ||
+          thread.archivedAt !== null))
+    )
+      return yield* codeReadUnavailable();
+    const worktreePath = thread?.worktreePath ?? null;
+    const guarded = <A>(read: Effect.Effect<A, { readonly reason: string }>) =>
+      verifyProject.pipe(
+        Effect.andThen(read),
+        Effect.tap(() => verifyProject),
+        Effect.mapError(toCodeReadError),
+      );
+    const list = (repositoryId?: string) =>
+      guarded<ReadonlyArray<BoundRepository>>(
+        thread
+          ? repositories.threadRepositories({
+              scope: { ...scope, threadId: thread.id },
+              ...(repositoryId !== undefined && { repositoryId }),
+              threadCheckoutOnly: false,
+              projectFolder: true,
+            })
+          : repositories
+              .projectRepositories(project, repositoryId, true)
+              .pipe(
+                Effect.map((listed) =>
+                  listed.filter(({ checkoutUnavailable }) => checkoutUnavailable !== true),
+                ),
+              ),
+      );
+    return {
+      list,
+      choices: guarded(repositories.isPlainFolder(worktreePath ?? project.workspaceRoot)).pipe(
+        Effect.flatMap((plain) => (plain ? list() : Effect.undefined)),
+      ),
+      query: Effect.fn("FeatureRuntime.queryRepository")(
+        function* (workerId, resourceId, input, repositoryId) {
+          const value = yield* decodeJson(input).pipe(Effect.mapError(codeReadUnavailable));
+          if (!thread)
+            return yield* makeProjectWorkerQueries({
+              ...admitted,
+              withholdOthers: true,
+            }).queryProjectRepository(workerId, resourceId, value, repositoryId);
+          return yield* makeThreadWorkerQuery({
+            query: admitted.query,
+            scope: { ...scope, threadId: thread.id },
+            projectFolder: true,
+            workspaceRoot: project.workspaceRoot,
+            worktreePath,
+            verifyScope: verifyProject.pipe(Effect.asVoid),
+            checkouts: admitted.checkouts,
+            repositories,
+          })(workerId, resourceId, value, repositoryId).pipe(Effect.mapError(toCodeReadError));
+        },
+      ),
+    };
   });
   return {
     invoke,
     queryProjectRoot,
+    bindRepositories,
     ...makeToolDispatch(tools, environmentId, projects, threads, invoke, previews),
   };
 });
@@ -2414,6 +2542,9 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
   distributionThreadPolicyDefaultAvailable: Effect.succeed(false),
   tools: [],
   queryProjectRoot: Effect.fn("FeatureRuntime.queryProjectRoot")(() =>
+    Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+  ),
+  bindRepositories: Effect.fn("FeatureRuntime.bindRepositories")(() =>
     Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
   ),
   invokeTool: Effect.fn("FeatureRuntime.invokeTool")(({ requestId }: FeatureToolInput) =>

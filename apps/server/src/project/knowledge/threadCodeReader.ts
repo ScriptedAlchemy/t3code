@@ -14,6 +14,7 @@ import {
   ProjectCodePluginFailure,
   type ProjectCodeQuery,
 } from "@t3tools/contracts/projectCode";
+import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -25,6 +26,8 @@ import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 // PR Lens stops waiting for a code query after 30 seconds.
 // Ending well before that lets it show why the query failed, even on a slow connection.
 const CODE_QUERY_DEADLINE_MS = 18_000;
+// Selecting the checkout comes first, and both still fit in those 30 seconds.
+const REPOSITORY_DEADLINE_MS = 8_000;
 
 const TRACEDECAY_PLUGIN = "tracedecay/workspace";
 
@@ -106,12 +109,48 @@ export class ThreadCodePermissionDenied extends Schema.TaggedError<ThreadCodePer
   }
 }
 
+type CodeReadError = ThreadCodePluginFailed | ThreadCodePermissionDenied;
+
 export type ThreadCodeReader = (input: {
   readonly projectId: ProjectId;
   readonly threadId: ThreadId | undefined;
+  /** Reads this repository instead of the project root or the thread's own checkout. */
+  readonly repositoryId?: string | undefined;
   readonly checkoutPath: string;
   readonly query: ProjectCodeQuery;
-}) => Effect.Effect<unknown, ThreadCodePluginFailed | ThreadCodePermissionDenied>;
+}) => Effect.Effect<unknown, CodeReadError>;
+
+export interface CodeRepositoryScope {
+  readonly projectId: ProjectId;
+  readonly threadId: ThreadId | undefined;
+}
+
+export interface CodeRepositoryReader {
+  /** The registered repositories a query may select, or the one an id still selects. */
+  readonly list: (
+    scope: CodeRepositoryScope,
+    repositoryId?: string,
+  ) => Effect.Effect<
+    ReadonlyArray<FeatureRuntime.BoundRepository>,
+    CodeReadError | FeatureServiceError
+  >;
+  /**
+   * The ones to choose from when the default folder is in no Git repository. Undefined when it is in
+   * one, and when no plugin can read this scope, which the read itself then explains.
+   */
+  readonly choices: (
+    scope: CodeRepositoryScope,
+  ) => Effect.Effect<
+    ReadonlyArray<FeatureRuntime.BoundRepository> | undefined,
+    CodeReadError | FeatureServiceError
+  >;
+}
+
+/** One caller's access to code: its plugin reads, and the repositories those may select. */
+export interface CodeReader {
+  readonly read: ThreadCodeReader;
+  readonly repositories: CodeRepositoryReader;
+}
 
 const selection = Effect.gen(function* () {
   const pluginId = yield* IntelligencePlugins.codePlugin;
@@ -158,7 +197,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
     environmentId: EnvironmentId,
     principal: FeatureRuntime.FeaturePrincipal,
     isSessionCurrent?: Effect.Effect<boolean>,
-  ): ThreadCodeReader => {
+  ): CodeReader => {
     const failed = (
       checkoutPath: string,
       failure: ProjectCodePluginFailure,
@@ -170,6 +209,17 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
         failure,
         ...(detail && { detail }),
       });
+    const authorize = Effect.gen(function* () {
+      // A session that has ended holds no scope.
+      const held =
+        isSessionCurrent === undefined || (yield* isSessionCurrent) ? principal.scopes : [];
+      const requiredScope = [AuthFilesystemReadScope, AuthOrchestrationReadScope].find(
+        (scope) => !held.includes(scope),
+      );
+      if (requiredScope !== undefined)
+        return yield* new ThreadCodePermissionDenied({ requiredScope });
+    });
+    const sessionCurrent = isSessionCurrent ?? Effect.succeed(true);
     const read = Effect.fn("CodeIntelligence.readThreadCode")(function* (
       input: Parameters<ThreadCodeReader>[0],
     ) {
@@ -190,16 +240,6 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
         );
       };
       if (pluginId === undefined) return yield* fail("not-installed");
-      const authorize = Effect.gen(function* () {
-        // A session that has ended holds no scope.
-        const held =
-          isSessionCurrent === undefined || (yield* isSessionCurrent) ? principal.scopes : [];
-        const requiredScope = [AuthFilesystemReadScope, AuthOrchestrationReadScope].find(
-          (scope) => !held.includes(scope),
-        );
-        if (requiredScope !== undefined)
-          return yield* new ThreadCodePermissionDenied({ requiredScope });
-      });
       yield* authorize;
       const found = findCodeQuery(pluginId, features);
       if (found.problem !== undefined) return yield* fail(found.problem);
@@ -210,19 +250,35 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
         if (error.code === "invalid-scope") return "thread-unavailable";
         return tool.isCurrent() ? "plugin-error" : "not-running";
       };
-      if (input.threadId === undefined) {
+      const { projectId, threadId, repositoryId } = input;
+      if (repositoryId !== undefined || threadId === undefined) {
+        const request = { projectCode: input.query };
+        // The host picks a selected repository itself, so every plugin supports the choice.
         // A draft has no thread or thread evidence. Only the registered project root is in scope.
-        const result = yield* runtime
-          .queryProjectRoot(
-            tool,
-            { type: "project", environmentId, projectId: input.projectId },
-            principal,
-            isSessionCurrent ?? Effect.succeed(true),
-            "project",
-            "engine",
-            { projectCode: input.query },
-          )
-          .pipe(Effect.mapError(() => fail(tool.isCurrent() ? "plugin-error" : "not-running")));
+        const reply =
+          repositoryId !== undefined
+            ? runtime
+                .bindRepositories(
+                  tool,
+                  { environmentId, projectId, threadId },
+                  principal,
+                  sessionCurrent,
+                )
+                .pipe(
+                  Effect.flatMap(({ query }) => query("project", "engine", request, repositoryId)),
+                )
+            : runtime.queryProjectRoot(
+                tool,
+                { type: "project", environmentId, projectId },
+                principal,
+                sessionCurrent,
+                "project",
+                "engine",
+                request,
+              );
+        const result = yield* reply.pipe(
+          Effect.mapError(() => fail(tool.isCurrent() ? "plugin-error" : "not-running")),
+        );
         yield* authorize;
         if (!tool.isCurrent()) return yield* fail("not-running");
         if (!fitsPluginOperation(result)) return yield* fail("too-large");
@@ -236,8 +292,8 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
             name: tool.name,
             requestId: SecureRandom.uuidV4Unsafe(),
             environmentId,
-            projectId: input.projectId,
-            threadId: input.threadId,
+            projectId,
+            threadId,
             input: input.query,
             deadlineMs: CODE_QUERY_DEADLINE_MS,
           },
@@ -261,13 +317,51 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       if (!tool.isCurrent()) return yield* fail("not-running");
       return result.value;
     });
-    return (input) =>
-      read(input).pipe(
-        Effect.timeoutOrElse({
-          duration: CODE_QUERY_DEADLINE_MS,
-          orElse: () => Effect.fail(failed(input.checkoutPath, "timed-out")),
-        }),
+    const bindRepositories = Effect.fn("CodeIntelligence.bindRepositories")(function* (
+      scope: CodeRepositoryScope,
+    ) {
+      if (pluginId === undefined) return yield* failed("", "not-installed");
+      yield* authorize;
+      const found = findCodeQuery(pluginId, features);
+      if (found.problem !== undefined) return yield* failed("", found.problem);
+      return yield* found.runtime.bindRepositories(
+        found.tool,
+        { environmentId, ...scope },
+        principal,
+        sessionCurrent,
       );
+    });
+    const withDeadline =
+      (checkoutPath: string, duration: number) =>
+      <A, E>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(
+          Effect.timeoutOrElse({
+            duration,
+            orElse: () => Effect.fail(failed(checkoutPath, "timed-out")),
+          }),
+        );
+    return {
+      read: (input) => read(input).pipe(withDeadline(input.checkoutPath, CODE_QUERY_DEADLINE_MS)),
+      repositories: {
+        list: (scope, repositoryId) =>
+          bindRepositories(scope).pipe(
+            Effect.flatMap(({ list }) => list(repositoryId)),
+            Effect.tap(() => authorize),
+            withDeadline("", REPOSITORY_DEADLINE_MS),
+          ),
+        choices: (scope) =>
+          bindRepositories(scope).pipe(
+            Effect.catchTags({
+              ThreadCodePluginFailed: () => Effect.undefined,
+              FeatureServiceError: () => Effect.undefined,
+            }),
+            Effect.flatMap((bound) =>
+              bound ? bound.choices.pipe(Effect.tap(() => authorize)) : Effect.undefined,
+            ),
+            withDeadline("", REPOSITORY_DEADLINE_MS),
+          ),
+      },
+    };
   };
   return { pluginId, bind };
 });
