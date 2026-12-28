@@ -307,7 +307,7 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
     const queries = within(screen.container);
     expect(
       queries
-        .getByRole("group", { name: /Choose for question 2/i })
+        .getByRole("group", { name: "Choose for question 2" })
         .contains(queries.getByRole("button", { name: /Incremental/ })),
     ).toBe(true);
   });
