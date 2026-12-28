@@ -78,6 +78,60 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     },
   );
 
+  it.effect.each([
+    { target: "codex", history: "no", rejected: true },
+    { target: "claudeAgent", history: "native", rejected: false },
+  ] as const)(
+    "a fork with $history history to compact rejects its first /compact: $rejected",
+    ({ target, rejected }) => {
+      const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "test-model" };
+      const compactStory = Story.make({
+        name: "fork-first-compact",
+        defaultModel: claude,
+        providers: { claudeAgent: {}, codex: {} },
+      });
+      const parent = Thread.ref("fork-compact-parent");
+      const child = Thread.ref("fork-compact-child");
+      // Each message alone exceeds the 64k-byte handoff budget, so a portable fork carries neither.
+      const prompt = "u".repeat(65_000);
+      return compactStory(
+        Story.runningTurn(parent, prompt),
+        Story.emit(Provider.assistantMessage(parent, "a".repeat(65_000))),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, child)),
+        Story.when(
+          Thread.send(child, "/compact", {
+            modelSelection: { ...claude, instanceId: ProviderInstanceId.make(target) },
+          }),
+        ),
+        ...(rejected
+          ? []
+          : [
+              Story.call(Provider.forkThread, { threadId: child }),
+              Story.succeed(Provider.forkThread),
+              Story.call(Provider.compactThread, { threadId: child }),
+              Story.succeed(Provider.compactThread),
+              Story.emit(Provider.turnRunning(child)),
+            ]),
+        Story.runs(child, [rejected ? "failed" : "running"]),
+        Story.projection(child, (p) => {
+          assert.equal(
+            p.turnItems.some(
+              (item) =>
+                item.type === "error" &&
+                item.failure.message === "Start a conversation before compacting this thread.",
+            ),
+            rejected,
+          );
+          assert.deepEqual(
+            p.contextHandoffs.map((handoff) => handoff.history?.messages),
+            rejected ? [[]] : [],
+          );
+        }),
+      );
+    },
+  );
+
   it.effect("a side chat in a new fork lists every short command that fits its digest", () => {
     const parent = Thread.ref("side-digest-parent");
     const child = Thread.ref("side-digest-child");
