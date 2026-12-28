@@ -8,7 +8,7 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useWorktreeSetup } from "./use-worktree-setup";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { resolveSetupStop } from "./worktree-setup-state";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
 import {
   backgroundWorkRefusedRunId,
@@ -1374,10 +1374,9 @@ function ThreadRouteContent(
       })),
     ],
   });
+  const setupStop = resolveSetupStop(worktreeSetup, selectedThreadDetail?.runs ?? []);
   const awaitingBootstrapTurn =
-    worktreeSetup !== null
-      ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
-      : (selectedThreadDetail?.runs.some((run) => run.status === "preparing") ?? false);
+    setupStop !== null && (worktreeSetup === null || setupStop.setup !== null);
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup);
   const handleCancelWorktreeSetup = async () => {
     if (!selectedThread) return;
@@ -1387,25 +1386,24 @@ function ThreadRouteContent(
       input: { threadId: selectedThread.id, ...(attemptId === undefined ? {} : { attemptId }) },
     });
   };
-  const preparingRun = selectedThreadDetail?.runs.findLast((run) => run.status === "preparing");
   const stopTarget =
-    selectedThread && (awaitingBootstrapTurn || composer.stopTarget !== null)
+    selectedThread && (setupStop !== null || composer.stopTarget !== null)
       ? {
           key: JSON.stringify([
             selectedThread.environmentId,
             selectedThread.id,
             composer.stopTarget?.key,
             // Retry keeps the run, so a new setup needs its own confirmation.
-            ...(awaitingBootstrapTurn
-              ? [
-                  worktreeSetup?.attemptId ?? worktreeSetup?.startedAt,
-                  preparingRun?.activeAttemptId,
-                ]
-              : []),
+            ...(setupStop === null
+              ? []
+              : [
+                  setupStop.setup?.attemptId ?? setupStop.setup?.startedAt,
+                  setupStop.run?.activeAttemptId,
+                ]),
           ]),
           threadKey: scopedThreadKey(selectedThread.environmentId, selectedThread.id),
           run: composer.stopTarget,
-          setup: awaitingBootstrapTurn ? { setup: worktreeSetup, run: preparingRun ?? null } : null,
+          setup: setupStop,
         }
       : null;
   const stopConfirmedRun = useStableCallback((confirmed: NonNullable<typeof stopTarget>) => {

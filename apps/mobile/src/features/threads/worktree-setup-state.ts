@@ -1,7 +1,10 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import type { StopWorktreeSetupInput } from "@t3tools/client-runtime/operations";
 import {
   holdWorktreeSetupSnapshot,
+  worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
   type HeldWorktreeSetup,
 } from "@t3tools/client-runtime/worktree-setup";
@@ -16,6 +19,17 @@ export function resolveWorktreeSetupSnapshot(
   const previous = held?.snapshot.threadId === threadId ? held : null;
   if (latest === undefined || (latest !== null && latest.threadId !== threadId)) return previous;
   return holdWorktreeSetupSnapshot(previous, latest);
+}
+
+/** What Stop names while the workspace is being prepared, or null once Stop belongs to the agent. */
+export function resolveSetupStop(
+  shown: WorktreeSetupSnapshot | null,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "activeAttemptId">>,
+): Pick<StopWorktreeSetupInput, "setup" | "run"> | null {
+  const run = runs.findLast((candidate) => candidate.status === "preparing") ?? null;
+  // After Retry the ended setup stays on screen until the new one arrives; the run names it then.
+  const setup = shown?.phase === "running" && !worktreeSetupAgentStarted(shown) ? shown : null;
+  return setup === null && run === null ? null : { setup, run };
 }
 
 function setupWentWrong(snapshot: WorktreeSetupSnapshot): boolean {
