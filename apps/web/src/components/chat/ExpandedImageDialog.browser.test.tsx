@@ -15,10 +15,10 @@ import { within } from "@testing-library/dom";
 
 describe("ExpandedImageDialog", () => {
   it("cancels unfinished images when advancing and closing the gallery", async () => {
-    await commands.traceRequests("*/gallery-pending-*.png");
+    await commands.tracePendingRequests();
     try {
-      const first = { src: "/gallery-pending-one.png", name: "one.png" };
-      const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
+      const first = { src: "/__test-pending/gallery-one.png", name: "one.png" };
+      const images = [first, { src: "/__test-pending/gallery-two.png", name: "two.png" }];
       // A discarded render must not keep the first slide's request alive.
       const Pending = lazy(() => Promise.withResolvers<never>().promise);
       await using screen = await render(
