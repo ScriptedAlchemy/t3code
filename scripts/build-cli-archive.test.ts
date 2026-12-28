@@ -29,6 +29,7 @@ import {
   stageFeatureCompanions,
   stageWebClient,
   writeCliTarball,
+  writeLinuxCliArchive,
 } from "./build-cli-archive.ts";
 
 const signedEnv = {
@@ -453,12 +454,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           );
         }
         const archivePath = path.join(companion.root, "t3.tar.gz");
-        yield* writeCliTarball({
-          stageRoot: companion.root,
-          stem: "content",
-          archivePath,
-          platform: mac ? "mac" : "linux",
-        });
+        const writeArchive = mac ? writeCliTarball : writeLinuxCliArchive;
+        yield* writeArchive({ stageRoot: companion.root, stem: "content", archivePath });
 
         const members = tarMembers(yield* fs.readFile(archivePath));
         const sidecars = [...members.keys()].filter((name) => path.basename(name).startsWith("._"));
