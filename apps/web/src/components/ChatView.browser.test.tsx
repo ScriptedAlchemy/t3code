@@ -1985,7 +1985,6 @@ it("typing does not ask the server again about a message that waits", async () =
     { acceptCommands: true },
     "/side and how?",
   );
-  beside.senderCloses();
   await expect.element(page.getByText("/side and how?")).toBeVisible();
   const { setPrompt } = useComposerDraftStore.getState();
   // The first edit makes the shown one a new message; the other still waits.
@@ -1993,12 +1992,15 @@ it("typing does not ask the server again about a message that waits", async () =
   const waits = () => selectSavedSends(beside.threadRef)(useComposerDraftStore.getState());
   await rs.waitFor(() => expect(waits()).toMatchObject([{ deliveries: [beside.delivery] }]));
   await expect.element(page.getByText("/side and how? T")).toBeVisible();
+  // The edit asks about the other one once more, in two reads, when its sender is gone.
   const before = asked;
+  beside.senderCloses();
+  await rs.waitFor(() => expect(asked).toBe(before + 2));
   for (const typed of ["Ty", "Typ", "Typi"]) {
     setPrompt(beside.threadRef, `/side and how? ${typed}`);
     await expect.element(page.getByText(`/side and how? ${typed}`, { exact: true })).toBeVisible();
   }
-  expect(asked).toBe(before);
+  expect(asked).toBe(before + 2);
   expect(waits()[0]!.shown).toBeUndefined();
   expect(readComposerDraftPrompt(beside.threadRef)).toBe("/side and how? Typi");
 });
