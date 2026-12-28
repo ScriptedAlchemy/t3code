@@ -1,5 +1,6 @@
 import {
   generationPluginIds,
+  pluginDailyLimitOptions,
   pluginGenerationNotice,
   pluginGenerationPausedLabel,
   pluginGenerationUsageLabel,
@@ -7,11 +8,7 @@ import {
   uniformPluginGeneration,
   usesPluginGeneration,
 } from "@t3tools/client-runtime/pluginGeneration";
-import {
-  DEFAULT_PLUGIN_DAILY_CALL_LIMIT,
-  resolvePluginGeneration,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
+import { resolvePluginGeneration, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 
@@ -23,8 +20,6 @@ import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { uniformMobileSetting, type ScopedMobileSettingsTarget } from "./settings-scoped-server";
-
-const DAILY_LIMIT_CHOICES = [10, 25, DEFAULT_PLUGIN_DAILY_CALL_LIMIT, 100, 250, 500];
 
 export function PluginGenerationSettings(props: {
   readonly targets: readonly ScopedMobileSettingsTarget[];
@@ -122,23 +117,16 @@ function PluginGenerationSection(props: {
         onPress={() => setChoosingLimit(!choosingLimit)}
       />
       {choosingLimit
-        ? [
-            ...new Set([
-              ...DAILY_LIMIT_CHOICES,
-              ...(dailyCallLimit === null ? [] : [dailyCallLimit]),
-            ]),
-          ]
-            .sort((left, right) => left - right)
-            .map((limit) => (
-              <SettingsChoiceRow
-                key={limit}
-                label={String(limit)}
-                selected={limit === dailyCallLimit}
-                separated
-                disabled={disabled}
-                onPress={() => update({ dailyCallLimit: limit })}
-              />
-            ))
+        ? pluginDailyLimitOptions(dailyCallLimit === null ? [] : [dailyCallLimit]).map((limit) => (
+            <SettingsChoiceRow
+              key={limit}
+              label={String(limit)}
+              selected={limit === dailyCallLimit}
+              separated
+              disabled={disabled}
+              onPress={() => update({ dailyCallLimit: limit })}
+            />
+          ))
         : null}
       {paused === null ? null : (
         <Text className="px-4 pb-3 text-sm font-t3-medium text-foreground">{paused}</Text>

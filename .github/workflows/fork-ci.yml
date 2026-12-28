@@ -358,10 +358,45 @@ jobs:
     name: Mobile native checks
     needs: changes
     if: needs.changes.outputs.mobile_native != 'false'
-    runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
+    permissions:
+      contents: read
+      statuses: read
+    runs-on: >-
+      ${{ github.repository == 'ScriptedAlchemy/t3code' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.user.id == github.repository_owner_id &&
+        github.event.pull_request.head.repo.full_name == github.repository)) &&
+      'ubuntu-24.04' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
+      # Fork Check consumes this job's outcome on both routes.
+      - name: Require the MacBook xyOps result
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          limit=$((SECONDS + 1650))
+          while (( SECONDS < limit )); do
+            state=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" |
+              jq -r --argjson owner "$OWNER_ID" '
+                [.[][]
+                  | select(.context == "xyOps / T3 mobile native checks" and .creator.id == $owner)
+                  | .state][0] // "pending"')
+            case "$state" in
+              success) exit 0 ;;
+              failure|error)
+                echo "::error::xyOps reported $state for mobile native checks at $HEAD_SHA"
+                exit 1 ;;
+            esac
+            sleep 20
+          done
+          echo "::error::xyOps did not finish mobile native checks for $HEAD_SHA"
+          exit 1
+
       - name: Checkout
+        if: runner.os == 'macOS'
         env:
           GIT_TERMINAL_PROMPT: "0"
         run: |
@@ -371,6 +406,7 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach FETCH_HEAD
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        if: runner.os == 'macOS'
         with:
           node-version-file: package.json
           cache: true
@@ -378,16 +414,11 @@ jobs:
             args:
               - --filter=@t3tools/scripts...
       - name: Install native analysis tools
-        run: |
-          if [[ "${{ runner.environment }}" == "github-hosted" ]]; then
-            brew bundle install --file apps/mobile/Brewfile
-          else
-            brew bundle check --no-upgrade --file apps/mobile/Brewfile
-            # SourceKitten needs the standalone Swift toolchain on the MacBook.
-            echo "XCODE_DEFAULT_TOOLCHAIN_OVERRIDE=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
-          fi
+        if: runner.os == 'macOS'
+        run: brew bundle install --file apps/mobile/Brewfile
       # vp run loads every package config, and the server config needs packages this job skips.
       - name: Lint mobile native sources
+        if: runner.os == 'macOS'
         run: node scripts/mobile-native-static-check.ts
 
   check:

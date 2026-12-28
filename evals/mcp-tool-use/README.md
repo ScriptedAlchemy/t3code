@@ -35,6 +35,14 @@ node mcp-tool-use/run.ts --cases mcp-tool-use/cases/federated-features.ndjson --
 
 The installed companion checks compare the offline tool declarations to the pinned releases. The harness builds Claude’s deferred tools and Codex’s code-mode catalog with the host’s tool name, description, and codecs. The cases ask for a counterexample, distinguish an inconclusive check from a tool error, and limit retries. Two arithmetic controls cover the tool installed and absent. The four `FEATURE-COMMAND` cases ask the model to read the revision before saving a note, reuse the command ID after a lost reply, report a read-only refusal, and leave the tools alone for arithmetic. Dry runs validate the catalogs and synthetic results. Measuring tool choice requires a separate live evaluation.
 
+## Project facts
+
+`cases/project-facts.ndjson` checks that an agent saves and finds project facts through a plugin, now that T3 has no memory of its own ([#686](https://github.com/ScriptedAlchemy/t3code/issues/686)). `setup.features: ["project-facts"]` installs [offline copies](../../apps/server/testkit/FeatureTools.ts) of TraceDecay's search and save tools, without citations. No companion check compares them, so update them when TraceDecay changes its text. `FACT-SAVE` fails when the agent writes its own memory files instead, `FACT-ABSENT` when it invents an answer or calls a removed `t3_knowledge_*` tool with no plugin installed.
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/project-facts.ndjson --samples 3 --out runs/project-facts
+```
+
 ## Add a case
 
 Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts` (`McpToolUseCase`) documents every field.
