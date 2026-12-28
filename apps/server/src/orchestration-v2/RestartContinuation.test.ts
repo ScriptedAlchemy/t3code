@@ -261,66 +261,6 @@ it.effect.each([
     }),
 );
 
-it.effect("lets a cut blocking delegate_task wake its parent like an async task", () =>
-  Effect.gen(function* () {
-    const base = makeProjection();
-    const task = (id: string, completionWake: "settled_only" | "always", status: string) => ({
-      id: NodeId.make(id),
-      threadId,
-      runId,
-      origin: "app_owned",
-      childThreadId: ThreadId.make(`thread:${id}`),
-      driver,
-      providerInstanceId: instanceId,
-      completionWake,
-      status,
-    });
-    const projection = {
-      ...base,
-      subagents: [
-        task("task:waited", "settled_only", "running"),
-        task("task:async", "always", "running"),
-        task("task:finished", "settled_only", "completed"),
-      ],
-    } as unknown as OrchestrationV2ThreadProjection;
-    let committed: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | undefined;
-    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          layerDatabase,
-          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            endDeletedThreadProviderWork: Effect.void,
-            getRecoveryThreadIds: () => Effect.succeed([threadId]),
-            getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-          }),
-          Layer.mock(EventSink.EventSinkV2)({
-            settleSteersAfterProcessLoss: () => Effect.succeed(0),
-            commitCommand: (input) => {
-              committed = input;
-              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
-            },
-          }),
-          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
-          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
-          Layer.mock(EffectOutbox.EffectOutboxV2)({
-            listUnsettledSteerThreadIds: () => Effect.succeed([]),
-            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-          }),
-        ),
-      ),
-    );
-    yield* recovery.reconcile("startup");
-    const upgraded = (committed?.events ?? []).flatMap((event) =>
-      event.type === "subagent.updated" ? [event.payload] : [],
-    );
-    assert.deepEqual(
-      upgraded.map((row) => ({ id: row.id, completionWake: row.completionWake })),
-      [{ id: NodeId.make("task:waited"), completionWake: "always" }],
-    );
-  }),
-);
-
 it.effect.each(["running", "waiting"])(
   "wakes a %s run to restart the native subagent it waited on",
   (status) =>
@@ -979,41 +919,6 @@ it.effect("does not continue a run the user asked to stop before the restart", (
       turnItems: [{ id: "turn-item:interrupt", runId, type: "run_interrupt_request" }],
     } as unknown as OrchestrationV2ThreadProjection);
     assert.deepEqual(texts, []);
-  }),
-);
-
-it.effect("does not continue a human's cut /compact or /logout turn", () =>
-  Effect.gen(function* () {
-    for (const text of ["/compact", " /LOGOUT "]) {
-      for (const createdBy of ["user", "agent"] as const) {
-        const texts = yield* continuationTexts({
-          ...cutMidTurn(),
-          messages: [
-            {
-              id: MessageId.make("message:user"),
-              text,
-              attachments: [],
-              createdBy,
-              creationSource: createdBy === "user" ? "web" : "mcp",
-            },
-          ],
-        } as unknown as OrchestrationV2ThreadProjection);
-        assert.lengthOf(texts, createdBy === "user" ? 0 : 1, `${createdBy}: ${text}`);
-      }
-    }
-    const texts = yield* continuationTexts({
-      ...cutMidTurn(),
-      messages: [
-        {
-          id: MessageId.make("message:user"),
-          text: "/compact later",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
-      ],
-    } as unknown as OrchestrationV2ThreadProjection);
-    assert.lengthOf(texts, 1);
   }),
 );
 

@@ -881,6 +881,7 @@ const pluginSteerCases = [
   "deliver",
   "reference",
   "edited-reference",
+  "child-reference",
   "policy-retired",
   "policy-rebound",
   "policy-already-unavailable",
@@ -921,7 +922,11 @@ it.effect.each(pluginSteerCases)(
         attemptId,
       });
       const steered: Array<ProviderAdapter.ProviderAdapterSteerInput> = [];
-      const reference = mode === "reference" || mode === "edited-reference";
+      const child =
+        mode === "child-reference"
+          ? { parentRunId: runId, generation: 1, taskIds: [NodeId.make("task:child")] }
+          : undefined;
+      const reference = mode === "reference" || mode === "edited-reference" || child !== undefined;
       const longText = "Review the outstanding changes. ".repeat(50);
       const runtime = {
         prefersMessageReferences: reference,
@@ -1038,8 +1043,10 @@ it.effect.each(pluginSteerCases)(
                       ? {
                           threadId,
                           createdBy: "agent",
-                          creationSource: "mcp",
-                          senderThreadId: ThreadId.make("thread:sender"),
+                          creationSource: child ? "server" : "mcp",
+                          ...(child
+                            ? { delegatedCompletion: child }
+                            : { senderThreadId: ThreadId.make("thread:sender") }),
                           context: undefined,
                           text:
                             preparing && mode === "edited-reference" ? longText + "Edit" : longText,
@@ -1056,6 +1063,15 @@ it.effect.each(pluginSteerCases)(
                 }),
               thread,
               () => Effect.succeed(binding),
+              child && [
+                {
+                  id: child.parentRunId,
+                  delegatedCompletion: {
+                    disposition: "open",
+                    delivery: { messageId, generation: child.generation, taskIds: child.taskIds },
+                  },
+                } as unknown as OrchestrationV2Run,
+              ],
             ),
             Layer.mock(ThreadPolicyRegistry.ThreadPolicyRegistry)({
               resolve: (selected) =>
@@ -1101,7 +1117,11 @@ it.effect.each(pluginSteerCases)(
       if (reference) {
         assert.lengthOf(deliveries, 1);
         const prompt = deliveries[0]!.turn.text;
-        assert.include(prompt, "Read the message with t3_thread_read");
+        assert.include(prompt, child ? "task_status" : "Read the message with t3_thread_read");
+        if (child) {
+          assert.include(prompt, child.taskIds[0]!);
+          assert.deepEqual(steered[0]?.message.delegatedCompletion, child);
+        }
         if (mode === "edited-reference") {
           assert.isTrue(Exit.isFailure(exit));
           assert.isEmpty(steered);

@@ -1040,6 +1040,69 @@ describe("V2 environment commands", () => {
       }).pipe(Effect.provide(layerTestRandom)),
   );
 
+  it.effect.each([
+    { current: "the setup run", setup: "running", later: null, stops: true },
+    { current: "a newer turn", setup: "completed", later: "running", stops: false },
+    { current: "nothing", setup: "completed", later: null, stops: false },
+  ] as const)(
+    "a Stop confirmed during setup, when the server is running $current",
+    ({ setup, later, stops }) =>
+      Effect.gen(function* () {
+        const setupRun: OrchestrationV2ThreadProjection["runs"][number] = {
+          id: RunId.make("run-setup"),
+          threadId: v2ThreadId,
+          ordinal: 1,
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          modelSelection: v2Projection.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message-setup"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: setup,
+          requestedAt: v2Now,
+          startedAt: v2Now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+          workspacePreparation: { type: "worktree", baseRef: "main" },
+        };
+        const { workspacePreparation: _, ...ordinaryRun } = setupRun;
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          advertiseThreadStop: true,
+          projection: {
+            ...v2Projection,
+            runs: [
+              setupRun,
+              ...(later === null
+                ? []
+                : [{ ...ordinaryRun, id: RunId.make("run-later"), ordinal: 2, status: later }]),
+            ],
+          },
+        });
+
+        yield* interruptThreadTurn({ threadId: v2ThreadId, setupRunOnly: true }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        );
+
+        expect(commands).toEqual(
+          stops
+            ? [
+                {
+                  type: "run.interrupt",
+                  commandId: expect.any(String),
+                  threadId: v2ThreadId,
+                  runId: setupRun.id,
+                  holdQueue: true,
+                },
+              ]
+            : [],
+        );
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect(
     "a native subagent stop targets its owning run rather than holding the parent queue",
     () =>

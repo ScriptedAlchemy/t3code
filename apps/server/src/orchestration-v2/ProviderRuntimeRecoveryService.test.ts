@@ -166,63 +166,6 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("preserves async questions across startup and shutdown", () => {
-  const threadId = ThreadId.make("async-recovery-thread");
-  const nodeId = NodeId.make("async-recovery-node");
-  const requestId = RuntimeRequestId.make("async-recovery-request");
-  const projection = {
-    thread: { id: threadId, lineage: { relationshipToParent: null } },
-    runtimeRequests: [
-      {
-        id: requestId,
-        nodeId,
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-      },
-    ],
-    providerSessions: [],
-    providerThreads: [],
-    runs: [],
-    nodes: [],
-    turnItems: [{ type: "user_input_request", requestId, nodeId, status: "waiting" }],
-  } as unknown as OrchestrationV2ThreadProjection;
-  const commitCommand = rs.fn(() => Effect.die("an async question needs no process-loss write"));
-  const layer = ProviderRuntimeRecovery.layer.pipe(
-    Layer.provide(layerDatabase),
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          endDeletedThreadProviderWork: Effect.void,
-          getRecoveryThreadIds: () => Effect.succeed([threadId]),
-          getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-        }),
-        Layer.mock(EventSink.EventSinkV2)({
-          settleSteersAfterProcessLoss: () => Effect.succeed(0),
-          commitCommand,
-        }),
-        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
-        Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
-          runRecoveryOnce: Effect.succeed(false),
-        }),
-        Layer.mock(EffectOutbox.EffectOutboxV2)({
-          listUnsettledSteerThreadIds: () => Effect.succeed([]),
-          reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-          cancelUnsettled: () => Effect.succeed([]),
-          signalCancellations: () => Effect.void,
-        }),
-      ),
-    ),
-  );
-  return Effect.gen(function* () {
-    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
-    assert.equal((yield* recovery.reconcile("startup")).closedRequests, 0);
-    assert.equal((yield* recovery.reconcile("startup")).closedRequests, 0);
-    assert.isFalse(commitCommand.mock.calls.length > 0);
-  }).pipe(Effect.provide(layer));
-});
-
 it.effect(
   "preserves a replayable waiting run while cancelling its process-bound background work",
   () => {

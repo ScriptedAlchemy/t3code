@@ -1,11 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { rs } from "@rstest/core";
 import { describe, expect, it } from "effect-rstest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DesktopBackendBootstrap } from "@t3tools/contracts/desktopBootstrap";
 import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
 import type { FeatureDependencyDefinition } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
+  CompanionLibc,
   selectCompanionVariant,
   verifyInstalledCompanionArtifact,
 } from "@t3tools/plugin-api/feature-installation";
@@ -577,6 +579,55 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect((yield* select()).platform).toBe(companionPlatform);
           foreign.release.operations.push(foreign.release.operations[0]);
           expect((yield* select().pipe(Effect.flip)).problem).toBe(problem);
+        }).pipe(Effect.scoped),
+      );
+
+      it.effect("selects a Linux build only when the process report identifies one libc", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          yield* writeCompanion(source, { hosted: true });
+          const manifest = JSON.parse(
+            yield* fs.readFileString(path.join(source, "federation-artifacts.json")),
+          );
+          const [variant] = manifest.variants;
+          manifest.variants = ["musl", "glibc"].map((libc) => ({
+            ...variant,
+            platform: "linux",
+            libc,
+          }));
+          const bytes = new TextEncoder().encode(JSON.stringify(manifest));
+
+          const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+          const getReport = rs.spyOn(process.report, "getReport");
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              Object.defineProperty(process, "platform", platform);
+              getReport.mockRestore();
+            }),
+          );
+          const select = (report: object) =>
+            Effect.suspend(() => {
+              getReport.mockReturnValue(report);
+              Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+              const libc = CompanionLibc.defaultValue();
+              Object.defineProperty(process, "platform", platform);
+              return selectCompanionVariant(bytes).pipe(
+                Effect.provideService(CompanionLibc, libc),
+                Effect.provideService(HostProcess.Platform, "linux"),
+                Effect.provideService(HostProcess.Architecture, "arm64"),
+              );
+            });
+          const header = { glibcVersionRuntime: "2.39" };
+          const sharedObjects = ["/lib/ld-musl-aarch64.so.1"];
+          expect(yield* select({ header })).toMatchObject({ libc: "glibc" });
+          expect(yield* select({ sharedObjects })).toMatchObject({ libc: "musl" });
+          for (const unknown of [{}, { header, sharedObjects }]) {
+            expect((yield* select(unknown).pipe(Effect.flip)).message).toBe(
+              "Cannot tell whether this Linux host uses glibc or musl.",
+            );
+          }
         }).pipe(Effect.scoped),
       );
 

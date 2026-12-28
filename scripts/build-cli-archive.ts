@@ -22,6 +22,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  CompanionLibc,
   FEATURE_COMPANION_MANIFEST,
   readPinnedCompanionVariant,
   verifyCompanionArtifact,
@@ -376,7 +377,7 @@ const stageFeatureCompanion = Effect.fn("stageFeatureCompanion")(function* (
   const variant = yield* readPinnedCompanionVariant(manifestBytes, manifestSha256).pipe(
     Effect.provideService(HostProcess.Platform, nodePlatform[target.platform]),
     Effect.provideService(HostProcess.Architecture, target.arch),
-    Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+    Effect.provideService(CompanionLibc, "glibc"),
   );
   const relative = path.join("plugin-artifacts", "installed", variant.inventorySha256);
   const artifact = yield* verifyCompanionDistribution(path.join(source, relative), variant);

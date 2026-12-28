@@ -24,6 +24,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
+  type OrchestrationV2Run,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
@@ -261,6 +262,8 @@ export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
+  /** Stop the thread's current run only if workspace setup prepared it; a newer turn keeps going. */
+  readonly setupRunOnly?: true;
 }
 
 export interface RespondToThreadApprovalInput extends ThreadCommandInput {
@@ -1067,6 +1070,12 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   );
 });
 
+const isStoppableRun = (run: Pick<OrchestrationV2Run, "status">) =>
+  run.status === "preparing" ||
+  run.status === "starting" ||
+  run.status === "running" ||
+  run.status === "waiting";
+
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (
   input: InterruptThreadTurnInput,
 ) {
@@ -1104,6 +1113,13 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
   // A run named by the caller belongs to the parent, not the rerouted child.
   let runId =
     threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
+  if (input.setupRunOnly) {
+    // Setup starts after its run is recorded, so the server knows the run even if this client doesn't.
+    const { runs } = yield* getProjection(threadId, { fields: ["runs"] });
+    const current = runs.findLast(isStoppableRun);
+    if (current?.workspacePreparation === undefined) return { sequence: 0 };
+    runId = current.id;
+  }
   if (runId === undefined) {
     const config = yield* getInitialServerConfig();
     if (config.environment.capabilities.threadStop === true) {
@@ -1119,13 +1135,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     const projection = yield* getProjection(threadId, {
       fields: ["runs", "providerThreads", "turnItems"],
     });
-    runId = projection.runs.findLast(
-      (run) =>
-        run.status === "preparing" ||
-        run.status === "starting" ||
-        run.status === "running" ||
-        run.status === "waiting",
-    )?.id;
+    runId = projection.runs.findLast(isStoppableRun)?.id;
     if (runId === undefined) {
       const latestRun = projection.runs.at(-1);
       if (

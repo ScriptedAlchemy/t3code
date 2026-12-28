@@ -1,5 +1,6 @@
 import type { PluginRegistryPreview, PluginRegistryStatus } from "@t3tools/contracts/pluginCatalog";
 import {
+  CompanionLibc,
   FEATURE_COMPANION_MANIFEST,
   isCompanionArchive,
   readPinnedCompanionVariant,
@@ -109,7 +110,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | Digest.Digest>();
-  const linuxLibc = yield* HostProcess.LinuxLibc;
+  const companionLibc = yield* CompanionLibc;
   const file = pluginRegistriesFile(path, stateDir);
   const officialUrl = yield* normalizeUrl(
     environment.T3CODE_PLUGIN_REGISTRY_URL?.trim() || buildRegistryUrl,
@@ -246,7 +247,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
             sha256: manifestSha256,
           } satisfies PluginRegistryEntry;
         }).pipe(
-          Effect.provideService(HostProcess.LinuxLibc, linuxLibc),
+          Effect.provideService(CompanionLibc, companionLibc),
           Effect.provideService(HostProcess.Platform, platform),
           Effect.provideService(HostProcess.Architecture, architecture),
           Effect.mapError((cause) =>
