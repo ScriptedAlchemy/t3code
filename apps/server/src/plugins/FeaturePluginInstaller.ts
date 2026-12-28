@@ -1,4 +1,5 @@
 import {
+  CompanionLibc,
   FEATURE_COMPANION_MANIFEST,
   FeatureSha256,
   acquireCompanionArtifact,
@@ -369,7 +370,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     Context.add(Digest.Digest, digest),
     Context.add(HostProcess.Platform, platform),
     Context.add(HostProcess.Architecture, architecture),
-    Context.add(HostProcess.LinuxLibc, yield* HostProcess.LinuxLibc),
+    Context.add(CompanionLibc, yield* CompanionLibc),
     Context.add(NodeApiVersion, yield* NodeApiVersion),
   );
   const { activate, deactivate, discard, exclusive, stageDistribution } =

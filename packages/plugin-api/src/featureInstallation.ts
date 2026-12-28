@@ -2,6 +2,7 @@ import * as NodeZlib from "node:zlib";
 
 import { LocalProviderInstallPointer } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { detectLinuxLibc } from "@t3tools/shared/linuxLibc";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -96,6 +97,12 @@ export const NodeApiVersion = Context.Reference<number>(
   { defaultValue: () => Number(process.versions.napi) },
 );
 
+/** Undefined when unknown. HostProcess.LinuxLibc reports musl then, which could select the wrong native files. */
+export const CompanionLibc = Context.Reference<"glibc" | "musl" | undefined>(
+  "@t3tools/plugin-api/featureInstallation/CompanionLibc",
+  { defaultValue: detectLinuxLibc },
+);
+
 const invalid = (problem: string) => (cause: unknown) =>
   new ProviderInstallationError({ problem, cause });
 
@@ -114,16 +121,19 @@ export const verifyCompanionPin = Effect.fn("FeatureInstallation.verifyPin")(fun
 const decodePlatform = Schema.decodeUnknownEffect(Platform);
 const decodeArchitecture = Schema.decodeUnknownEffect(Architecture);
 export const companionHostTarget = Effect.gen(function* () {
-  const platform = yield* decodePlatform(yield* HostProcess.Platform);
-  const architecture = yield* decodeArchitecture(yield* HostProcess.Architecture);
-  const libc =
-    platform === "linux"
-      ? (yield* HostProcess.LinuxLibc) === "gnu"
-        ? "glibc"
-        : "musl"
-      : undefined;
-  return { platform, architecture, libc } as const;
-}).pipe(Effect.mapError(invalid("Unsupported companion host platform or architecture.")));
+  const { platform, architecture } = yield* Effect.all({
+    platform: Effect.flatMap(HostProcess.Platform, decodePlatform),
+    architecture: Effect.flatMap(HostProcess.Architecture, decodeArchitecture),
+  }).pipe(Effect.mapError(invalid("Unsupported companion host platform or architecture.")));
+  if (platform !== "linux") return { platform, architecture, libc: undefined };
+  const libc = yield* CompanionLibc;
+  if (libc === undefined) {
+    return yield* new ProviderInstallationError({
+      problem: "Cannot tell whether this Linux host uses glibc or musl.",
+    });
+  }
+  return { platform, architecture, libc };
+});
 
 export const decodeCompanionManifest = Effect.fn("FeatureInstallation.decodeManifest")(function* (
   bytes: Uint8Array,

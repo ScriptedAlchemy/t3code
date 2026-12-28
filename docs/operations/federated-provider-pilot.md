@@ -1071,6 +1071,8 @@ Linux SDK package and archive names include the build machine's libc, for exampl
 
 Before importing native tools, read `feature-sdk.json` and call `featureSdkTargetProblem(descriptor, currentFeatureSdkTarget(process))` from the extracted SDK's `feature-sdk-target.mjs`. Stop if it returns a diagnostic. A matching build machine returns `undefined`. Reject older Linux descriptors without libc and hosts that cannot identify their libc. The [isolated consumer](../../scripts/fixtures/feature-sdk-consumer/build.mjs) shows the import order.
 
+The host uses the same libc check when it selects a companion build. It refuses to install or load a companion on a Linux host it cannot identify.
+
 ## Environment operations and host-drawn screens
 
 An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope, and can read the environment's own part of the declared `projectStorage` collections. It has no evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, and linked environments and delegated reads cannot, so return only what any of this environment's clients may see. An operation only reads. Make changes with a command.
