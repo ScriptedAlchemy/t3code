@@ -161,35 +161,33 @@ export function makeCopilotProjection(options: {
     { readonly lane: CopilotLane; readonly tool: ActiveTool }
   >();
 
-  const emitNode = (
+  const makeNode = (
     lane: CopilotLane,
     input: Pick<OrchestrationV2ExecutionNode, "id" | "kind" | "status" | "startedAt"> & {
       readonly nativeItemId: string;
       readonly completedAt: DateTime.Utc | null;
       readonly runtimeRequestId?: OrchestrationV2ExecutionNode["runtimeRequestId"];
     },
-  ) =>
-    emit({
-      type: "node.updated",
-      driver: COPILOT_PROVIDER,
-      node: {
-        id: input.id,
-        threadId: lane.threadId,
-        runId: lane.runId,
-        parentNodeId: lane.rootNodeId,
-        rootNodeId: lane.rootNodeId,
-        kind: input.kind,
-        status: input.status,
-        countsForRun: false,
-        providerThreadId: lane.providerThreadId,
-        providerTurnId: lane.providerTurnId,
-        nativeItemRef: nativeRef(input.nativeItemId),
-        runtimeRequestId: input.runtimeRequestId ?? null,
-        checkpointScopeId: null,
-        startedAt: input.startedAt,
-        completedAt: input.completedAt,
-      },
-    });
+  ): OrchestrationV2ExecutionNode => ({
+    id: input.id,
+    threadId: lane.threadId,
+    runId: lane.runId,
+    parentNodeId: lane.rootNodeId,
+    rootNodeId: lane.rootNodeId,
+    kind: input.kind,
+    status: input.status,
+    countsForRun: false,
+    providerThreadId: lane.providerThreadId,
+    providerTurnId: lane.providerTurnId,
+    nativeItemRef: nativeRef(input.nativeItemId),
+    runtimeRequestId: input.runtimeRequestId ?? null,
+    checkpointScopeId: null,
+    startedAt: input.startedAt,
+    completedAt: input.completedAt,
+  });
+
+  const emitNode = (...args: Parameters<typeof makeNode>) =>
+    emit({ type: "node.updated", driver: COPILOT_PROVIDER, node: makeNode(...args) });
 
   const emitItem = (turnItem: OrchestrationV2TurnItem) =>
     emit({ type: "turn_item.updated", driver: COPILOT_PROVIDER, turnItem });
@@ -828,6 +826,7 @@ export function makeCopilotProjection(options: {
     settleBackgroundCommand,
     settleLane,
     emitNode,
+    makeNode,
     emitItem,
     emitNotice,
     emitCompaction,

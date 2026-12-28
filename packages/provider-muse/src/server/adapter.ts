@@ -974,7 +974,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           driver: MUSE_PROVIDER,
           threadId: input.threadId,
           runtimeRequest: entry.request,
+          // Sent as one event so an answer already stored but not yet delivered keeps all three.
+          ...(status === "cancelled"
+            ? { cancelled: { node: entry.node, turnItem: entry.item } }
+            : {}),
         });
+        if (status === "cancelled") return;
         yield* emit({ type: "node.updated", driver: MUSE_PROVIDER, node: entry.node });
         yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem: entry.item });
       });

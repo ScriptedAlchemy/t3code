@@ -794,14 +794,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const { lane, runtimeRequest, turnItem } = pending;
         pendingRequests.delete(runtimeRequest.id);
         const now = yield* DateTime.now;
-        yield* emit({
-          type: "runtime_request.updated",
-          driver: COPILOT_PROVIDER,
-          threadId: lane.threadId,
-          runtimeRequest: { ...runtimeRequest, status, resolvedAt: now },
-        });
         const settled = status === "resolved" ? ("completed" as const) : ("cancelled" as const);
-        yield* projection.emitNode(lane, {
+        const node = projection.makeNode(lane, {
           id: runtimeRequest.nodeId,
           nativeItemId: pending.request.nativeRequestId,
           kind: turnItem.type === "user_input_request" ? "user_input_request" : "approval_request",
@@ -810,12 +804,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           completedAt: now,
           runtimeRequestId: runtimeRequest.id,
         });
-        yield* projection.emitItem({
-          ...turnItem,
-          status: settled,
-          completedAt: now,
-          updatedAt: now,
+        const item = { ...turnItem, status: settled, completedAt: now, updatedAt: now };
+        yield* emit({
+          type: "runtime_request.updated",
+          driver: COPILOT_PROVIDER,
+          threadId: lane.threadId,
+          runtimeRequest: { ...runtimeRequest, status, resolvedAt: now },
+          // Sent as one event so an answer already stored but not yet delivered keeps all three.
+          ...(status === "cancelled" ? { cancelled: { node, turnItem: item } } : {}),
         });
+        if (status === "cancelled") return;
+        yield* emit({ type: "node.updated", driver: COPILOT_PROVIDER, node });
+        yield* projection.emitItem(item);
       });
 
       const cancelRequests = Effect.fnUntraced(function* (
