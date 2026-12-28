@@ -3781,6 +3781,7 @@ function OpenCommandPaletteDialog(props: {
           highlightsFirstRow={autoHighlightsFirstRow}
           pendingItemValue={pendingBrowseItemValue}
           isActionsOnly={isActionsOnly}
+          emptyStateHints={isThreadSearchPending ? [] : pluginItems.emptyMessages}
           keybindings={keybindings}
           onExecuteItem={executeItem}
           onHoverItem={(value) => {

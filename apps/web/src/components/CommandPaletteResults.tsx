@@ -39,6 +39,8 @@ type PaletteHighlight = ReturnType<typeof createPaletteHighlight>;
 
 interface CommandPaletteResultsProps {
   emptyStateMessage?: string;
+  /** Plugin guidance under the empty message. */
+  emptyStateHints?: ReadonlyArray<string>;
   groups: ReadonlyArray<CommandPaletteGroup>;
   highlightedItemValue?: string | null;
   isActionsOnly: boolean;
@@ -47,7 +49,12 @@ interface CommandPaletteResultsProps {
   pendingItemValue?: string | null;
 }
 
-function CommandPaletteEmptyState(props: { emptyStateMessage?: string; isActionsOnly: boolean }) {
+function CommandPaletteEmptyState(
+  props: Pick<
+    CommandPaletteResultsProps,
+    "emptyStateMessage" | "emptyStateHints" | "isActionsOnly"
+  >,
+) {
   return (
     <div className="py-10 text-center text-sm text-muted-foreground">
       {props.emptyStateMessage ??
@@ -56,6 +63,11 @@ function CommandPaletteEmptyState(props: { emptyStateMessage?: string; isActions
         ) : (
           <T>No matching commands, projects, or threads.</T>
         ))}
+      {[...new Set(props.emptyStateHints)].map((hint) => (
+        <p key={hint} className="mt-1 px-4 break-words" dir={textDirection(hint)}>
+          {hint}
+        </p>
+      ))}
     </div>
   );
 }
