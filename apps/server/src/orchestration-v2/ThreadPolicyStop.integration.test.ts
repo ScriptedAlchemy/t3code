@@ -849,6 +849,34 @@ it.effect("Stop reports nothing for work that ended before its cleanup ran", () 
   ),
 );
 
+it.effect("Stop reports nothing for a child that ends before its interrupt times out", () =>
+  scenario(
+    Effect.gen(function* () {
+      const reached = yield* Deferred.make<void>();
+      const { beginRunning, launch, provider } = yield* setup({
+        supportsExact: false,
+        onGeneric: ({ providerThread }) =>
+          providerThread.appThreadId === ThreadId.make("policy-stop")
+            ? Effect.void
+            : Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* launch(
+        Effect.gen(function* () {
+          const { child, childRun, parent } = yield* beginRunning;
+          yield* stop(parent);
+          const draining = yield* Effect.forkChild(drain);
+          yield* Deferred.await(reached);
+          yield* provider.finish(childRun, "interrupted");
+          yield* awaitEnded(child, childRun);
+          yield* TestClock.adjust(ProviderSessionManager.PROVIDER_INTERRUPT_TIMEOUT_MS);
+          yield* Fiber.join(draining);
+          assert.deepEqual(yield* reported(parent, child), { parent: [], unanswered: false });
+        }),
+      );
+    }),
+  ),
+);
+
 it.effect("a background notice that arrives before the interrupt does not start the child", () =>
   scenario(
     Effect.gen(function* () {
