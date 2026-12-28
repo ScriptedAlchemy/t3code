@@ -72,6 +72,11 @@ export type PluginScreenParameters = typeof PluginScreenParameters.Type;
 export const PluginScreenRequest = Schema.Struct({
   screenId: LocalId,
   parameters: PluginScreenParameters,
+  /**
+   * The client follows `PluginScreenView.continues`. Without it, the plugin must answer in full and
+   * link to the rest, since an older client or server drops `continues`.
+   */
+  canContinue: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PluginScreenRequest = typeof PluginScreenRequest.Type;
 
@@ -160,6 +165,11 @@ export const PluginScreenView = Schema.Struct({
       ),
     }),
   ).check(Schema.isMaxLength(32)),
+  /**
+   * There is more to read. The client shows this view and reads the same screen again with these
+   * parameters, until an answer has none or the user stops it. Only for a request with `canContinue`.
+   */
+  continues: Schema.optionalKey(PluginScreenParameters),
 }).check(
   Schema.makeFilter(
     ({ sections }) => {

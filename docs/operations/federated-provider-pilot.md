@@ -1104,6 +1104,8 @@ screens: [
 
 A `link` opens another screen with its parameters. A `submit` reads the same screen again with every input's value, under its own parameters. Parameters come from the client, so check them. Fail with `{ message }` to tell the user why a screen cannot open. A view must fit the 64 KB operation limit, so page long text, as [the example](../../examples/plugin-thread-context/src/archiveServer.ts) does. [Screen contract](../../packages/contracts/src/pluginScreens.ts)
 
+A read that scans for a long time can answer in steps. When the request has `canContinue: true`, return what you have with `continues`, the parameters of the next step. T3 shows the view, reads the same screen again with those parameters and offers **Stop**, then **Resume**. Carry every total in the parameters, so a resumed read counts nothing twice. After 100 steps T3 waits for **Resume**. Without `canContinue`, answer in full and link to the rest, since an older client or server drops `continues`.
+
 ### Change something for the whole environment
 
 A command declared with `scope: "environment"` runs without a project or a thread. `implementFeatureEnvironmentCommand` returns `{ result, writes }`, and T3 commits the writes with the command's receipt or not at all. They go to the environment's own part of the plugin's collections, which no project reads and deleting a project never clears. The command has no domain state, and cannot queue jobs, post notices or erase receipts, so return an ID or a status and never the saved text.
