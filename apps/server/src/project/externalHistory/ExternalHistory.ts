@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -453,15 +454,27 @@ const make = Effect.gen(function* () {
     };
   });
   const query = Effect.fn("ExternalHistory.query")(function* (input: ExternalHistoryRequest) {
-    const response = yield* answer(input);
-    if (response.operation === "sources" && !response.enabled) return response;
+    if (input.operation === "sources") return yield* answer(input);
+    const changes = yield* settings.subscribeChanges;
+    const turnedOff = changes.pipe(
+      Stream.filter((next) => !next.externalHistory.enabled),
+      Stream.runHead,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: () => Effect.fail(new ExternalHistoryError({ reason: "disabled" })),
+        }),
+      ),
+    );
+    // Turning the permission off also stops what is being read.
+    const response = yield* Effect.raceFirst(answer(input), turnedOff);
     // Reading takes a while, and the user can turn the permission off in the meantime.
     const { externalHistory } = yield* settings.getSettings.pipe(
       Effect.mapError((cause) => new ExternalHistoryError({ reason: "unavailable", cause })),
     );
     if (!externalHistory.enabled) return yield* new ExternalHistoryError({ reason: "disabled" });
     return response;
-  });
+  }, Effect.scoped);
   features.bindHistory?.((input) =>
     query(input).pipe(
       Effect.map((response) =>

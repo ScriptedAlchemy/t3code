@@ -9,7 +9,9 @@ import {
 import {
   pluginHostSurface,
   pluginScreenAccessKey,
-  pluginScreenKeepsAnswer,
+  type PluginScreenAnswer,
+  pluginScreenBesideError,
+  pluginScreenReading,
   type PluginScreen,
   type PluginScreenChange,
   type PluginScreenOutcome,
@@ -197,33 +199,39 @@ function ScreenPanel({
   const gt = useGT();
   const m = useMessages();
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
+  const [stopped, setStopped] = useState(false);
+  // Leaving the query ends its read.
   const query = useEnvironmentQuery(
-    pluginScreenView({
-      environmentId,
-      input: {
-        screen: {
-          localId: screen.localId,
-          operationId: screen.operationId,
-          scope: screen.scope,
-          source: screen.source,
-        },
-        projectId: screen.scope === "project" ? projectId : null,
-        parameters,
-      },
-    }),
+    stopped
+      ? null
+      : pluginScreenView({
+          environmentId,
+          input: {
+            screen: {
+              localId: screen.localId,
+              operationId: screen.operationId,
+              scope: screen.scope,
+              source: screen.source,
+            },
+            projectId: screen.scope === "project" ? projectId : null,
+            parameters,
+          },
+        }),
   );
   // The last answer stays up while the next one loads.
-  const [answer, setAnswer] = useState<PluginScreenView | null>(null);
-  if (query.data && query.data !== answer) {
-    setAnswer(query.data);
-    setInputs({});
+  const [answer, setAnswer] = useState<PluginScreenAnswer | null>(null);
+  if (query.data && query.data !== answer?.view) {
+    setAnswer({ view: query.data, parameters });
+    // While it reads on, the user can already type the next search.
+    if (answer?.view.continues === undefined) setInputs({});
   }
   const change = (id: string, value: string | boolean) =>
     setInputs((current) => ({ ...current, [id]: value }));
   const submit = (shown: PluginScreenView, fixed: PluginScreenParameters | undefined) => {
     const next = submittedScreenParameters(shown, inputs, fixed);
-    if (JSON.stringify(next) === JSON.stringify(parameters)) query.refresh();
-    else onParameters(next);
+    if (JSON.stringify(next) !== JSON.stringify(parameters)) onParameters(next);
+    else if (!stopped) query.refresh();
+    setStopped(false);
   };
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(environmentId));
   const runChange = useAtomCommand(pluginScreenChange, { reportFailure: false });
@@ -267,7 +275,15 @@ function ScreenPanel({
   const confirm = asking?.change.command.confirm;
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
   const problem = outcome?.status === "done" && outcome.close ? null : query.error;
-  const view = problem && !pluginScreenKeepsAnswer(screen) ? null : answer;
+  const last = answer?.view ?? null;
+  const view = problem && last ? pluginScreenBesideError(screen, last) : last;
+  const reading = pluginScreenReading(screen, {
+    parameters,
+    answer,
+    pending: query.isPending,
+    stopped,
+    failed: query.error !== null,
+  });
   const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
   return (
     <>
@@ -316,7 +332,7 @@ function ScreenPanel({
             </p>
           ) : null}
           {view === null ? (
-            problem ? null : (
+            problem || stopped ? null : (
               <Spinner />
             )
           ) : (
@@ -339,7 +355,8 @@ function ScreenPanel({
                       key={position}
                       item={item}
                       value={"id" in item ? (inputs[item.id] ?? item.value) : undefined}
-                      pending={query.isPending}
+                      // While it reads on, another search can take over.
+                      pending={query.isPending && view.continues === undefined}
                       onChange={change}
                       onLink={onLink}
                       onSubmit={(fixed) => submit(view, fixed)}
@@ -358,6 +375,18 @@ function ScreenPanel({
               );
             })
           )}
+          {reading ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                if (reading.action === "resume") onParameters(reading.from);
+                setStopped(reading.action === "stop");
+              }}
+            >
+              {reading.action === "stop" ? gt`Stop` : gt`Resume`}
+            </Button>
+          ) : null}
           {view && !canChange && pluginScreenHasCommands(view) ? (
             <p className="text-xs text-muted-foreground">
               <T>This connection can't make changes with this plugin.</T>
