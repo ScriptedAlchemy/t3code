@@ -466,6 +466,7 @@ async function install(name, version, entry) {
     console.log(
       JSON.stringify({
         nodePath: process.execPath,
+        hostPlatform: process.platform,
         platforms,
         tools: versions(),
         hubPort: hub.port,

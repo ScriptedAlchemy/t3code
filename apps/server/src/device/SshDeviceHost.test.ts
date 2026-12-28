@@ -359,12 +359,14 @@ it.effect("does not go ready on a forward whose ssh exited after confirming it",
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("lists Android devices without probing the host again once it reports Android", () =>
+it.effect("probes the host while listing only until it reports the platforms it can support", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
     const modes: string[] = [];
     let androidInstalled = false;
+    let xcodeInstalled = false;
+    let hostPlatform = "linux";
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
@@ -386,13 +388,22 @@ it.effect("lists Android devices without probing the host again once it reports 
           modes.push(mode);
           output =
             mode === ""
-              ? "Pixel_8\n"
+              ? command.args.join(" ").includes("simctl")
+                ? JSON.stringify({
+                    devices: {
+                      "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
+                        { udid: "sim-1", name: "iPhone 17", state: "Shutdown", isAvailable: true },
+                      ],
+                    },
+                  })
+                : "Pixel_8\n"
               : JSON.stringify({
                   nodePath: "/node",
                   platforms: [
-                    { platform: "ios", available: false },
+                    { platform: "ios", available: xcodeInstalled },
                     { platform: "android", available: androidInstalled },
                   ],
+                  hostPlatform,
                   hubPort: 1234,
                   hubToken: "hub-token",
                   helpers: { serveSimAxSettings: null, serveSimCli: null },
@@ -474,6 +485,31 @@ it.effect("lists Android devices without probing the host again once it reports 
     expect(modes.splice(0)).toEqual(["probe"]);
     expect(yield* androidNames).toEqual(["Pixel_8"]);
     expect(modes.splice(0)).toEqual([""]);
+    yield* host.stop;
+
+    // Unlike the Linux host above, a Mac can gain Xcode while connected.
+    hostPlatform = "darwin";
+    androidInstalled = false;
+    const mac = yield* host.ensureReady(() => Effect.void);
+    const names = mac.devices.list.pipe(
+      Effect.map((list) => list.devices.map((device) => device.name)),
+    );
+    modes.splice(0);
+    // One probe answers for both missing platforms.
+    expect(yield* names).toEqual([]);
+    expect(modes.splice(0)).toEqual(["probe"]);
+
+    androidInstalled = true;
+    yield* host.inspect;
+    modes.splice(0);
+    expect(yield* names).toEqual(["Pixel_8"]);
+    expect(modes.splice(0)).toEqual(["probe", ""]);
+
+    xcodeInstalled = true;
+    expect(yield* names).toEqual(["iPhone 17", "Pixel_8"]);
+    expect(modes.splice(0)).toEqual(["probe", "", ""]);
+    expect(yield* names).toEqual(["iPhone 17", "Pixel_8"]);
+    expect(modes.splice(0)).toEqual(["", ""]);
     yield* host.stop;
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

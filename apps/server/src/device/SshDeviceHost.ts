@@ -88,6 +88,7 @@ const Probe = Schema.Struct({
 });
 const Started = Schema.Struct({
   ...Probe.fields,
+  hostPlatform: Schema.optionalKey(Schema.String),
   hubPort: Schema.Int,
   hubToken: Schema.String,
   daemonPort: Schema.optionalKey(Schema.Int),
@@ -482,6 +483,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         cause: new Error(stderr || "SSH exited and released its forwarded ports."),
       });
     const hubOrigin = `http://127.0.0.1:${hubPort}`;
+    let androidJustProbed = false;
     const next = {
       nodePath: remote.nodePath,
       // The forward and the remote hub both require the hub's token.
@@ -492,17 +494,23 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         token: remote.hubToken,
         http,
         run,
-        // Retry Android SDK discovery; iOS support is fixed by the connected host's platform.
+        // An Android SDK can appear on any host while connected, but Xcode only on a Mac.
         platformAvailable: (platform) =>
-          Effect.suspend(() =>
-            summary.platforms.some((p) => p.platform === platform && p.available)
-              ? Effect.succeed(true)
-              : platform === "ios"
-                ? Effect.succeed(false)
-                : platformAvailability(platform).pipe(
-                    Effect.map((availability) => availability.available),
-                  ),
-          ),
+          Effect.suspend(() => {
+            // Listing asks for Android first, and that probe also refreshed iOS.
+            const iosFresh = androidJustProbed;
+            androidJustProbed = false;
+            if (summary.platforms.some((p) => p.platform === platform && p.available))
+              return Effect.succeed(true);
+            if (platform === "ios" && (iosFresh || remote.hostPlatform !== "darwin"))
+              return Effect.succeed(false);
+            return platformAvailability(platform).pipe(
+              Effect.map((availability) => {
+                androidJustProbed = platform === "android";
+                return availability.available;
+              }),
+            );
+          }),
       }),
       ...(remote.daemonPort !== undefined &&
       remote.token !== undefined &&
