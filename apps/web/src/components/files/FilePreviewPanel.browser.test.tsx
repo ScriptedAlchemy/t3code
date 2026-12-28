@@ -320,8 +320,9 @@ function deepActiveElement() {
   return active;
 }
 
-// The editor moves its caret after the click or key returns, and keys sent before that are lost.
-async function waitForCaret(root: ShadowRoot, line: number) {
+/** Keys sent before the editor has moved its caret to the clicked line are lost. */
+async function placeCaret(root: ShadowRoot, line: number) {
+  await asLocator(root.querySelector<HTMLElement>(`[data-line="${line}"]`)!).click();
   await rs.waitFor(() => {
     expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
     const caret = root.querySelector("[data-caret]")!.getBoundingClientRect();
@@ -332,22 +333,19 @@ async function waitForCaret(root: ShadowRoot, line: number) {
   });
 }
 
-async function placeCaret(root: ShadowRoot, line: number) {
-  await asLocator(root.querySelector<HTMLElement>(`[data-line="${line}"]`)!).click();
-  await waitForCaret(root, line);
-}
-
-async function selectSourceLines(root: ShadowRoot, from: number, keys: string) {
-  await placeCaret(root, from);
-  // Anchor the selection at the start of the file regardless of the click column.
-  await pressKeys(
-    isMacPlatform(navigator.platform) ? "{Meta>}{ArrowUp}{/Meta}" : "{Control>}{Home}{/Control}",
-  );
-  await waitForCaret(root, 1);
-  await pressKeys(`{Shift>}${keys}`);
-  // The toolbar reads the selection when Shift is released.
-  await rs.waitFor(() => expect(root.querySelector("[data-selection-range]")).not.toBeNull());
-  await pressKeys("{/Shift}");
+/**
+ * Selects from the start of the file. Clicking there avoids a Home key: the editor applies the
+ * browser's late `selectionchange` for it over a selection that keys make in the same frame.
+ */
+async function selectSourceLines(root: ShadowRoot, keys: string) {
+  await asLocator(root.querySelector<HTMLElement>('[data-line="1"]')!).click({
+    position: { x: 12, y: 8 },
+  });
+  await rs.waitFor(() => {
+    expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+    expect(root.querySelector("[data-caret]")).not.toBeNull();
+  });
+  await pressKeys(`{Shift>}${keys}{/Shift}`);
 }
 
 describe("source file focus", () => {
@@ -1443,7 +1441,7 @@ describe("source file highlight quoting", () => {
         return shadowRoot!;
       });
     const root = await findRoot();
-    await selectSourceLines(root, 1, "{ArrowDown}{ArrowDown}{ArrowRight}");
+    await selectSourceLines(root, "{ArrowDown}{ArrowDown}{ArrowRight}");
     const quoteButton = await rs.waitFor(() => {
       const toolbar = document.querySelector("[data-file-selection-toolbar]");
       expect(toolbar).not.toBeNull();
@@ -1476,8 +1474,7 @@ describe("source file highlight quoting", () => {
     });
 
     // Highlight again and click Comment -> inline form exposes zero-note Quote action.
-    // Start elsewhere so a fast second click cannot select a word as a double click.
-    await selectSourceLines(await findRoot(), 2, "{ArrowDown}{ArrowRight}");
+    await selectSourceLines(await findRoot(), "{ArrowDown}{ArrowRight}");
     const commentButton = await rs.waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>(
         '[data-file-selection-toolbar] button[aria-label="Comment on selection"]',
@@ -1779,7 +1776,7 @@ describe("source file highlight quoting", () => {
       expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
       return shadowRoot!;
     });
-    await selectSourceLines(root, 1, "{ArrowDown}{ArrowRight}");
+    await selectSourceLines(root, "{ArrowDown}{ArrowRight}");
     await rs.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );
@@ -1789,8 +1786,7 @@ describe("source file highlight quoting", () => {
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
 
-    // Start elsewhere so a fast second click cannot select a word as a double click.
-    await selectSourceLines(root, 2, "{ArrowDown}{ArrowRight}");
+    await selectSourceLines(root, "{ArrowDown}{ArrowRight}");
     await rs.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );
