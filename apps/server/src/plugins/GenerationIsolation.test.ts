@@ -2,6 +2,7 @@ import { assert, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  FeatureGeneration,
   FeatureGenerationError,
   type FeatureGenerationPolicy,
 } from "@t3tools/plugin-api/feature-generation";
@@ -1445,6 +1446,46 @@ const taskFor = (taskId: string, sourcesCurrent?: Effect.Effect<boolean>) =>
     ),
   );
 const answers = () => Response.json({ choices: [{ message: { content: '{"answer":"ok"}' } }] });
+
+it.effect.each(["native", "configured"] as const)(
+  "%s admits and sends only once when a plugin retries a paid task",
+  (route) => {
+    const events: string[] = [];
+    const run = Effect.gen(function* () {
+      const service = yield* FeatureGeneration;
+      const [modelSelection] = yield* service.provider!.models;
+      assert.isDefined(modelSelection);
+      return yield* service.withDispatchAdmission(
+        Effect.sync(() => void events.push("reserved")),
+        route === "configured"
+          ? service.generate(request)
+          : service.provider!.generate({ ...providerRequest, modelSelection }),
+      );
+    });
+    return Effect.gen(function* () {
+      const { generation } = yield* bindTransport();
+      const attempt = run.pipe(Effect.provideService(FeatureGeneration, generation));
+      assert.deepEqual(yield* attempt, { answer: "ok" });
+      assert.strictEqual((yield* Effect.flip(attempt)).code, "dispatch-already-claimed");
+      assert.deepEqual(events, ["reserved", route]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          native: ({ beforeDispatch }) =>
+            beforeDispatch.pipe(
+              Effect.andThen(Effect.sync(() => void events.push("native"))),
+              Effect.as({ answer: "ok" }),
+            ),
+          http: Effect.sync(() => {
+            events.push("configured");
+            return answers();
+          }),
+        }),
+      ),
+    );
+  },
+);
 
 it.effect.each(["native", "configured"] as const)(
   "%s: a pause saved during the last checks sends nothing, spends nothing and says so",

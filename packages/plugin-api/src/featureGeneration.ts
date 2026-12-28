@@ -101,6 +101,13 @@ export interface FeatureProviderGeneration {
 export class FeatureGeneration extends Context.Service<
   FeatureGeneration,
   {
+    /** Run the task's final consent, evidence and reservation check before each model send
+     * in this operation. Both routes check host policy first. A failed check prevents the send.
+     * The check runs with the caller's services, without transport credentials. */
+    readonly withDispatchAdmission: <A, E, R>(
+      check: Effect.Effect<void, FeatureGenerationError>,
+      operation: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     /** Absent on older hosts. Never redirect a provider request to generate(). */
     readonly provider?: FeatureProviderGeneration;
     readonly capabilities: (
