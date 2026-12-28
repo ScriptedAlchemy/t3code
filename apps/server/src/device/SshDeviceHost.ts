@@ -337,12 +337,34 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ),
     );
 
-  const probePlatforms = provide(probe(config, owner)).pipe(
-    Effect.map((value) => {
-      summary = { ...summary, platforms: value.platforms };
-      return value.platforms;
-    }),
+  let readsStarted = 0;
+  let savedRead = 0;
+  // Reads overlap and can answer out of order, so an answer saves its platforms only when no
+  // read that began later has. The caller still gets its own answer.
+  const savePlatforms = <A extends Pick<DeviceHostSummary, "platforms">, E>(
+    read: Effect.Effect<A, E>,
+  ) =>
+    Effect.suspend(() => {
+      const order = ++readsStarted;
+      return read.pipe(
+        Effect.tap(({ platforms }) =>
+          Effect.sync(() => {
+            if (order < savedRead) return;
+            savedRead = order;
+            summary = { ...summary, platforms };
+          }),
+        ),
+      );
+    });
+  const probeHost = savePlatforms(provide(probe(config, owner)));
+  const inspect = probeHost.pipe(
+    Effect.tap((value) =>
+      Effect.sync(() => {
+        summary = { ...value, platforms: summary.platforms };
+      }),
+    ),
   );
+  const probePlatforms = probeHost.pipe(Effect.map((value) => value.platforms));
   const platformAvailability: DeviceHost.DeviceHost["Service"]["platformAvailability"] = (
     platform,
   ) =>
@@ -360,21 +382,22 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     DeviceHost.DeviceHostError
   > {
     activated = true;
-    const result = yield* provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start"));
-    yield* onStatus("starting");
-    const remote = yield* decodeStarted(result.stdout.trim()).pipe(
-      Effect.mapError(
-        (cause) =>
-          new DeviceHost.DeviceHostError({
-            hostId: config.id,
-            step: "reading host endpoints",
-            cause,
-          }),
+    const remote = yield* savePlatforms(
+      provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start")).pipe(
+        Effect.tap(() => onStatus("starting")),
+        Effect.flatMap((result) => decodeStarted(result.stdout.trim())),
+        Effect.catchTags({
+          SchemaError: (cause) =>
+            new DeviceHost.DeviceHostError({
+              hostId: config.id,
+              step: "reading host endpoints",
+              cause,
+            }),
+        }),
       ),
     );
     summary = {
       ...summary,
-      platforms: remote.platforms,
       tools: remote.tools,
       hubInstalled: true,
       agentDeviceInstalled: wantsAgent || summary.agentDeviceInstalled,
@@ -631,7 +654,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       Effect.gen(function* () {
         stopped = false;
         if (ready) return ready;
-        summary = yield* provide(probe(config, owner));
+        yield* inspect;
         yield* onPhase(
           summary.hubInstalled ? "starting" : "installing",
           summary.hubInstalled
@@ -687,13 +710,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     id: config.id,
     label: config.label,
     summary: Effect.sync(() => summary),
-    inspect: provide(probe(config, owner)).pipe(
-      Effect.tap((value) =>
-        Effect.sync(() => {
-          summary = value;
-        }),
-      ),
-    ),
+    inspect,
     current: Effect.sync(() => ready),
     ensureReady,
     ensureAgentReady: (onPhase) =>
