@@ -613,6 +613,63 @@ describe("workerQueryChannel", () => {
     }),
   );
 
+  it.effect("streams a search only where it was offered and withholds it after a revocation", () =>
+    Effect.gen(function* () {
+      const limit = 8192;
+      const worker = yield* makeWorker({ limit });
+      const paths = Array.from({ length: 300 }, (_, index) => `src/${index}/${"é".repeat(30)}.ts`);
+      const files = {
+        verify: Effect.suspend(() =>
+          granted ? Effect.void : Effect.fail(new FeatureResourceError({ code: "stale" })),
+        ),
+        read: () => Effect.succeed([]),
+      };
+      let granted = true;
+      let revoke = false;
+      const search = () =>
+        Effect.sync(() => {
+          granted = !revoke;
+          return { found: new Map(paths.map((path) => [path, [0]])), unsearched: ["edited.ts"] };
+        });
+      const read = { checkoutSearch: { terms: [["name"]] } };
+      const query = yield* worker
+        .query("query", null, null, undefined, { ...files, search })
+        .pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const request = yield* worker.takeRequest;
+      expect(request).toMatchObject({ checkoutSearch: 1 });
+      yield* Queue.offer(session.frames, { id: request.id, read });
+      const frames: Array<Record<string, unknown>> = [];
+      while (frames.at(-1)?.state === undefined) {
+        const line = yield* Queue.take(worker.requests);
+        expect(Buffer.byteLength(line)).toBeLessThanOrEqual(limit);
+        frames.push(JSON.parse(line).read.checkoutSearch);
+      }
+      expect(frames.flatMap(({ found }) => found ?? [])).toEqual(
+        paths.map((path) => ({ path, terms: [0] })),
+      );
+      expect(frames.slice(-2)).toEqual([{ unsearched: ["edited.ts"] }, { state: "ready" }]);
+
+      revoke = true;
+      yield* Queue.offer(session.frames, { id: request.id, read });
+      expect(yield* worker.takeRequest).toEqual({
+        id: request.id,
+        read: { checkoutSearch: { state: "denied" } },
+      });
+      yield* Queue.offer(session.frames, { id: request.id, value: null });
+      yield* Fiber.join(query);
+
+      granted = true;
+      const older = yield* worker
+        .query("query", null, null, undefined, files)
+        .pipe(Effect.forkChild);
+      const { id, ...rest } = yield* worker.takeRequest;
+      expect(rest).toEqual({ worktreePath: null, input: null });
+      yield* Queue.offer(session.frames, { id, read });
+      yield* expectError(Fiber.join(older), "invalid-output");
+    }),
+  );
+
   it.effect("interrupts an active byte batch and drops its output", () =>
     Effect.gen(function* () {
       const began = yield* Deferred.make<void>();
