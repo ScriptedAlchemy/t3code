@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -280,6 +281,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       yield* ownT3Home();
 
       yield* Effect.void.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
+    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+  );
+
+  it.effect("opens a T3 home whose migrations finish while the CLI reads the history", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      yield* migrateTo(BUILD_MIGRATION_HEAD);
+      const other = yield* Layer.build(NodeSqliteClient.layer({ filename: dbPath }));
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* sql`CREATE TABLE federation_sql_migrations (
+          migration_id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`;
+        yield* sql`CREATE TRIGGER pause_upgrade BEFORE INSERT ON federation_sql_migrations
+          WHEN NEW.migration_id = 145 BEGIN SELECT RAISE(ABORT, 'paused'); END`;
+        yield* Effect.flip(runMigrations());
+        yield* sql`DROP TRIGGER pause_upgrade`;
+      }).pipe(Effect.provide(other));
+
+      let finished = false;
+      const finishBetweenReads: Statement.Transformer = (statement) => {
+        // The schema is already read when the first ledger read starts.
+        if (finished || !statement.compile()[0].includes("AS id, name FROM")) {
+          return Effect.succeed(statement);
+        }
+        finished = true;
+        return runMigrations().pipe(
+          Effect.provide(other),
+          Effect.provideService(Statement.CurrentTransformer, undefined),
+          Effect.orDie,
+          Effect.as(statement),
+        );
+      };
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepEqual(
+          yield* sql`SELECT migration_id, name FROM federation_sql_migrations ORDER BY migration_id`,
+          federationManifest.map(([migration_id, name]) => ({ migration_id, name })),
+        );
+      }).pipe(
+        Effect.provide(SqlitePersistence.layerCliConfig),
+        Effect.provideService(Statement.CurrentTransformer, finishBetweenReads),
+      );
+      assert.isTrue(finished);
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 });
