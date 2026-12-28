@@ -5855,6 +5855,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       key={`${environmentId}:${activeThreadId ?? "new"}`}
       compact={isComposerPrimaryActionsCompact}
       canOperateThread={canOperateThread}
+      menusClosed={composerMenusClosed}
       activeContextWindow={settings.contextWindowMeterEnabled ? activeContextWindow : null}
       reserveContextWindowMeter={reserveContextWindowMeter}
       activeThreadModelDisplayName={activeThreadModelDisplayName}

@@ -31,6 +31,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
+import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
@@ -50,6 +51,7 @@ interface ComposerPrimaryActionsProps {
   children?: ReactNode;
   compact: boolean;
   canOperateThread: boolean;
+  menusClosed?: boolean;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
@@ -275,10 +277,51 @@ export function CollapsedComposerStopAction({
   );
 }
 
+// Owns its open state, so a menu unmounted while open comes back closed.
+function ImplementActionsMenu(props: {
+  closed: boolean;
+  disabled: boolean;
+  preserveComposerFocusOnPointerDown: boolean;
+  onImplementInNewThread: () => void;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useComposerMenuState(props.closed);
+  return (
+    <Menu open={open} onOpenChange={setOpen}>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            className={cn(
+              messageActionPillClassName,
+              "h-9 rounded-l-none border-l border-message-action-foreground/20 px-2 sm:h-8",
+            )}
+            aria-label={gt`Implementation actions`}
+            onMouseDown={
+              props.preserveComposerFocusOnPointerDown
+                ? (event) => event.preventDefault()
+                : undefined
+            }
+            disabled={props.disabled}
+          />
+        }
+      >
+        <ChevronDownIcon className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="end" side="top" {...composerFloatingLayerProps}>
+        <MenuItem disabled={props.disabled} onClick={props.onImplementInNewThread}>
+          <T>Implement in a new thread</T>
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
   canOperateThread,
+  menusClosed = false,
   pendingAction,
   isRunning,
   canInterrupt,
@@ -482,38 +525,14 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           >
             {isSendBusy ? gt`Sending...` : gt`Implement`}
           </button>
-          <Menu>
-            <MenuTrigger
-              render={
-                <button
-                  type="button"
-                  className={cn(
-                    messageActionPillClassName,
-                    "h-9 rounded-l-none border-l border-message-action-foreground/20 px-2 sm:h-8",
-                  )}
-                  aria-label={gt`Implementation actions`}
-                  onMouseDown={
-                    preserveComposerFocusOnPointerDown
-                      ? (event) => event.preventDefault()
-                      : undefined
-                  }
-                  disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-                />
-              }
-            >
-              <ChevronDownIcon className="size-3.5" />
-            </MenuTrigger>
-            <MenuPopup align="end" side="top" {...composerFloatingLayerProps}>
-              <MenuItem
-                disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-                onClick={() => {
-                  if (canOperateThread) onImplementPlanInNewThread();
-                }}
-              >
-                <T>Implement in a new thread</T>
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
+          <ImplementActionsMenu
+            closed={menusClosed}
+            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
+            preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
+            onImplementInNewThread={() => {
+              if (canOperateThread) onImplementPlanInNewThread();
+            }}
+          />
         </div>
       </>
     );
