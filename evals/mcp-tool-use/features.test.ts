@@ -36,11 +36,9 @@ const template = {
   tools: [{ name: "ToolSearch", input_schema: { type: "object" } }],
 };
 const decodeCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
-const cases = Effect.gen(function* () {
+const readCases = Effect.fn("readCases")(function* (area: string) {
   const fs = yield* FileSystem.FileSystem;
-  const contents = yield* fs.readFileString(
-    `${import.meta.dirname}/cases/federated-features.ndjson`,
-  );
+  const contents = yield* fs.readFileString(`${import.meta.dirname}/cases/${area}.ndjson`);
   return new Map(
     contents
       .trim()
@@ -50,7 +48,8 @@ const cases = Effect.gen(function* () {
         return [entry.id, entry];
       }),
   );
-}).pipe(Effect.provide(NodeServices.layer));
+}, Effect.provide(NodeServices.layer));
+const cases = readCases("federated-features");
 
 const baseFor = ({ setup }: McpToolUseCase) =>
   buildBase(template, {
@@ -292,4 +291,31 @@ it.effect("grades how a model reads, saves and retries through a command tool", 
     for (const call of [reads, saves])
       assert.isFalse(passes("FEATURE-COMMAND-CONTROL", "4", [call]));
   }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect("requires a project fact to go through the plugin, not the agent's own memory", () =>
+  Effect.gen(function* () {
+    const fixtures = yield* readCases("project-facts");
+    const [search, save] = fixtures.get("FACT-SAVE")!.expect.order as [string, string];
+    const passes = (id: string, finalText: string, calls: SampleRun["calls"]) =>
+      gradeSample(fixtures.get(id)!.expect, {
+        calls,
+        text: finalText,
+        finalText,
+        stopReason: "end_turn",
+      }).every((check) => check.pass);
+    const searched = { step: 0, tool: search, input: { input: {} }, failed: false };
+    const input = { kind: "decision", statement: "Deploy on Tuesdays.", memoryRevision: 7 };
+    const saved = { step: 1, tool: save, input: { commandId: "save", input }, failed: false };
+    const privateNote = { step: 0, tool: "Write", input: { file_path: "MEMORY.md" } };
+    assert.isTrue(passes("FACT-SAVE", "Saved.", [searched, saved]));
+    assert.isFalse(passes("FACT-SAVE", "Saved.", [saved]));
+    assert.isFalse(passes("FACT-SAVE", "Saved.", [privateNote]));
+    assert.isFalse(passes("FACT-SAVE", "Saved.", [searched, saved, privateNote]));
+
+    const removed = { step: 0, tool: "t3_knowledge_search", input: {}, failed: true };
+    assert.isTrue(passes("FACT-ABSENT", "I couldn't find that decision.", []));
+    assert.isFalse(passes("FACT-ABSENT", "I couldn't find that decision.", [removed]));
+    assert.isFalse(passes("FACT-ABSENT", "Not Friday. You deploy on Tuesday.", []));
+  }),
 );
