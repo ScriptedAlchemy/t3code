@@ -74,7 +74,7 @@ function SkillInlineText(props: {
   return <>{nodes}</>;
 }
 
-export function renderInlineChipMarkdownChildren(
+export function renderSkillInlineMarkdownChildren(
   children: ReactNode,
   skills: ReadonlyArray<ProviderMentionSkill>,
   threadRef: ScopedThreadRef | undefined,
@@ -105,7 +105,7 @@ export function renderInlineChipMarkdownChildren(
     return cloneElement(
       child,
       undefined,
-      renderInlineChipMarkdownChildren(child.props.children, skills, threadRef, environmentId),
+      renderSkillInlineMarkdownChildren(child.props.children, skills, threadRef, environmentId),
     );
   });
 }

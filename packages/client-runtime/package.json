@@ -329,7 +329,6 @@
     "./projectCode": "./src/projectCode/index.ts",
     "./provider-plugins": "./src/providerPlugins.ts",
     "./state/pluginPreviews": "./src/state/pluginPreviews.ts",
-    "./preview/plugin-preview-image": "./src/preview/pluginPreviewImage.ts",
     "./client-feature-services": "./src/clientFeatureServices.ts",
     "./native-feature-services": "./src/nativeFeatureServices.ts"
   },
