@@ -21,8 +21,13 @@ import type { FeatureState } from "./featureState.ts";
 export const FeatureProjectWorkerResource = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
   kind: Schema.Literals(["data", "node-worker", "native-worker"]),
-  /** Keep stdin open after the launch envelope for correlated, sequential operation requests. */
-  protocol: Schema.optionalKey(Schema.Literal("query-v1")),
+  /**
+   * Keep stdin open after the launch envelope for correlated, sequential operation requests.
+   * On cancellation, `query-v2` receives `{ id, cancel: true }`. Stop the matching request,
+   * reply once with its ID and a null value, and ignore cancellation after replying.
+   * `query-v2` can also read T3's file index. A host without that index refuses the release.
+   */
+  protocol: Schema.optionalKey(Schema.Literals(["query-v1", "query-v2"])),
   path: FeatureResourceDeclaration.fields.path,
   sha256: FeatureResourceDeclaration.fields.sha256,
   /** Stage verified gzip data under its path with the .gz suffix removed. */
@@ -110,6 +115,44 @@ export interface FeatureProjectMemberPage {
   readonly complete: boolean;
   readonly nextThreadId?: ThreadId;
 }
+
+/**
+ * Before it replies, a `query-v2` worker can write `{ id, read: { checkoutFiles } }` to read T3's file
+ * index of that request's checkout. It gets one line `{ id, read: page }`, one read at a time.
+ * Neither field starts a snapshot, `cursor` continues one, and `since` asks what changed.
+ */
+export const FeatureCheckoutFilesQuery = Schema.Struct({
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
+  since: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
+});
+export type FeatureCheckoutFilesQuery = typeof FeatureCheckoutFilesQuery.Type;
+
+/**
+ * Names to look at, never proof that others do not exist. The index leaves out what ignore files
+ * name (also `.ignore`, which Git does not read), tracked files that match them, symbolic links and
+ * nested checkouts. It trails the disk, so a name can be gone or ignored. Check each one with Git.
+ */
+export const FeatureCheckoutFilesPage = Schema.Union([
+  Schema.Struct({
+    /** `starting`: ask again later. `rescan`: changes were lost, so take a new snapshot. */
+    state: Schema.Literals(["unavailable", "starting", "rescan"]),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    kind: Schema.Literals(["snapshot", "changes"]),
+    /** Relative to the checkout, with `/`. `changes` also names files that were removed. */
+    files: Schema.Array(Schema.String),
+    /** Pass as `since` once every page is read. Absent when nothing watches the checkout. */
+    revision: Schema.optionalKey(Schema.String),
+    /** More snapshot pages follow. For `changes`, `more` says to ask again from `revision`. */
+    cursor: Schema.optionalKey(Schema.String),
+    more: Schema.Boolean,
+    /** Why files are missing beyond the filters above. */
+    gaps: Schema.Array(Schema.Literals(["unwatched", "scanning", "overflow"])),
+    observedAt: Schema.String,
+  }),
+]);
+export type FeatureCheckoutFilesPage = typeof FeatureCheckoutFilesPage.Type;
 
 export class FeatureProjectWorkerError extends Schema.TaggedError<
   FeatureProjectWorkerError,
