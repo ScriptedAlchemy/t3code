@@ -33,4 +33,6 @@ Install the first Nightly by hand on machines that run an older preview or sourc
 
 ## Mac runners
 
-In `ScriptedAlchemy/t3code`, signed Apple silicon builds that the owner triggers use the self-hosted `macbook-pro` runner. Validation of the owner's own pull requests runs on the same Mac, and `release-desktop.yml` refuses to start it with signing credentials. Everything else, including pull requests from other people and builds in other forks, uses GitHub-hosted Macs.
+In `ScriptedAlchemy/t3code`, the owner's pushes, manual runs, and pull requests from branches in the repository use the self-hosted `macbook-pro` runner for Apple silicon desktop builds. They also use it for the Mac jobs in [`ci.yml`](../../.github/workflows/ci.yml) and [`federated-desktop-targets.yml`](../../.github/workflows/federated-desktop-targets.yml). [`native-federation-build.yml`](../../.github/workflows/native-federation-build.yml) uses it only for the owner's manual runs. Other Mac jobs, including those for other people's pull requests and in other forks, use GitHub-hosted Macs.
+
+Validation builds in [`release-desktop.yml`](../../.github/workflows/release-desktop.yml) must not receive signing credentials. The job checks for them after it starts on the Mac, and fails before it checks out any code if it finds them.
