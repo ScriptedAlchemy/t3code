@@ -33,13 +33,16 @@
 | Browser preview              | One session cannot remove or inherit the binding of another.                                                                                      |
 | Desktop start                | Another app on the same port cannot receive the desktop token.                                                                                    |
 | SQLite                       | Short commands no longer exit with code 13 while the database closes.                                                                             |
-| iOS connections              | Each WebSocket has its own session and receives only after it opens, so a network change does not break the next connection.                      |
+| Device discovery             | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                       |
+| Device sessions              | If the device list still shows the preboot ID, `device_open` returns the device ID from the opened session.                                       |
 | iOS menus                    | A removed or reordered row no longer runs its neighbour.                                                                                          |
 | Settings                     | Saving a project no longer undoes a change made at the same moment.                                                                               |
 | OpenCode                     | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                              |
 | Failed checks                | `ci_logs` shows the error instead of the end of a long log.                                                                                       |
 
 TLA-ts models cover the steering, Stop and restart rules.
+
+Both iOS clients already match [upstream’s socket fix](https://github.com/pingdotgg/t3code/pull/58868). Keep the Rstest import when merging that change.
 
 ## Features still in the core
 
