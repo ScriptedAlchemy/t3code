@@ -931,7 +931,11 @@ describe("installed hub readers", () => {
           const path = request.url ?? "";
           requests.push(path);
           if (path === "/moved") response.writeHead(302, { location: "/target" });
-          response.end();
+          response.end(
+            path === "/v0/management/auth-files"
+              ? JSON.stringify({ files: [{ id: "a.json", auth_index: "a", provider: "other" }] })
+              : undefined,
+          );
         });
         listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
       }),
@@ -1091,46 +1095,59 @@ describe("installed hub readers", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("unavailable, disabled, held and absent plugins cannot read or redeem", () =>
+  it.live("an enabled plugin that cannot load is not replaced by T3's own reader", () =>
     Effect.gen(function* () {
       const hub = yield* startHub;
-      const http = yield* fetchClient;
-      const unavailable = yield* claimsOf({
+      const claims = yield* claimsOf({
         format: 1,
         plugins: [{ enabled: true, release: hubPlugin }],
       });
-      const disabled = yield* claimsOf({
-        format: 1,
-        plugins: [{ enabled: false, release: hubPlugin }],
-      });
-      // A new source waits for permission, and its code must not load meanwhile.
-      const held = yield* claimsOf(
-        { format: 1, plugins: [{ enabled: true, release: hubPlugin }] },
-        () => Promise.reject(new Error("loaded while held")),
-        new Map([[hubPlugin.pluginId, "Waits for your permission."]]),
-      );
-      expect(held.get("cliproxy")?.heldReason).toBe("Waits for your permission.");
-      const removed = yield* claimsOf({ format: 1, plugins: [] });
-      for (const claims of [unavailable, disabled, held, removed]) {
-        const { snapshot, consume } = yield* withSources(claims, hub.url, http, (sources) =>
+      const { snapshot, consume } = yield* withSources(
+        claims,
+        hub.url,
+        yield* fetchClient,
+        (sources) =>
           Effect.gen(function* () {
             const consume = yield* Effect.flip(
               sources.consumeResetCredit({ sourceId: hubId, accountId: "a.json", creditId: "c" }),
             );
             return { snapshot: (yield* sources.current)[0], consume };
           }),
-        );
-        expect(snapshot?.error).toBe(
-          claims === removed
-            ? "Install or enable a CLIProxyAPI usage plugin and restart T3 Code."
-            : claims === held
-              ? "Waits for your permission."
-              : "The selected hub reader plugin 'example/cpa' is unavailable on this device.",
-        );
-        expect(consume.detail).toBe(snapshot?.error);
-      }
-      // Nothing reached the hub, so no other reader stood in for the selected plugin.
+      );
+      expect(snapshot?.error).toBe(
+        "The selected hub reader plugin 'example/cpa' is unavailable on this device.",
+      );
+      expect(consume.detail).toBe(snapshot?.error);
       expect(hub.requests).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("T3 reads the hub itself without a plugin, and while one is disabled or waiting", () =>
+    Effect.gen(function* () {
+      const hub = yield* startHub;
+      const http = yield* fetchClient;
+      const none = yield* claimsOf({ format: 1, plugins: [] });
+      const disabled = yield* claimsOf({
+        format: 1,
+        plugins: [{ enabled: false, release: hubPlugin }],
+      });
+      // A new source waits for permission, and its code must not load meanwhile.
+      const waiting = yield* claimsOf(
+        { format: 1, plugins: [{ enabled: true, release: hubPlugin }] },
+        () => Promise.reject(new Error("loaded while held")),
+        new Map([[hubPlugin.pluginId, "Waits for your permission."]]),
+      );
+      for (const claims of [undefined, none, disabled, waiting]) {
+        const snapshot = (yield* withSources(
+          claims,
+          hub.url,
+          http,
+          (sources) => sources.current,
+        ))[0];
+        expect(snapshot).toMatchObject({ accounts: [], unreadProviders: ["other"] });
+        expect(snapshot?.error).toBeUndefined();
+        expect([...new Set(hub.requests.splice(0))]).toEqual(["/v0/management/auth-files"]);
+      }
     }).pipe(Effect.scoped),
   );
 
