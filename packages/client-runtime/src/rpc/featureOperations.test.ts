@@ -1,4 +1,5 @@
 import { describe, expect, it } from "effect-rstest";
+import { AuthOrchestrationReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PluginOperationError,
@@ -13,10 +14,14 @@ import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Atom from "effect/reactivity/Atom";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -25,7 +30,10 @@ import {
   PrimaryConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { createPluginScreenAtoms, pluginHostSurface } from "../pluginCatalog/screens.ts";
+import { createEnvironmentSessionAtoms } from "../state/session.ts";
 import { RpcPermissionGuard } from "./client.ts";
 import type { WsRpcProtocolClient } from "./protocol.ts";
 import type { RpcSession } from "./session.ts";
@@ -555,3 +563,105 @@ describe("feature operation client", () => {
       }),
   );
 });
+
+it.effect("reads every step of a plugin's screen in the language it was asked in", () =>
+  Effect.gen(function* () {
+    const served: ServerConfig = {
+      ...config,
+      featurePlugins: [
+        {
+          ...plugin,
+          operations: [{ localId: "read", version: "1", scope: "environment", access: "read" }],
+          screens: [{ localId: "search", title: "Search", operationId: "read" }],
+        },
+      ],
+    };
+    const asked: unknown[] = [];
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const { supervisor } = yield* makeHarness(
+      session(({ requestId, input }) => {
+        asked.push(input);
+        const { locale, parameters } = input as {
+          readonly locale: string;
+          readonly parameters: { readonly at?: string };
+        };
+        const at = parameters.at ?? "0";
+        const value = {
+          title: `${locale} ${at}`,
+          sections: [],
+          ...(at === "0" && { continues: { at: "1" } }),
+        };
+        const answer = Effect.succeed({ requestId, value });
+        return locale === "de" && at === "1"
+          ? Deferred.succeed(held, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(answer),
+            )
+          : answer;
+      }, Effect.succeed(served)),
+    );
+    yield* SubscriptionRef.update(supervisor.state, (state) => ({
+      ...state,
+      phase: "connected" as const,
+    }));
+    const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+      run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
+        Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      stateChanges: () => SubscriptionRef.changes(supervisor.state),
+    } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+    let id = 0;
+    const runtime = Atom.runtime(
+      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+    );
+    const view = createPluginScreenAtoms(runtime, () => `request-${++id}`);
+    const [screen] = pluginHostSurface(served, identity.pluginId).screens;
+    const inLanguage = (locale: string) =>
+      view({
+        environmentId: served.environment.environmentId,
+        input: { screen: screen!, projectId: null, parameters: {}, locale },
+      });
+    const grant = createEnvironmentSessionAtoms(runtime).sessionStateAtom(
+      served.environment.environmentId,
+    );
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [
+          grant,
+          AsyncResult.success({
+            authenticated: true,
+            auth: served.auth,
+            scopes: [AuthOrchestrationReadScope],
+            permissions: [AuthOrchestrationReadScope],
+          } satisfies AuthSessionState),
+          { skipInitialRun: true },
+        ],
+      ],
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    registry.mount(grant);
+    const settled = (locale: string) =>
+      AtomRegistry.getResult(registry, inLanguage(locale), { suspendOnWaiting: true });
+
+    const german = yield* settled("de").pipe(Effect.forkScoped);
+    yield* Deferred.await(held);
+    // Another language neither joins the outstanding read nor is answered by it.
+    expect((yield* settled("sv")).title).toBe("sv 1");
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(german)).title).toBe("de 1");
+    const request = (locale: string, parameters: object) => ({
+      screenId: "search",
+      parameters,
+      canContinue: true,
+      locale,
+    });
+    expect(asked).toEqual([
+      request("de", {}),
+      request("de", { at: "1" }),
+      request("sv", {}),
+      request("sv", { at: "1" }),
+    ]);
+  }).pipe(Effect.scoped),
+);

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import { ForwardCompatibleArray, ForwardCompatibleUnionArray } from "./baseSchemas.ts";
 
@@ -77,8 +78,19 @@ export const PluginScreenRequest = Schema.Struct({
    * link to the rest, since an older client or server drops `continues`.
    */
   canContinue: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * The language the client's app is in, such as "pt-BR". Answer in it, or in English when the
+   * plugin does not have it. An older client or server leaves it out.
+   */
+  locale: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(35))),
 });
 export type PluginScreenRequest = typeof PluginScreenRequest.Type;
+
+/**
+ * What a screen's command takes. It has no language: a retry must send the same input, and the
+ * user can change the language in between.
+ */
+export const PluginScreenCommandRequest = PluginScreenRequest.mapFields(Struct.omit(["locale"]));
 
 /**
  * What the host asks before a command runs. It is declared with the command, so no answer from the

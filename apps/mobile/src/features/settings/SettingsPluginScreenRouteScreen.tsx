@@ -22,7 +22,7 @@ import type {
   PluginScreenParameters,
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -87,6 +87,7 @@ function ScreenBody(props: {
   const { params, environmentId, screen } = props;
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [parameters, setParameters] = useState<PluginScreenParameters>(params.parameters ?? {});
@@ -108,13 +109,14 @@ function ScreenBody(props: {
             },
             projectId,
             parameters,
+            locale,
           },
         }),
   );
   // The last answer stays up while the next one loads.
   const [answer, setAnswer] = useState<PluginScreenAnswer | null>(null);
   if (query.data && query.data !== answer?.view) {
-    setAnswer({ view: query.data, parameters });
+    setAnswer({ view: query.data, parameters, locale });
     // While it reads on, the user can already type the next search.
     if (answer?.view.continues === undefined) setInputs({});
   }
@@ -147,6 +149,7 @@ function ScreenBody(props: {
   const view = problem && last ? pluginScreenBesideError(screen, last) : last;
   const reading = pluginScreenReading(screen, {
     parameters,
+    locale,
     answer,
     pending: query.isPending,
     stopped,

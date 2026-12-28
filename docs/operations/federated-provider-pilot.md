@@ -1126,6 +1126,8 @@ A `link` opens another screen with its parameters. A `submit` reads the same scr
 
 A read that scans for a long time can answer in steps. When the request has `canContinue: true`, return what you have with `continues`, the parameters of the next step. T3 shows the view, reads the same screen again with those parameters and offers **Stop**, then **Resume**. Carry every total in the parameters, so a resumed read counts nothing twice. After 100 steps T3 waits for **Resume**. Without `canContinue`, answer in full and link to the rest, since an older client or server drops `continues`.
 
+Every read, and every step of one, carries `locale`, the language of the app that asked, such as `pt-BR`. T3 draws your text as it is, so answer in that language, or in English when you do not have it or `locale` is missing. Two clients of one server can ask in different languages, so never keep the language between requests. Leave text out of `continues` and of a command's parameters, since the next request can come in another language. A command gets no `locale`.
+
 ### Change something for the whole environment
 
 A command declared with `scope: "environment"` runs without a project or a thread. `implementFeatureEnvironmentCommand` returns `{ result, writes }`, and T3 commits the writes with the command's receipt or not at all. They go to the environment's own part of the plugin's collections, which no project reads and deleting a project never clears. The command has no domain state, and cannot queue jobs, post notices or erase receipts, so return an ID or a status and never the saved text.

@@ -131,10 +131,11 @@ export function pluginScreenBesideError(
   return form.length === 0 ? null : { sections: form };
 }
 
-/** The last answer on screen, with the parameters of the read that gave it. */
+/** The last answer on screen, with the parameters and language of the read that gave it. */
 export interface PluginScreenAnswer {
   readonly view: PluginScreenView;
   readonly parameters: PluginScreenParameters;
+  readonly locale: string;
 }
 
 /**
@@ -145,6 +146,7 @@ export function pluginScreenReading(
   { source }: Pick<PluginScreen, "source">,
   read: {
     readonly parameters: PluginScreenParameters;
+    readonly locale: string;
     readonly answer: PluginScreenAnswer | null;
     readonly pending: boolean;
     readonly stopped: boolean;
@@ -155,8 +157,11 @@ export function pluginScreenReading(
   | { readonly action: "resume"; readonly from: PluginScreenParameters }
   | null {
   if (read.failed) return null;
-  // An answer to other parameters says nothing about where this read is.
-  const next = read.answer?.parameters === read.parameters ? read.answer.view.continues : undefined;
+  // An answer to other parameters or in another language says nothing about where this read is.
+  const next =
+    read.answer?.parameters === read.parameters && read.answer.locale === read.locale
+      ? read.answer.view.continues
+      : undefined;
   if (read.stopped) return { action: "resume", from: next ?? read.parameters };
   if (read.pending)
     return next !== undefined || source.historyAllowed !== undefined ? { action: "stop" } : null;
@@ -175,6 +180,8 @@ export interface PluginScreenQuery {
   readonly screen: Pick<PluginScreen, "localId" | "operationId" | "scope" | "source">;
   readonly projectId: ProjectId | null;
   readonly parameters: PluginScreenParameters;
+  /** The app's catalog language. Part of the request, so a language change asks again. */
+  readonly locale: string;
 }
 
 type FailureCode = Extract<FeatureResult<never, never>, { readonly ok: false }>["code"];
@@ -247,7 +254,7 @@ export function createPluginScreenAtoms<R, E>(
       readonly input: PluginScreenQuery;
     }) => changesOf(environmentId, input.screen.source),
     execute: Effect.fn("PluginScreens.read")(function* (
-      { screen, projectId, parameters }: PluginScreenQuery,
+      { screen, projectId, parameters, locale }: PluginScreenQuery,
       emit,
     ) {
       const registry = yield* AtomRegistry.AtomRegistry;
@@ -261,7 +268,7 @@ export function createPluginScreenAtoms<R, E>(
             version: operationVersion,
             scope: screen.scope,
           }),
-          { screenId: screen.localId, parameters: step, canContinue: true },
+          { screenId: screen.localId, parameters: step, canContinue: true, locale },
           {
             scope:
               screen.scope === "project"
@@ -310,6 +317,9 @@ export interface PluginScreenChange {
   readonly projectId: ProjectId | null;
   readonly parameters: PluginScreenParameters;
 }
+
+/** What makes two presses the same change. The title is the plugin's text, in any language. */
+const changeIdentity = ({ title: _, ...identity }: PluginScreenChange) => identity;
 
 /** The change an item asks for, or undefined when the plugin has no command that fits this screen. */
 export function pluginScreenChangeOf(
@@ -398,7 +408,8 @@ export const applyPluginScreenChange = Effect.fn("PluginScreens.change")(functio
     historyAllowed: _history,
     ...identity
   } = screen.source;
-  const again = unanswered !== null && Equal.equals(unanswered.change, change);
+  const again =
+    unanswered !== null && Equal.equals(changeIdentity(unanswered.change), changeIdentity(change));
   const commandId = again ? unanswered.commandId : CommandId.make(createId());
   const result = yield* executeFeatureCommand(
     identity,
@@ -450,7 +461,7 @@ export function createPluginScreenChange<R, E>(
         }: {
           readonly environmentId: EnvironmentId;
           readonly input: PluginScreenChange;
-        }) => JSON.stringify([environmentId, input]),
+        }) => JSON.stringify([environmentId, changeIdentity(input)]),
       },
       execute: Effect.fnUntraced(function* (change: PluginScreenChange, registry, environmentId) {
         const waiting = unansweredAtom(environmentId, change.screen);
