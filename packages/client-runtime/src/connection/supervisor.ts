@@ -95,7 +95,8 @@ const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
 // resume replaces a silent socket instead of timing out.
 const REMOTE_SILENT_SOCKET_MIN_NANOS = Duration.toNanosUnsafe("1 second");
 const REMOTE_SILENT_SOCKET_HOST_CHECKS = 5n;
-const REMOTE_SILENT_SOCKET_MAX_NANOS = Duration.toNanosUnsafe("2500 millis");
+// LAN sockets always get the limit: Wi-Fi can stall one while host checks stay fast.
+const SILENT_SOCKET_MAX_NANOS = Duration.toNanosUnsafe("2500 millis");
 const BACKOFF_RESET_AFTER_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // Each check of a dead route can wait out the full probe timeout, so a route
@@ -1326,13 +1327,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
         checkedAt = yield* Clock.monotonicTimeNanos;
       }
-      if (!answersQuickly(routeKind) && !longResume) {
+      if (routeKind !== "loopback" && !longResume) {
         const answeredAt = yield* Clock.monotonicTimeNanos;
         const scaled =
           REMOTE_SILENT_SOCKET_MIN_NANOS +
           REMOTE_SILENT_SOCKET_HOST_CHECKS * (answeredAt - checkedAt);
         const silentAfter =
-          scaled < REMOTE_SILENT_SOCKET_MAX_NANOS ? scaled : REMOTE_SILENT_SOCKET_MAX_NANOS;
+          routeKind !== "lan" && scaled < SILENT_SOCKET_MAX_NANOS
+            ? scaled
+            : SILENT_SOCKET_MAX_NANOS;
         const remaining = silentAfter - (answeredAt - startedAt);
         if (remaining > 0n) yield* Effect.sleep(Duration.nanos(remaining));
       }
