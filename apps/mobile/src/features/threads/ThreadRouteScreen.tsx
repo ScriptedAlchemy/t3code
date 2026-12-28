@@ -892,6 +892,7 @@ function ThreadRouteContent(
     if (
       mergeBackBusyRef.current ||
       !selectedThread ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
       mergeBackTargetThreadId === null ||
       mergeBackRun === null
     ) {
@@ -1310,7 +1311,7 @@ function ThreadRouteContent(
     onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
     onOpenGitInspector: handleOpenGitInspector,
     onMergeBack:
-      mergeBackTargetThreadId !== null && mergeBackRun !== null
+      canOperateThread && mergeBackTargetThreadId !== null && mergeBackRun !== null
         ? () => void handleMergeBack()
         : undefined,
     currentBranch: selectedThread?.branch ?? null,

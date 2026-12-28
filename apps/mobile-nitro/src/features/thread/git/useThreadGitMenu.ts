@@ -14,6 +14,7 @@ import {
   threadPullRequestKeyOf,
   truncateEnd,
 } from "@t3tools/client-runtime/thread-pull-requests";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { msg, plural, part, select } from "gt-i18n";
@@ -25,6 +26,7 @@ import type { DetailRoutes } from "../../../routes.ts";
 import { commandError } from "../../../state/forge.ts";
 import { useReconciledThreadPullRequests } from "../../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
+import { readEnvironmentScope } from "../../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
 import {
   environmentThreadShells,
@@ -197,7 +199,14 @@ export function useThreadGitMenu(input: {
   const mergeBackRun = projection === null ? null : resolveLatestMergeBackRun(projection);
   const mergingBack = useRef(false);
   const mergeBack = async () => {
-    if (mergingBack.current || mergeBackTarget === null || mergeBackRun === null) return;
+    if (
+      mergingBack.current ||
+      !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
+      mergeBackTarget === null ||
+      mergeBackRun === null
+    ) {
+      return;
+    }
     mergingBack.current = true;
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -347,7 +356,7 @@ export function useThreadGitMenu(input: {
       onPress: () =>
         input.onOpenReview ? input.onOpenReview() : navigation.push("ThreadReview", threadRef),
     },
-    ...(mergeBackTarget !== null && mergeBackRun !== null
+    ...(git.canOperate && mergeBackTarget !== null && mergeBackRun !== null
       ? [
           {
             id: "git-merge-back",

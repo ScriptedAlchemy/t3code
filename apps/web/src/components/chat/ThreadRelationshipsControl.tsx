@@ -742,7 +742,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           threadTitles.error !== null))
     );
   });
-  const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
+  const canDetach = canOperate && projection ? canDetachThreadProviderSession(projection) : false;
 
   const {
     related = [],
@@ -966,7 +966,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       node?.thread ??
       null;
     const isSubagent = edge.kind === "subagent";
-    const isMergeTarget = threadId === mergeTargetThreadId;
+    const offersMergeBack = canOperate && threadId === mergeTargetThreadId;
     const isParent = isParentThreadRelationship(edge, props.threadId);
     const rowStatus =
       (isParent && threadId === parentRef?.threadId
@@ -1081,7 +1081,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           >
             <AgentElapsed environmentId={props.environmentId} agent={agent} compact />
           </span>
-        ) : !isMergeTarget ? (
+        ) : !offersMergeBack ? (
           <span
             className={
               workflowGroup
@@ -1135,7 +1135,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     }
     return (
       <li key={threadId} className="group relative flex h-8 items-center rounded-lg">
-        {isMergeTarget ? (
+        {offersMergeBack ? (
           <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
             <Tooltip>
               <TooltipTrigger
