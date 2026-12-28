@@ -34,12 +34,18 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  makeDynamicToolItem,
+  makeRun,
+  makeTurnItem,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { makeRun } from "../../testkit/PersistenceFixtures.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import {
   FeatureProjectRepositoryError,
@@ -524,6 +530,115 @@ describe("scope-bound canonical feature evidence", () => {
       ).toBe("not-found");
       current = false;
       expect((yield* evidence.query(query).pipe(Effect.flip)).reason).toBe("stale");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("pages message turn items before the limit within the authorized thread and run", () =>
+    Effect.gen(function* () {
+      yield* createProject(scope.projectId);
+      const otherRun = RunId.make("other-run");
+      const prompt = makeTurnItem(scope.threadId, TurnItemId.make("a-prompt"), now, {
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        runId,
+        messageId: MessageId.make("prompt"),
+        inputIntent: "turn_start",
+        text: "prompt",
+        attachments: [],
+      });
+      const answer = makeTurnItem(scope.threadId, TurnItemId.make("z-answer"), now, {
+        type: "assistant_message",
+        runId,
+        ordinal: 513,
+        status: "running",
+        parentItemId: prompt.id,
+        messageId: MessageId.make("answer"),
+        phase: "commentary",
+        text: "in progress",
+        streaming: true,
+      });
+      yield* commit([
+        threadCreatedEvent("created", thread()),
+        threadCreatedEvent("other", thread(sourceThreadId)),
+        turnItemUpdatedEvent("prompt", prompt),
+        ...Array.from({ length: 511 }, (_, i) =>
+          turnItemUpdatedEvent(
+            `tool:${i}`,
+            makeDynamicToolItem(scope.threadId, TurnItemId.make(`tool:${i}`), now, {
+              runId,
+              ordinal: i + 2,
+            }),
+          ),
+        ),
+        turnItemUpdatedEvent("other-run", {
+          ...prompt,
+          id: TurnItemId.make("b-run"),
+          runId: otherRun,
+        }),
+        turnItemUpdatedEvent("other-thread", {
+          ...prompt,
+          id: TurnItemId.make("c-thread"),
+          threadId: sourceThreadId,
+        }),
+        turnItemUpdatedEvent("answer", answer),
+      ]);
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const isCurrent = Effect.succeed(true);
+      const project = host.bindProject({
+        projectId: scope.projectId,
+        workerId: "summary",
+        version: "2",
+        isCurrent,
+      });
+      const evidence = yield* project.thread(scope.threadId);
+      const query = { kind: "turn-item", turnItemFilter: "messages", runId, limit: 1 } as const;
+      const all = yield* evidence.query({
+        kind: "turn-item",
+        turnItemFilter: "messages",
+        limit: 4,
+      });
+      expect(all.items.map((row) => row.id)).toEqual([prompt.id, "b-run", answer.id]);
+      const first = yield* evidence.query(query);
+      expect(first.items.map((row) => row.id)).toEqual([prompt.id]);
+      const next = { ...query, cursor: first.nextCursor! };
+      const last = yield* evidence.query(next);
+      expect(last.items.map((row) => row.id)).toEqual([answer.id]);
+      expect(last.nextCursor).toBeNull();
+      const record = yield* evidence.readRecord({
+        kind: "turn-item",
+        id: answer.id,
+        revision: first.revision,
+        offset: 0,
+        limit: 8192,
+      });
+      expect(JSON.parse(record.json)).toMatchObject({
+        parentItemId: prompt.id,
+        phase: "commentary",
+        status: "running",
+        ordinal: 513,
+      });
+      for (const invalid of [
+        { ...query, kind: "message" },
+        { ...next, runId: otherRun },
+        { ...next, turnItemFilter: "finished-tools" },
+      ] as const) {
+        expect((yield* Effect.flip(evidence.query(invalid))).reason).toBe("invalid-input");
+      }
+      const other = yield* project.thread(sourceThreadId);
+      expect((yield* Effect.flip(other.query(next))).reason).toBe("invalid-input");
+      const denied = host.bind({
+        scope: { ...scope, projectId: ProjectId.make("foreign") },
+        version: "3",
+        isCurrent,
+      });
+      expect((yield* Effect.flip(denied.query(query))).reason).toBe("invalid-scope");
+      const legacy = host.bind({ scope, version: "2", isCurrent });
+      expect((yield* Effect.flip(legacy.query(query))).reason).toBe("undeclared");
+      yield* commit([
+        event("changed", { type: "message.updated", payload: message("new", "update") }),
+      ]);
+      expect((yield* Effect.flip(evidence.query(next))).reason).toBe("stale");
     }).pipe(Effect.provide(layer)),
   );
 

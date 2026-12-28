@@ -619,17 +619,21 @@ export function checkMigrationHistory(
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
-  const schema = new Map(
-    (yield* sql.unsafe<{ readonly name: string; readonly type: string }>(migrationSchemaSql)).map(
-      ({ name, type }) => [name, type],
-    ),
-  );
-  const read = (table: string) =>
-    schema.get(table) === "table"
-      ? sql<MigrationRow>`SELECT migration_id AS id, name FROM ${sql(table)} ORDER BY migration_id`
-      : Effect.undefined;
-  const recorded = (yield* read("effect_sql_migrations")) ?? [];
-  const federation = yield* read(federationTable);
+  // One snapshot: another process can commit a migration between the schema and ledger reads.
+  // A deferred BEGIN keeps this off the write lock a running server may hold.
+  const { schema, recorded, federation } = yield* Effect.gen(function* () {
+    const schema = new Map(
+      (yield* sql.unsafe<{ readonly name: string; readonly type: string }>(migrationSchemaSql)).map(
+        ({ name, type }) => [name, type],
+      ),
+    );
+    const read = (table: string) =>
+      schema.get(table) === "table"
+        ? sql<MigrationRow>`SELECT migration_id AS id, name FROM ${sql(table)} ORDER BY migration_id`
+        : Effect.undefined;
+    const recorded = (yield* read("effect_sql_migrations")) ?? [];
+    return { schema, recorded, federation: yield* read(federationTable) };
+  }).pipe(sql.withTransaction, Effect.provideService(SqlClient.BeginTransaction, "BEGIN"));
   const error = migrationSchemaError(schema, recorded, federation);
   if (error) return yield* error;
   const result = checkMigrationHistory(recorded, throughId);

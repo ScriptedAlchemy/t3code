@@ -1,5 +1,6 @@
 import {
   type DeviceHostSummary,
+  type DevicePlatform,
   type SshDeviceHostConfig,
   DevicePlatformAvailability,
   DeviceToolVersions,
@@ -88,6 +89,7 @@ const Probe = Schema.Struct({
 });
 const Started = Schema.Struct({
   ...Probe.fields,
+  hostPlatform: Schema.optionalKey(Schema.String),
   hubPort: Schema.Int,
   hubToken: Schema.String,
   daemonPort: Schema.optionalKey(Schema.Int),
@@ -335,14 +337,17 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ),
     );
 
+  const probePlatforms = provide(probe(config, owner)).pipe(
+    Effect.map((value) => {
+      summary = { ...summary, platforms: value.platforms };
+      return value.platforms;
+    }),
+  );
   const platformAvailability: DeviceHost.DeviceHost["Service"]["platformAvailability"] = (
     platform,
   ) =>
-    provide(probe(config, owner)).pipe(
-      Effect.map((value) => {
-        summary = { ...summary, platforms: value.platforms };
-        return value.platforms.find((p) => p.platform === platform)!;
-      }),
+    probePlatforms.pipe(
+      Effect.map((values) => values.find((p) => p.platform === platform)!),
       Effect.orElseSucceed(() => ({
         platform,
         available: false,
@@ -492,17 +497,14 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         token: remote.hubToken,
         http,
         run,
-        // Retry Android SDK discovery; iOS support is fixed by the connected host's platform.
-        platformAvailable: (platform) =>
-          Effect.suspend(() =>
-            summary.platforms.some((p) => p.platform === platform && p.available)
-              ? Effect.succeed(true)
-              : platform === "ios"
-                ? Effect.succeed(false)
-                : platformAvailability(platform).pipe(
-                    Effect.map((availability) => availability.available),
-                  ),
-          ),
+        availablePlatforms: Effect.suspend(() => {
+          const missing = (platform: DevicePlatform) =>
+            !summary.platforms.some((p) => p.platform === platform && p.available);
+          // An Android SDK can appear on any host while connected, but Xcode only on a Mac.
+          return missing("android") || (remote.hostPlatform === "darwin" && missing("ios"))
+            ? probePlatforms.pipe(Effect.orElseSucceed(() => summary.platforms))
+            : Effect.succeed(summary.platforms);
+        }).pipe(Effect.map((all) => all.filter((p) => p.available).map((p) => p.platform))),
       }),
       ...(remote.daemonPort !== undefined &&
       remote.token !== undefined &&

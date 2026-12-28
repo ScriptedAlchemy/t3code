@@ -17,7 +17,9 @@ is installed and enabled in **Settings → Plugins**. With the plugin installed,
 
 T3 Code used to include pstack. After you update from such a release, install the plugin once to get
 the skills back. Model choices saved in Settings are kept. To keep choices from
-`pstack/models.md`, copy them from the file on disk into the plugin's Settings page.
+`pstack/models.md`, copy them from the file on disk into the plugin's Settings page. To bring over
+older project notes, ask `$pstack:setup-pstack` to copy them. The originals stay in place, and notes
+you already have are not replaced.
 
 ## Turn it off
 
@@ -49,8 +51,8 @@ Use `$pstack:automate-maintainer` or `$pstack:automate-team` to capture a mainta
 Mentioning pstack without a skill, such as “use pstack principles”, points the agent at the plugin’s files so it can read the skills, but runs no workflow.
 
 When a model becomes unavailable, pools use their remaining choices; if none remain, they use your
-thread’s model. Panels keep every seat, using your thread’s model for unavailable entries. The reply
-explains each unavailable choice with `Fallback: …`; change it on the plugin's page.
+thread’s model. Panels keep every seat, using your thread’s model for unavailable entries. The agent
+tells you when a model was replaced; change your choices on the plugin's page.
 If your thread's provider cannot start a child either, pstack reports the unavailable seat and checks
 the current capabilities before choosing another target.
 
@@ -62,8 +64,6 @@ the current capabilities before choosing another target.
   that setting blank to let T3 manage the server before running a pstack workflow.
 - Long-running workflows use T3 Code's scheduled tasks and pull request watching. Remove schedules you
   no longer need from the scheduled tasks list.
-- Steps that need a Cursor-only feature, such as Bugbot setup or a Cursor cloud machine, are skipped
-  with a one-line note in the reply.
 - If you also installed pstack as a Codex or Claude Code plugin, T3 Code turns that plugin off in
   the sessions it starts while the T3 Code plugin runs, so agents see one copy. Your own Codex and Claude Code
   sessions outside T3 Code keep it. A Cursor install is only replaced in the composer. Only the

@@ -327,7 +327,9 @@ try {
         ),
       );
       args = ["install", distribution.store, "--lock-sha256", distribution.lockSha256];
-      installedEntry = distribution.release.artifacts.web.entry;
+      const { web } = distribution.release.artifacts;
+      NodeAssert.ok(web);
+      installedEntry = web.entry;
     }
     step = "registering the fixture with the packaged CLI";
     const resourcesDir = packagedResources(executable);

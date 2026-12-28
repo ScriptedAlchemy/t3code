@@ -47,7 +47,7 @@ interface Distribution<Release> {
 }
 
 export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(function* <Pointer>(
-  kind: "provider" | "feature",
+  kind: "provider" | "feature" | "vault",
   root: string,
   encodeActivation: (
     active: Pointer,

@@ -56,18 +56,29 @@ export function composerContextSendBlockReason(
   text = "",
   m: M = mSource,
   target?: PluginContextScope,
-): string | null {
+): { readonly title: string; readonly detail: string } | null {
   if (hasUnavailablePluginContext(text, context?.records, target)) {
-    return m(msg("Remove some context from the draft and try again."));
+    return {
+      title: m(msg("Some context is unavailable")),
+      detail: m(msg("Remove some context from the draft and try again.")),
+    };
   }
   if (!context) return null;
   if (context.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
-    return m(
-      msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
-    );
+    return {
+      title: m(msg("Too much context")),
+      detail: m(
+        msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
+      ),
+    };
   }
   return !isMessageContext(context) || decodeMessageContext(context)._tag === "None"
-    ? m(msg("This draft has too much context to send. Remove some context items and try again."))
+    ? {
+        title: m(msg("Too much context")),
+        detail: m(
+          msg("This draft has too much context to send. Remove some context items and try again."),
+        ),
+      }
     : null;
 }
 

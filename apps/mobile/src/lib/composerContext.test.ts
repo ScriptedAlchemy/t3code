@@ -1,5 +1,6 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
   type OrchestrationMessageContext,
   type PluginContextRecord,
@@ -89,7 +90,10 @@ describe("mobile composer context", () => {
         environmentId: EnvironmentId.make("other"),
       }),
     ).not.toBeNull();
-    expect(composerContextSendBlockReason(undefined, text)).not.toBeNull();
+    expect(composerContextSendBlockReason(undefined, text)).toEqual({
+      title: "Some context is unavailable",
+      detail: "Remove some context from the draft and try again.",
+    });
     const collision = { version: 1 as const, records: [terminal] };
     expect(composerContextSendBlockReason(collision, text)).not.toBeNull();
     expect(composerContextSendBlockReason(undefined, "ordinary text")).toBeNull();
@@ -114,7 +118,7 @@ describe("mobile composer context", () => {
     expect(projected).not.toContain("Previous send");
   });
 
-  it("blocks a context payload that exceeds the aggregate wire budget", () => {
+  it("blocks context over the count or aggregate wire budget as too much context", () => {
     const record = {
       ...annotation,
       styleChangeDetails: Array.from({ length: 200 }, () => ({
@@ -134,7 +138,19 @@ describe("mobile composer context", () => {
           contextId: ComposerContextId.make(`preview-${index}`),
         })),
       }),
-    ).toContain("too much context");
+    ).toEqual({
+      title: "Too much context",
+      detail: "This draft has too much context to send. Remove some context items and try again.",
+    });
+    expect(
+      composerContextSendBlockReason({
+        version: 1,
+        records: Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS + 1 }, () => terminal),
+      }),
+    ).toEqual({
+      title: "Too much context",
+      detail: `Remove context items until there are at most ${COMPOSER_CONTEXT_MAX_RECORDS}.`,
+    });
   });
 
   it("opens the full file path from bare, quoted, and canonical mentions", () => {

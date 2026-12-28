@@ -243,6 +243,9 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               const generation =
                 generationPort === undefined
                   ? FeatureGeneration.of({
+                      withDispatchAdmission: Effect.fn("FeatureGeneration.withDispatchAdmission")(
+                        (_check, operation) => operation,
+                      ),
                       provider: {
                         models: Effect.fail(
                           new FeatureGenerationError({ code: "unavailable", retryable: true }),

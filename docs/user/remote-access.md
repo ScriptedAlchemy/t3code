@@ -4,7 +4,7 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 ## T3 Connect (recommended)
 
-T3 Connect links your host to your other devices without router port-forwarding. When a device can reach the host over your LAN or Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. This needs no setup. On Windows, allow T3 Code when Windows Firewall asks.
+T3 Connect links your host to your other devices without router port-forwarding. When a device can reach the host over Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. They also learn the host's LAN address, but LAN traffic is unencrypted, so they use it only when no other route answers. To prefer it at home, [move it up](#reach-one-machine-several-ways). On Windows, allow T3 Code when Windows Firewall asks.
 
 - **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect**. Closing the desktop app's last window stops its local server unless you turn on **Settings → Labs → Keep running in tray** on Windows or Linux; then T3 Code keeps running in the system tray until you choose **Quit** from the tray icon. Use the [background service](./background-service.md) for unattended access.
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
@@ -44,137 +44,19 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 
 ## Pair over a LAN or private network
 
-Use direct pairing when the other device can reach the host's network address.
-
-On a desktop host, open **Settings → Sharing & access**, enable **Network access**,
-then create a pairing link using an address the other device can reach. Changing
-network access restarts the desktop app. You can turn it off in the same place.
-
-For a command-line host, choose the local network in `t3 up`, or run:
-
-```bash
-t3 up --lan
-```
-
-For a server in a terminal, run `t3 serve --lan`. Either way, T3 Code then
-accepts connections from your local network and tailnet, so a pairing code is
-all that keeps other devices on them out.
-
-If a server is already running, generate a fresh link without restarting it:
-
-```bash
-t3 pair
-```
-
-Scan the QR code on your phone or paste the pairing URL into **Add environment**
-in the receiving app. Connection settings are under **Settings → Environments**
-on web and desktop and **Settings → Environments** on mobile. A loopback address
-such as `127.0.0.1` reaches only the device opening the link.
-
-On a computer with the desktop app, you can open the printed `t3code://pair`
-app link instead. The desktop app asks you to confirm the server address, then
-adds it.
-
-If your HTTPS endpoint uses a certificate from your own certificate authority,
-install that CA on Android as a **CA certificate** in its security settings; the
-Android app then trusts it.
-
-On macOS, allow T3 Code in **System Settings → Privacy & Security → Local Network**
-on the connecting Mac. If a connection stops working after a macOS update, check
-that permission again, then return to T3 Code and retry the saved connection.
-Terminal access working does not mean the desktop app has the same permission.
-
-Pairing authorizes that device for future connections. Use a fresh one-time link
-for each new device; you do not need the original token to reconnect. A device
-stays signed in while you keep using it, until you revoke it in **Settings →
-Sharing & access** on the host. One unused for 30 days, or paired with a host
-older than this release, has to pair again. Links
-created in Settings can only be copied from the client that created them while
-its Sharing & access page stays open. If you leave or reload that page, create
-another link to share.
+- **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
+- **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app).
+- **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
+- **macOS**: Allow T3 Code in **System Settings → Privacy & Security → Local Network** on the connecting Mac. If a connection stops working after a macOS update, check that permission again. Terminal access working does not mean T3 Code has it.
 
 ### Reach one machine several ways
 
-A machine can have more than one route: LAN, Tailscale, another VPN, a public
-URL, SSH, or T3 Connect. Tailscale shares its `100.64.0.0/10` address range with
-other VPNs such as Cloudflare WARP, so an address in that range shows as VPN
-unless the machine confirms it is on Tailscale. To add a route, choose **Add
-route** in the machine's route list, or next to it in the T3 Connect list.
-A pairing link for a saved machine is refused when it comes from an address
-that machine does not have yet; add that address with **Add route** instead.
-Pairing again over an address the machine already has still works. A new route
-is placed by speed, in that order, and you can reorder routes at any time.
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code learns LAN and Tailscale routes from any host that has T3 Connect or [network access](./background-service.md#local-network-access) on. It reconnects over the route that worked last, then moves to a higher-priority route once that one is connected, so switching never interrupts your session. Reorder or add routes in **Settings → Environments** (**Add route**).
 
-While connected through T3 Connect or a paired address, T3 Code learns the
-machine's current LAN and Tailscale addresses and adds them as routes. The
-machine must have T3 Connect on, or allow network access: **Network access** in the
-desktop app, or the [local network](./background-service.md#local-network-access)
-choice in `t3 up`.
-You can reorder a learned route, but not remove it. It goes away with the route
-it was learned through, or when the machine stops reporting that address.
-
-A device paired over HTTPS or Tailscale also learns the machine's LAN address.
-Its paired token is never sent there. T3 Code uses a separate local network
-credential tied to that device, which appears under connected clients as
-"(local network)" and is removed when you revoke the device. Its credential cannot call access-management APIs directly; terminal and agent
-access still allow commands on the machine. Because LAN traffic is unencrypted,
-this route is placed after your Tailscale,
-HTTPS, SSH, and T3 Connect routes, so it is used only when they do not answer.
-A LAN address learned through T3 Connect is placed the same way. Drag it higher
-to prefer it at home.
-
-T3 Code also learns the machine's local network name, such as `my-mac.local`,
-once it has connected over a plain HTTP address or T3 Connect. The name stays
-the same when addresses change, so the machine is reachable again after you
-replace your router or switch Wi-Fi networks, including from a browser opened
-over HTTP. It needs a network that allows Bonjour.
-
-On desktop and mobile, a machine paired over an HTTP IPv4 LAN address can be
-found again on the same network if its address changes. Allow local network
-access when prompted. A device paired over HTTPS or Tailscale does the same once
-it has a local network credential. Browsers and devices on another network still need a reachable route,
-as do networks that block Bonjour or isolate guests.
-
-T3 Code reconnects over the route that worked last. It then moves to an earlier
-route once that one is connected, so switching never interrupts your session.
-Otherwise it follows the saved order and connects over the first route that answers. Away from home, a LAN
-address that does not answer is checked briefly and skipped. It is only tried
-again, after the other routes, if none of them connect. While connected over a
-later route, T3 Code checks the earlier ones when your network changes, when you
-return to the app, and every minute, and moves back as soon as one works. A
-route whose machine refused this device's sign-in is marked **Sign-in
-refused**; pair that address again with **Add route** to use it.
-
-On web and desktop, select the route count under the machine's name in
-**Settings → Environments** to see its routes. Drag a route to change the order,
-or remove it. On mobile, open the machine under **Settings → Environments** and
-choose **Edit**. Signing out of T3 Connect removes only that route; a machine
-you can still reach another way stays saved.
-
-Open **Permissions** next to **Routes** in web or desktop, or **Your permissions**
-in the mobile route details, to see what your current connection can do on that
-environment. For a remote environment, this is in its route details. Permissions
-shown there apply only to the route marked **In use**; other routes are not
-checked. Direct pairing and T3 Connect have separate sessions and may grant
-different permissions.
-
-### Balance new threads across machines
-
-Auto balance is off by default. On web and desktop, enable it in
-**Settings → Environments → Load balancing** to automatically choose a machine for
-new threads in projects grouped across connected environments. The section
-appears once two or more machines are switched on.
-Each machine starts at **Normal**. Choose **Prefer** to favor it when it has CPU and
-memory available, **Less often** to reduce its share, or **Manual only** to exclude
-it from automatic selection. These are preferences, not fixed traffic percentages.
-Preferences are saved separately in each client.
-
-The composer checks eligible machines when choosing a draft's environment, then keeps
-that choice stable. Choose **Auto balance** again to check current resources, or choose
-a specific machine to override it. Choosing a branch or worktree also keeps the draft
-on that machine. Existing threads stay where they started. If resource checks are
-unavailable or all eligible machines are full, choose a machine manually to continue.
-Mobile keeps its manual environment selection.
+- **Learned routes**: You can reorder a learned route, but not remove it. It goes away with the route it was learned through, or when the machine stops reporting that address.
+- **LAN after HTTPS or Tailscale pairing**: T3 Code never sends the paired token over the unencrypted LAN. It uses a separate credential, listed under connected clients as "(local network)" and removed when you revoke the device. The credential cannot manage access, but it still allows terminals and agents.
+- **Changed addresses**: On networks that allow Bonjour, T3 Code also learns the machine's local name, such as `my-mac.local`. Desktop and mobile can find a paired machine again after its LAN address changes; allow local network access when asked. This does not work across networks or on guest networks that isolate devices.
 
 Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working within an hour if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
 
@@ -197,48 +79,11 @@ T3 Code learns which machines stay online. A machine that is online less than 22
 
 In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code downloads its runtime to `~/.t3/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
 
-If the host has T3 Code's background service installed, keep it running. Restart
-a stopped service with `t3 service restart` on the host before reconnecting over
-SSH.
-
-The remote host must be Linux or an Apple Silicon Mac with `curl` or `wget`,
-`tar`, `sha256sum` or `shasum`, and [provider setup](./install.md#providers).
-The first launch downloads T3 Code's server to `~/.t3/runtime` on the host, so
-it takes longer than later ones.
-Provider CLIs must be on the `PATH` of a non-interactive login shell there;
-check with:
-
-```bash
-ssh user@example.com 'sh -lc "command -v claude codex"'
-```
-
-T3 Code cannot answer a second sign-in prompt such as a Duo code. On macOS and
-Linux it can reuse a connection you signed in to in a terminal instead: turn on
-connection sharing for the host in `~/.ssh/config`, run `ssh <alias>`, then
-connect. When that connection closes, sign in again in a terminal and retry.
-
-```sshconfig
-Host <alias>
-  ControlMaster auto
-  ControlPath ~/.ssh/cm-%C
-  ControlPersist 8h
-```
-
-If SSH reconnecting fails after an app update, retry the launch once. Removing
-the connection stops a server that T3 Code launched; a server that was already
-running is left alone.
-
-Each desktop app keeps one session on the host for its SSH connection and reuses
-it when it reconnects. Revoke sessions you no longer use in **Settings →
-Sharing & access** on the host, or on a headless host with `t3 auth session list` and
-`t3 auth session revoke <id>`. A desktop that can still sign in over SSH pairs
-again on its next connect.
-
-If you open the T3 Code app on the host itself while a server started over SSH
-uses the host's default T3 home, the app stops that server and uses the home,
-and the SSH environment reconnects to the app's server. This interrupts work
-running on that server. A server from a newer T3 Code version is left running,
-and the app explains how to stop it.
+- [Provider CLIs](./install.md#providers) must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
+- For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
+- If the host has the background service installed, keep it running. Restart a stopped service with `t3 service restart` on the host before you reconnect.
+- Revoke unused SSH sessions in **Settings → Sharing & access** or `t3 auth session revoke <id>`.
+- If you open the T3 Code app on the host itself while a server started over SSH uses the host's default T3 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer T3 Code version is left running, and the app explains how to stop it.
 
 ## Browser on a remote environment
 
@@ -266,137 +111,12 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
 1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
-2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
+2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**. On mobile, open the source machine in **Settings → Environments** and choose **Forget link**.
 
-On the machine you will work from, open **Settings → Environments → Linked environments**,
-choose **Link**, and pick the other machine or enter its address. The list
-holds the machines this app knows and those on your T3 Connect account. If this
-app has an address for that machine and is connected to it with a session that
-manages access there, it makes the pairing code itself; otherwise paste one
-from that machine's **Settings → Sharing & access**. An address you type always
-needs a pasted code. From a terminal, use
-`t3 environment link <address> --pairing-code <code> --access <mode>`.
-
-Desktop pairing lets you use another machine's environment in this app. An agent
-link separately lets agents on the selected environment work on the destination.
-Neither grants access in the opposite direction.
-
-For an encrypted LAN agent link without a proxy or Tailscale, enter
-`ssh://user@host` (or `ssh://user@host:2222` for a different SSH port). Enable
-**Remote Login** on the destination Mac and first establish SSH key access and
-verify its host key from the machine whose agents will use the link. That
-machine's SSH configuration and keys are used, even when you configure the link
-from another device. T3 Code manages the tunnel and reconnects it when needed.
-Use a fresh destination pairing code and select the access explicitly:
-
-```sh
-t3 environment link ssh://user@host --pairing-code <code> --access full-access
-```
-
-To add that host to the desktop app as well, use **Add environment → SSH** and
-enter the same host and user. A compatible CLI already installed on the host is
-reused; otherwise the desktop version must have published CLI archives. A missing
-preview archive is a release availability problem, not an SSH password failure.
-
-A link can also use a machine's plain `http://` IP address in a private range
-(`10.x`, `172.16–31.x`, `192.168.x`), but only when no encrypted address is
-offered. With an HTTPS, SSH, Tailscale or T3 Connect address the link uses only
-that and never falls back to plain HTTP. Forget an existing encrypted link
-before switching to plain HTTP. Plain HTTP to any other address or hostname is
-refused, except loopback and Tailscale addresses. If the server sends its
-requests through a proxy, add the exact LAN address to `NO_PROXY` (ranges like
-`192.168.0.0/16` don't work). Otherwise the link's credentials pass through the
-proxy unencrypted.
-
-To link many machines at once, choose **Link several…** (it appears once this
-app has two other machines saved). Tick the machines, pick one access level for
-all of them, and confirm once. A machine can be ticked when this app is
-connected to it with a session that manages access there and has an address
-another machine can reach; the list says why when it cannot. Each machine
-reports its own result, and the ones that failed stay ticked so you can try
-only those again. Machines already linked are left as they are.
-
-For machines no app is connected to, put one `<address> <pairing-code>` per
-line in a file (make each code with `t3 pair` on that machine) and run
-`t3 environment link --from <file> --access <mode>`, or `--from -` to read
-standard input. It prints a result per line, leaves machines already linked as
-they are, and exits non-zero if any line failed, so the same file can be run
-again with fresh codes for the failures.
-
-You can also ask an agent to link a machine by name, such as "delegate this to
-my vps". It shows a card in the thread where you pick the machine the same way
-and the access, then approve. An address the agent gives that this app does
-not know for one of your machines also needs a pasted code. Paste one only for
-an address you trust: the code is sent there.
-
-- The access you pick is the most agents from this machine may do there. An
-  agent also never gets more there than its own mode here.
-- Threads a link starts are marked **From** and this machine's name there.
-- A full-access link works there like that machine's own agents. Below full
-  access, the link's agents can change only threads it started, not that
-  machine's own threads, projects or settings, and they skip its project setup
-  scripts.
-- The link shows up in that machine's **Settings → Sharing & access** like any
-  outside agent, and can be revoked there. **Forget** on this machine also ends
-  it there when that machine confirms it. If it can't, such as when it is
-  offline or on an older T3 Code, Forget says so; revoke it in that machine's
-  Sharing & access.
-  On mobile, open **Settings → Environments**, select the source machine,
-  and choose **Forget link** under its linked environments.
-- A link stays valid while agents use it. One unused for 30 days expires, as
-  does one to a machine on an older T3 Code after 30 days; link again with a
-  new pairing code.
-
-On web and desktop, **Settings → Environments** opens as a map of your machines:
-this app, each environment with one line per route (the one in use is
-highlighted), and the machines an environment links to. Select a machine to
-manage it, or switch to **List** for the same controls as rows. To link from
-the map, drag the plus on an environment onto another machine, or press it and
-pick one. If this app is connected to both machines, knows an address the first
-can reach the other at, and its session on the other one manages access there,
-it needs no pairing code.
-
-A machine this app is not connected to, shown only because another environment
-links to it, can still be linked without a code when that link has full access:
-drop the plus on it and the environment holding the link gets the pairing code
-from it. Your session on that environment must manage access there. The result
-is a separate link with the access you pick, listed and revocable on the linked
-machine like any other. Links still do not chain.
-
-A link goes one way. To let the other machine's agents work back, tick **Also
-link … back** when you create the link, or select a one-way link and use
-**Link back…**. It is offered when this app is connected to both machines and
-may manage access on each. Two machines linked to each other at the same access
-are drawn as one line with an arrowhead at each end; they are still two links,
-and each is forgotten on its own.
-
-To link one environment to several machines at once, Shift-click the machines
-(or Shift-drag a box around them, or press Space on a focused machine), then
-drag the environment's plus onto any of them, or use **Link several…** above
-the map. Dropping the plus on a stack offers the stack's machines. The dialog
-ticks the machines it can link without a pairing code and says why for the
-rest. When this app is connected to none of them, each needs a pairing code,
-so the map says so and offers to link one at a time instead.
-
-Large setups fold: machines known only through links that share the same
-linking environments and access levels become one stack, and once this app
-knows more than 12 environments, the ones that are not connected and have no
-links fold by state. Select a stack to list and filter every machine in it.
-Opening a stack on the map draws its first 24 below its card: the rest of the
-map stays where it is and the map grows taller, so pan or press the fit button
-to see all of it. **Find a machine** above the map searches by name, and Enter
-goes to the first match. The **?** button above the map lists these gestures.
-
-The map draws the links of the machines this app is connected to; a machine it
-is not connected to may hold links the map cannot show. A link reaches one
-machine and does not carry on through that machine's own links.
-
-An agent can also hand a task to a linked machine with `delegate_task`: it runs
-there as an ordinary thread, in the project with the same repository (or the
-one `target.projectId` names), and this thread wakes with its result when it
-ends, as for any delegated task. It keeps following the task across restarts.
-If the other machine revokes the link, or the link is removed here, the task
-fails with that reason.
+- **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
+- **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card. Paste a pairing code there only for an address you trust, because the code is sent to it.
+- **Encrypted LAN link over SSH**: Enter `ssh://user@host` (or `ssh://user@host:2222`) as the address, with a pairing code from the destination. The machine whose agents use the link needs SSH key access and a verified host key first, even if you set the link up from another device. On a destination Mac, enable **Remote Login**.
+- **Plain HTTP on a LAN**: A link can use a machine's plain `http://` IP address in a private range (`10.x`, `172.16–31.x`, `192.168.x`) when it is the only kind of address offered. If you also offer an HTTPS, SSH, Tailscale, or T3 Connect address, as picking a machine from the list does when it has one, the link uses only that and never falls back to plain HTTP. Forget an existing encrypted link before switching to plain HTTP. Plain HTTP to any other address or hostname is refused, except loopback and Tailscale addresses. If the server sends its requests through a proxy, add the exact LAN address to `NO_PROXY` (ranges like `192.168.0.0/16` don't work). Otherwise the link's credentials pass through the proxy unencrypted.
 
 ### Read a linked machine's threads
 

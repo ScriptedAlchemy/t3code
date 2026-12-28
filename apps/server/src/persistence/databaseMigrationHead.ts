@@ -52,6 +52,8 @@ export function recordedMigrations(
       : [];
   }
   try {
+    // One snapshot: startup in another process can commit a migration between these reads.
+    db.exec("BEGIN");
     const schema = new Map(
       db
         .prepare(migrationSchemaSql)

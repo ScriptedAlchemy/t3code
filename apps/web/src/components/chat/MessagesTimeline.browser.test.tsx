@@ -46,7 +46,7 @@ import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection"
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
-import { TimelineMinimap, type TimelineMinimapHandle } from "./TimelineMinimap";
+import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
@@ -3080,7 +3080,11 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
     userText: `Prompt ${index + 1}`,
     assistantText: null,
   }));
-  const ref = createRef<TimelineMinimapHandle>();
+  const ref = createRef<{
+    setCurrentIndex(index: number | null): void;
+    setAtEnd(atEnd: boolean): void;
+    step(direction: "previous" | "next"): boolean;
+  }>();
   await using _screen = await render(
     <div style={{ position: "relative", height: "240px", width: "200px" }}>
       <TimelineMinimap
@@ -3098,7 +3102,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
   const button = document.querySelector<HTMLButtonElement>(
     'button[aria-label^="Jump to message"]',
   )!;
-  await act(() => ref.current?.updatePosition({ currentIndex: 2, atEnd: false }));
+  await act(() => ref.current?.setCurrentIndex(2));
   await act(() => button.focus());
   // The accessibility API dispatches activation with no pointer coordinates.
   await act(() => button.click());

@@ -279,7 +279,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
-    "Read thread messages (default) or activity (all items), newest first. Older: beforePosition=earlierPosition; from start: afterPosition=-1 then nextPosition. Truncated item: itemId and textOffset=nextTextOffset. Reading a child result marks it delivered. Use its link verbatim in replies; for remote threads pass environmentId and use the title instead.",
+    "Read thread messages (default) or activity (all items), newest first. Older: beforePosition=earlierPosition; from start: afterPosition=-1 then nextPosition. Truncated item: itemId and textOffset=nextTextOffset. Reading a child result marks it delivered. Use its link verbatim in replies.",
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadPage,
   failure: OrchestratorMcpFailure,
@@ -311,7 +311,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message a thread within your modes; for readOnly, message its parent. auto (default) starts, steers or queues; queue: later work; steer: mid-turn update; restart: interrupt and restart. Finished child: starts a task and returns taskId. Quote link verbatim; for remote threads pass environmentId and use the title. A clientRequestId names one request for good.",
+    "Message a thread within your modes; for readOnly, message its parent. auto (default) starts, steers or queues; queue: later work; steer: mid-turn update; restart: interrupt and restart. Finished child: starts a task and returns taskId. Quote link verbatim. A clientRequestId names one request for good.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,

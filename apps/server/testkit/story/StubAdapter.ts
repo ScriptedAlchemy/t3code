@@ -36,6 +36,8 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   /** Offers a prompt before its scripted start, so an unanswered start may already have it. */
   readonly offersPromptFirst?: boolean;
+  /** Takes prior history into the native thread before the prompt, as Codex does. */
+  readonly injectsHistory?: true;
   readonly scriptResumeThread?: boolean;
   readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
@@ -255,6 +257,9 @@ export const make = (input: {
                 rememberTurn(turn, startedAt);
               }),
             }
+          : {}),
+        ...(input.config.injectsHistory === true
+          ? { injectHistory: () => Effect.succeed(true) }
           : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;

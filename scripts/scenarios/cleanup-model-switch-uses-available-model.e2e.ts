@@ -1,12 +1,44 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
+
+/** Answers only the status probe, as a signed-in Claude Code: no account or model is used. */
+const CLAUDE_STATUS_SOURCE = `
+import * as readline from "node:readline";
+if (process.argv.includes("--version")) {
+  console.log("2.1.300 (Claude Code)");
+  process.exit(0);
+}
+const lines = readline.createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type !== "control_request") return;
+  const reply = (response) =>
+    console.log(
+      JSON.stringify({
+        type: "control_response",
+        response: { request_id: message.request_id, ...response },
+      }),
+    );
+  if (message.request?.subtype === "initialize") {
+    reply({
+      subtype: "success",
+      response: { commands: [], agents: [], models: [], account: { tokenSource: "scenario" } },
+    });
+  } else {
+    reply({ subtype: "error", error: "The scenario's Claude only reports its status." });
+  }
+});
+lines.on("close", () => process.exit(0));
+`;
 
 /**
  * A machine with Claude and no Codex. Codex stays enabled, as by default: once it is turned off,
@@ -16,12 +48,21 @@ const useClaudeWithoutCodex = (home: string, origin: string) =>
   runPromise(
     Effect.gen(function* () {
       const client = yield* rpcClient(home, origin);
+      const binaryPath = writeFakeCli({
+        directory: `${home}/claude-cli`,
+        name: "claude",
+        source: CLAUDE_STATUS_SOURCE,
+      });
       yield* client["server.updateSettings"]({
         patch: {},
         providerInstanceMutation: {
           operation: "upsert",
           instanceId: claude,
-          instance: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+          instance: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: { binaryPath, homePath: `${home}/claude-config` },
+          },
         },
       });
       yield* client["server.updateSettings"]({
@@ -36,9 +77,25 @@ const useClaudeWithoutCodex = (home: string, origin: string) =>
           },
         },
       });
-    }).pipe(Effect.scoped),
+      // The switch only offers providers whose check has finished.
+      yield* client.subscribeServerConfig({}).pipe(
+        Stream.filter((event) => {
+          const providers =
+            event.type === "snapshot"
+              ? event.config.providers
+              : event.type === "providerStatuses"
+                ? event.payload.providers
+                : [];
+          return providers.some(
+            (provider) => provider.instanceId === claude && provider.status === "ready",
+          );
+        }),
+        Stream.runHead,
+      );
+    }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
   );
 
+/** The provider saved for a setting, once that server lists the saved model as available. */
 const savedProvider = (
   home: string,
   origin: string,
@@ -47,8 +104,13 @@ const savedProvider = (
   runPromise(
     Effect.gen(function* () {
       const client = yield* rpcClient(home, origin);
-      const settings = yield* client["server.getSettings"]({});
-      return settings[key]?.instanceId ?? null;
+      const { providers, settings } = yield* client["server.getConfig"]({});
+      const selection = settings[key];
+      const provider = providers.find(({ instanceId }) => instanceId === selection?.instanceId);
+      return provider?.status === "ready" &&
+        provider.models.some(({ slug }) => slug === selection?.model)
+        ? provider.instanceId
+        : null;
     }).pipe(Effect.scoped),
   );
 

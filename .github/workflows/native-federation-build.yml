@@ -71,9 +71,60 @@ jobs:
           T3CODE_NATIVE_BUILD_PLATFORM: ${{ matrix.platform }}
         run: node apps/mobile/scripts/check-federation-bundles.mjs "$RUNNER_TEMP/native-federation"
 
+  # The owner's pull requests run this on the MacBook through xyOps. This job carries that result.
+  ios-xyops:
+    name: ${{ github.event.label.name != 'run-ci' && 'Ignored label' || 'Actual T3 Code iOS interactions (xyOps)' }}
+    if: >-
+      github.event_name == 'pull_request' && github.event.label.name == 'run-ci' &&
+      github.repository == 'ScriptedAlchemy/t3code' &&
+      github.event.pull_request.user.id == github.repository_owner_id &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 185
+    permissions:
+      pull-requests: write
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+    steps:
+      # The bridge starts the simulator for this label only. Linux overflow can add run-ci by itself.
+      - name: Ask xyOps for the simulator run
+        run: gh api "$LABELS" -f "labels[]=t3-ios-ready" --silent
+      - name: Require the MacBook xyOps result
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          limit=$((SECONDS + 10800))
+          while (( SECONDS < limit )); do
+            state=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" |
+              jq -r --argjson owner "$OWNER_ID" '
+                [.[][]
+                  | select(.context == "xyOps / T3 iOS interactions" and .creator.id == $owner)
+                  | .state][0] // "pending"') || state=pending
+            case "$state" in
+              success) exit 0 ;;
+              failure|error)
+                echo "::error::xyOps reported $state for iOS interactions at $HEAD_SHA"
+                exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "::error::xyOps did not finish iOS interactions for $HEAD_SHA"
+          exit 1
+      - name: Withdraw the request
+        if: always()
+        run: gh api -X DELETE "$LABELS/t3-ios-ready" --silent || true
+
   ios-interactions:
     name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Ignored label' || 'Actual T3 Code iOS interactions' }}
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.label.name == 'run-ci' &&
+       (github.repository != 'ScriptedAlchemy/t3code' ||
+        github.event.pull_request.user.id != github.repository_owner_id ||
+        github.event.pull_request.head.repo.full_name != github.repository))
     runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
     timeout-minutes: 185
     env:

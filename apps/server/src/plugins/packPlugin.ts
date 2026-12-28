@@ -16,8 +16,10 @@ import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import {
   readFeatureDistribution,
   readProviderDistribution,
+  readVaultDistribution,
   verifyFeatureArtifact,
   verifyProviderArtifact,
+  verifyVaultArtifact,
   WEB_INSTALLED_PREFIX,
   readPluginFile,
   MAX_METADATA_BYTES,
@@ -27,6 +29,7 @@ import {
   ProviderPluginRelease,
   validateProviderReleaseCompatibility,
 } from "@t3tools/plugin-api/release";
+import { SecretProviderPluginRelease } from "@t3tools/plugin-api/secret-provider-release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -40,13 +43,19 @@ import { prepareCompanionArtifact } from "./companionArtifact.ts";
 
 type PackableRelease =
   | ProviderPluginRelease
+  | SecretProviderPluginRelease
   | BrowserFeatureRelease
   | Extract<FeaturePluginRelease, { format: 1 | 2 }>;
+
+/** A vault runs only on the server, so it is the one release with a node target alone. */
+const isVaultRelease = (release: PackableRelease): release is SecretProviderPluginRelease =>
+  "providers" in release && !("web" in release.artifacts);
 
 const nodeManifest = "node/mf-manifest.json";
 const webManifest = "web/mf-manifest.json";
 const PROVIDER_RELEASE_FILE = "provider.json";
 const FEATURE_RELEASE_FILE = "feature.json";
+const VAULT_RELEASE_FILE = "vault.json";
 const DEFAULT_MIN_NAPI = 8;
 const encoder = new TextEncoder();
 const parse = (text: string): unknown => JSON.parse(text);
@@ -82,24 +91,31 @@ export const packPlugin = Effect.fn("PackPlugin.pack")(function* (
     return yield* new PackPluginError({ message: "Expected a federation build directory." });
   }
   const provider = "providers" in descriptor;
+  const vault = isVaultRelease(descriptor);
   if (
     provider &&
     (descriptor.artifacts.node.entry.replace(/^\.\//, "") !== nodeManifest ||
-      descriptor.artifacts.web.entry.replace(/^\.\//, "") !== webManifest)
+      ("web" in descriptor.artifacts &&
+        descriptor.artifacts.web.entry.replace(/^\.\//, "") !== webManifest))
   ) {
     return yield* new PackPluginError({
-      message: "Use ./node/mf-manifest.json and ./web/mf-manifest.json in provider.json.",
+      message: vault
+        ? "Use ./node/mf-manifest.json in vault.json."
+        : "Use ./node/mf-manifest.json and ./web/mf-manifest.json in provider.json.",
     });
   }
   const paired = provider || "operations" in descriptor;
-  const targets = paired ? { node: nodeManifest, web: webManifest } : { web: webManifest };
+  const targets = {
+    ...(paired ? { node: nodeManifest } : {}),
+    ...(vault ? {} : { web: webManifest }),
+  };
   const pending = Object.keys(targets);
   const sourceTargets = (yield* fs.readDirectoryEntries(source)).filter(
     ({ name, type }) =>
       !(
         type === "File" &&
         (provider
-          ? name === PROVIDER_RELEASE_FILE || name === ".DS_Store"
+          ? name === (vault ? VAULT_RELEASE_FILE : PROVIDER_RELEASE_FILE) || name === ".DS_Store"
           : name === FEATURE_RELEASE_FILE)
       ),
   );
@@ -156,16 +172,21 @@ export const packPlugin = Effect.fn("PackPlugin.pack")(function* (
     }),
   );
   const inventorySha256 = yield* sha256(inventory);
-  const web = {
-    ...descriptor.artifacts.web,
-    entry: `${WEB_INSTALLED_PREFIX}${inventorySha256}/${webManifest}`,
-  };
-  const release = paired
+  const webEntry = `${WEB_INSTALLED_PREFIX}${inventorySha256}/${webManifest}`;
+  const release = isVaultRelease(descriptor)
     ? {
         ...descriptor,
-        artifacts: { node: { ...descriptor.artifacts.node, entry: nodeManifest }, web },
+        artifacts: { node: { ...descriptor.artifacts.node, entry: nodeManifest } },
       }
-    : { ...descriptor, artifacts: { web } };
+    : "providers" in descriptor || "operations" in descriptor
+      ? {
+          ...descriptor,
+          artifacts: {
+            node: { ...descriptor.artifacts.node, entry: nodeManifest },
+            web: { ...descriptor.artifacts.web, entry: webEntry },
+          },
+        }
+      : { ...descriptor, artifacts: { web: { ...descriptor.artifacts.web, entry: webEntry } } };
   const descriptorSha256 = yield* sha256(encoder.encode(canonicalizeJson(release)));
   const lock = encoder.encode(
     canonicalizeJson({
@@ -178,7 +199,11 @@ export const packPlugin = Effect.fn("PackPlugin.pack")(function* (
     format: 1,
     lockSha256,
     environment: {
-      [provider ? "T3CODE_PROVIDER_PLUGINS" : "T3CODE_FEATURE_PLUGINS"]: canonicalizeJson({
+      [vault
+        ? "T3CODE_SECRET_PROVIDER_PLUGINS"
+        : provider
+          ? "T3CODE_PROVIDER_PLUGINS"
+          : "T3CODE_FEATURE_PLUGINS"]: canonicalizeJson({
         format: 1,
         plugins: [{ enabled: true, release }],
       }),
@@ -203,7 +228,9 @@ export const packPlugin = Effect.fn("PackPlugin.pack")(function* (
           yield* fs.chmod(destination, writeOptions.mode);
         }
         yield* fs.writeFile(path.join(install, "inventory.json"), inventory, writeOptions);
-        if ("providers" in release) {
+        if (isVaultRelease(release)) {
+          yield* verifyVaultArtifact(install, release, inventorySha256);
+        } else if ("providers" in release) {
           yield* verifyProviderArtifact(install, release, inventorySha256);
         } else {
           yield* verifyFeatureArtifact(install, release, inventorySha256);
@@ -222,6 +249,10 @@ export const packPlugin = Effect.fn("PackPlugin.pack")(function* (
 const strict = { onExcessProperty: "error" } as const;
 const decodeProviderRelease = Schema.decodeUnknownSync(
   Schema.fromJsonString(ProviderPluginRelease),
+  strict,
+);
+const decodeVaultRelease = Schema.decodeUnknownSync(
+  Schema.fromJsonString(SecretProviderPluginRelease),
   strict,
 );
 const decodeSourceSelection = Schema.decodeUnknownSync(PackableFeatureSelection, strict);
@@ -370,7 +401,7 @@ const packCompanion = Effect.fn("PackPlugin.packCompanion")(function* (
   }).pipe(removeOnFailure(output));
 });
 
-/** Packs a build directory. Its release file, provider.json or feature.json, decides the package. */
+/** Packs a build directory. Its one release file decides the package. */
 export const packPluginBuild = Effect.fn("PackPlugin.packBuild")(function* (
   buildDirectory: string,
   outputDirectory: string,
@@ -379,14 +410,27 @@ export const packPluginBuild = Effect.fn("PackPlugin.packBuild")(function* (
   const path = yield* Path.Path;
   const build = path.resolve(buildDirectory);
   const output = path.resolve(outputDirectory);
-  const provider = yield* fs.exists(path.join(build, PROVIDER_RELEASE_FILE));
-  const feature = yield* fs.exists(path.join(build, FEATURE_RELEASE_FILE));
-  if (provider === feature) {
+  const [releaseFile, ...others] = yield* Effect.filter(
+    [PROVIDER_RELEASE_FILE, FEATURE_RELEASE_FILE, VAULT_RELEASE_FILE],
+    (name) => fs.exists(path.join(build, name)),
+  );
+  if (releaseFile === undefined || others.length > 0) {
     return yield* new PackPluginError({
-      message: `Expected either ${PROVIDER_RELEASE_FILE} or ${FEATURE_RELEASE_FILE} in ${build}.`,
+      message: `Expected one of ${PROVIDER_RELEASE_FILE}, ${FEATURE_RELEASE_FILE} or ${VAULT_RELEASE_FILE} in ${build}.`,
     });
   }
-  if (provider) {
+  if (releaseFile === VAULT_RELEASE_FILE) {
+    const descriptor = yield* readMetadata(
+      path.join(build, VAULT_RELEASE_FILE),
+      "Invalid vault.json.",
+      decodeVaultRelease,
+    );
+    const { lockSha256 } = yield* packPlugin(descriptor, build, output);
+    yield* readVaultDistribution(output, lockSha256).pipe(removeOnFailure(output));
+    const { pluginId, releaseId } = descriptor;
+    return { kind: "vault", pluginId, releaseId, output, sha256: lockSha256 } as const;
+  }
+  if (releaseFile === PROVIDER_RELEASE_FILE) {
     const { lockSha256, release } = yield* packProviderPlugin(build, output);
     yield* readProviderDistribution(output, lockSha256).pipe(
       Effect.flatMap(({ requestedSelection }) =>

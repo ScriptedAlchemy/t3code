@@ -111,8 +111,8 @@ CLI and Settings management show and act on user-installed records. Status,
 disable, and rollback apply to those records. To opt out at launch, set
 `T3CODE_PROVIDER_PLUGINS` or `T3CODE_FEATURE_PLUGINS` to an empty value for the
 corresponding category. An explicit launch override takes precedence over
-both user activations and packaged defaults. Secret provider plugins require
-an explicit `T3CODE_SECRET_PROVIDER_PLUGINS` launch selection.
+both user activations and packaged defaults. Vaults have no packaged defaults:
+`T3CODE_SECRET_PROVIDER_PLUGINS` overrides those installed with `t3 plugins vault`.
 
 ### Linux AppImage prerequisites
 

@@ -119,14 +119,49 @@ export const pluginScreenAccessKey = ({ source }: Pick<PluginScreen, "source">):
   String(source.historyAllowed);
 
 /**
- * Whether the last answer stays up beside an error. A history result or message does not: the error
- * can mean that its source changed or is gone. The search page stays, since it holds the form.
+ * What stays up beside an error. A history result or message does not: it answers another search,
+ * or its source changed or is gone. The form stays, so the user can search again.
  */
-export const pluginScreenKeepsAnswer = ({
-  linkOnly,
-  source,
-}: Pick<PluginScreen, "linkOnly" | "source">): boolean =>
-  source.historyAllowed === undefined || linkOnly !== true;
+export function pluginScreenBesideError(
+  { source }: Pick<PluginScreen, "source">,
+  view: PluginScreenView,
+): PluginScreenView | null {
+  if (source.historyAllowed === undefined) return view;
+  const form = view.sections.filter(({ items }) => items.some((item) => "id" in item));
+  return form.length === 0 ? null : { sections: form };
+}
+
+/** The last answer on screen, with the parameters of the read that gave it. */
+export interface PluginScreenAnswer {
+  readonly view: PluginScreenView;
+  readonly parameters: PluginScreenParameters;
+}
+
+/**
+ * The button under a screen: Stop while it reads on, or Resume with the parameters to read next.
+ * A history read can take a while from its first step, so it can be stopped before any answer.
+ */
+export function pluginScreenReading(
+  { source }: Pick<PluginScreen, "source">,
+  read: {
+    readonly parameters: PluginScreenParameters;
+    readonly answer: PluginScreenAnswer | null;
+    readonly pending: boolean;
+    readonly stopped: boolean;
+    readonly failed: boolean;
+  },
+):
+  | { readonly action: "stop" }
+  | { readonly action: "resume"; readonly from: PluginScreenParameters }
+  | null {
+  if (read.failed) return null;
+  // An answer to other parameters says nothing about where this read is.
+  const next = read.answer?.parameters === read.parameters ? read.answer.view.continues : undefined;
+  if (read.stopped) return { action: "resume", from: next ?? read.parameters };
+  if (read.pending)
+    return next !== undefined || source.historyAllowed !== undefined ? { action: "stop" } : null;
+  return next === undefined ? null : { action: "resume", from: next };
+}
 
 /** Whether a project can be chosen for what the host draws. A link-only screen keeps its opener's. */
 export const pluginSurfaceUsesProjects = ({
@@ -171,6 +206,28 @@ const screenChanges = Atom.family((_pluginOnEnvironment: string) => Atom.make(0)
 const changesOf = (environmentId: EnvironmentId, { pluginId }: PluginScreen["source"]) =>
   screenChanges(JSON.stringify([environmentId, pluginId]));
 
+/** A plugin's scan that never ends pauses here, and the user can resume it. */
+const MAX_FOLLOWED_ANSWERS = 100;
+
+/** Reads a screen and what it continues with, one answer at a time. Interrupting it ends the read. */
+export const followPluginScreen = Effect.fn("PluginScreens.follow")(function* <E, R>(
+  read: (parameters: PluginScreenParameters) => Effect.Effect<PluginScreenView, E, R>,
+  parameters: PluginScreenParameters,
+  emit: (view: PluginScreenView) => Effect.Effect<void>,
+): Effect.fn.Return<PluginScreenView, E, R> {
+  let current = parameters;
+  for (let answers = 1; ; answers++) {
+    const view = yield* read(current);
+    const { continues, ...settled } = view;
+    if (continues === undefined) return view;
+    // The same step again would never end.
+    if (Equal.equals(continues, current)) return settled;
+    if (answers === MAX_FOLLOWED_ANSWERS) return view;
+    yield* emit(view);
+    current = continues;
+  }
+});
+
 /** Reads one screen. Nothing is cached: each opening and each submit asks the plugin again. */
 export function createPluginScreenAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -187,36 +244,38 @@ export function createPluginScreenAtoms<R, E>(
       readonly environmentId: EnvironmentId;
       readonly input: PluginScreenQuery;
     }) => changesOf(environmentId, input.screen.source),
-    execute: Effect.fn("PluginScreens.read")(function* ({
-      screen,
-      projectId,
-      parameters,
-    }: PluginScreenQuery) {
+    execute: Effect.fn("PluginScreens.read")(function* (
+      { screen, projectId, parameters }: PluginScreenQuery,
+      emit,
+    ) {
       const registry = yield* AtomRegistry.AtomRegistry;
       const { environmentId } = (yield* EnvironmentSupervisor).target;
       const { operationVersion, generation, historyAllowed: _, ...identity } = screen.source;
-      const result = yield* invokeFeatureOperation(
-        identity,
-        defineFeatureScreenOperation({
-          localId: screen.operationId,
-          version: operationVersion,
-          scope: screen.scope,
-        }),
-        { screenId: screen.localId, parameters },
-        {
-          scope:
-            screen.scope === "project"
-              ? { type: "project", environmentId, projectId: projectId ?? "" }
-              : { type: "environment", environmentId },
-          requestId: createRequestId(),
-          deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
-          expectedGeneration: generation,
-        },
-      ).pipe(withEnvironmentRpcPermissions(runtime, registry));
-      if (result.ok) return result.value;
-      return yield* new PluginScreenError(
-        result.pluginError ?? translatableMessage(failureText(result.code)),
-      );
+      const read = Effect.fnUntraced(function* (step: PluginScreenParameters) {
+        const result = yield* invokeFeatureOperation(
+          identity,
+          defineFeatureScreenOperation({
+            localId: screen.operationId,
+            version: operationVersion,
+            scope: screen.scope,
+          }),
+          { screenId: screen.localId, parameters: step, canContinue: true },
+          {
+            scope:
+              screen.scope === "project"
+                ? { type: "project", environmentId, projectId: projectId ?? "" }
+                : { type: "environment", environmentId },
+            requestId: createRequestId(),
+            deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
+            expectedGeneration: generation,
+          },
+        ).pipe(withEnvironmentRpcPermissions(runtime, registry));
+        if (result.ok) return result.value;
+        return yield* new PluginScreenError(
+          result.pluginError ?? translatableMessage(failureText(result.code)),
+        );
+      });
+      return yield* followPluginScreen(read, parameters, emit);
     }),
   });
 }

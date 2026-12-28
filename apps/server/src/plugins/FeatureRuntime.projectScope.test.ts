@@ -425,7 +425,12 @@ const access = {
     queryDeliveries: "plugin state",
     readDeliveryObservations: "plugin state",
   },
-  generation: { provider: "invocation", capabilities: "invocation", generate: "workspaceAccess" },
+  generation: {
+    withDispatchAdmission: "invocation",
+    provider: "invocation",
+    capabilities: "invocation",
+    generate: "workspaceAccess",
+  },
 } as const satisfies { [K in keyof Surfaces]: Record<keyof Surfaces[K], Source> };
 
 describe("project-scoped feature operations", () => {

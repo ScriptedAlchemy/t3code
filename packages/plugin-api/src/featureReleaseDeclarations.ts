@@ -131,6 +131,7 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   projectFolder: Schema.optionalKey(Schema.Literal(true)),
   latestCompaction: Schema.optionalKey(Schema.Literal(true)),
   projectThreads: Schema.optionalKey(Schema.Literal(true)),
+  messageTurnItems: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 

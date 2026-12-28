@@ -723,7 +723,12 @@ describe("paired feature release admission", () => {
     expect(() => decode({ ...canonical, evidence: { version: "2", openIssues: true } })).toThrow(
       "version 3",
     );
-    const reads = { openPullRequests: true, projectWorktrees: true, projectFolder: true };
+    const reads = {
+      openPullRequests: true,
+      projectWorktrees: true,
+      projectFolder: true,
+      messageTurnItems: true,
+    };
     const indexWorker = { localId: "index", version: 1 };
     const projectReads = {
       ...execution,
@@ -736,6 +741,7 @@ describe("paired feature release admission", () => {
       "projectWorktrees",
       "projectFolder",
       "projectThreads",
+      "messageTurnItems",
     ]) {
       expect(() =>
         decode({

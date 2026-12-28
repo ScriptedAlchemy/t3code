@@ -982,8 +982,9 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       token: running.hub.token,
       http: httpClient,
       run,
-      platformAvailable: (platform) =>
+      availablePlatforms: Effect.filter(["ios", "android"] as const, (platform) =>
         platformAvailability(platform).pipe(Effect.map((availability) => availability.available)),
+      ),
       avdsAvailable: currentSdk.pipe(Effect.map((sdk) => sdk.emulator)),
     }),
     nodePath: running.hub.nodePath,

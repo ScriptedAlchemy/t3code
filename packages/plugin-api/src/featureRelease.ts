@@ -557,6 +557,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   }
   if (release.evidence?.projectThreads && release.evidence.version !== "3")
     throw new Error("Project thread evidence requires version 3.");
+  if (release.evidence?.messageTurnItems && release.evidence.version !== "3")
+    throw new Error("Message turn item filtering requires evidence version 3.");
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.evidence?.version === "2" && release.format < 28)
