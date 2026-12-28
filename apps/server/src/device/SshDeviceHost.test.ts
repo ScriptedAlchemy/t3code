@@ -2,12 +2,14 @@ import { expect, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -369,6 +371,12 @@ it.effect("probes the host while listing only until it reports the platforms it 
     let xcodeInstalled = false;
     let hostPlatform = "linux";
     let hubLists = true;
+    let probeLost = false;
+    let holdReplies = false;
+    const held = yield* Queue.unbounded<{
+      mode: string;
+      xcode: Deferred.Deferred<boolean>;
+    }>();
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
@@ -388,6 +396,12 @@ it.effect("probes the host while listing only until it reports the platforms it 
               : "";
           const mode = /const mode = "([^"]+)"/.exec(script)?.[1] ?? "";
           modes.push(mode);
+          let xcode = xcodeInstalled;
+          if (holdReplies && (mode === "probe" || mode === "start")) {
+            const reply = yield* Deferred.make<boolean>();
+            yield* Queue.offer(held, { mode, xcode: reply });
+            xcode = yield* Deferred.await(reply);
+          }
           output =
             mode === ""
               ? command.args.join(" ").includes("simctl")
@@ -402,7 +416,7 @@ it.effect("probes the host while listing only until it reports the platforms it 
               : JSON.stringify({
                   nodePath: "/node",
                   platforms: [
-                    { platform: "ios", available: xcodeInstalled },
+                    { platform: "ios", available: xcode },
                     { platform: "android", available: androidInstalled },
                   ],
                   hostPlatform,
@@ -410,6 +424,7 @@ it.effect("probes the host while listing only until it reports the platforms it 
                   hubToken: "hub-token",
                   helpers: { serveSimAxSettings: null, serveSimCli: null },
                 });
+          if (mode === "probe" && probeLost) output = "";
         }
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(123),
@@ -529,6 +544,58 @@ it.effect("probes the host while listing only until it reports the platforms it 
     expect(modes.splice(0)).toEqual(["probe", "", ""]);
     expect(yield* names).toEqual(["iPhone 17", "Pixel_8"]);
     expect(modes.splice(0)).toEqual(["", ""]);
+
+    // Overlapping reads can answer out of order. Each caller gets its own answer, and the
+    // saved platforms, which a listing uses when its probe is lost, keep the newest read.
+    androidInstalled = false;
+    const hold = Effect.fn(function* <A, E>(read: Effect.Effect<A, E>) {
+      const fiber = yield* Effect.forkChild(read);
+      const request = yield* Queue.take(held);
+      expect(request.mode).toBe("probe");
+      return (xcode: boolean) =>
+        Deferred.succeed(request.xcode, xcode).pipe(Effect.andThen(Fiber.join(fiber)));
+    });
+    const forgetPlatforms = Effect.gen(function* () {
+      holdReplies = false;
+      xcodeInstalled = false;
+      yield* host.inspect;
+      holdReplies = true;
+    });
+    const namesWhenProbeLost = Effect.gen(function* () {
+      holdReplies = false;
+      probeLost = true;
+      const listed = yield* names;
+      probeLost = false;
+      return listed;
+    });
+
+    yield* forgetPlatforms;
+    const olderListing = yield* hold(names);
+    const newerListing = yield* hold(names);
+    expect(yield* newerListing(true)).toEqual(["iPhone 17"]);
+    expect(yield* olderListing(false)).toEqual([]);
+    expect(yield* namesWhenProbeLost).toEqual(["iPhone 17"]);
+
+    yield* forgetPlatforms;
+    const olderInspect = yield* hold(host.inspect);
+    const listing = yield* hold(names);
+    expect(yield* listing(true)).toEqual(["iPhone 17"]);
+    expect((yield* olderInspect(false)).platforms[0]?.available).toBe(false);
+    expect(yield* namesWhenProbeLost).toEqual(["iPhone 17"]);
+
+    // A start reads the platforms before it installs tools, so a later probe is newer.
+    yield* host.stop;
+    holdReplies = true;
+    const starting = yield* Effect.forkChild(host.ensureReady(() => Effect.void));
+    yield* Deferred.succeed((yield* Queue.take(held)).xcode, false);
+    const start = yield* Queue.take(held);
+    expect(start.mode).toBe("start");
+    const duringStart = yield* hold(host.platformAvailability("ios"));
+    expect((yield* duringStart(true)).available).toBe(true);
+    yield* Deferred.succeed(start.xcode, false);
+    yield* Fiber.join(starting);
+    expect((yield* host.summary).platforms[0]?.available).toBe(true);
+    holdReplies = false;
     yield* host.stop;
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
