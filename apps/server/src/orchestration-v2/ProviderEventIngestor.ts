@@ -48,7 +48,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
+import { isDelegatedResultItem, isLaunchNoticeItem } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
@@ -1007,9 +1007,14 @@ export const layer: Layer.Layer<
               const occurredAt = yield* DateTime.now;
               // Child results and other wakes are offered until read, so those may repeat.
               if (item.type === "notification") {
+                // A delegated result the provider dropped unread is still owed when the run ends.
+                const status =
+                  event.status === "cancelled" && isDelegatedResultItem(item)
+                    ? "pending"
+                    : event.status;
                 if (
                   event.deliveryUnknown ||
-                  event.status === item.status ||
+                  status === item.status ||
                   (item.status !== "pending" && item.status !== "completed")
                 )
                   return [];
@@ -1022,8 +1027,8 @@ export const layer: Layer.Layer<
                     occurredAt,
                     payload: {
                       ...item,
-                      status: event.status,
-                      completedAt: event.status === "pending" ? null : occurredAt,
+                      status,
+                      completedAt: status === "pending" ? null : occurredAt,
                       updatedAt: occurredAt,
                     },
                   }),

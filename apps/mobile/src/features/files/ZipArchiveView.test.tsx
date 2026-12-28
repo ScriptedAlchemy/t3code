@@ -134,6 +134,7 @@ rs.mock("../../components/ui/AppBar", () => {
 rs.mock("../../components/ui/useBarInset", () => ({
   useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
+  useUnadjustedBottomInset: () => 0,
 }));
 rs.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 rs.mock("../../components/ui/Progress", () => ({ Progress: () => null }));

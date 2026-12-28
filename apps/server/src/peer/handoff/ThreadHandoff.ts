@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
   isMovedThreadId,
   linkOriginIsFenced,
@@ -373,13 +374,13 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     // The project's own identity reads blank while its cache is cold.
-    const key =
+    const identity =
       here === undefined
-        ? undefined
-        : (yield* repositoryIdentities
+        ? null
+        : yield* repositoryIdentities
             .resolve(here.workspaceRoot)
-            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
+            .pipe(Effect.orElseSucceed(() => null));
+    if (identity === null) {
       return {
         projectId: null,
         projectSelectionRequired: true,
@@ -398,7 +399,7 @@ const make = Effect.gen(function* () {
       for (const row of page.projects) rowsById.set(row.id, row);
       cursor = page.nextCursor;
     }
-    const matches = projectsWithRepository([...rowsById.values()], key).map(
+    const matches = projectsWithRepository([...rowsById.values()], identity).map(
       ({ id, title, workspaceRoot }): ThreadHandoffProjectChoice => ({ id, title, workspaceRoot }),
     );
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
@@ -407,7 +408,7 @@ const make = Effect.gen(function* () {
       projectSelectionRequired: true,
       reason:
         matches.length === 0
-          ? `No project there has this repository (${key}). Add it there first.`
+          ? `No project there has this repository (${repositoryGroupingKeyOf(identity)}). Add it there first.`
           : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
       ...(matches.length > 1 ? { projectChoices: matches } : {}),
     } as const;
@@ -685,6 +686,8 @@ const make = Effect.gen(function* () {
       if (recovering.get(threadId) === recovery) recovering.delete(threadId);
     };
     let uncertain = handoff.confirmingImport === true;
+    // An earlier send got no answer, so the thread may already be there.
+    let mayHaveLanded = uncertain;
     if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
     let replaceBundle = false;
@@ -909,7 +912,7 @@ const make = Effect.gen(function* () {
       const importThere = sendImport.pipe(
         Effect.catchIf(
           (failure) =>
-            handoff.confirmingImport === true &&
+            mayHaveLanded &&
             failure.code === "invalid_request" &&
             !ALREADY_IMPORTED_REFUSAL.test(failure.message),
           (failure) =>
@@ -967,7 +970,16 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       }
-      let reply = yield* Effect.result(importThere);
+      const sendOrResend = Effect.gen(function* () {
+        const first = yield* Effect.result(importThere);
+        if (first._tag === "Success" || first.failure.code !== "orchestration_error") return first;
+        mayHaveLanded = true;
+        const second = yield* Effect.result(importThere);
+        return second._tag === "Failure" && second.failure.code === "orchestration_error"
+          ? first
+          : second;
+      });
+      let reply = yield* sendOrResend;
       // The receiver forgets pending upload owners on restart. A lost reply alone
       // must still confirm the saved upload, even when the source folder is gone.
       if (
@@ -996,11 +1008,11 @@ const make = Effect.gen(function* () {
         }
         const replacement = yield* Effect.result(uploadScratch);
         if (replacement._tag === "Failure") {
-          uncertain = handoff.confirmingImport === true && !missing;
+          uncertain = mayHaveLanded && !missing;
           return yield* replacement.failure;
         }
         scratch = replacement.success;
-        reply = yield* Effect.result(importThere);
+        reply = yield* sendOrResend;
       }
       if (reply._tag === "Success") return reply.success;
       if (
@@ -1020,15 +1032,11 @@ const make = Effect.gen(function* () {
         replaceBundle = true;
         return yield* fromRemote(reply.failure);
       }
-      if (reply.failure.code !== "orchestration_error") {
-        // On retry even a peer's invalid_request can precede the import lookup.
-        uncertain =
-          ALREADY_IMPORTED_REFUSAL.test(reply.failure.message) ||
-          (handoff.confirmingImport === true && reply.failure.code !== "thread_not_found");
-        return yield* fromRemote(reply.failure);
-      }
-      uncertain = true;
-      return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
+      // On retry even a peer's invalid_request can precede the import lookup.
+      uncertain =
+        ALREADY_IMPORTED_REFUSAL.test(reply.failure.message) ||
+        (mayHaveLanded && reply.failure.code !== "thread_not_found");
+      return yield* fromRemote(reply.failure);
     }).pipe(Effect.scoped, Effect.result);
     let result = yield* attempt;
     // Replace once per sweep. On the initial send the next sweep must read the persisted fence.
@@ -1256,7 +1264,7 @@ const make = Effect.gen(function* () {
       }
       const threadId = scope.thread.threadId;
       const records = yield* threads
-        .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
+        .getThreadRecords(threadId, ["runs"], { runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
       if (thread.archivedAt !== null) {

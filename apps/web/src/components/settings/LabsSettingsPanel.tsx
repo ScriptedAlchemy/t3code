@@ -32,7 +32,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -46,16 +46,17 @@ import { threadPopoutsSupported } from "~/threadPopoutStore";
 import { useNotificationMode } from "./useNotificationMode";
 
 export function LabsSettingsPanel() {
-  const gt = useGT();
+  const subsection = useSettingsSubsection();
   return (
     <SettingsPageContainer banner={<LabsNotice />}>
       <LegacyFeaturesSection />
-      <SettingsSection id="beta" title={gt`Beta`}>
+      <SettingsSection {...subsection("beta")}>
         <BoringSidebarRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
+        <FoldBackgroundUpdatesRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
@@ -275,6 +276,27 @@ function ThreadPopoutWindowsRow() {
             updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
           }
           aria-label={gt`Thread pop-out windows`}
+        />
+      }
+    />
+  );
+}
+
+function FoldBackgroundUpdatesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("fold-background-updates")}
+      devicePreference
+      description={gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
+      control={
+        <Switch
+          checked={settings.foldBackgroundUpdates}
+          onCheckedChange={(checked) => updateSettings({ foldBackgroundUpdates: Boolean(checked) })}
+          aria-label={gt`Fold background updates`}
         />
       }
     />

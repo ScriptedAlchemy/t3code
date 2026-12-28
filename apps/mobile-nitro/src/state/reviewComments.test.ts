@@ -15,8 +15,8 @@ const storage = rs.hoisted(() => {
   return {
     registry: { current: undefined as unknown },
     nextUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`,
-    readCacheFile: async () => (pendingRead ? pendingRead : stored),
-    writeCacheFile: async (_path: string, contents: string) => {
+    readDocumentFile: async () => (pendingRead ? pendingRead : stored),
+    writeDocumentFile: async (_path: string, contents: string) => {
       stored = contents;
       writeWaiters.shift()?.resolve(contents);
     },
@@ -37,8 +37,8 @@ rs.mock("../connection/environmentOwnedData.ts", () => ({ clearWhenEnvironmentRe
 rs.mock("../platform/native.ts", () => ({
   randomUUID: storage.nextUuid,
   t3Platform: () => ({
-    readCacheFile: storage.readCacheFile,
-    writeCacheFile: storage.writeCacheFile,
+    readDocumentFile: storage.readDocumentFile,
+    writeDocumentFile: storage.writeDocumentFile,
   }),
 }));
 rs.mock("./registry.ts", () => ({

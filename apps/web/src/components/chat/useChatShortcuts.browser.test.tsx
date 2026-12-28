@@ -756,3 +756,21 @@ it("does not type an IME processing key into the composer before composition sta
   expect(key.defaultPrevented).toBe(false);
   expect(composerKeys).toEqual([]);
 });
+
+it("keeps Space out of the composer while a video is fullscreen", async () => {
+  const composerKeys: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={composerKeys} />
+      <video controls aria-label="clip" />
+    </>,
+    options,
+  );
+  const video = within(screen.container).getByLabelText("clip");
+  using _fullscreen = rs.spyOn(document, "fullscreenElement", "get").mockReturnValue(video);
+
+  await pressKeys(" ");
+
+  expect(document.activeElement).toBe(document.body);
+  expect(composerKeys).toEqual([]);
+});

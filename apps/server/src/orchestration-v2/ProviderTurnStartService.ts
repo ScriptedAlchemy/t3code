@@ -872,6 +872,8 @@ export const layer: Layer.Layer<
               Effect.map((records) =>
                 RunExecutionService.resolveRunInterrupt(records, input.providerThreadId),
               ),
+              // A missed Stop request leaves a `closeSessionOnStop` session open.
+              Effect.retry({ times: 2 }),
               Effect.catchCause(() => Effect.undefined),
             ),
         loadRunOpenItems: () =>

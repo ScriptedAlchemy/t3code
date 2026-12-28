@@ -18,6 +18,7 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import {
@@ -87,10 +88,8 @@ const CAPABILITIES: PullRequestCapabilities = {
   withheldFileDiff: true,
 };
 
-const UNAVAILABLE_REQUIREMENT = {
-  missing:
-    "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI (https://cli.github.com/) and run `gh auth login`.",
-};
+const GITHUB_DOT_COM_CREDENTIAL_MISSING =
+  "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI (https://cli.github.com/) and run `gh auth login`.";
 
 /**
  * Asking somebody else for a review needs write access, which is the one thing here an author
@@ -410,7 +409,10 @@ export const make = Effect.gen(function* () {
       provider: SourceControlProviderKind.make("github"),
       operation,
       ...gitHubProviderFailure(error),
-      detail: error.message,
+      detail:
+        error._tag === "GitHubCliMissingError" && GitHubCredentials.isGitHubDotCom(error.host)
+          ? GITHUB_DOT_COM_CREDENTIAL_MISSING
+          : error.message,
       cause: error,
     });
 
@@ -663,7 +665,8 @@ export const make = Effect.gen(function* () {
   const provider = {
     kind: SourceControlProviderKind.make("github"),
     capabilities: CAPABILITIES,
-    unavailableRequirement: UNAVAILABLE_REQUIREMENT,
+    // What works differs per host, so the error's own detail says it.
+    unavailableRequirement: {},
     readsPublicHostWithoutCheckout: true,
     batchesReads: true,
     mergeMessageRewrite: removeAgentCredits,

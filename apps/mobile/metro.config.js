@@ -1,42 +1,17 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { getDefaultConfig } = require("expo/metro-config");
-const { withUniwindConfig } = require("uniwind/metro");
-const extraThemes = require("./generated-uniwind-theme-names.json");
+const config = require("./metro.base.js");
 
-/** @type {import("expo/metro-config").MetroConfig} */
-const config = getDefaultConfig(__dirname);
 const workspaceRoot = path.resolve(__dirname, "../..");
-const generatedLicenseModuleRoot = path.join(__dirname, ".generated", "third-party-licenses");
+const generatedLicenseModuleRoot =
+  config.resolver.extraNodeModules["@t3tools/mobile-third-party-licenses"];
 const licenseGeneratorSource = path.join(
   workspaceRoot,
   "scripts",
   "lib",
   "third-party-licenses.ts",
 );
-const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
-const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
-
-config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
-config.resolver = {
-  ...config.resolver,
-  blockList: [
-    ...(Array.isArray(config.resolver?.blockList)
-      ? config.resolver.blockList
-      : config.resolver?.blockList
-        ? [config.resolver.blockList]
-        : []),
-    new RegExp(`${escapedWorkspaceRoot}[/\\\\]\\.t3[/\\\\].*`),
-  ],
-  extraNodeModules: {
-    ...config.resolver?.extraNodeModules,
-    "@t3tools/mobile-third-party-licenses": generatedLicenseModuleRoot,
-    "@t3tools/mobile-device-stream": generatedDeviceStreamRoot,
-    "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
-  },
-};
 
 async function writeFileIfChanged(filePath, contents) {
   try {
@@ -120,12 +95,6 @@ config.transformer.getTransformOptions = async (...args) => {
   return getTransformOptions(...args);
 };
 
-const styled = withUniwindConfig(config, {
-  cssEntryFile: "./global.css",
-  extraThemes,
-  polyfills: { rem: 14 },
-});
-
 async function withNativeFederation(selection) {
   const { withModuleFederation } = require("@module-federation/metro");
   const { nativeShares } = require("./federation.config.cjs");
@@ -145,7 +114,7 @@ async function withNativeFederation(selection) {
   await prepareBundleAssets();
   global.__METRO_FEDERATION_ORIGINAL_ENTRY_PATH = path.join(__dirname, "index.js");
   const federated = withModuleFederation(
-    styled,
+    config,
     {
       name: "t3_mobile",
       remotes: {},
@@ -164,7 +133,7 @@ async function withNativeFederation(selection) {
       },
     },
   );
-  const shared = withUniwindFederation(federated, styled.resolver.resolveRequest);
+  const shared = withUniwindFederation(federated, config.resolver.resolveRequest);
   return process.argv[2] === "start"
     ? withExpoFederation(shared, {
         entryFile: path.resolve(__dirname, require("./package.json").main),
@@ -197,4 +166,4 @@ function withoutFederationRuntime(config) {
 const nativeSelection = process.env.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim();
 module.exports = nativeSelection
   ? withNativeFederation(nativeSelection)
-  : withoutFederationRuntime(styled);
+  : withoutFederationRuntime(config);
