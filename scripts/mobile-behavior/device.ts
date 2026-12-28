@@ -429,8 +429,8 @@ export function makeDevice(
 export type Device = ReturnType<typeof makeDevice>;
 
 // UIKit can label the menu cell, its content button, or both for the same action.
-export const pressIosMenuItem = Effect.fn("device.pressIosMenuItem")(function* (
-  device: Pick<Device, "nodes" | "press">,
+const readIosMenuActions = Effect.fn("device.readIosMenuActions")(function* (
+  device: Pick<Device, "nodes">,
   label: string,
 ) {
   const nodes = yield* device.nodes;
@@ -463,7 +463,22 @@ export const pressIosMenuItem = Effect.fn("device.pressIosMenuItem")(function* (
     if (candidateIndex !== -1) items.splice(candidateIndex, 1);
     if (isAvailable(parent)) items.push(button);
   }
-  const actions = items.filter(isAvailable);
+  return items.filter(isAvailable);
+});
+
+const MENU_ITEM_WAIT_MILLIS = 15_000;
+
+/** An opening menu shows its text before its items can be pressed. Only the reads repeat. */
+export const pressIosMenuItem = Effect.fn("device.pressIosMenuItem")(function* (
+  device: Pick<Device, "nodes" | "press">,
+  label: string,
+) {
+  const deadline = (yield* Clock.currentTimeMillis) + MENU_ITEM_WAIT_MILLIS;
+  let actions = yield* readIosMenuActions(device, label);
+  while (actions.length === 0 && (yield* Clock.currentTimeMillis) < deadline) {
+    yield* Effect.sleep("250 millis");
+    actions = yield* readIosMenuActions(device, label);
+  }
   if (actions.length !== 1)
     return yield* new DeviceError({
       message: `Expected one enabled, hittable iOS menu action for "${label}"; observed ${actions.length}.`,

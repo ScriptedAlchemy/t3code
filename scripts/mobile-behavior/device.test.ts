@@ -9,6 +9,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Socket from "effect/socket/Socket";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   APP_ID,
@@ -375,13 +376,64 @@ it.effect("selects one iOS menu action exposed as a labelled cell or its content
         { ...contentButton, index: 39, parentIndex: 38, ref: "e40" },
       ],
     ]) {
-      const result = yield* pressIosMenuItem(
+      const attempt = yield* pressIosMenuItem(
         { nodes: Effect.succeed(nodes), press },
         "Native note",
-      ).pipe(Effect.exit);
-      expect(result._tag).toBe("Failure");
+      ).pipe(Effect.exit, Effect.forkChild);
+      yield* TestClock.adjust("20 seconds");
+      expect((yield* Fiber.join(attempt))._tag).toBe("Failure");
     }
     expect(selectors).toEqual(expectedSelectors);
+  }),
+);
+
+it.effect("waits for an opening iOS menu and presses its item once", () =>
+  Effect.gen(function* () {
+    const item: AxNode = {
+      ref: "e7",
+      label: "Federated notes",
+      type: "Cell",
+      kind: "cell",
+      enabled: true,
+      hittable: true,
+    };
+    const screens = [[], [{ ...item, hittable: false }], [item]];
+    let reads = 0;
+    const selectors: string[] = [];
+    const attempt = yield* pressIosMenuItem(
+      {
+        nodes: Effect.sync(() => screens[Math.min(reads++, screens.length - 1)]!),
+        press: (selector) =>
+          Effect.sync(() => {
+            selectors.push(selector);
+            return "";
+          }),
+      },
+      "Federated notes",
+    ).pipe(Effect.forkChild);
+    yield* TestClock.adjust("20 seconds");
+    yield* Fiber.join(attempt);
+    expect(selectors).toEqual(["@e7"]);
+    expect(reads).toBe(3);
+  }),
+);
+
+it.effect("refuses two matching iOS menu items without waiting", () =>
+  Effect.gen(function* () {
+    const item: AxNode = { ref: "e7", label: "Notes", type: "Cell", enabled: true, hittable: true };
+    let reads = 0;
+    const result = yield* pressIosMenuItem(
+      {
+        nodes: Effect.sync(() => {
+          reads++;
+          return [item, { ...item, ref: "e8" }];
+        }),
+        press: () => Effect.die("An ambiguous item must not be pressed."),
+      },
+      "Notes",
+    ).pipe(Effect.exit);
+    expect(result._tag).toBe("Failure");
+    expect(reads).toBe(1);
   }),
 );
 
