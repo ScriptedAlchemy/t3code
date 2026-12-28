@@ -375,6 +375,11 @@ export function WorktreeSetupCard({
   const checkingProject = snapshot.stages.some(
     (stage) => stage.id === "check-project" && stage.status === "running",
   );
+  // The server refuses to cancel once the agent stage begins; the composer's Stop takes over.
+  const cancellable =
+    running &&
+    !checkingProject &&
+    !snapshot.stages.some((stage) => stage.id === "agent" && stage.status !== "pending");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const setupStage = snapshot.stages.find((stage) => stage.id === "setup-script");
   const showTerminal = onOpenTerminal && setupStage && setupStage.status !== "pending";
@@ -430,13 +435,13 @@ export function WorktreeSetupCard({
             <T>Open terminal</T>
           </Button>
         ) : null}
-        {onWorkLocally && !checkingProject ? (
+        {onWorkLocally && cancellable ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onWorkLocally}>
             <LaptopIcon aria-hidden />
             <T>Work locally</T>
           </Button>
         ) : null}
-        {onCancel && running && !checkingProject ? (
+        {onCancel && cancellable ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onCancel}>
             <XIcon aria-hidden />
             <T>Cancel</T>
