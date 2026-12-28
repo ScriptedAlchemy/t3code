@@ -4,7 +4,7 @@ import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
-import { asLocator, typeKeys, accessibleName } from "../../test/browserActions";
+import { asLocator, typeKeys } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 function Viewport({ width = 1920, height = 1080 }: { width?: number; height?: number }) {
@@ -65,14 +65,14 @@ it("keeps another client's resize when an untouched field loses focus", async ()
   const input = screen.getByRole("spinbutton", { name: "Viewport width" });
   (
     within(screen.container).getByRole("spinbutton", {
-      name: accessibleName("Viewport width", false),
+      name: "Viewport width",
     }) as HTMLInputElement
   ).focus();
   await screen.rerender(toolbar(1024, 768));
   await expect.element(input).toHaveValue("1024");
   (
     within(screen.container).getByRole("button", {
-      name: accessibleName("Leave toolbar", false),
+      name: "Leave toolbar",
     }) as HTMLButtonElement
   ).focus();
   await expect.element(input).toHaveValue("1024");

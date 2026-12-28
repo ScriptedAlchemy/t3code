@@ -18,7 +18,7 @@ import {
   type ProjectScriptEditorRequest,
 } from "./projectScriptEditor";
 
-import { pressKeys, accessibleName } from "../../test/browserActions";
+import { pressKeys } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const onSubmit = rs.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit"]>();
@@ -81,7 +81,7 @@ describe("project action editor keybinding capture", () => {
         bubbles: true,
       });
       await act(() => {
-        within(document.body).getByLabelText("Keybinding", { exact: false }).dispatchEvent(keydown);
+        within(document.body).getByLabelText("Keybinding").dispatchEvent(keydown);
       });
       await expect.element(field).toHaveValue(expected);
     }
@@ -100,7 +100,7 @@ describe("project action editor keybinding capture", () => {
         cancelable: true,
       });
       await act(() => {
-        within(document.body).getByLabelText("Keybinding", { exact: false }).dispatchEvent(keydown);
+        within(document.body).getByLabelText("Keybinding").dispatchEvent(keydown);
       });
       expect(keydown.defaultPrevented).toBe(false);
       await expect.element(field).toHaveValue("shift+esc");
@@ -152,7 +152,7 @@ describe("project action editor delete", () => {
     await nameField.fill("Lint");
     (
       within(document.body).getByRole("button", {
-        name: accessibleName("Delete", true),
+        name: "Delete",
       }) as HTMLElement
     ).click();
 
@@ -195,7 +195,7 @@ describe("project action editor removed elsewhere", () => {
     await show([build("bun run build:prod")]);
     (
       within(document.body).getByRole("button", {
-        name: accessibleName("Save changes", false),
+        name: "Save changes",
       }) as HTMLElement
     ).click();
 

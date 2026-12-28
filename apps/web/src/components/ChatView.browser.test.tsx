@@ -1,4 +1,4 @@
-import { accessibleName, asLocator, pressKeys, typeKeys } from "../../test/browserActions";
+import { asLocator, pressKeys, typeKeys } from "../../test/browserActions";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { recordServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -606,9 +606,7 @@ it.each(["image only", "text with an image"] as const)(
       "Describe this",
     );
     await rs.waitFor(() =>
-      expect(
-        within(document.body).queryAllByRole("img", { name: accessibleName("shot.png", false) }),
-      ).toHaveLength(1),
+      expect(within(document.body).queryAllByRole("img", { name: "shot.png" })).toHaveLength(1),
     );
   },
 );
@@ -846,9 +844,7 @@ it("a rejected send leaves the timeline and tells panels nothing, unlike an acce
   // It is offered beside the new draft, once, and is nowhere in the timeline.
   const failed = page.getByRole("region", { name: "Another version of this draft" });
   await expect.element(failed.getByText("Failed prompt")).toBeVisible(LATE);
-  await expect
-    .poll(() => within(document.body).queryAllByText("Failed prompt", { exact: false }))
-    .toHaveLength(1);
+  await expect.poll(() => within(document.body).queryAllByText("Failed prompt")).toHaveLength(1);
   expect(within(document.body).getByTestId("composer-editor").textContent).toContain("Next draft");
 
   expect(actions).not.toHaveBeenCalled();
@@ -969,7 +965,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
     within(document.body)
-      .getByRole("textbox", { name: accessibleName(`Message ${thread.title}`, true) })
+      .getByRole("textbox", { name: `Message ${thread.title}` })
       .dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
@@ -3356,7 +3352,7 @@ it("pastes oversized local files as path chips in full access and keeps the limi
       },
     });
     within(document.body)
-      .getByRole("textbox", { name: accessibleName(`Message ${thread.title}`, true) })
+      .getByRole("textbox", { name: `Message ${thread.title}` })
       .dispatchEvent(event);
   };
 
@@ -3909,7 +3905,7 @@ it("a draft that two tabs changed shows both texts, to use or to discard", async
     await expect.element(confirm).toBeAttached();
     (
       within(within(document.body).getByRole("alertdialog")).getByRole("button", {
-        name: accessibleName("Discard", false),
+        name: "Discard",
       }) as HTMLElement
     ).click();
     await expect.element(confirm).not.toBeAttached();

@@ -193,20 +193,14 @@ it("expires completed actions and withdraws retained signals on project, environ
 
   using _timers = fakeTimers();
   await report("sent");
-  expect(
-    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
-  ).toBe("sent");
+  expect(within(screen.container).getByLabelText("presence activity").textContent).toBe("sent");
   await act(() => rs.advanceTimersByTime(OPERATOR_ACTIVITY_IDLE_MS));
-  expect(
-    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
-  ).toBe("focused");
+  expect(within(screen.container).getByLabelText("presence activity").textContent).toBe("focused");
 
   await report("approved");
   await act(() => column.setAttribute("data-chat-column-maximized-away", "true"));
   expect(within(screen.container).getByLabelText("presence").textContent).toBe("inactive");
-  expect(
-    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
-  ).toBe("inactive");
+  expect(within(screen.container).getByLabelText("presence activity").textContent).toBe("inactive");
   await act(() => column.setAttribute("data-chat-column-maximized-away", "false"));
   expect(within(screen.container).getByLabelText("presence").textContent).toBe("focused");
   await report("approved");
@@ -216,9 +210,7 @@ it("expires completed actions and withdraws retained signals on project, environ
   expect(retained.read()).toBeUndefined();
   expect(retained.readActivity()).toBeUndefined();
   expect(within(screen.container).getByLabelText("presence").textContent).toBe("inactive");
-  expect(
-    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
-  ).toBe("inactive");
+  expect(within(screen.container).getByLabelText("presence activity").textContent).toBe("inactive");
 
   await screen.rerender(ui(first, project, "ready"));
   await act(() => document.execCommand("insertText", false, "a"));
@@ -238,9 +230,7 @@ it("expires completed actions and withdraws retained signals on project, environ
   expect(focused.read()).toBeUndefined();
   expect(focused.readActivity()).toBeUndefined();
   expect(within(screen.container).getByLabelText("presence").textContent).toBe("inactive");
-  expect(
-    within(screen.container).getByLabelText("presence activity", { exact: false }).textContent,
-  ).toBe("inactive");
+  expect(within(screen.container).getByLabelText("presence activity").textContent).toBe("inactive");
 });
 
 it("moves observation to the document that now owns the workspace", async () => {

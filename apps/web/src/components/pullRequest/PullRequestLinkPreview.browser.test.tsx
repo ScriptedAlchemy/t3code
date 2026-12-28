@@ -91,5 +91,5 @@ it("keeps a refreshing preview's state and title over an older known summary", a
 
   await expect.element(page.getByText("Renamed title")).toBeVisible();
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
-  expect(within(document.body).queryByText("Known title", { exact: false })).toBeNull();
+  expect(within(document.body).queryByText("Known title")).toBeNull();
 });

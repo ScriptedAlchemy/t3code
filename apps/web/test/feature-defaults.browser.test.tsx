@@ -26,7 +26,7 @@ import {
   publishServerConfig,
 } from "./fakeEnvironment";
 import { act, render } from "./render";
-import { asLocator, accessibleName } from "./browserActions";
+import { asLocator } from "./browserActions";
 import { within } from "@testing-library/dom";
 
 const threadType = () => page.getByRole("combobox", { name: "Default thread type" });
@@ -131,7 +131,7 @@ const fits = (element: Element) =>
   expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
 const selectedValue = () =>
   within(document.body)
-    .getByRole("combobox", { name: accessibleName("Default thread type", false) })
+    .getByRole("combobox", { name: "Default thread type" })
     .querySelector('[data-slot="select-value"]')!;
 
 it("shows a whole plugin kind name on a narrow screen", async () => {
@@ -176,14 +176,14 @@ it("locks only the thread type for a session that cannot run agents", async () =
   await rs.waitFor(() =>
     expect(
       within(document.body)
-        .getByRole("combobox", { name: accessibleName("Default thread type", false) })
+        .getByRole("combobox", { name: "Default thread type" })
         .closest("[inert]"),
     ).not.toBeNull(),
   );
   await rs.waitFor(() =>
     expect(
       within(document.body)
-        .getByRole("combobox", { name: accessibleName("Default permissions", false) })
+        .getByRole("combobox", { name: "Default permissions" })
         .closest("[inert]"),
     ).toBeNull(),
   );

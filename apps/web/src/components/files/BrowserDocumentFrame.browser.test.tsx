@@ -304,9 +304,10 @@ describe("HtmlRenderDocument", () => {
     const forwarded = rs.fn();
     await using screen = await render(<HtmlRenderDocument src={src} title="Keys" />);
     const frame = screen.getByTitle("Keys");
-    (
-      within(screen.container).getByTitle("Keys", { exact: false }) as HTMLIFrameElement
-    ).addEventListener("keydown", (event) => forwarded(event.key));
+    (within(screen.container).getByTitle("Keys") as HTMLIFrameElement).addEventListener(
+      "keydown",
+      (event) => forwarded(event.key),
+    );
 
     await frame.contentFrame().getByText("Ready").click();
     // JIS types "}" on the Backslash key with Shift; ctrl (2) + shift (8).
@@ -551,9 +552,7 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
       { container: scroller },
     );
 
-    const frame = within(screen.container).getByTitle("Index", {
-      exact: false,
-    }) as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Index") as HTMLIFrameElement;
     await rs.waitFor(() => expect(contentHeight).toHaveBeenCalled());
     if (frameCase.fitted) {
       await rs.waitFor(() => expect(frame.getBoundingClientRect().height).toBeGreaterThan(1400));

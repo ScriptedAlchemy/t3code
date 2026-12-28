@@ -19,9 +19,7 @@ function expectVideoSrc(screen: Screen, src: string) {
 
 async function loadMetadata(screen: Screen) {
   await act(() => {
-    within(screen.container)
-      .getByLabelText("clip", { exact: false })
-      .dispatchEvent(new Event("loadedmetadata"));
+    within(screen.container).getByLabelText("clip").dispatchEvent(new Event("loadedmetadata"));
   });
 }
 

@@ -75,9 +75,7 @@ it("keeps composition keys out of model selection and dismissal", async () => {
         cancelable: true,
       });
       await act(() =>
-        within(document.body)
-          .getByPlaceholderText("Search models...", { exact: false })
-          .dispatchEvent(event),
+        within(document.body).getByPlaceholderText("Search models...").dispatchEvent(event),
       );
       expect(event.defaultPrevented).toBe(false);
       await expect.element(search).toBeVisible();

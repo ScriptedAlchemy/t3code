@@ -33,7 +33,7 @@ import { mountServiceClient, setSession } from "./feature-service-client";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 import { within } from "@testing-library/dom";
-import { pressKeys, accessibleName } from "./browserActions";
+import { pressKeys } from "./browserActions";
 
 type WebRemote =
   | typeof import("@t3tools/plugin-thread-context/web-service-provider")
@@ -261,9 +261,8 @@ it("reports withheld extensions above the host controls and removes the notices 
   expect(
     within(screen.container).getByTestId("unavailable-extensions").getBoundingClientRect().bottom,
   ).toBeLessThanOrEqual(
-    within(screen.container)
-      .getByRole("button", { name: accessibleName("Submit message", false) })
-      .getBoundingClientRect().top,
+    within(screen.container).getByRole("button", { name: "Submit message" }).getBoundingClientRect()
+      .top,
   );
   await expect.element(send).toBeInViewport();
   const expectReachable = (control: Element) => {
@@ -275,9 +274,7 @@ it("reports withheld extensions above the host controls and removes the notices 
     ).toBe(true);
   };
   await expect.element(editor).toContainText(/still typing/);
-  expectReachable(
-    within(screen.container).getByRole("button", { name: accessibleName("Submit message", false) }),
-  );
+  expectReachable(within(screen.container).getByRole("button", { name: "Submit message" }));
   await send.click();
   await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
@@ -296,13 +293,13 @@ it("reports withheld extensions above the host controls and removes the notices 
     within(screen.container).getByTestId("unavailable-extensions").getBoundingClientRect().bottom,
   ).toBeLessThanOrEqual(
     within(screen.container)
-      .getByRole("button", { name: accessibleName("Stop generation", false) })
+      .getByRole("button", { name: "Stop generation" })
       .getBoundingClientRect().top,
   );
   await expect.element(stop).toBeInViewport();
   expectReachable(
     within(screen.container).getByRole("button", {
-      name: accessibleName("Stop generation", false),
+      name: "Stop generation",
     }),
   );
   await stop.click();
@@ -399,7 +396,7 @@ it.each([false, true])(
       const expand = screen.getByRole("button", { name: "Expand composer" });
       if (
         within(screen.container).queryAllByRole("button", {
-          name: accessibleName("Expand composer", false),
+          name: "Expand composer",
         }).length
       )
         await expand.click();

@@ -68,7 +68,7 @@ import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 import { within } from "@testing-library/dom";
-import { accessibleName, asLocator, pressKeys, typeKeys } from "../../../test/browserActions";
+import { asLocator, pressKeys, typeKeys } from "../../../test/browserActions";
 
 const environmentQuery = rs.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -1260,7 +1260,7 @@ describe("MessagesTimeline messages", () => {
     );
     const viewport = props.listRef.current!.getScrollableNode()!;
     await rs.waitFor(() => {
-      const question = within(document.body).getByText("Latest question.", { exact: false });
+      const question = within(document.body).getByText("Latest question.");
       const offset = question.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
       expect(offset).toBeGreaterThanOrEqual(0);
       expect(offset).toBeLessThan(80);
@@ -2644,11 +2644,11 @@ it("shows T3 Code's push hooks approval as its own question and another server's
   // The sentence another client would show, the digest and a server name are not on the card.
   expect(
     within(screen.container).getByRole("group", {
-      name: accessibleName("Push hooks approval", false),
+      name: "Push hooks approval",
     }).textContent,
   ).not.toMatch(/contents|7b6cd23a|t3-code|Push feature/);
   const details = within(screen.container)
-    .getByRole("group", { name: accessibleName("Push hooks approval", false) })
+    .getByRole("group", { name: "Push hooks approval" })
     .querySelector('[data-approval-detail="push-hooks"]')!;
   expect(
     [...details.querySelectorAll("dt")].map((term, index) => [
@@ -2676,7 +2676,7 @@ it("shows T3 Code's push hooks approval as its own question and another server's
   await expect.element(other.getByText("t3-code", { exact: true })).toBeVisible();
   expect(
     within(screen.container)
-      .getByRole("group", { name: accessibleName("App access approval", false) })
+      .getByRole("group", { name: "App access approval" })
       .querySelector('[data-approval-detail="push-hooks"]'),
   ).toBeNull();
   await other.getByRole("button", { name: "Decline", exact: true }).click();
@@ -2744,7 +2744,7 @@ it("reveals and focuses an off-screen approval without responding", async () => 
 
   expect(result).toBe("focused");
   const approval = within(screen.container).getByRole("group", {
-    name: accessibleName("Command approval", false),
+    name: "Command approval",
   });
   expect(document.activeElement).toBe(approval);
   expect(approval.getBoundingClientRect().top).toBeLessThan(
@@ -2837,9 +2837,8 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
       "text",
     );
     expect(
-      getComputedStyle(
-        within(screen.container).getByText("Needs permission to run the command", { exact: false }),
-      ).userSelect,
+      getComputedStyle(within(screen.container).getByText("Needs permission to run the command"))
+        .userSelect,
     ).toBe("text");
   });
   await expect.element(screen.getByText("Safari", { exact: true })).toBeVisible();
