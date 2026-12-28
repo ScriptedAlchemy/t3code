@@ -359,6 +359,18 @@ export const makeWorkerQueryChannel = ({
               return [...lines, searchLine({ state: "ready" })];
             };
             const search = readBytes?.search;
+            const verify = readBytes?.verify ?? Effect.void;
+            // The proof after one read is also the proof before the next, so everything the worker
+            // receives was still read between two proofs. See tla/plugin-read-proof.tla.ts.
+            let proven = false;
+            const proved = Effect.fnUntraced(function* <A, E>(read: Effect.Effect<A, E>) {
+              if (!proven) yield* verify;
+              proven = false;
+              const result = yield* read;
+              yield* verify;
+              proven = true;
+              return result;
+            });
             current.state.pending = {
               id,
               reply,
@@ -368,14 +380,14 @@ export const makeWorkerQueryChannel = ({
               ...(readBytes && {
                 readBytes: (query: FeatureCheckoutBytesQuery) =>
                   Stream.unwrap(
-                    readBytes.verify.pipe(
-                      Effect.andThen(
+                    proved(
+                      Effect.suspend(() =>
                         readBytes.read({
                           ...query,
                           maxBytes: Math.min(query.maxBytes, remainingBytes),
                         }),
                       ),
-                      Effect.tap(() => readBytes.verify),
+                    ).pipe(
                       Effect.orElseSucceed(() => null),
                       Effect.map((batch) => {
                         if (batch === null) return Stream.make(bytesLine({ state: "denied" }));
@@ -407,17 +419,16 @@ export const makeWorkerQueryChannel = ({
                 search && {
                   search: (query: FeatureCheckoutSearchQuery) =>
                     Stream.unwrap(
-                      Effect.gen(function* () {
-                        yield* readBytes.verify;
-                        const result =
+                      proved(
+                        Effect.suspend(() =>
                           ++searches > MAX_HOST_SEARCHES
-                            ? undefined
-                            : yield* search(query).pipe(Effect.orElseSucceed(() => undefined));
-                        yield* readBytes.verify;
-                        return result
-                          ? searchLines(result)
-                          : [searchLine({ state: "unavailable" })];
-                      }).pipe(
+                            ? Effect.undefined
+                            : search(query).pipe(Effect.orElseSucceed(() => undefined)),
+                        ),
+                      ).pipe(
+                        Effect.map((result) =>
+                          result ? searchLines(result) : [searchLine({ state: "unavailable" })],
+                        ),
                         Effect.orElseSucceed(() => [searchLine({ state: "denied" })]),
                         Effect.map((lines) => Stream.fromIterable(lines, { chunkSize: 1 })),
                       ),

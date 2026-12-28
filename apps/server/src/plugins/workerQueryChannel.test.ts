@@ -568,12 +568,13 @@ describe("workerQueryChannel", () => {
     }),
   );
 
-  it.effect("withholds a complete byte batch if the checkout was revoked while it ran", () =>
+  it.effect("withholds a later byte batch if the checkout was revoked before or while it ran", () =>
     Effect.gen(function* () {
       const worker = yield* makeWorker({ limit: 8192 });
       const began = yield* Deferred.make<void>();
       const resume = yield* Deferred.make<void>();
       let granted = true;
+      let batches = 0;
       const query = yield* worker
         .query("query", null, null, undefined, {
           verify: Effect.suspend(() =>
@@ -581,8 +582,10 @@ describe("workerQueryChannel", () => {
           ),
           read: () =>
             Effect.gen(function* () {
-              yield* Deferred.succeed(began, undefined);
-              yield* Deferred.await(resume);
+              if (++batches === 2) {
+                yield* Deferred.succeed(began, undefined);
+                yield* Deferred.await(resume);
+              }
               return [
                 {
                   state: "read" as const,
@@ -597,17 +600,24 @@ describe("workerQueryChannel", () => {
         .pipe(Effect.forkChild);
       const session = yield* worker.started;
       const { id } = yield* worker.takeRequest;
-      yield* Queue.offer(session.frames, {
-        id,
-        read: { checkoutBytes: { files: [{ path: "source.ts" }], maxBytes: 1 } },
+      const read = { checkoutBytes: { files: [{ path: "source.ts" }], maxBytes: 1 } };
+      yield* Queue.offer(session.frames, { id, read });
+      expect(yield* worker.takeRequest).toMatchObject({
+        read: { checkoutBytes: { data: "/w==" } },
       });
+      expect(yield* worker.takeRequest).toMatchObject({
+        read: { checkoutBytes: { state: "ready" } },
+      });
+      yield* Queue.offer(session.frames, { id, read });
       yield* Deferred.await(began);
       granted = false;
       yield* Deferred.succeed(resume, undefined);
-      expect(yield* worker.takeRequest).toEqual({
-        id,
-        read: { checkoutBytes: { state: "denied" } },
-      });
+      const denied = { id, read: { checkoutBytes: { state: "denied" } } };
+      expect(yield* worker.takeRequest).toEqual(denied);
+      // The proof that failed serves no later read, which then does not start.
+      yield* Queue.offer(session.frames, { id, read });
+      expect(yield* worker.takeRequest).toEqual(denied);
+      expect(batches).toBe(2);
       yield* Queue.offer(session.frames, { id, value: null });
       expect(yield* Fiber.join(query)).toBeNull();
     }),
