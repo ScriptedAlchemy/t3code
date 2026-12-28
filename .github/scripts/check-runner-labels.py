@@ -38,16 +38,7 @@ OWNER_MAC_GUARD = (
     "github.event.pull_request.user.id == github.repository_owner_id && "
     "github.event.pull_request.head.repo.full_name == github.repository)) && "
 )
-# `macbook-pro` has the GPU, Xcode and the signing keys. `macbook-pro-small` is a virtual machine on the same
-# Mac for short jobs that need none of them. It runs two at a time.
-OWNER_MACS = tuple(
-    f"{OWNER_MAC_GUARD}{label} || 'macos-latest'"
-    for label in (
-        "'macbook-pro'",
-        "'macbook-pro-small'",
-        "(inputs.validation_only && 'macbook-pro-small' || 'macbook-pro')",
-    )
-)
+OWNER_MAC = f"{OWNER_MAC_GUARD}'macbook-pro' || 'macos-latest'"
 
 # What the static scan looks for in workflow text: GitHub's self-hosted
 # selector, the private labels this repository used to have, and the `bench-*`
@@ -80,8 +71,7 @@ def scan_workflows(workflows_dir=WORKFLOWS_DIR):
             code = strip_comment(line)
             # This gh attestation verify flag rejects private runners.
             code = re.sub(r"(?<!\S)--deny-self-hosted-runners(?=\s|$)", "", code)
-            for selector in OWNER_MACS:
-                code = code.replace(selector, "")
+            code = code.replace(OWNER_MAC, "")
             match = FORBIDDEN_REFERENCE.search(code)
             if match:
                 problems.append(
