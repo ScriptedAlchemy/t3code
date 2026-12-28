@@ -725,6 +725,32 @@ it.layer(
     }),
   );
 
+  it.effect("answers missing build assets with 404 and other missing paths with the app", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-missing-" });
+      yield* fs.writeFileString(path.join(staticDir, "index.html"), "shell");
+      yield* fs.makeDirectory(path.join(staticDir, "assets"));
+      yield* fs.writeFileString(path.join(staticDir, "assets", "app-12345678.css"), "body{}");
+      const request = yield* makeStaticRequest(staticDir);
+
+      const present = yield* request("/assets/app-12345678.css");
+      expect(present.status).toBe(200);
+      expect(yield* present.text).toBe("body{}");
+      for (const method of ["GET", "HEAD"] as const) {
+        const missing = yield* request("/assets/app-87654321.css", { method });
+        expect(missing.status).toBe(404);
+        expect(missing.headers["cache-control"]).toBe("no-store");
+      }
+      for (const route of ["/threads/env/thread.v2", "/extensions/example/assets/app.css"]) {
+        const response = yield* request(route);
+        expect(response.status).toBe(200);
+        expect(yield* response.text).toBe("shell");
+      }
+    }),
+  );
+
   it.effect("revalidates non-HTML files and returns changed contents", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
