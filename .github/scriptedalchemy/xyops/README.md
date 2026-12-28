@@ -37,4 +37,6 @@ isolated launcher in TraceDecay's `.github/tools/xyops`. It follows the
 `ios-interactions` job of native-federation-build.yml, so change both together.
 The simulator, its logs and the prepared dev client belong to the `xyops-ci`
 account. Evidence stays there for 14 days under `~/cache/t3code/ios-evidence`.
-GitHub still runs the same job under `run-ci`.
+On the owner's pull requests, the GitHub job `ios-xyops` waits for this result.
+GitHub still runs the original job for manual dispatches and everyone else, so
+dispatch native-federation-build.yml on the branch if the MacBook is unavailable.
