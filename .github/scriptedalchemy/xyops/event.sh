@@ -1,6 +1,8 @@
 #!/bin/bash
 # xyOps Shell Script event. Always load the job code from the fork's main branch.
 set -euo pipefail
+# Wait for room on ubuntu-main. TraceDecay installs this check.
+if [[ -x /usr/local/bin/ci-admit ]]; then /usr/local/bin/ci-admit 900 || true; fi
 exec /usr/bin/env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
   ref="${ref:-}" merge="${merge:-main}" profile="${profile:-fork}" JOB_ID="${JOB_ID:-manual}" /bin/bash -euo pipefail <<'BOOTSTRAP'
 [[ $ref =~ ^[0-9a-f]{40}$ && $JOB_ID =~ ^[a-zA-Z0-9_-]+$ ]]
