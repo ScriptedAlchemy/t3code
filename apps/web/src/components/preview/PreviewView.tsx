@@ -357,6 +357,7 @@ export function PreviewView({
   const pendingVisit = useRef<{
     tab: string;
     url: string;
+    from: string | null;
     historyUrl: string;
     thread: ScopedThreadRef;
   } | null>(null);
@@ -371,7 +372,8 @@ export function PreviewView({
       sameTab &&
       activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID &&
       navStatus._tag === "Success" &&
-      pending.url === url
+      // A redirect settles elsewhere; a stopped load or a download settles back on `from`.
+      (url === pending.url || url !== pending.from)
     ) {
       recordVisitForThread(pending.thread, pending.historyUrl);
     }
@@ -382,7 +384,7 @@ export function PreviewView({
       pendingVisit.current =
         activeProfileId === INCOGNITO_BROWSER_PROFILE_ID
           ? null
-          : { tab: runtimeTabId, url: resolvedUrl, historyUrl, thread: threadRef };
+          : { tab: runtimeTabId, url: resolvedUrl, from: url, historyUrl, thread: threadRef };
       return;
     }
     rememberPreviewUrl(threadRef, resolvedUrl);
@@ -428,12 +430,12 @@ export function PreviewView({
         pendingVisit.current = {
           tab: previewRuntimeTabId(threadRef, live.serverEpoch, opened.tabId),
           url: resolvedUrl,
+          from: null,
           historyUrl,
           thread: threadRef,
         };
       }
-      if (status._tag !== "Success" || status.url !== resolvedUrl) return;
-      recordVisitForThread(threadRef, historyUrl);
+      if (status._tag === "Success") recordVisitForThread(threadRef, historyUrl);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
