@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   EnvironmentId,
+  NodeId,
   EventId,
   GuestMessageId,
   MessageId,
@@ -17,6 +21,7 @@ import {
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2ProviderThreadJson,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Checkpoint,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -29,6 +34,8 @@ import type {
 } from "@t3tools/plugin-api/feature-evidence";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -42,10 +49,13 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import {
   FeatureProjectRepositoryError,
@@ -271,6 +281,250 @@ const createSourceThread = commit([
 ]);
 
 describe("scope-bound canonical feature evidence", () => {
+  it.live("verifies saved bytes only in the authorized physical checkout", () =>
+    Effect.gen(function* () {
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-file-evidence-" });
+      const root = path.join(temp, "root");
+      const sibling = path.join(temp, "sibling");
+      const file = "same.txt";
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        vcs.run({ operation: "EvidenceTest.git", command: "git", cwd, args });
+      yield* fs.makeDirectory(root);
+      yield* git(root, ["init"]);
+      yield* fs.writeFileString(path.join(root, file), "same bytes");
+      yield* git(root, ["add", file]);
+      yield* git(root, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "base",
+      ]);
+      yield* git(root, ["worktree", "add", "--detach", sibling]);
+      const blobOid = (yield* git(root, ["hash-object", "--no-filters", file])).stdout.trim();
+
+      const other = ThreadId.make("checkpoint-sibling");
+      const ownerScopeId = (id: ThreadId) => CheckpointScopeId.make(`checkpoint:${id}`);
+      const nodeId = NodeId.make("checkpoint-test");
+      const threadEvents = (id: ThreadId, cwd: string) => [
+        {
+          ...event(`thread:${id}`, {
+            type: "thread.created",
+            payload: { ...thread(id), worktreePath: cwd },
+          }),
+          threadId: id,
+        },
+        {
+          ...event(`scope:${id}`, {
+            type: "checkpoint-scope.created",
+            payload: {
+              id: ownerScopeId(id),
+              threadId: id,
+              runId: null,
+              nodeId,
+              parentScopeId: null,
+              providerThreadId: null,
+              kind: "root_run",
+              ordinalWithinParent: 0,
+              advancesAppRunCount: true,
+              cwd,
+              createdAt: now,
+            },
+          }),
+          threadId: id,
+        },
+      ];
+      yield* createProject(scope.projectId, root);
+      yield* commit([...threadEvents(scope.threadId, root), ...threadEvents(other, sibling)]);
+
+      const recordEvent = (checkpoint: OrchestrationV2Checkpoint) => ({
+        ...event(`capture:${checkpoint.id}:${DateTime.formatIso(checkpoint.capturedAt)}`, {
+          type: "checkpoint.captured",
+          payload: checkpoint,
+        }),
+        threadId: checkpoint.threadId,
+      });
+      const capture = Effect.fnUntraced(function* (
+        id: ThreadId,
+        cwd: string,
+        ordinal: number,
+        capturedAt = now,
+      ) {
+        const scopeId = ownerScopeId(id);
+        const ref = yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: ordinal });
+        let treeObservation: OrchestrationV2Checkpoint["treeObservation"];
+        yield* driver.checkpoints.captureCheckpoint({
+          cwd,
+          checkpointRef: ref,
+          onTreeObservation: (value) => {
+            treeObservation = { ...value, projectId: scope.projectId };
+          },
+        });
+        if (!treeObservation) return yield* Effect.die("capture did not record tree provenance");
+        const checkpoint = {
+          id: CheckpointId.make(`capture:${id}:${ordinal}`),
+          threadId: id,
+          scopeId,
+          runId: null,
+          nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: ordinal,
+          appRunOrdinal: null,
+          ref,
+          status: "ready",
+          files: [],
+          capturedAt,
+          treeObservation,
+        } satisfies OrchestrationV2Checkpoint;
+        yield* commit([recordEvent(checkpoint)]);
+        return checkpoint;
+      });
+      const bind = (checkpointFileVersions: boolean) =>
+        host.bind({ scope, version: "3", checkpointFileVersions, isCurrent: Effect.succeed(true) });
+      const evidence = bind(true);
+      const readVersion = Effect.fnUntraced(function* (oid = blobOid) {
+        const { revision } = yield* evidence.readWorkspace;
+        const { binding } = yield* evidence.readCheckoutIdentity!(revision);
+        return yield* evidence.readCheckpointFileVersion!({
+          revision,
+          checkoutBinding: binding,
+          path: file,
+          blobOid: oid,
+        });
+      });
+
+      yield* capture(other, sibling, 1);
+      expect(bind(false).readCheckpointFileVersion).toBeUndefined();
+      expect(yield* readVersion()).toEqual({ _tag: "no-match" });
+      const first = yield* capture(scope.threadId, root, 1);
+      const match = yield* readVersion();
+      expect(match).toMatchObject({
+        _tag: "match",
+        capturedAt: DateTime.formatIso(first.capturedAt),
+      });
+
+      yield* fs.writeFileString(path.join(root, file), "changed bytes");
+      const changedOid = (yield* git(root, ["hash-object", "--no-filters", file])).stdout.trim();
+      expect(yield* readVersion(changedOid)).toEqual({ _tag: "no-match" });
+      const changed = yield* capture(scope.threadId, root, 2, DateTime.add(now, { seconds: 1 }));
+      const refs = yield* Effect.forEach(
+        Array.from({ length: 26 }, (_, index) => index + 3),
+        (ordinal) =>
+          checkpointRefForScopeOrdinal({ scopeId: changed.scopeId, ordinalWithinScope: ordinal }),
+      );
+      yield* commit(
+        refs.map((ref, index) =>
+          recordEvent({
+            ...changed,
+            ref,
+            id: CheckpointId.make(ref),
+            ordinalWithinScope: index + 3,
+            capturedAt: DateTime.add(now, { seconds: index + 2 }),
+          }),
+        ),
+      );
+      yield* vcs.run({
+        operation: "EvidenceTest.createCheckpointRefs",
+        command: "git",
+        cwd: root,
+        args: ["update-ref", "--stdin"],
+        stdin: refs.map((ref) => `create ${ref} ${changed.treeObservation.commit}\n`).join(""),
+      });
+      expect(yield* readVersion()).toEqual(match);
+      const refreshed = yield* capture(scope.threadId, root, 1, DateTime.add(now, { seconds: 60 }));
+      const recaptured = yield* readVersion(changedOid);
+      expect(recaptured).toMatchObject({
+        _tag: "match",
+        capturedAt: DateTime.formatIso(refreshed.capturedAt),
+      });
+      expect(recaptured).not.toEqual(match);
+      expect(yield* readVersion()).toEqual({ _tag: "no-match" });
+      yield* git(root, ["update-ref", "-d", first.ref]);
+      expect(yield* readVersion()).toEqual({ _tag: "partial" });
+
+      const { revision } = yield* evidence.readWorkspace;
+      const { binding } = yield* evidence.readCheckoutIdentity!(revision);
+      const query = { revision, checkoutBinding: binding, path: file, blobOid: changedOid };
+      const invalid = yield* Effect.flip(
+        evidence.readCheckpointFileVersion!({ ...query, path: "../same.txt" }),
+      );
+      expect(invalid.reason).toBe("invalid-input");
+      const arbitraryRef = { ...query, ref: first.ref };
+      expect((yield* Effect.flip(evidence.readCheckpointFileVersion!(arbitraryRef))).reason).toBe(
+        "invalid-input",
+      );
+      const overBudget = Array.from({ length: 64 }, (_, index) =>
+        recordEvent({
+          ...changed,
+          id: CheckpointId.make(`extra:${index}`),
+          ordinalWithinScope: index + 29,
+          capturedAt: DateTime.add(now, { seconds: index + 100 }),
+          // Missing retained evidence is enough for partial coverage. None of these records
+          // can supply a match for the changed bytes with a mismatched ref.
+        }),
+      );
+      yield* commit(overBudget);
+      expect(yield* evidence.readCheckpointFileVersion!(query)).toEqual({ _tag: "stale" });
+      expect(yield* readVersion(changedOid)).toEqual({ _tag: "partial" });
+
+      const displaced = path.join(temp, "displaced");
+      const stale = yield* Effect.gen(function* () {
+        const replacingHost = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        const siblingEvidence = replacingHost.bind({
+          scope: { ...scope, threadId: other },
+          version: "3",
+          checkpointFileVersions: true,
+          isCurrent: Effect.succeed(true),
+        });
+        const { revision } = yield* siblingEvidence.readWorkspace;
+        const { binding } = yield* siblingEvidence.readCheckoutIdentity!(revision);
+        return yield* siblingEvidence.readCheckpointFileVersion!({
+          revision,
+          checkoutBinding: binding,
+          path: file,
+          blobOid,
+        });
+      }).pipe(
+        Effect.provide(Layer.fresh(FeatureEvidenceHost.layer)),
+        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(scope.environmentId),
+        }),
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            vcs.run(input).pipe(
+              Effect.tap(() =>
+                input.args.includes("ls-tree")
+                  ? Effect.gen(function* () {
+                      yield* fs.rename(sibling, displaced);
+                      yield* fs.makeDirectory(sibling);
+                      yield* fs.copyFile(path.join(displaced, ".git"), path.join(sibling, ".git"));
+                      yield* fs.copyFile(path.join(displaced, file), path.join(sibling, file));
+                    }).pipe(Effect.orDie)
+                  : Effect.void,
+              ),
+            ),
+        }),
+      );
+      expect(yield* fs.exists(displaced)).toBe(true);
+      expect(stale).toEqual({ _tag: "stale" });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layer.pipe(
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("reads the latest compaction status at one authorized revision", () =>
     Effect.gen(function* () {
       yield* seed;

@@ -2025,6 +2025,14 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   status: Schema.Literals(["ready", "missing", "error", "stale"]),
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),
   filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+  /** Immutable provenance for tree evidence. Baselines and older captures may omit it. */
+  treeObservation: Schema.optionalKey(
+    Schema.Struct({
+      projectId: ProjectId,
+      checkout: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+      commit: Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)),
+    }),
+  ),
   capturedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;
