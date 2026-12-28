@@ -565,7 +565,7 @@ const open = readOpenPullRequests ? yield * readOpenPullRequests : undefined;
 
 Treat a missing member as unavailable. Worktree and folder reads need the caller's `filesystem:read` scope, and linked callers get none of these. A host that predates a declaration refuses the whole release, so publish a release without it for those hosts. [Service API](../../packages/plugin-api/src/featureServices.ts)
 
-A command declared with `scope: "project"` runs without a thread, from a project page, an agent tool or an outside MCP client. It keeps no domain state: `implementFeatureProjectCommand` saves to project collections and can erase what it saved. It cannot queue jobs or publish notices, because both belong to a thread. An agent tool takes its scope from its operation or command. A thread's agent can use a project tool only in its own project, and linked environments cannot use one, as with built-in project memory. For a change that belongs to no project, use an [environment command](#change-something-for-the-whole-environment). [Command API](../../packages/plugin-api/src/featureDomain.ts)
+A command declared with `scope: "project"` runs without a thread, from a project page, an agent tool or an outside MCP client. It keeps no domain state: `implementFeatureProjectCommand` saves to project collections and can erase what it saved. It cannot queue jobs or publish notices, because both belong to a thread. An agent tool takes its scope from its operation or command. A thread's agent can use a project tool only in its own project, and linked environments cannot use one. For a change that belongs to no project, use an [environment command](#change-something-for-the-whole-environment). [Command API](../../packages/plugin-api/src/featureDomain.ts)
 
 Declare a tool that changes only the plugin's own data as `effects: "data"`. Agents can then run it in every mode without an approval. Its plan can write the plugin's project collections and use `context-source.erase`; any other intent or a job is refused. T3 keeps each command's result in a receipt that `context-source.erase` does not touch, so return an ID or a status, never the saved text. To answer "no such record", name the records a command needs in `reads` and check `records` in `decide`. Older hosts leave `records` undefined.
 
@@ -1219,4 +1219,4 @@ An embedded build with OTA updates disabled reports no `runtimeVersion` to JS. T
 
 ## Remaining limits
 
-Feature operations support individual thread reads. Mutations, streams, signatures and code isolation are outside this pilot.
+Plugin releases are not signed, and T3 does not isolate their code. Plugins run as trusted code.
