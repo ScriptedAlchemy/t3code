@@ -769,6 +769,7 @@ describe("paired feature release admission", () => {
       projectWorktrees: true,
       projectFolder: true,
       messageTurnItems: true,
+      checkpointFileVersions: true,
     };
     const indexWorker = { localId: "index", version: 1 };
     const projectReads = {
@@ -783,6 +784,7 @@ describe("paired feature release admission", () => {
       "projectFolder",
       "projectThreads",
       "messageTurnItems",
+      "checkpointFileVersions",
     ]) {
       expect(() =>
         decode({

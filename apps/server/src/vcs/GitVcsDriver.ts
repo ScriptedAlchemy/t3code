@@ -1,5 +1,7 @@
 import * as NodeBuffer from "node:buffer";
 
+import { checkpointCheckoutFingerprint } from "./CheckpointCheckout.ts";
+
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -1729,6 +1731,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   } = {
     once: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input: CaptureInput) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const observedCheckout =
+        input.onTreeObservation && input.prepareObjectsIn === undefined
+          ? yield* checkpointCheckoutFingerprint(input.cwd, path)
+          : null;
       // git add rejects a pathspec naming an ignored folder, and skips that folder anyway.
       const exclusionPathspecs = excludedPathspecs(
         input.excludePaths === undefined || input.excludePaths.length === 0
@@ -2833,6 +2839,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             indexFile: keptIndexPath,
             tree: treeOid,
           });
+        }
+        if (
+          prefix === "" &&
+          observedCheckout !== null &&
+          observedCheckout === (yield* checkpointCheckoutFingerprint(input.cwd, path))
+        ) {
+          input.onTreeObservation?.({ checkout: observedCheckout, commit: commitOid });
         }
         if (previous === null) return null;
         // A turn start is committed at the previous checkpoint's time, after `landedOn`.

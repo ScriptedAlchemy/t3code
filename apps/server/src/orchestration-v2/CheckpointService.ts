@@ -227,6 +227,7 @@ export interface CheckpointServiceV2Shape {
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   readonly capture: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
+    readonly projectId?: ProjectId;
     readonly runId: RunId | null;
     readonly nodeId: NodeId;
     readonly ordinalWithinScope: number;
@@ -247,6 +248,7 @@ export interface CheckpointServiceV2Shape {
    */
   readonly captureRepository: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
+    readonly projectId?: ProjectId;
     readonly runId: RunId;
     readonly nodeId: NodeId;
     readonly ordinalWithinScope: number;
@@ -361,6 +363,7 @@ function makeCheckpoint(input: {
   readonly ref: CheckpointRef;
   readonly status: OrchestrationV2Checkpoint["status"];
   readonly files: OrchestrationV2Checkpoint["files"];
+  readonly treeObservation?: OrchestrationV2Checkpoint["treeObservation"];
   readonly capturedAt: DateTime.Utc;
 }): OrchestrationV2Checkpoint {
   return {
@@ -375,6 +378,7 @@ function makeCheckpoint(input: {
     ref: input.ref,
     status: input.status,
     files: input.files,
+    ...(input.treeObservation && { treeObservation: input.treeObservation }),
     capturedAt: input.capturedAt,
   };
 }
@@ -774,6 +778,8 @@ export const layer: Layer.Layer<
               lastCapture.timedOut &&
               lastCapture.count > capturesBeforeLock) ||
               (yield* FiberMap.has(preparations, input.scope.cwd)));
+          const { projectId } = input;
+          let treeObservation: OrchestrationV2Checkpoint["treeObservation"];
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
@@ -785,6 +791,11 @@ export const layer: Layer.Layer<
                   cwd: input.scope.cwd,
                   checkpointRef,
                   ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
+                  ...(projectId !== undefined && {
+                    onTreeObservation: (observation) => {
+                      treeObservation = { ...observation, projectId };
+                    },
+                  }),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
@@ -912,6 +923,7 @@ export const layer: Layer.Layer<
               ref: checkpointRef,
               status: "ready",
               files: files ?? [],
+              ...(treeObservation && { treeObservation }),
               capturedAt: input.capturedAt,
             }),
             summaryFailed: files === null,
@@ -1287,6 +1299,7 @@ export const layer: Layer.Layer<
           });
       const { checkpoint, summaryFailed } = yield* captureSummarized({
         scope: input.scope,
+        ...(input.projectId !== undefined && { projectId: input.projectId }),
         runId: input.runId,
         nodeId: input.nodeId,
         ordinalWithinScope: input.ordinalWithinScope,

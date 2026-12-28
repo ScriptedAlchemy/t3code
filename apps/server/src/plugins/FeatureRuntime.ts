@@ -381,6 +381,7 @@ interface Activation {
   readonly bindEvidence?: (
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
+    checkpointFiles?: boolean,
   ) => FeatureEvidence["Service"];
   readonly bindProjectEvidence?: (
     projectId: ProjectId,
@@ -1508,11 +1509,13 @@ function makeEvidenceBinding(
 ): Activation["bindEvidence"] {
   const version = release.evidence?.version;
   if (!version || !host) return undefined;
-  return (scope, current) =>
+  return (scope, current, checkpointFiles) =>
     host.bind({
       scope,
       version,
       latestCompaction: release.evidence?.latestCompaction === true,
+      checkpointFileVersions:
+        checkpointFiles === true && release.evidence?.checkpointFileVersions === true,
       ...(workspaceAccess && { workspaceAccess }),
       isCurrent: Effect.map(current, (ok) => ok && admitted()),
     });
@@ -2285,11 +2288,38 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               : yield* failure("unavailable")
             : undefined;
         if (!active()) return yield* failure("unavailable");
-        const boundEvidence =
+        const scopedEvidence =
           activation.bindEvidence?.(
             scope,
             verifyCheckout.pipe(Effect.match({ onFailure: () => false, onSuccess: active })),
+            authority?.admission.admitted === true,
           ) ?? unavailableEvidence("undeclared");
+        const readCheckpointFileVersion = scopedEvidence.readCheckpointFileVersion;
+        const boundEvidence =
+          readCheckpointFileVersion === undefined
+            ? scopedEvidence
+            : {
+                ...scopedEvidence,
+                readCheckpointFileVersion: Effect.fn("FeatureRuntime.readCheckpointFileVersion")(
+                  (query: Parameters<typeof readCheckpointFileVersion>[0]) =>
+                    verifyFileRead.pipe(
+                      Effect.matchEffect({
+                        onFailure: () => Effect.succeed({ _tag: "unavailable" as const }),
+                        onSuccess: () =>
+                          readCheckpointFileVersion(query).pipe(
+                            Effect.flatMap((result) =>
+                              verifyFileRead.pipe(
+                                Effect.match({
+                                  onFailure: () => ({ _tag: "stale" as const }),
+                                  onSuccess: () => result,
+                                }),
+                              ),
+                            ),
+                          ),
+                      }),
+                    ),
+                ),
+              };
         const readWorkspaceWithRepositories =
           authority?.admission.admitted && Option.isSome(repositories) && activation.bindEvidence
             ? Effect.gen(function* () {

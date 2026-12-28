@@ -44,6 +44,8 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   projectThreads: Schema.optionalKey(Schema.Literal(true)),
   /** Require support for filtering turn items to user and assistant messages before paging. */
   messageTurnItems: Schema.optionalKey(Schema.Literal(true)),
+  /** Opt in to verifying exact file versions in the operation’s authorized checkout (v3). */
+  checkpointFileVersions: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 
@@ -274,6 +276,26 @@ export type FeatureLinkedPullRequestQuery = typeof FeatureLinkedPullRequestQuery
 
 const gitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 
+export const FeatureCheckpointFileVersionQuery = Schema.Struct({
+  revision,
+  /** The binding returned by `readCheckoutIdentity` for this workspace revision. */
+  checkoutBinding: sha256,
+  /** A literal, checkout-relative Git path with forward slashes. */
+  path: Schema.NonEmptyString.check(Schema.isMaxLength(4_096)),
+  /** Git blob object ID of the exact bytes, computed without clean filters. */
+  blobOid: gitObjectId,
+});
+export type FeatureCheckpointFileVersionQuery = typeof FeatureCheckpointFileVersionQuery.Type;
+
+export const FeatureCheckpointFileVersion = Schema.Union([
+  Schema.TaggedStruct("match", { observationId: sha256, capturedAt: IsoDateTime }),
+  Schema.TaggedStruct("no-match", {}),
+  Schema.TaggedStruct("partial", {}),
+  Schema.TaggedStruct("stale", {}),
+  Schema.TaggedStruct("unavailable", {}),
+]);
+export type FeatureCheckpointFileVersion = typeof FeatureCheckpointFileVersion.Type;
+
 /** A commit the code host named for this part, or explicitly none. Never inferred from a branch. */
 export const FeatureLinkedPullRequestRevision = Schema.Union([
   Schema.TaggedStruct("unknown", {}),
@@ -401,6 +423,11 @@ export class FeatureEvidence extends Context.Service<
     readonly query: (
       query: FeatureEvidenceQuery,
     ) => Effect.Effect<FeatureEvidencePage, FeatureEvidenceError>;
+    /** A match proves that an authorized checkpoint saved these bytes. It gives no authorship.
+     * A no-match covers the retained checkpoints of this checkout and thread. */
+    readonly readCheckpointFileVersion?: (
+      query: FeatureCheckpointFileVersionQuery,
+    ) => Effect.Effect<FeatureCheckpointFileVersion, FeatureEvidenceError>;
     /** The newest persisted compaction status at this revision. Same-time status conflicts
      * are ambiguous. Requires `evidence.latestCompaction` and version 3. */
     readonly readLatestCompaction?: (
