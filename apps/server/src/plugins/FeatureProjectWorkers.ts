@@ -473,8 +473,10 @@ const make = Effect.gen(function* () {
             entry.cache = binding.cache;
             // A main folder repaired after this generation bound is admitted by its next process.
             const admitProcess = Effect.gen(function* () {
-              if (isLimited(binding)) {
+              if (binding.primaryMissing || isLimited(binding)) {
                 const inventory = yield* repositories.projectInventory(entry.project, true);
+                if (binding.primaryMissing && inventory.primaryMissing)
+                  return yield* binding.verify;
                 if (isLimited(inventory) || !isCurrent())
                   return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
                 const next = yield* bindCache(inventory);
