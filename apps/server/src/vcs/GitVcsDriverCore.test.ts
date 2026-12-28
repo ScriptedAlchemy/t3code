@@ -9223,6 +9223,58 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("a retry takes over only the untouched branch its own crashed launch left", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const folder = yield* makeTmpDir("git-worktrees-");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const create = (newRefName: string, launchId: string, target = newRefName) =>
+          driver.createWorktree(
+            { cwd, path: path.join(folder, target), refName: initialBranch, newRefName },
+            { launchId },
+          );
+        // A crash loses the server's cleanup, and Git drops its own partial checkout.
+        const crash = Effect.fnUntraced(function* (branch: string) {
+          const { worktree } = yield* create(branch, "launch");
+          yield* git(cwd, ["worktree", "remove", "--force", worktree.path]);
+        });
+        const empty = ["commit", "--allow-empty", "-m", "change"];
+
+        yield* crash("recovered");
+        const { worktree } = yield* create("recovered", "launch");
+        assert.equal(yield* git(worktree.path, ["branch", "--show-current"]), "recovered");
+
+        // A retry that fails too cleans up after itself, so the next one starts afresh.
+        yield* crash("fails-again");
+        yield* writeTextFile(folder, "occupied/file.txt", "occupied\n");
+        yield* Effect.flip(create("fails-again", "launch", "occupied"));
+        assert.equal(yield* git(cwd, ["branch", "--list", "fails-again"]), "");
+
+        for (const name of ["other-launch", "renamed-from", "committed", "attached", "moved-base"])
+          yield* crash(name);
+        yield* git(cwd, ["branch", "user-made", initialBranch]);
+        yield* git(cwd, ["branch", "-m", "renamed-from", "renamed"]);
+        yield* git(cwd, ["worktree", "add", path.join(folder, "user"), "committed"]);
+        yield* git(path.join(folder, "user"), empty);
+        yield* git(path.join(folder, "user"), ["checkout", "--detach"]);
+        yield* git(cwd, ["worktree", "add", path.join(folder, "in-use"), "attached"]);
+        const refuses = Effect.fnUntraced(function* (branch: string, launchId = "launch") {
+          const log = git(cwd, ["reflog", "show", "--format=%H %ge %gs", `refs/heads/${branch}`]);
+          const before = yield* log;
+          const error = yield* Effect.flip(create(branch, launchId, `${branch}-retry`));
+          assert.equal(error.reason, "branch_already_exists", branch);
+          assert.equal(yield* log, before, branch);
+        });
+        yield* refuses("other-launch", "another launch");
+        for (const branch of ["user-made", "renamed", "committed", "attached"])
+          yield* refuses(branch);
+        yield* git(cwd, empty);
+        yield* refuses("moved-base");
+      }),
+    );
+
     it.effect("creates a worktree while Git is still writing the files of another one", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

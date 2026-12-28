@@ -207,6 +207,11 @@ export interface CreateWorktreeProgress {
 
 export interface CreateWorktreeOptions {
   readonly progress?: CreateWorktreeProgress;
+  /**
+   * Identifies the launch across its retries, never shared with another. Recorded with the new
+   * branch, so a retry after a crash can use the untouched branch the crashed attempt left.
+   */
+  readonly launchId?: string;
   /** Null or omitted defers to the checkout's t3.json. */
   readonly submodules?: WorktreeSubmodules | null;
   readonly worktreesDirectory?: string;
