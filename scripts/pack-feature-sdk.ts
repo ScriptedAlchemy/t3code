@@ -19,6 +19,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { exportFeatureSdk } from "./export-feature-sdk.ts";
+import { featureSdkPackageName } from "./lib/feature-sdk-target.ts";
 import { inspectSdkTree } from "./lib/feature-sdk-tree.ts";
 
 const HostManifest = Schema.fromJsonString(Schema.Struct({ engines: Schema.Unknown }));
@@ -146,10 +147,9 @@ export const packFeatureSdk = Effect.fn("packFeatureSdk")(function* (
     return yield* new PackError({ message: "Choose a new output directory." });
   const temp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const sdk = path.join(temp, "package");
-  yield* exportFeatureSdk(sdk);
+  const target = yield* exportFeatureSdk(sdk);
   const host = yield* decodeHostManifest(yield* fs.readFileString(path.join(root, "package.json")));
-  const [platform, arch] = [yield* HostProcess.Platform, yield* HostProcess.Architecture];
-  const name = `@t3tools/feature-sdk-${platform}-${arch}`;
+  const name = featureSdkPackageName(target);
   const version = `0.0.0-canary.${revision}`;
   yield* fs.writeFileString(
     path.join(sdk, "package.json"),
@@ -159,8 +159,9 @@ export const packFeatureSdk = Effect.fn("packFeatureSdk")(function* (
       type: "module",
       description: "T3 feature build inputs. Extract with tar; npm install drops its links.",
       license: "MIT",
-      os: [platform],
-      cpu: [arch],
+      os: [target.platform],
+      cpu: [target.arch],
+      ...(target.libc && { libc: [target.libc] }),
       engines: host.engines,
       gitHead: revision,
     })) + "\n",
@@ -181,7 +182,7 @@ export const packFeatureSdk = Effect.fn("packFeatureSdk")(function* (
   const staged = yield* fs.makeTempDirectoryScoped({ directory: path.dirname(destination) });
   const distribution = path.join(staged, "distribution");
   yield* fs.makeDirectory(distribution);
-  const file = `t3tools-feature-sdk-${platform}-${arch}-${version}.tgz`;
+  const file = `${name.slice(1).replace("/", "-")}-${version}.tgz`;
   const archive = yield* writeSdkArchive(sdk, path.join(distribution, file), root);
   yield* fs.writeFileString(path.join(distribution, "SHA256SUMS"), `${archive.sha256}  ${file}\n`);
   if (yield* fs.exists(destination))

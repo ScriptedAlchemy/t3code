@@ -71,6 +71,20 @@ export interface FeatureProjectStoragePage {
   readonly nextCursor?: typeof FeatureProjectStorageCursor.Type;
 }
 
+export const FeatureProjectStorageScanEntry = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("record"), ...FeatureProjectStorageRecord.fields }),
+  Schema.Struct({ type: Schema.Literal("unreadable"), key: Key }),
+]);
+export type FeatureProjectStorageScanEntry = typeof FeatureProjectStorageScanEntry.Type;
+
+export interface FeatureProjectStorageScanPage {
+  readonly revision: number;
+  readonly entries: ReadonlyArray<FeatureProjectStorageScanEntry>;
+  /** All matching keys have been visited when true, including any unreadable entries. */
+  readonly complete: boolean;
+  readonly nextCursor?: typeof FeatureProjectStorageCursor.Type;
+}
+
 export const FeatureProjectStorageCommit = Schema.Struct({
   mutationId: Identifier,
   expectedRevision: Revision,
@@ -138,6 +152,15 @@ export class FeatureProjectStorage extends Context.Service<
       query: FeatureProjectStorageQuery,
     ) => Effect.Effect<
       FeatureProjectStoragePage,
+      FeatureProjectStorageError,
+      FeatureServiceInvocation
+    >;
+    /** Like list, but reports row decode failures as unreadable keys in page order. */
+    readonly scan: (
+      collectionId: string,
+      query: FeatureProjectStorageQuery,
+    ) => Effect.Effect<
+      FeatureProjectStorageScanPage,
       FeatureProjectStorageError,
       FeatureServiceInvocation
     >;

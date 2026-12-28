@@ -188,6 +188,7 @@ const clientCapabilities = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(FeatureProjectStorage, {
       read: undeclaredStorage,
       list: undeclaredStorage,
+      scan: undeclaredStorage,
     }),
     Effect.provideService(FeatureProjectStorageWriter, { commit: undeclaredStorage }),
   );
