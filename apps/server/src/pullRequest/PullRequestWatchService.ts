@@ -18,12 +18,12 @@ import * as PullRequestService from "./PullRequestService.ts";
 import {
   namesPullRequest,
   resolveBranchTarget,
+  resolveTarget,
   type PullRequestBranchHasNoneError,
   type PullRequestTarget,
   type PullRequestTargetError,
   type ResolvedTarget,
 } from "./pullRequestTarget.ts";
-import { resolveTarget as resolvePullRequestTarget } from "./pullRequestTarget.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   threadPullRequestKeyOf,
@@ -142,7 +142,7 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
     const target = namesPullRequest(input.target)
-      ? yield* resolvePullRequestTarget(input.target, project)
+      ? yield* resolveTarget(input.target, project)
       : yield* resolveBranchTarget(thread, project, (ref) =>
           pullRequests.summary(ref).pipe(
             Effect.catchTags({

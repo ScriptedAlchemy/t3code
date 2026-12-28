@@ -93,13 +93,7 @@ export class ProjectSetupScriptOperationError extends Schema.TaggedError<Project
     projectId: Schema.optional(Schema.String),
     projectCwd: Schema.optional(Schema.String),
     worktreePath: Schema.String,
-    operation: Schema.Literals([
-      "readThread",
-      "resolveProject",
-      "readSettings",
-      "openTerminal",
-      "writeCommand",
-    ]),
+    operation: Schema.Literals(["readThread", "resolveProject", "readSettings", "openTerminal"]),
     cause: Schema.Defect(),
   },
 ) {
