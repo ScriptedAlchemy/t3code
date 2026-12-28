@@ -808,7 +808,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
   });
 
   it.effect(
-    "settles an unconfirmed stop after the 2s bound and holds a provider wake that raced it",
+    "settles an unconfirmed stop after the 2s bound, refusing a provider wake and holding a plain message that raced it",
     () => {
       const t1 = Thread.ref("unconfirmed-stop-wake");
       return story(
@@ -821,7 +821,22 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.when(Thread.stop(t1)),
         Story.call(Provider.interruptTurn, { threadId: t1 }),
 
-        // A provider wake queues while Stop is still in flight; both queued runs stay held.
+        // A provider wake carries a notification. Stop refuses it instead of queueing it.
+        Story.when(
+          Thread.queue(t1, "Background task completed.", {
+            createdBy: "agent",
+            creationSource: "provider",
+            notification: {
+              source: { kind: "background_task" },
+              outcome: "completed",
+              summary: "Background task completed",
+            },
+          }),
+        ),
+        Story.rejected("OrchestratorDispatchError", /stopped before this background wake arrived/),
+        Story.runs(t1, ["running", "queued:held"]),
+
+        // Without a notification it is an ordinary queued message, which Stop holds.
         Story.when(
           Thread.queue(t1, "Background task completed.", {
             createdBy: "agent",
