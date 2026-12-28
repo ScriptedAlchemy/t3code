@@ -25,7 +25,7 @@ environment. GitHub credentials stay with the bridge.
 
 `t3nativebundles` checks the iOS and Android Hermes bundles from
 native-federation-build.yml in one checkout. Configure it like `t3forklinux`,
-with `profile=native-bundles` exported before the `event.sh` body. The job reads
+one job at a time, with `profile=native-bundles` set before the `event.sh` body. The job reads
 the commands and path filter from main's copy of that workflow, and exits early
 when no matching path changed. Its status is informational. GitHub still runs
 the same bundles, and the iOS and Android interaction jobs, under `run-ci`.
