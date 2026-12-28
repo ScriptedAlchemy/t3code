@@ -82,6 +82,9 @@ finish() {
 trap finish EXIT
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
+# iOS asks before a link opens the app, and the test often cannot read that prompt in time.
+xcrun simctl spawn "$device" defaults write com.apple.launchservices.schemeapproval \
+  'com.apple.CoreSimulator.CoreSimulatorBridge-->t3code-dev' -string com.t3tools.t3code.dev
 
 node scripts/mobile-native-client.ts ensure ios "$device" --app expo
 node scripts/check-native-federation-device.ts --platform ios --device "$device" --out "$evidence"

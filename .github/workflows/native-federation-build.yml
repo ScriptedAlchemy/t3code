@@ -218,6 +218,9 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `udid=${udid}\n`);
           simctl('boot', udid);
           execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { stdio: 'inherit' });
+          // iOS asks before a link opens the app, and the test often cannot read that prompt in time.
+          simctl('spawn', udid, 'defaults', 'write', 'com.apple.launchservices.schemeapproval',
+            'com.apple.CoreSimulator.CoreSimulatorBridge-->t3code-dev', '-string', 'com.t3tools.t3code.dev');
           JS
       - name: Install the prepared T3 Code dev client on the owned simulator
         timeout-minutes: 12
