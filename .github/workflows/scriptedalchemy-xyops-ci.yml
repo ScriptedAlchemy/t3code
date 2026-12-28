@@ -53,7 +53,7 @@ jobs:
               head_sha: sha,
               per_page: 20,
             });
-            let forkCheck, routed = false;
+            let forkCheck, routed = false, hosted = false;
             for (const run of runs.data.workflow_runs) {
               if (!pulls.some(pull =>
                 pull.head.ref === run.head_branch &&
@@ -62,6 +62,10 @@ jobs:
                   candidate.number === pull.number && candidate.base.ref === pull.base.ref,
                 )),
               )) continue;
+              // Ignored labels are skipped. A newer real run may not have
+              // created its final job yet, so never fall back to an older pass.
+              if (run.conclusion === "skipped") continue;
+              if (run.status !== "completed") break;
               const jobs = await github.rest.actions.listJobsForWorkflowRun({
                 owner,
                 repo,
@@ -70,12 +74,15 @@ jobs:
               });
               forkCheck = jobs.data.jobs.find(job => job.name === "Fork Check");
               if (forkCheck) {
+                hosted = jobs.data.jobs.some(job =>
+                  job.name === "Checks and build" && job.conclusion === "success",
+                );
                 routed = pulls.some(pull => run.display_title === `T3 Linux PR ${pull.number}`) &&
                   jobs.data.jobs.some(job => job.name === "Changes" &&
                     job.steps?.some(step => step.name === "Verify the bridge decision for this PR, head and base" &&
                       step.conclusion === "success"));
-                break;
               }
+              break;
             }
 
             const statuses = await github.rest.repos.listCommitStatusesForRef({
@@ -90,6 +97,12 @@ jobs:
               status.context === "xyOps / T3 Code Linux CI" && status.creator?.id === ownerId &&
               /^http:\/\/100\.125\.144\.4:5522\/#Job\?id=[a-z0-9]+$/.test(status.target_url),
             );
+            // Old merge refs can run the full hosted suite before the bridge
+            // mirrors its result. No second status event wakes this workflow.
+            if (hosted && linux?.state === "pending" &&
+                linux.description === "Ubuntu busy. Waiting for GitHub-hosted Linux.") {
+              routed = true;
+            }
             let state = "pending";
             let description = "Waiting for Fork Check";
             let target = forkCheck?.html_url;
@@ -113,7 +126,8 @@ jobs:
             const latest = statuses.data.find(status =>
               status.context === "T3 Code CI" && status.creator?.login === "github-actions[bot]",
             );
-            if (latest?.state === state && latest.description === description) return;
+            if (latest?.state === state && latest.description === description &&
+                (latest.target_url ?? undefined) === target) return;
             await github.rest.repos.createCommitStatus({
               owner,
               repo,
