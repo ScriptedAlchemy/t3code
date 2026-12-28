@@ -365,7 +365,7 @@ test("a release version bump rewrites only the version of each release manifest"
   assert.throws(() => setReleaseVersion('{\n  "name": "x"\n}\n', "1.2.3"), /exactly one/);
 });
 
-test("PR validation starts only on a fresh run-ci label", () => {
+test("PR validation starts only on a fresh manual or verified routing label", () => {
   for (const workflow of [
     "agent-context-budget",
     "ci",
@@ -385,6 +385,16 @@ test("PR validation starts only on a fresh run-ci label", () => {
       const header = job.split(/^    steps:/m)[0];
       if (/^    needs:/m.test(header) && !/always\(|cancelled\(|failure\(/.test(header)) continue;
       const guard = header.match(/^    if:.*(?:\n      .*)*/m)?.[0] ?? "";
+      if (workflow === "fork-ci") {
+        if (name === "server") {
+          assert.match(guard, /needs\.changes\.result == 'success'/);
+          assert.match(guard, /needs\.changes\.outputs\.use_xyops != 'true'/);
+          continue;
+        }
+        assert.match(guard, /github\.event\.label\.name == 't3-linux-ready'/, name);
+        assert.match(guard, /github\.event\.label\.name == 'run-ci'/, name);
+        continue;
+      }
       assert.match(
         guard,
         /github\.event\.label\.name == 'run-ci'|needs\.changes\.result != 'skipped'/,
