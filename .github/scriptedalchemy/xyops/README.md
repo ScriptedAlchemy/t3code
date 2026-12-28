@@ -10,7 +10,7 @@ PRs and cancels obsolete runs.
 The worker fetches only branches in ScriptedAlchemy/t3code. It loads the job
 script from main and merges the requested commit into its base in a fresh
 checkout, then applies Fork CI's change detector. The build, affected-package
-tests, and 4 Web and 8 Server shards share one dependency install. The event log
+tests, and 4 Web and 12 Server shards share one dependency install. The event log
 lists the change decisions, each job's elapsed time, and the tail of any failing
 job's output. Each Web shard uses an OS-assigned browser port so the shards can
 share the same checkout.

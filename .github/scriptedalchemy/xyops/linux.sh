@@ -16,7 +16,13 @@ fi
 
 mkdir -p "$HOME/jobs"
 work=$(mktemp -d "$HOME/jobs/t3code-$JOB_ID.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+cleanup() {
+  # Tests leave folders without write permission. A failed cleanup must not
+  # change the job's result.
+  chmod -R u+rwX -- "$work/temp" 2>/dev/null || true
+  rm -rf -- "$work" || echo "Could not remove $work" >&2
+}
+trap cleanup EXIT
 export CI=true RUNNER_OS=Linux RUNNER_ARCH=X64
 export RUNNER_TEMP="$work/temp" TMPDIR="$work/temp/tmp" GITHUB_WORKSPACE="$work/src"
 export GITHUB_STEP_SUMMARY="$work/temp/summary" GITHUB_ENV="$work/temp/env"
@@ -218,9 +224,11 @@ if gate test_web; then
   done
 fi
 if gate test_server; then
-  for shard in {1..8}; do
+  for shard in {1..12}; do
     # Server fixtures use absolute paths under /tmp and /home. The worker
     # hides the host's /home, so give each shard an empty view of both paths.
+    # Mounting needs capabilities that also bypass file permissions. Drop them
+    # before the tests, which check what happens to unreadable files.
     shard_fs="$RUNNER_TEMP/server-$shard-fs"
     mkdir -p "$shard_fs/tmp" "$shard_fs/home"
     # shellcheck disable=SC2016
@@ -231,8 +239,8 @@ if gate test_server; then
         mount --bind "$1/home" /home
         shift
         export TMPDIR=/tmp
-        exec "$@"
-      ' bash "$shard_fs" vp run --filter t3 test --shard "$shard/8" --pool.maxWorkers 1
+        exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "$@"
+      ' bash "$shard_fs" vp run --filter t3 test --shard "$shard/12" --pool.maxWorkers 1
   done
 fi
 if gate rust; then start rust rust; fi
