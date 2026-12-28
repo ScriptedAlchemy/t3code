@@ -1,6 +1,7 @@
 import {
   type FeatureCheckoutGitQuery,
   type FeatureCheckoutGitReply,
+  type FeatureCheckoutSearchQuery,
 } from "@t3tools/plugin-api/feature-project-workers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -12,6 +13,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import { type CheckoutSearchResult, makeSearchScanner } from "./FeatureCheckoutSearch.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckoutOwnership from "./checkoutOwnership.ts";
 
@@ -30,6 +32,13 @@ export interface CheckoutGitRead {
     budget: number,
   ) => Effect.Effect<FeatureCheckoutGitReply>;
   readonly verify: Effect.Effect<boolean>;
+  /**
+   * Searches Git's index, not the files on disk. The caller proves the checkout around it and
+   * withholds paths that the invocation may not read.
+   */
+  readonly search: (
+    terms: FeatureCheckoutSearchQuery["terms"],
+  ) => Effect.Effect<CheckoutSearchResult, { readonly _tag: string }>;
 }
 
 export const InvocationScope = Context.Reference<CheckoutGitScope | undefined>(
@@ -37,7 +46,7 @@ export const InvocationScope = Context.Reference<CheckoutGitScope | undefined>(
   { defaultValue: () => undefined },
 );
 
-export const BoundRead = Context.Reference<CheckoutGitRead | undefined>(
+export const BoundRead = Context.Reference<Pick<CheckoutGitRead, "read" | "verify"> | undefined>(
   "t3/plugins/FeatureCheckoutGit/BoundRead",
   { defaultValue: () => undefined },
 );
@@ -59,10 +68,14 @@ const stale = new GitEvidenceError({ state: "stale" });
 const invalid = new GitEvidenceError({ state: "invalid-input" });
 
 const SCAN_BYTES = 2 * 1024 * 1024;
+/** A listing of about 250,000 files. A larger checkout cannot be searched. */
+const LISTING_BYTES = 32 * 1024 * 1024;
 const PAGE_ROWS = 128;
 const RENAME_LIMIT = 500;
 const CONTENT_CONFIG =
   "^(core\\.(excludesfile|attributesfile|autocrlf|eol)|filter\\..*\\.(clean|process))$";
+/** Attributes that make a file on disk differ from the text Git stored. */
+const CONVERTING_ATTRIBUTES = ["filter", "ident", "working-tree-encoding"];
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 const validPath = (path: string) =>
@@ -214,13 +227,18 @@ const make = Effect.gen(function* () {
       args: ReadonlyArray<string>,
       maxOutputBytes = SCAN_BYTES,
       config: "isolated" | "user" = "isolated",
+      streams: Pick<VcsProcess.VcsProcessInput, "stdin" | "onStdoutChunk"> = {},
     ) =>
       git.run({
+        ...streams,
         operation: "FeatureCheckoutGit.read",
         command: "git",
         cwd: checkout.root.path,
         spawnCwd,
         args: [
+          // The server may run inside this checkout, where Git would list only its own folder.
+          "-C",
+          checkout.root.path,
           "--no-optional-locks",
           "--literal-pathspecs",
           ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -305,9 +323,8 @@ const make = Effect.gen(function* () {
         return yield* stale;
     });
 
-    // Isolated reads miss the user's own Git config. Its data settings are safe to apply, but its
-    // filters are commands, so a file that needs one makes the status incomplete instead.
-    const readStatus = Effect.fn("FeatureCheckoutGit.status")(function* (checkout: Checkout) {
+    // Isolated reads miss the user's own Git config. Its data settings are safe to apply.
+    const readUserConfig = Effect.fnUntraced(function* (checkout: Checkout) {
       const config = yield* run(
         checkout,
         ["config", "--null", "--type=path", "--get-regexp", CONTENT_CONFIG],
@@ -320,6 +337,12 @@ const make = Effect.gen(function* () {
       const settings = entries.flatMap((entry) =>
         entry.startsWith("core.") ? ["-c", entry.replace("\n", "=")] : [],
       );
+      return { known, entries, settings };
+    });
+
+    // The user's filters are commands, so a file that needs one makes the status incomplete.
+    const readStatus = Effect.fn("FeatureCheckoutGit.status")(function* (checkout: Checkout) {
+      const { known, entries, settings } = yield* readUserConfig(checkout);
       const [status, unfiltered] = yield* Effect.all(
         [
           run(checkout, [
@@ -614,6 +637,131 @@ const make = Effect.gen(function* () {
       }),
     );
 
+    const search: CheckoutGitRead["search"] = Effect.fn("FeatureCheckoutGit.search")(
+      function* (terms) {
+        const checkout = yield* observe;
+        const [{ known, settings }, filters] = yield* Effect.all(
+          [
+            readUserConfig(checkout),
+            run(
+              checkout,
+              ["config", "--null", "--name-only", "--get-regexp", "^filter\\."],
+              65_536,
+            ),
+          ],
+          { concurrency: 2 },
+        );
+        if (!known || !(complete(filters) || (filters.exitCode === 1 && !filters.stderr)))
+          return yield* unavailable;
+        const drivers = new Set(
+          records(filters.stdout, "\0").map((key) => key.slice(0, key.lastIndexOf("."))),
+        );
+        // `-c` ends a key at the first "=", so this driver could not be turned off.
+        if ([...drivers].some((driver) => driver.includes("="))) return yield* unavailable;
+        // Comparing a file can run the repository's own filter commands. Weak stat settings would
+        // hide an edit that kept the size and time.
+        const config = [
+          ...settings,
+          ...["core.trustctime=true", "core.checkStat=default"].flatMap((entry) => ["-c", entry]),
+          ...[...drivers].flatMap((driver) =>
+            ["clean=", "process=", "required=false"].flatMap((entry) => [
+              "-c",
+              `${driver}.${entry}`,
+            ]),
+          ),
+        ];
+        const list = run(checkout, ["ls-files", "-s", "-v", "-z"], LISTING_BYTES).pipe(
+          Effect.filterOrFail(complete, () => unavailable),
+        );
+        const listing = yield* list;
+        const files = records(listing.stdout, "\0").flatMap((row) => {
+          const tab = row.indexOf("\t");
+          const [tag, mode, , stage] = row.slice(0, tab).split(" ");
+          // Any other tag tells Git not to look at the file on disk.
+          return mode?.startsWith("100")
+            ? [{ path: row.slice(tab + 1), settled: tag === "H" && stage === "0" }]
+            : [];
+        });
+        const scanner = makeSearchScanner(terms);
+        const [matches, changed, attributes] = yield* Effect.all(
+          [
+            run(
+              checkout,
+              [
+                "grep",
+                "--cached",
+                "--full-name",
+                "--no-recurse-submodules",
+                "--no-textconv",
+                "--no-color",
+                "--no-line-number",
+                "--no-column",
+                "--no-heading",
+                "--no-break",
+                "--text",
+                "--null",
+                "--perl-regexp",
+                "-e",
+                scanner.pattern,
+              ],
+              4096,
+              "isolated",
+              { onStdoutChunk: scanner.write },
+            ),
+            run(
+              checkout,
+              [...config, "diff-files", "--name-only", "-z", "--ignore-submodules=all"],
+              LISTING_BYTES,
+            ),
+            run(
+              checkout,
+              [...config, "check-attr", "--stdin", "-z", ...CONVERTING_ATTRIBUTES],
+              LISTING_BYTES,
+              "isolated",
+              { stdin: files.map(({ path }) => path + "\0").join("") },
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        // Exit 1 means that nothing matched.
+        if (
+          (matches.exitCode !== 0 && matches.exitCode !== 1) ||
+          matches.stderr !== "" ||
+          matches.stderrTruncated ||
+          !scanner.complete() ||
+          !complete(changed) ||
+          !complete(attributes)
+        )
+          return yield* unavailable;
+        // These reads opened the index one by one. It must have held the same files throughout.
+        if ((yield* list).stdout !== listing.stdout) return yield* unavailable;
+
+        const differs = new Set([...scanner.unsearched, ...records(changed.stdout, "\0")]);
+        const values = records(attributes.stdout, "\0");
+        if (values.length !== files.length * CONVERTING_ATTRIBUTES.length * 3)
+          return yield* unavailable;
+        for (let i = 0; i < values.length; i += 3) {
+          const value = values[i + 2];
+          if (value !== "unspecified" && value !== "unset") differs.add(values[i]!);
+        }
+        const found = new Map<string, ReadonlyArray<number>>();
+        const unsearched = new Set<string>();
+        for (const { path, settled } of files) {
+          const held = scanner.found.get(path);
+          if (!settled || differs.has(path)) unsearched.add(path);
+          else if (held)
+            found.set(
+              path,
+              [...held].toSorted((left, right) => left - right),
+            );
+          else continue;
+          // A worker cannot read a file whose name this protocol cannot carry.
+          if (!validPath(path)) return yield* unavailable;
+        }
+        return { found, unsearched: [...unsearched] };
+      },
+    );
+
     const verify = Effect.suspend(() =>
       invalidated
         ? Effect.succeed(false)
@@ -624,7 +772,7 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => false),
             ),
     );
-    return { read, verify };
+    return { read, verify, search };
   };
 
   return FeatureCheckoutGit.of({ bind });

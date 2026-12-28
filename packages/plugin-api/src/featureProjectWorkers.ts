@@ -19,6 +19,7 @@ import type { FeatureServices, FeatureServiceInvocation } from "./featureService
 import type { FeatureState } from "./featureState.ts";
 
 export { FeatureCheckoutGitQuery, FeatureCheckoutGitReply } from "./featureCheckoutGit.ts";
+export { FeatureCheckoutSearchFrame, FeatureCheckoutSearchQuery } from "./featureCheckoutSearch.ts";
 
 export const FeatureProjectWorkerResource = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,

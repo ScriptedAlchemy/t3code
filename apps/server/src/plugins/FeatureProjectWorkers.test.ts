@@ -45,6 +45,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as Evidence from "./FeatureEvidenceHost.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
@@ -52,6 +53,11 @@ import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
+import * as ServerConfig from "../config.ts";
+import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 const environmentId = EnvironmentId.make("environment:project-workers");
 const projectId = ProjectId.make("project:project-workers");
@@ -615,14 +621,21 @@ describe.skipIf(
 const scriptedWorker = `
 import { createInterface } from "node:readline";
 let launched = false;
+const held = [];
 for await (const line of createInterface({ input: process.stdin })) {
   if (!launched) { launched = true; continue; }
   const frame = JSON.parse(line);
+  if (frame.read?.checkoutSearch) {
+    held.push(frame.read.checkoutSearch);
+    if (!held.at(-1).state) continue;
+    frame.read = held.splice(0);
+  }
   const reply = (value) => JSON.stringify({ id: frame.id, value });
   if (frame.read) process.stdout.write(reply(frame.read) + "\\n");
   if (frame.input?.read) {
     process.stdout.write(JSON.stringify({ id: frame.id, read: frame.input.read }) + "\\n");
   }
+  if (frame.input === "offered") process.stdout.write(reply(frame.checkoutSearch ?? null) + "\\n");
   if (frame.input === "pid") process.stdout.write(reply(process.pid) + "\\n");
   if (typeof frame.input === "number") {
     const empty = reply("").length;
@@ -637,6 +650,7 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
     readonly run?: Effect.Effect<never, never, FeatureProjectWorker>;
     readonly projectFolder?: boolean;
     readonly checkoutExclusions?: boolean;
+    readonly checkoutBytes?: boolean;
     readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
     readonly withThread?: boolean;
     readonly nestedOwner?: boolean;
@@ -669,13 +683,17 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
       {
         localId: "engine",
         kind: "node-worker",
-        protocol: options.checkoutExclusions ? "query-v2" : "query-v1",
+        protocol: options.checkoutBytes
+          ? "query-v3"
+          : options.checkoutExclusions
+            ? "query-v2"
+            : "query-v1",
         path: "scripted.mjs",
         sha256: yield* digest.digestHex(Digest.sha256, bytes),
         size: bytes.byteLength,
         platforms: [platform as "darwin" | "linux" | "win32"],
         architectures: [architecture as "arm64" | "x64"],
-        maxInputBytes: 4096,
+        maxInputBytes: 8192,
         maxFrameBytes,
       },
     ],
@@ -1004,4 +1022,73 @@ it.live("a scoped worker starts without another project's nested repository", ()
     );
     yield* Scope.close(registration, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+const searchServices = Layer.merge(
+  CheckoutGit.layer,
+  Layer.effect(
+    ProjectWorkers.CheckoutBytes,
+    Effect.map(WorkspaceFileSystem.WorkspaceFileSystem, (files) => files.readCheckoutBytes),
+  ).pipe(
+    Layer.provide(WorkspaceFileSystem.layer),
+    Layer.provide(
+      Layer.succeed(KnownWorkspaces.KnownWorkspaces, {
+        contains: () => Effect.succeed(true),
+        assertContains: () => Effect.void,
+      }),
+    ),
+    Layer.provide(WorkspaceEntries.layer),
+    Layer.provide(WorkspacePaths.layer),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workers-search-" })),
+  ),
+).pipe(Layer.provideMerge(services));
+
+it.live("a checkout search names nothing in another project's folder", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, query, registration } = yield* scriptedWorkers(65_536, {
+      projectFolder: true,
+      checkoutExclusions: true,
+      checkoutBytes: true,
+    });
+    const write = (name: string, text: string) => fs.writeFileString(path.join(root, name), text);
+    yield* fs.makeDirectory(path.join(root, "other", "deep"), { recursive: true });
+    yield* fs.makeDirectory(path.join(root, "gone"));
+    for (const name of [
+      "src/own.ts",
+      "src/edited.ts",
+      "other/deep/a.ts",
+      "other/b.ts",
+      "gone/c.ts",
+    ])
+      yield* write(name, "wanted\n");
+    yield* git(root, "add", ".");
+    yield* write("src/edited.ts", "edited\n");
+    yield* write("other/b.ts", "edited\n");
+    yield* fs.remove(path.join(root, "gone"), { recursive: true });
+    yield* createProject(ProjectId.make("project:other"), path.join(root, "other"));
+
+    const threadQuery = makeThreadWorkerQuery({
+      scope: { environmentId, projectId, threadId },
+      workspaceRoot: root,
+      worktreePath: null,
+      projectFolder: true,
+      verifyScope: Effect.void,
+      checkouts: yield* CheckoutIdentity.FeatureCheckoutIdentity,
+      repositories: yield* ProjectRepositories.FeatureProjectRepositories,
+      query,
+    });
+    assert.strictEqual(yield* threadQuery("project", "engine", "offered"), 1);
+    const search = { read: { checkoutSearch: { terms: [["wanted"]] } } };
+    assert.deepEqual(yield* threadQuery("project", "engine", search), [
+      { found: [{ path: "src/own.ts", terms: [0] }] },
+      { unsearched: ["src/edited.ts"] },
+      { state: "ready" },
+    ]);
+
+    yield* fs.writeFileString(path.join(root, ".git", "index"), "damaged");
+    assert.deepEqual(yield* threadQuery("project", "engine", search), [{ state: "unavailable" }]);
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(searchServices)),
 );
