@@ -124,7 +124,10 @@ describe("Spec: Delegated Completion Delivery", () => {
           assert.notInclude(wakeMessage.text, "RESULT_ONE");
           assert.include(wakeMessage.text, "[child run completed, assignment outcome unverified]");
           assert.include(wakeMessage.text, "RESULT_TWO");
-          assert.deepEqual(wakeMessage.delegatedCompletion?.taskIds, [p.subagents[1]?.id]);
+          assert.deepEqual(
+            wakeMessage.delegatedCompletion?.taskIds,
+            p.subagents.slice(1).map((task) => task.id),
+          );
         }),
 
         // Acknowledging the second child cancels the queued wake completely.
