@@ -77,6 +77,10 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
 - **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
 
+## Heavy work runs on the fleet
+
+If the `fleet` command is installed, run test suites, builds, lint and typechecks through it instead of on this machine: `fleet -- pnpm exec rs test run <files>`. It sends your exact files, including uncommitted and new ones, to a free machine, streams the output and returns the exit status. Use `--on linux` or `--on mac` when the platform matters, `fleet -- sh -c '...'` for pipes and `&&`, and separate `fleet` commands at the same time for independent suites. Dependencies install automatically when a lockfile or manifest changes; if you changed `package.json`, install locally first. Use `--clean` if a reused workspace may be the problem. The machines have Node, npm, pnpm and Bazel, but not cargo, uv, bun or yarn. Keep quick single-file checks, simulators, signing and anything that needs a screen local. If `fleet` itself fails, say so and run the command locally. Pass this on to every subagent.
+
 ## Verifying
 
 - Before you push, run `vp run check:changed`. **Do not run repo-wide checks** (`vp run -r test`) unless asked—CI owns the full suite.

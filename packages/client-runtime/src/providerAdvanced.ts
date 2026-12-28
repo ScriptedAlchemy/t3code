@@ -73,7 +73,7 @@ export function scopedIdleCompaction(
 }
 
 /** Why a session can't change a setting there, in one short line, or null when it can. */
-function settingLock(
+export function settingLock(
   { config }: ProvidersEnvironment,
   key: keyof ServerSettings,
   allowed: boolean,

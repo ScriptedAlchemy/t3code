@@ -2,6 +2,7 @@ import type { PluginGenerationUsage } from "@t3tools/contracts/plugins";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
+  DEFAULT_PLUGIN_DAILY_CALL_LIMIT,
   resolvePluginGeneration,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -11,6 +12,10 @@ import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { settingLock } from "../providerAdvanced.ts";
+import type { ProvidersEnvironment } from "../providersMatrix.ts";
+import type { ChoiceTarget } from "../scopedChoice.ts";
+import type { SwitchTarget } from "../scopedSwitch.ts";
 import { createEnvironmentRpcQueryAtomFamily } from "../state/runtime.ts";
 
 export function createPluginGenerationAtoms<R, E>(
@@ -156,4 +161,46 @@ export function pluginGenerationUsageLabel(
     : resolve(
         msg`${{ calls }} of ${{ limit }} calls today, ${{ tokens: formatTokens(tokens) }} tokens`,
       );
+}
+
+const DAILY_LIMIT_CHOICES = [10, 25, DEFAULT_PLUGIN_DAILY_CALL_LIMIT, 100, 250, 500];
+
+/** The limits to pick from, with what is saved now, such as one typed on web. */
+export const pluginDailyLimitOptions = (saved: ReadonlyArray<number>): ReadonlyArray<number> =>
+  [...new Set([...DAILY_LIMIT_CHOICES, ...saved])].sort((left, right) => left - right);
+
+/** The pause on every environment that enforces it. */
+export const pluginPauseTargets = (
+  environments: ReadonlyArray<ProvidersEnvironment>,
+): ReadonlyArray<SwitchTarget<ProvidersEnvironment>> =>
+  environments.flatMap((environment) => {
+    const { config } = environment;
+    if (config === null || !supportsPluginGeneration(config)) return [];
+    const lock = settingLock(environment, "pausePluginGeneration", environment.canWriteSettings);
+    return [
+      { environment, on: config.settings.pausePluginGeneration, blocked: { on: lock, off: lock } },
+    ];
+  });
+
+/** One plugin's consent and limit wherever it is installed and the server enforces them. */
+export function pluginGenerationTargets(
+  environments: ReadonlyArray<ProvidersEnvironment>,
+  pluginId: string,
+) {
+  const enabled: SwitchTarget<ProvidersEnvironment>[] = [];
+  const dailyCallLimit: ChoiceTarget<ProvidersEnvironment, number>[] = [];
+  for (const environment of environments) {
+    const { config } = environment;
+    if (
+      config === null ||
+      !supportsPluginGeneration(config) ||
+      !usesPluginGeneration(config, pluginId)
+    )
+      continue;
+    const saved = resolvePluginGeneration(config.settings, pluginId);
+    const lock = settingLock(environment, "pluginGeneration", environment.canWriteSettings);
+    enabled.push({ environment, on: saved.enabled, blocked: { on: lock, off: lock } });
+    dailyCallLimit.push({ environment, value: saved.dailyCallLimit, blocked: lock });
+  }
+  return { enabled, dailyCallLimit };
 }

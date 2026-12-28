@@ -26,7 +26,7 @@ export const ProjectCodeToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "Query code before broad reads. Resolve projectId via t3_project_list and t3_project_read. threadId selects its worktree. Retry with repositoryId from the error, never a path. Operations: search, symbols, callers/callees, references, dependencies, impact, tests, affected, status. Use freshness to compare without indexing. Check coverage, unresolved refs and edge evidence. Inspect source for partial or ambiguous results and stale files in sourceDigests. Static edges don't prove runtime behavior.",
+      "Query code graph before broad reads. Resolve projectId via t3_project_list and t3_project_read. threadId selects its worktree. Retry with repositoryId from the error, never a path. Operations: search, symbols, callers/callees, references, dependencies, impact, tests, affected, status. Use freshness to compare without indexing. Check coverage, unresolved refs and edge evidence. Inspect source for partial or ambiguous results and stale files in sourceDigests. Static edges don't prove runtime behavior.",
     parameters: Schema.Struct({
       ...ProjectCodeQueryInput.fields,
       repositoryId: Schema.optional(

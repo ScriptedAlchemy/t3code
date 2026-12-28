@@ -21,6 +21,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { EvaluationsPluginSection } from "./EvaluationsPluginSection.tsx";
 import { ActionRow, Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { PluginGenerationSettings } from "./PluginGenerationSettings.tsx";
 import { usePlugins, useServerRestart } from "./plugins.ts";
 
 export const PLUGINS_TITLE = msg("Plugins");
@@ -72,6 +73,9 @@ export function PluginsScreen() {
             </Note>
           ),
         )}
+        {/* Fork-only plugin entry point. Keep it when aligning with upstream: plugins call no
+            model until the user allows it here, and a phone may be their only client. */}
+        <PluginGenerationSettings key="model-use" />
       </SettingsPage>
     </View>
   );
