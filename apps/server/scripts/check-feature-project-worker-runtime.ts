@@ -36,6 +36,7 @@ import * as Command from "effect/cli/Command";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { layerCheckoutBytes } from "../testkit/CheckoutBytes.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
@@ -181,6 +182,7 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
   const openHost = Effect.fn("ProjectWorkerProof.openHost")(function* (initialize: boolean) {
     const stores = yield* Layer.build(
       FeatureHostLayers.layerProjects.pipe(
+        Layer.provide(layerCheckoutBytes),
         Layer.provideMerge(
           Layer.mergeAll(
             storesLayer(database),
