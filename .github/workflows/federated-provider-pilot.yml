@@ -421,7 +421,7 @@ jobs:
           vp exec rs test run --pool.maxWorkers=1
           src/orchestration-v2/EffectOutbox.test.ts
           src/orchestration-v2/EffectWorker.test.ts
-          src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts
+          src/orchestration-v2/ProjectionRecovery.test.ts
           src/orchestration-v2/ThreadPolicyReplacement.integration.test.ts
           src/orchestration-v2/ThreadStop.test.ts
 
