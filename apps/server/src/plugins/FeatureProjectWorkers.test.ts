@@ -619,7 +619,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (!launched) { launched = true; continue; }
   const frame = JSON.parse(line);
   const reply = (value) => JSON.stringify({ id: frame.id, value });
-  if (frame.read) process.stdout.write(reply(frame.read) + "\\n");
+  if (frame.read && frame.read.checkoutBytes?.data === undefined) {
+    process.stdout.write(reply(frame.read) + "\\n");
+  }
   if (frame.input?.read) {
     process.stdout.write(JSON.stringify({ id: frame.id, read: frame.input.read }) + "\\n");
   }
@@ -637,6 +639,7 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
     readonly run?: Effect.Effect<never, never, FeatureProjectWorker>;
     readonly projectFolder?: boolean;
     readonly checkoutExclusions?: boolean;
+    readonly checkoutBytes?: boolean;
     readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
     readonly withThread?: boolean;
     readonly nestedOwner?: boolean;
@@ -669,13 +672,17 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
       {
         localId: "engine",
         kind: "node-worker",
-        protocol: options.checkoutExclusions ? "query-v2" : "query-v1",
+        protocol: options.checkoutBytes
+          ? "query-v3"
+          : options.checkoutExclusions
+            ? "query-v2"
+            : "query-v1",
         path: "scripted.mjs",
         sha256: yield* digest.digestHex(Digest.sha256, bytes),
         size: bytes.byteLength,
         platforms: [platform as "darwin" | "linux" | "win32"],
         architectures: [architecture as "arm64" | "x64"],
-        maxInputBytes: 4096,
+        maxInputBytes: 8192,
         maxFrameBytes,
       },
     ],
@@ -937,6 +944,91 @@ it.live("applies an added repository's ignore rules in its task checkout", () =>
       yield* query(projectId, worktreePath, "project", "engine", request, undefined, Effect.void),
       expected,
     );
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("a byte read proves its checkout once on each side and never reads a replaced one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const real = yield* CheckoutIdentity.FeatureCheckoutIdentity;
+    const checks: Array<"capture" | "verify" | "read"> = [];
+    const checkouts = CheckoutIdentity.FeatureCheckoutIdentity.of({
+      capture: (folder) =>
+        Effect.suspend(() => {
+          checks.push("capture");
+          return real.capture(folder);
+        }),
+      verify: (identity) =>
+        Effect.suspend(() => {
+          checks.push("verify");
+          return real.verify(identity);
+        }),
+    });
+    let duringRead = Effect.void;
+    const { tmp, root, query, registration } = yield* scriptedWorkers(8192, {
+      checkoutBytes: true,
+    }).pipe(
+      Effect.provideService(CheckoutIdentity.FeatureCheckoutIdentity, checkouts),
+      Effect.provideService(ProjectWorkers.CheckoutBytes, () =>
+        Effect.suspend(() => {
+          checks.push("read");
+          return duringRead.pipe(Effect.as([{ state: "missing" as const }]));
+        }),
+      ),
+    );
+    const context = yield* Effect.context<
+      FileSystem.FileSystem | Path.Path | VcsProcess.VcsProcess
+    >();
+    let retired = 0;
+    const replace = Effect.gen(function* () {
+      yield* fs.rename(root, path.join(tmp, `retired-${retired++}`));
+      yield* repository(root);
+    }).pipe(Effect.orDie, Effect.provide(context));
+    const request = {
+      read: { checkoutBytes: { files: [{ path: sourcePath }], maxBytes: 1 } },
+    };
+    const threadQuery = (worker: ProjectWorkers.QueryProjectWorker) =>
+      Effect.gen(function* () {
+        return yield* makeThreadWorkerQuery({
+          scope: { environmentId, projectId, threadId },
+          workspaceRoot: root,
+          worktreePath: null,
+          verifyScope: Effect.void,
+          checkouts,
+          repositories: yield* ProjectRepositories.FeatureProjectRepositories,
+          query: worker,
+        })("project", "engine", request);
+      });
+
+    assert.deepEqual(yield* threadQuery(query), {
+      checkoutBytes: { state: "ready", results: [{ state: "missing" }] },
+    });
+    // The last two follow the reply: the worker service's check, then the invocation's.
+    assert.deepEqual(checks, ["capture", "verify", "read", "verify", "verify", "verify"]);
+
+    checks.length = 0;
+    const early = yield* threadQuery((...args) =>
+      replace.pipe(Effect.andThen(query(...args))),
+    ).pipe(Effect.flip);
+    assert.strictEqual(early.reason, "unavailable");
+    assert.notInclude(checks, "read");
+
+    // A caller that proves no checkout leaves the worker service to prove it.
+    duringRead = replace;
+    checks.length = 0;
+    const late = yield* query(
+      projectId,
+      null,
+      "project",
+      "engine",
+      request,
+      undefined,
+      Effect.void,
+    ).pipe(Effect.flip);
+    assert.strictEqual(late.reason, "unavailable");
+    assert.include(checks, "read");
     yield* Scope.close(registration, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
