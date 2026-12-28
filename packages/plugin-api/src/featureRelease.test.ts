@@ -118,6 +118,47 @@ describe("format 29 feature declarations", () => {
   });
   const decode = (candidate: unknown) => decodeFeaturePluginSelection(selection(candidate));
 
+  it("requires strict manifests for a shared finalization queue", () => {
+    const task = {
+      localId: "prepare",
+      version: 1,
+      lane: "maintenance",
+      recovery: "replay-safe",
+      maxAttempts: 2,
+      timeoutMs: 1000,
+      retryDelayMs: 0,
+    };
+    const declaration = {
+      localId: "finished",
+      version: 1,
+      phase: "terminal",
+      statuses: ["completed"],
+      domainId: "reports",
+      taskId: task.localId,
+      taskVersion: task.version,
+      serializationKey: "reports",
+    };
+    const candidate = {
+      ...release,
+      format: 29,
+      domains: [
+        {
+          localId: "reports",
+          stateVersion: 1,
+          commands: [{ localId: "queue", version: "1" }],
+          events: [],
+          tasks: [task],
+        },
+      ],
+      finalizations: [declaration],
+    };
+    expect(decode(candidate).plugins[0]?.release.finalizations).toEqual([declaration]);
+    expect(() => decode({ ...candidate, format: 4 })).toThrow(/format 29/);
+    expect(() =>
+      decode({ ...candidate, finalizations: [{ ...declaration, serializationKey: "" }] }),
+    ).toThrow();
+  });
+
   it("reserves history access for the declared reader and requires both implementations", () => {
     const history = {
       ...release,

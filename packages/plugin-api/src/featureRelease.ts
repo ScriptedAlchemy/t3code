@@ -648,6 +648,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       throw new Error("Feature finalizations require manifest format 4 or later.");
     const ids = new Set<string>();
     for (const finalization of release.finalizations) {
+      if (finalization.serializationKey !== undefined && release.format < 29)
+        throw new Error("Finalization serialization keys require manifest format 29 or later.");
       const domain = release.domains?.find((entry) => entry.localId === finalization.domainId);
       const task = domain?.tasks.find((entry) => entry.localId === finalization.taskId);
       if (

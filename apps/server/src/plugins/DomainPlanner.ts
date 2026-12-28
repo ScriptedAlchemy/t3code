@@ -230,6 +230,19 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
   }
   const writes = plan.projectWrites ?? [];
   if (
+    plan.enqueueOnly &&
+    (input.sessionId === undefined ||
+      input.taskClaim !== undefined ||
+      plan.jobs.length === 0 ||
+      plan.events.length > 0 ||
+      plan.intents.length > 0 ||
+      writes.length > 0 ||
+      canonicalJson(plan.state) !== canonicalJson(snapshot.state))
+  )
+    throw new Error(
+      "Only a thread command with jobs and no other changes can enqueue without advancing the revision.",
+    );
+  if (
     writes.length > 0 &&
     (registration.projectStorage === undefined ||
       (input.sessionId === undefined && input.taskClaim === undefined))

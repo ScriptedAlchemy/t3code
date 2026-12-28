@@ -179,4 +179,6 @@ export const FeatureFinalizationDeclaration = Schema.Struct({
   taskVersion: Schema.Int.check(Schema.isGreaterThan(0)),
   statuses: Schema.NonEmptyArray(FeatureFinalizationStatus).check(Schema.isMaxLength(4)),
   includeResultText: Schema.optionalKey(Schema.Literal(false)),
+  /** Join requests with this key in the same thread, plugin and domain. Defaults to the private finalization queue. */
+  serializationKey: Schema.optionalKey(FeatureDomainIdentifier),
 });
