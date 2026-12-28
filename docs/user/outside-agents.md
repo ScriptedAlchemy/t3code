@@ -29,6 +29,8 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Use T3 Code in another app (MC
 
 The first time an outside agent connects, approve its sign-in page (via your T3 Connect account, an already-authorized browser, or a one-time pairing code from **Settings → Sharing & access** / `t3 auth pairing create`).
 
+Only approve a sign-in you just started. With a pairing code, access defaults to **Auto** unless the code carries another level or your policy sets a lower limit. Approving without a code defaults to **Read only**.
+
 - **Read only**: Inspect projects, threads, providers, and models.
 - **Supervised → Full access**: Also launch, message, and stop threads up to the granted permission mode. Managing [workflow runs](./workflows.md) or using approval-skipping agent modes requires **Full access** (or your policy's maximum mode).
 - Sign-ins last **30 days**; revoke anytime in **Settings → Sharing & access**.
@@ -42,102 +44,16 @@ Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `reque
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `t3_thread_list`).
 - **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
 
+### Code queries
+
+With the TraceDecay plugin set up on the server that holds the project, agents can query symbols, callers, dependencies, and likely change impact. See [Code navigation](./code-navigation.md) for setup and how far to trust the results.
+
+- A directly connected agent names the project. Pass a `threadId` to read that thread's worktree. An agent running in a thread can query only its own project.
+- Code queries need the `filesystem:read` scope. Sign in again if an older sign-in lacks it.
+
 ## Host scripts (`t3 thread`)
 
-Only approve a sign-in you just started. On the environment's own page, enter a
-code from **Use T3 Code in another app (MCP)**, **Settings → Sharing & access**,
-or `t3 auth pairing create` on the host. A browser already signed in to the
-environment with permission to manage access can approve without a code. On the
-web app, **Use a sign-in code instead** opens the environment's own page.
-
-A code from **Use T3 Code in another app (MCP)** already carries the level you
-picked there. With another code, choose what the agent may do here: **Auto** is
-selected by default, or the closest lower mode allowed by your organization’s
-policy. Approving without a code starts at **Read only**:
-
-- **Read only** lets the agent read projects, threads, and project
-  code, recall saved facts, and see the available providers and models. It cannot
-  change source files or saved facts.
-- **Supervised** through **Full access** also let it start, message and stop
-  threads in every project. A thread it starts or steers cannot run with more
-  permissions than the mode you chose.
-
-## What outside agents can call
-
-Some tools only work for an agent running inside a T3 thread, because they act
-as that thread: subagents, secret requests, rendered HTML, the browser preview,
-devices, and worktree handoff. They still appear in an outside agent's tool
-list, but calling one returns an error saying it needs an agent running inside
-T3 Code.
-
-- To hand off work, start a thread with `t3_thread_launch`, then follow it with
-  `t3_thread_wait` or `t3_thread_read`, instead of `create_threads` or
-  `delegate_task`.
-- Tools that default to the caller's own project or thread need an explicit
-  `projectId` or `threadId`.
-- To list threads across projects, call `t3_thread_list` with
-  `allProjects: true`, or use `t3_thread_search`.
-
-## Claude Code
-
-```sh
-claude mcp add --transport http t3 https://<environment-address>/mcp
-claude mcp login t3
-```
-
-`claude mcp login` opens the sign-in page in your browser. On a machine
-without a browser, add `--no-browser`, open the printed URL elsewhere, and
-paste the final URL back when asked. `claude mcp list` shows `t3` as connected
-once you approve.
-
-## Codex
-
-```sh
-codex mcp add t3 --url https://<environment-address>/mcp
-codex mcp login t3
-```
-
-`codex mcp login --no-browser` prints the sign-in URL instead of opening it.
-`codex mcp list` shows `t3` with OAuth once you approve.
-
-## ChatGPT
-
-Add the environment as a custom MCP app in ChatGPT's apps settings:
-
-1. Create a new app or plugin with a custom MCP server.
-2. Set the server URL to `https://<environment-address>/mcp`, using the T3
-   Connect address.
-3. Choose **OAuth** for authentication. ChatGPT discovers the rest; you do not
-   need a client ID or secret.
-4. Create the app, then approve the sign-in page that opens.
-
-## Other agents and bots
-
-Any agent that supports remote MCP servers over HTTP with OAuth can connect. Give
-it the MCP URL and choose OAuth, and the agent finds the sign-in settings itself.
-Agents without OAuth support cannot connect.
-
-## Conversations and code navigation
-
-Connected agents can search a project's conversations. A directly connected outside client selects the
-project it needs. Agents running in a T3 thread are restricted to that thread's project and
-environment, including through linked environments.
-
-Agents can also query symbols, callers, references, dependencies, and likely
-change impact in a registered project's codebase. Selecting a thread uses that
-thread's worktree. The environment reads the files on its own machine, so the
-same tools work when you connect remotely.
-
-Code navigation requires filesystem read access. An existing agent sign-in
-without that permission must be authorized again to use it. Graph results report
-language coverage and unresolved relationships. Static relationships are leads
-to inspect in source, and do not prove every possible runtime call. The first
-query builds a local index; later queries update it for source changes.
-
-## Scripts on the host
-
-On the machine that runs the environment, `t3 thread` uses the same tools
-without a sign-in:
+On the server machine itself, drive threads directly without OAuth:
 
 ```sh
 id=$(t3 thread start . "Find why the tests are slow")
