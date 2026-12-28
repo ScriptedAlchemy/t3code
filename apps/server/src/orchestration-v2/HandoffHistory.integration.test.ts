@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "effect-rstest";
+import { assert, describe, it, rs } from "effect-rstest";
 import { CommandId, MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Deferred from "effect/Deferred";
@@ -18,6 +18,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ServerSettings from "../serverSettings.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "./EffectWorker.ts";
+import { projectThreadProjectionForWire } from "./WireProjection.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "../../testkit/fixtures/shared.ts";
@@ -551,6 +552,109 @@ describe("conversation history across a handoff", () => {
 
   // The user restarts a turn that a queued message started, and the server stops before it sends
   // the new prompt. The run waits again, but its first message was delivered.
+  // Older servers stored a failed turn without a checkpoint. The next turn's baseline is then the
+  // only place to rewind to, and it holds no files.
+  it.live("resends the history when the first prompt after an old failed turn is edited", () =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      yield* unverifiedReplacementHarness(
+        "failed-turn-without-checkpoint",
+        [
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilities,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            failedRunOrdinals: new Set([1]),
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilities,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            rollback: "truncates",
+          }),
+        ],
+        ({ orchestrator, worker, dispatchRequest, awaitSettled }) =>
+          Effect.gen(function* () {
+            const sink = yield* EventSink.EventSinkV2;
+            const write = sink.writeIfRunCurrent;
+            const withoutCapture = rs.spyOn(sink, "writeIfRunCurrent").mockImplementation((input) =>
+              write({
+                ...input,
+                effects: (input.effects ?? []).filter(
+                  ({ request }) => request.type !== "checkpoint.capture",
+                ),
+              }),
+            );
+            yield* dispatchRequest(1, CLAUDE_MODEL_SELECTION).pipe(
+              Effect.andThen(awaitSettled(1)),
+              Effect.ensuring(Effect.sync(() => withoutCapture.mockRestore())),
+            );
+            for (const ordinal of [2, 3]) {
+              yield* dispatchRequest(ordinal, CODEX_MODEL_SELECTION);
+              yield* awaitSettled(ordinal);
+            }
+            const before = yield* orchestrator.getThreadProjection(threadId);
+            assert.deepEqual(
+              before.runs.map(({ status, checkpointId }) => [status, checkpointId !== null]),
+              [
+                ["failed", false],
+                ["completed", true],
+                ["completed", true],
+              ],
+            );
+
+            const baseline = projectThreadProjectionForWire(before).checkpoints.find(
+              ({ appRunOrdinal, ordinalWithinScope }) =>
+                appRunOrdinal === null && ordinalWithinScope === 1,
+            )!;
+            assert.isTrue(baseline.conversationOnly);
+            const rewind = (restoreFiles: boolean) =>
+              orchestrator.dispatch({
+                type: "checkpoint.rollback",
+                commandId: CommandId.make(`failed-turn-without-checkpoint:rewind:${restoreFiles}`),
+                threadId,
+                scopeId: baseline.scopeId,
+                checkpointId: baseline.id,
+                restoreFiles,
+              });
+            const refused = yield* Effect.flip(rewind(true));
+            assert.include(String(refused.cause), "no file checkpoint");
+            yield* rewind(false);
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  (event.type === "run.updated" &&
+                    event.payload.ordinal === 3 &&
+                    event.payload.status === "rolled_back") ||
+                  (event.type === "thread.metadata-updated" &&
+                    event.payload.rollbackFailure != null),
+              ),
+              Stream.runHead,
+            );
+            yield* worker.drain();
+            assert.deepEqual(
+              (yield* orchestrator.getThreadProjection(threadId)).runs.map(({ status }) => status),
+              ["failed", "rolled_back", "rolled_back"],
+            );
+
+            yield* dispatchRequest(4, CODEX_MODEL_SELECTION);
+            yield* awaitSettled(4);
+            const edited = (yield* Ref.get(capturedTurns)).at(-1)!.text;
+            assert.isTrue(edited.endsWith("Request 4"));
+            assert.lengthOf(edited.split("\nRequest 1"), 2);
+            assert.notInclude(edited, "Request 2");
+            assert.notInclude(edited, "Request 3");
+          }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.for([
     ["kept", "another provider"],
     ["kept", "a replacement session"],
