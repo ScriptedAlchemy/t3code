@@ -31,6 +31,7 @@ const rehearsal = "f43faaadad01125a4b1466add2f7025c2d688ef9";
 const nightly407 = "831d177bb14e742d355c10727a2d9efe43c54286";
 const nightly431 = "3f551820a0e6bf1a2b34ab8f96241fccff5fa32b";
 const nightly441 = "54831c7a768c46c92e1764487b6fb6be0c63f62f";
+const nightly457 = "218dd4e7601df09ce3a5373b0ea5a4f182aab2ef";
 const agentRequests = "c21c66557f50829c4da1bfc79f03c32a365c880f";
 const mainDec23 = "f5756dadd589deab5ee6422b9b7ecea91de496c6";
 
@@ -52,7 +53,17 @@ const stopExceptions = {
     "f9bdfd9928eda45cf3b5b404be91eeaf2eeae3ba4984a381f77aca507d6e3585",
   ],
 };
+// The .457 server creates mcp_agent_requests outside the migration ledger.
+const policySummaries = {
+  ledger: federated.ledger,
+  federation: "ead5776dacedc6faefdf512140c86c86659bc7d6f3cc7e26ca682fff00909e2e",
+  schemas: [
+    "1500ae1883215613f6dd0a0f4412d48246f2a8e906a0849dfbed4d14961c2168",
+    "310741cc5f435eb40e4c7647324f6507ee989e9b8a75299732ba377b8ed6fe9d",
+  ],
+};
 const forks = {
+  [nightly457]: policySummaries,
   [nightly441]: stopExceptions,
   [nightly431]: federated,
   [nightly407]: federated,
@@ -77,6 +88,7 @@ const inputSchema = Schema.Struct({
     nightly407,
     nightly431,
     nightly441,
+    nightly457,
     mainDec23,
     agentRequests,
   ]),

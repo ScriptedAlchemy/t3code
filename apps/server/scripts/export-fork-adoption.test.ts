@@ -246,6 +246,7 @@ it.effect(
         "c21c66557f50829c4da1bfc79f03c32a365c880f",
       ];
       const through158 = ["54831c7a768c46c92e1764487b6fb6be0c63f62f"];
+      const through159 = ["218dd4e7601df09ce3a5373b0ea5a4f182aab2ef"];
       const change = (statement: string) =>
         SqlClient.SqlClient.use((sql) => sql.unsafe(statement)).pipe(Effect.provide(layer));
       const upgrade = (last: number) =>
@@ -287,7 +288,7 @@ it.effect(
     WHERE role = 'user' AND trim(json_extract(payload_json, '$.text'), '${JAVASCRIPT_TRIM_WHITESPACE}') GLOB '/*'
   `;
 
-      yield* refuse([...through157, ...through158]);
+      yield* refuse([...through157, ...through158, ...through159]);
       // The captured builds stop here even after the host adds more migrations.
       yield* runMigrations({ toMigrationInclusive: 173 }).pipe(Effect.provide(layer));
       // The reviewed builds used migration 163 before its two JSON expressions were removed.
@@ -317,9 +318,13 @@ it.effect(
       yield* refuse(through157);
       yield* useIndex(fresh.sql);
       yield* accept(through158);
-      yield* refuse(through157);
+      yield* refuse([...through157, ...through159]);
 
       const exceptions = "plugin_thread_policy_stop_exceptions";
+      const [table] = yield* SqlClient.SqlClient.use(
+        (sql) => sql<{ sql: string }>`SELECT sql FROM sqlite_schema WHERE name = ${exceptions}`,
+      ).pipe(Effect.provide(layer));
+      assert.isDefined(table);
       for (const [corrupt, restore] of [
         [`CREATE INDEX unknown_idx ON ${exceptions}(run_ordinal)`, "DROP INDEX unknown_idx"],
         [
@@ -334,14 +339,28 @@ it.effect(
           "DELETE FROM federation_sql_migrations WHERE migration_id = 158",
           "INSERT INTO federation_sql_migrations (migration_id, name) VALUES (158, 'ThreadPolicyStopExceptions')",
         ],
-        [`DROP TABLE ${exceptions}`, ""],
+        [`DROP TABLE ${exceptions}`, table.sql],
       ] as const) {
         yield* change(corrupt);
         yield* refuse([...through157, ...through158]);
-        if (!restore) continue;
         yield* change(restore);
         yield* accept(through158);
       }
+
+      yield* upgrade(159);
+      yield* refuse(through159);
+      yield* change(`CREATE TABLE mcp_agent_requests (
+    request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, accepted_at TEXT NOT NULL,
+    outcome TEXT NOT NULL
+  )`);
+      yield* accept(through159);
+      yield* refuse([...through157, ...through158]);
+      yield* useIndex(oldIndex);
+      yield* accept(through159);
+      yield* change(
+        "UPDATE federation_sql_migrations SET name = 'Unknown' WHERE migration_id = 159",
+      );
+      yield* refuse(through159);
     }).pipe(Effect.provide(services)),
 );
 
