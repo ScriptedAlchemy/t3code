@@ -29,3 +29,12 @@ one job at a time, with `profile=native-bundles` set before the `event.sh` body.
 the commands and path filter from main's copy of that workflow, and exits early
 when no matching path changed. Its status is informational. GitHub still runs
 the same bundles, and the iOS and Android interaction jobs, under `run-ci`.
+
+## iOS simulator interactions
+
+`t3ios` runs [xyops-ios.sh](../xyops-ios.sh) on the MacBook Pro through the
+isolated launcher in TraceDecay's `.github/tools/xyops`. It follows the
+`ios-interactions` job of native-federation-build.yml, so change both together.
+The simulator, its logs and the prepared dev client belong to the `xyops-ci`
+account. Evidence stays there for 14 days under `~/cache/t3code/ios-evidence`.
+GitHub still runs the same job under `run-ci`.
