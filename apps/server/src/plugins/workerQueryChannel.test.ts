@@ -323,26 +323,72 @@ describe("workerQueryChannel", () => {
     }),
   );
 
-  it.effect("interrupts the checkout read when its worker exits without a reply", () =>
+  it.effect.each(["exit", "invalid output", "abandonment"] as const)(
+    "interrupts the pending checkout read on %s and starts a fresh session",
+    (reason) =>
+      Effect.gen(function* () {
+        const began = yield* Deferred.make<void>();
+        const stopped = yield* Deferred.make<void>();
+        const worker = yield* makeWorker({
+          limit: 65_536,
+          readFiles: () =>
+            Deferred.succeed(began, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Deferred.succeed(stopped, undefined)),
+            ),
+        });
+        const query = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+        const session = yield* worker.started;
+        const { id } = yield* worker.takeRequest;
+        yield* Queue.offer(session.frames, { id, read: { checkoutFiles: {} } });
+        yield* Deferred.await(began);
+        if (reason === "abandonment") {
+          yield* Fiber.interrupt(query);
+          expect(yield* worker.takeRequest).toEqual({ id, cancel: true });
+          yield* TestClock.adjust("3 seconds");
+        } else if (reason === "invalid output") {
+          yield* Queue.offer(session.frames, { id, invalid: true });
+          yield* expectError(Fiber.join(query), "invalid-output");
+        } else {
+          yield* Queue.end(session.frames);
+          yield* expectError(Fiber.join(query), "process");
+        }
+        expect(yield* Deferred.isDone(stopped)).toBe(true);
+        expect(worker.owner.state._tag).not.toBe("Closed");
+        expect(yield* Queue.size(worker.requests)).toBe(0);
+        const next = yield* answer(worker);
+        expect(next.request.id).toBeGreaterThan(id);
+        expect(worker.launches()).toBe(2);
+      }),
+  );
+
+  it.effect.each([1024, 1025, 4096])("bounds the encoded checkout page at %i bytes", (limit) =>
     Effect.gen(function* () {
-      const began = yield* Deferred.make<void>();
-      const stopped = yield* Deferred.make<void>();
+      const name = '界"'.repeat(270);
       const worker = yield* makeWorker({
-        limit: 65_536,
+        limit,
         readFiles: () =>
-          Deferred.succeed(began, undefined).pipe(
-            Effect.andThen(Effect.never),
-            Effect.ensuring(Deferred.succeed(stopped, undefined)),
-          ),
+          Effect.succeed({
+            state: "ready",
+            kind: "snapshot",
+            files: [name],
+            gaps: [],
+            more: false,
+            observedAt: "2026-12-01T00:00:00.000Z",
+          }),
       });
       const query = yield* worker.query("query", null, null).pipe(Effect.forkChild);
       const session = yield* worker.started;
       const { id } = yield* worker.takeRequest;
       yield* Queue.offer(session.frames, { id, read: { checkoutFiles: {} } });
-      yield* Deferred.await(began);
-      yield* Queue.end(session.frames);
-      yield* expectError(Fiber.join(query), "process");
-      expect(yield* Deferred.isDone(stopped)).toBe(true);
+      const line = yield* Queue.take(worker.requests);
+      expect(new TextEncoder().encode(line).byteLength).toBeLessThanOrEqual(limit);
+      expect(JSON.parse(line)).toMatchObject({
+        id,
+        read: limit === 4096 ? { state: "ready", files: [name] } : { state: "unavailable" },
+      });
+      yield* Queue.offer(session.frames, { id, value: "done" });
+      expect(yield* Fiber.join(query)).toBe("done");
     }),
   );
 
