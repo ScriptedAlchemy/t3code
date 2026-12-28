@@ -18,6 +18,10 @@ import { toJsonSchemaObject } from "./textGenerationUtils.ts";
 const decodeModelEvaluationVerdict = Schema.decodeUnknownOption(ModelEvaluationVerdict, {
   onExcessProperty: "error",
 });
+const IncompleteEvidenceVerdict = ModelEvaluationVerdict.mapFields((fields) => ({
+  ...fields,
+  confidence: Schema.Literals(["low", "medium"]),
+}));
 const MAX_PACKET_CHARS = 24_000;
 const MAX_ITEM_CHARS = 1_500;
 const IDENTITY_NAMES = [
@@ -374,6 +378,9 @@ export function buildModelEvaluationEvidence(input: {
   };
 }
 
+const hasIncompleteEvidence = (packet: BlindModelEvaluationPacket) =>
+  packet.truncated || packet.missingArtifacts;
+
 export function validateModelEvaluationVerdict(
   input: unknown,
   packet: BlindModelEvaluationPacket,
@@ -405,13 +412,15 @@ export function validateModelEvaluationVerdict(
   return (
     scores.some((score) => score !== null) &&
     verdict.rationale.citations.length > 0 &&
-    (!(packet.truncated || packet.missingArtifacts) || verdict.confidence !== "high")
+    (!hasIncompleteEvidence(packet) || verdict.confidence !== "high")
   );
 }
 
 export function buildModelEvaluationPrompt(packet: BlindModelEvaluationPacket, rubric: string) {
   return {
-    outputSchema: ModelEvaluationVerdict,
+    outputSchema: hasIncompleteEvidence(packet)
+      ? IncompleteEvidenceVerdict
+      : ModelEvaluationVerdict,
     prompt: [
       rubric,
       `Required JSON Schema: ${JSON.stringify(toJsonSchemaObject(ModelEvaluationVerdict))}`,
