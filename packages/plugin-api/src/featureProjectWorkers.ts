@@ -23,6 +23,8 @@ export const FeatureProjectWorkerResource = Schema.Struct({
   kind: Schema.Literals(["data", "node-worker", "native-worker"]),
   /**
    * Keep stdin open after the launch envelope for correlated, sequential operation requests.
+   * On cancellation, `query-v2` receives `{ id, cancel: true }`. Stop the matching request,
+   * reply once with its ID and a null value, and ignore cancellation after replying.
    * `query-v2` can also read T3's file index. A host without that index refuses the release.
    */
   protocol: Schema.optionalKey(Schema.Literals(["query-v1", "query-v2"])),

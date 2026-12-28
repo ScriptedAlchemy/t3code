@@ -51,6 +51,9 @@ const encodeRequest = Schema.encodeSync(
 const encodePage = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Int, read: FeatureCheckoutFilesPage })),
 );
+const encodeCancel = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Int, cancel: Schema.Literal(true) })),
+);
 const decodeReply = Schema.decodeUnknownSync(
   Schema.Union([
     Schema.Struct({ id: Schema.Int, value: PluginOperationJson }),
@@ -251,7 +254,16 @@ export const makeWorkerQueryChannel = ({
         ).pipe(
           Effect.onInterrupt(() => {
             const { pending } = current.state;
-            return pending ? abandon(current, pending) : Effect.void;
+            if (!pending) return Effect.void;
+            // A query-v2 worker can stop its own children before the abandonment deadline.
+            // On Windows, killing the worker alone can leave Git running.
+            if (pending.readFiles) {
+              Queue.offerUnsafe(
+                current.lines,
+                encodeCancel({ id: pending.id, cancel: true }) + "\n",
+              );
+            }
+            return abandon(current, pending);
           }),
         );
       }),

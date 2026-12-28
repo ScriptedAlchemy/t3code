@@ -372,6 +372,24 @@ describe("workerQueryChannel", () => {
     }),
   );
 
+  it.effect("tells a query-v2 worker which read to cancel and accepts its next request", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker({ readFiles: () => Effect.succeed({ state: "rescan" }) });
+      const { session } = yield* answer(worker);
+      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const { id } = yield* worker.takeRequest;
+      yield* Fiber.interrupt(caller);
+      expect(yield* worker.takeRequest).toEqual({ id, cancel: true });
+      yield* Queue.offer(session.frames, { id, value: null });
+      const next = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const request = yield* worker.takeRequest;
+      expect(request.id).not.toBe(id);
+      yield* Queue.offer(session.frames, { id: request.id, value: "fresh" });
+      expect(yield* Fiber.join(next)).toBe("fresh");
+      expect(worker.launches()).toBe(1);
+    }),
+  );
+
   it.effect("ends a query-v1 worker that reads files", () =>
     Effect.gen(function* () {
       const worker = yield* makeWorker({ limit: 65_536 });
