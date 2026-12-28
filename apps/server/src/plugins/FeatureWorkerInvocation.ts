@@ -18,6 +18,7 @@ import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import type * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import type * as ProjectRepositories from "./FeatureProjectRepositories.ts";
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
 import type { ProjectWorkersError, QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 
 type Json = typeof PluginOperationJson.Type;
@@ -95,6 +96,11 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
             value,
             undefined,
             verify,
+          ).pipe(
+            Effect.provideService(CheckoutGit.InvocationScope, {
+              verify,
+              association: { threadId: scope.threadId },
+            }),
           ),
         );
         yield* verify;
@@ -129,6 +135,11 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
           repository.root,
           verify,
           repository.sourceRoot,
+        ).pipe(
+          Effect.provideService(CheckoutGit.InvocationScope, {
+            verify,
+            association: { threadId: scope.threadId, repositoryId: repository.projectRepositoryId },
+          }),
         ),
       );
       yield* verify;
@@ -213,7 +224,9 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
         Effect.andThen(Effect.asVoid(verifyProject)),
       );
     const result = yield* Effect.result(
-      query(project.projectId, null, workerId, resourceId, value, undefined, verify),
+      query(project.projectId, null, workerId, resourceId, value, undefined, verify).pipe(
+        Effect.provideService(CheckoutGit.InvocationScope, { verify, association: {} }),
+      ),
     );
     yield* verify;
     return yield* deliver(input, result);
@@ -249,7 +262,12 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
         if (after?.root !== repository.root) return yield* serviceUnavailable();
       });
       const result = yield* Effect.result(
-        query(project.projectId, null, workerId, resourceId, value, repository.root, verify),
+        query(project.projectId, null, workerId, resourceId, value, repository.root, verify).pipe(
+          Effect.provideService(CheckoutGit.InvocationScope, {
+            verify,
+            association: { repositoryId },
+          }),
+        ),
       );
       yield* verify;
       return yield* deliver(input, result);
@@ -348,6 +366,11 @@ export const makeProjectWorktreeQueries = (
           worktree.root,
           verify,
           worktree.sourceRoot,
+        ).pipe(
+          Effect.provideService(CheckoutGit.InvocationScope, {
+            verify,
+            association: { repositoryId: worktree.repositoryId, worktreeId },
+          }),
         ),
       );
       yield* verify;

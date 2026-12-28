@@ -10,6 +10,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
 import {
   makeWorkerQueryChannel,
   type ReadCheckoutFiles,
@@ -416,6 +417,36 @@ describe("workerQueryChannel", () => {
       const next = yield* worker.query("query", null, null).pipe(Effect.forkChild);
       yield* Queue.offer(session.frames, { id: (yield* worker.takeRequest).id, read });
       yield* expectError(Fiber.join(next), "invalid-output");
+    }),
+  );
+
+  it.effect("advertises a bound Git read and rejects a worker-supplied root", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker({ limit: 4096 });
+      const reads: Array<unknown> = [];
+      const checkoutGit = {
+        read: (query: unknown) =>
+          Effect.sync(() => {
+            reads.push(query);
+            return { state: "unavailable" as const };
+          }),
+        verify: Effect.succeed(true),
+      };
+      const caller = yield* worker
+        .query("query", null, null)
+        .pipe(Effect.provideService(CheckoutGit.BoundRead, checkoutGit), Effect.forkChild);
+      const session = yield* worker.started;
+      const request = yield* worker.takeRequest;
+      expect(request).toMatchObject({ checkoutGit: 1 });
+      const query = { version: 1, kind: "snapshot" };
+      yield* Queue.offer(session.frames, { id: request.id, read: { checkoutGit: query } });
+      expect(yield* worker.takeRequest).toEqual({ id: request.id, read: { state: "unavailable" } });
+      yield* Queue.offer(session.frames, {
+        id: request.id,
+        read: { checkoutGit: { ...query, root: "/other-project" } },
+      });
+      yield* expectError(Fiber.join(caller), "invalid-output");
+      expect(reads).toEqual([query]);
     }),
   );
 

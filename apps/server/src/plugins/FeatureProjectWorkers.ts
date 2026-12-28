@@ -48,6 +48,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import type * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import type * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
@@ -197,6 +198,9 @@ const make = Effect.gen(function* () {
   const checkoutBytes = yield* CheckoutBytes;
   const checkoutIdentity = Option.getOrUndefined(
     yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity),
+  );
+  const checkoutGit = Option.getOrUndefined(
+    yield* Effect.serviceOption(CheckoutGit.FeatureCheckoutGit),
   );
   const configuration = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const cacheRoot =
@@ -684,6 +688,20 @@ const make = Effect.gen(function* () {
                               sourceRoot ?? repositoryRoot ?? project.workspaceRoot,
                             )
                           : undefined;
+                      const gitScope = yield* CheckoutGit.InvocationScope;
+                      const gitRead =
+                        gitScope && bound.queryReadsFiles(resourceId)
+                          ? checkoutGit?.bind(
+                              checkoutPath,
+                              {
+                                association: gitScope.association,
+                                verify: Effect.all(
+                                  [admitted, gitScope.verify, grant?.verify ?? Effect.void],
+                                  { discard: true },
+                                ),
+                              },
+                            )
+                          : undefined;
                       const result = yield* channel(
                         resourceId,
                         worktreePath,
@@ -698,7 +716,9 @@ const make = Effect.gen(function* () {
                               Effect.andThen(exclusions.read(query)),
                               Effect.orElseSucceed(() => ({ state: "unavailable" as const })),
                             )),
-                      );
+                      ).pipe(Effect.provideService(CheckoutGit.BoundRead, gitRead));
+                      if (gitRead && !(yield* gitRead.verify))
+                        return yield* new FeatureResourceError({ code: "stale" });
                       if (exclusions) yield* exclusions.verify.pipe(Effect.mapError(unavailable));
                       if (useBytes) yield* verify.pipe(Effect.mapError(unavailable));
                       else if (grant) yield* grant.verify.pipe(Effect.mapError(unavailable));

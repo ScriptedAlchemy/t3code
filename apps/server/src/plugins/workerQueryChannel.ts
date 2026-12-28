@@ -7,6 +7,8 @@ import {
   FeatureCheckoutExclusionsQuery,
   FeatureCheckoutFilesPage,
   FeatureCheckoutFilesQuery,
+  FeatureCheckoutGitQuery,
+  FeatureCheckoutGitReply,
 } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Deferred from "effect/Deferred";
@@ -22,6 +24,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import type { CheckoutByteRead } from "../workspace/WorkspaceFileSystem.ts";
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
 
 type Json = typeof PluginOperationJson.Type;
 
@@ -64,15 +67,22 @@ const encodeRequest = Schema.encodeSync(
       id: Schema.Int,
       worktreePath: Schema.NullOr(Schema.String),
       repositoryRoot: Schema.optionalKey(Schema.String),
+      checkoutGit: Schema.optionalKey(Schema.Literal(1)),
       input: PluginOperationJson,
     }),
   ),
 );
+const HostPage = Schema.Union([
+  FeatureCheckoutFilesPage,
+  FeatureCheckoutExclusionsPage,
+  FeatureCheckoutGitReply,
+]);
+type HostPage = typeof HostPage.Type;
 const encodePage = Schema.encodeSync(
   Schema.fromJsonString(
     Schema.Struct({
       id: Schema.Int,
-      read: Schema.Union([FeatureCheckoutFilesPage, FeatureCheckoutExclusionsPage]),
+      read: HostPage,
     }),
   ),
 );
@@ -90,6 +100,7 @@ const encodeCancel = Schema.encodeSync(
 const HostRead = Schema.Union([
   Schema.Struct({ checkoutFiles: FeatureCheckoutFilesQuery }),
   Schema.Struct({ checkoutExclusions: FeatureCheckoutExclusionsQuery }),
+  Schema.Struct({ checkoutGit: FeatureCheckoutGitQuery }),
 ]);
 const decodeReply = Schema.decodeUnknownSync(
   Schema.Union([
@@ -235,6 +246,7 @@ export const makeWorkerQueryChannel = ({
     if (limit === undefined || owner.state._tag === "Closed") {
       return yield* new FeatureResourceError({ code: "unavailable" });
     }
+    const checkoutGit = yield* CheckoutGit.BoundRead;
     const id = ++nextId;
     const line = yield* Effect.try({
       try: () =>
@@ -242,6 +254,7 @@ export const makeWorkerQueryChannel = ({
           id,
           worktreePath,
           ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
+          ...(checkoutGit && { checkoutGit: 1 }),
           input,
         }) + "\n",
       catch: () => new FeatureResourceError({ code: "invalid-input" }),
@@ -258,9 +271,13 @@ export const makeWorkerQueryChannel = ({
     }
     // A query-v2 worker must be able to receive even the smallest refusal.
     const unavailable = encodePage({ id, read: { state: "unavailable" } }) + "\n";
-    if (readFiles && encoder.encode(unavailable).byteLength > limit) {
+    if ((readFiles || checkoutGit) && encoder.encode(unavailable).byteLength > limit) {
       return yield* new FeatureResourceError({ code: "invalid-input" });
     }
+    const encodeRead = (read: HostPage) => {
+      const page = encodePage({ id, read }) + "\n";
+      return encoder.encode(page).byteLength <= limit ? page : unavailable;
+    };
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Queries are serialized, so a request still pending here was abandoned. Wait only for a
@@ -345,27 +362,24 @@ export const makeWorkerQueryChannel = ({
                     ),
                   ),
               }),
-              ...(readFiles && {
+              ...((readFiles || checkoutGit) && {
                 read: (request: typeof HostRead.Type) => {
-                  const response:
-                    | Effect.Effect<FeatureCheckoutFilesPage | FeatureCheckoutExclusionsPage>
-                    | undefined =
-                    "checkoutExclusions" in request
-                      ? readExclusions?.(request.checkoutExclusions)
-                      : limit <= PAGE_OVERHEAD_BYTES
-                        ? Effect.succeed({ state: "unavailable" as const })
-                        : readFiles(
-                            worktreePath,
-                            repositoryRoot,
-                            request.checkoutFiles,
-                            limit - PAGE_OVERHEAD_BYTES,
-                          );
-                  return response?.pipe(
-                    Effect.map((read) => {
-                      const page = encodePage({ id, read }) + "\n";
-                      return encoder.encode(page).byteLength <= limit ? page : unavailable;
-                    }),
-                  );
+                  const pageLimit = Math.max(0, limit - PAGE_OVERHEAD_BYTES);
+                  const response: Effect.Effect<HostPage> | undefined =
+                    "checkoutGit" in request
+                      ? checkoutGit?.read(request.checkoutGit, pageLimit)
+                      : "checkoutExclusions" in request
+                        ? readExclusions?.(request.checkoutExclusions)
+                        : readFiles &&
+                          (pageLimit === 0
+                            ? Effect.succeed({ state: "unavailable" as const })
+                            : readFiles(
+                                worktreePath,
+                                repositoryRoot,
+                                request.checkoutFiles,
+                                pageLimit,
+                              ));
+                  return response?.pipe(Effect.map(encodeRead));
                 },
               }),
             };
