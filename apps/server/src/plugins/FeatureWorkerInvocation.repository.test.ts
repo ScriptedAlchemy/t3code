@@ -297,7 +297,13 @@ it.live(
         resourceId,
         request,
         trackedRoot,
+        expect.anything(),
       );
+      const verify = worker.mock.calls[0]?.[6];
+      assert.isDefined(verify);
+      const revoked = yield* Effect.flip(verify);
+      assert.instanceOf(revoked, FeatureProjectWorkerError);
+      assert.equal(revoked.reason, "unavailable");
     }).pipe(Effect.provide(testLayer)),
 );
 
@@ -315,7 +321,11 @@ it.live("returns the worker reply for an unchanged tracked repository", () =>
       resourceId,
       request,
       trackedRoot,
+      expect.anything(),
     );
+    const verify = worker.mock.calls[0]?.[6];
+    assert.isDefined(verify);
+    expect(yield* verify).toBeUndefined();
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -373,9 +383,14 @@ it.live("reads a zero-thread project's root and registered repositories without 
       reply,
     );
     expect(worker.mock.calls).toEqual([
-      [zeroThreadProjectId, null, workerId, resourceId, request],
-      [zeroThreadProjectId, null, workerId, resourceId, request, trackedRoot],
+      [zeroThreadProjectId, null, workerId, resourceId, request, undefined, expect.anything()],
+      [zeroThreadProjectId, null, workerId, resourceId, request, trackedRoot, expect.anything()],
     ]);
+    for (const call of worker.mock.calls) {
+      const verify = call[6];
+      assert.isDefined(verify);
+      expect(yield* verify).toBeUndefined();
+    }
     // The listing never discloses a checkout path.
     expect(JSON.stringify(listed)).not.toContain(zeroThreadRoot);
   }).pipe(Effect.provide(testLayer)),
@@ -468,8 +483,11 @@ it.live("queries a linked worktree by an opaque id and discloses no path", () =>
     const id = listed.worktrees[0]!.id;
     expect(yield* queries.queryProjectWorktree(workerId, resourceId, request, id)).toBe(reply);
     expect(worker.mock.calls).toEqual([
-      [zeroThreadProjectId, null, workerId, resourceId, request, worktreeRoot],
+      [zeroThreadProjectId, null, workerId, resourceId, request, worktreeRoot, expect.anything()],
     ]);
+    const verify = worker.mock.calls[0]?.[6];
+    assert.isDefined(verify);
+    expect(yield* verify).toBeUndefined();
     // An absent id would otherwise list everything and select the first worktree.
     for (const wrong of [
       worktreeRoot,
