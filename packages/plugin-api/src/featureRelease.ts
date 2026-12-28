@@ -563,6 +563,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     if (!release.projectWorkers?.length)
       throw new Error("Project folder evidence requires a project worker for its repositories.");
   }
+  if (release.evidence?.checkoutExclusions && !release.evidence.projectFolder)
+    throw new Error("Checkout exclusions require project folder evidence.");
   if (release.evidence?.projectThreads && release.evidence.version !== "3")
     throw new Error("Project thread evidence requires version 3.");
   if (release.evidence?.messageTurnItems && release.evidence.version !== "3")

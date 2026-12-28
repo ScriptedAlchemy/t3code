@@ -174,6 +174,16 @@ const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
   );
 });
 
+/** A missing configuration has no exclusions. Callers decide how to handle an unreadable file. */
+export const ignoredRepositories = Effect.fn("WorkspaceFolders.ignoredRepositories")(function* (
+  root: string,
+) {
+  const text = yield* readRegularFile((yield* Path.Path).join(root, T3_PROJECT_FILE_NAME)).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")),
+  );
+  return parseT3ProjectFile(text)?.ignoreRepositories ?? [];
+});
+
 /** The submodule paths a `.gitmodules` file declares; fails when it cannot be read. */
 const readDeclaredSubmodules = (fileSystem: FileSystem.FileSystem) => (filePath: string) =>
   readRegularFile(filePath).pipe(
@@ -492,13 +502,9 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   const declaredSubmodules: DeclaredSubmodules = (filePath) => Cache.get(declarations, filePath);
   const { realPath, ownsHistory } = yield* folderProbes(declaredSubmodules);
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
-  const ignored = (
-    parseT3ProjectFile(
-      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
-        Effect.orElseSucceed(() => ""),
-      ),
-    )?.ignoreRepositories ?? []
-  ).map((entry) => path.resolve(root, entry));
+  const ignored = (yield* ignoredRepositories(root).pipe(Effect.orElseSucceed(() => []))).map(
+    (entry) => path.resolve(root, entry),
+  );
   // Everything the scan could find would be dropped, so skip the walk.
   if (ignored.some((entry) => isWithinRoot(path, root, entry))) return [];
   // Uncapped: the folders outside the project are dropped below, and must not use up the room.

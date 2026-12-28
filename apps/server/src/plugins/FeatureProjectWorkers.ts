@@ -89,6 +89,7 @@ export interface ProjectWorkerStatus {
 export interface ProjectWorkersRegistration extends FeaturePluginIdentity {
   readonly workers: ReadonlyArray<FeatureProjectWorkerImplementation>;
   readonly projectFolder?: boolean;
+  readonly checkoutExclusions?: boolean;
   readonly latestCompaction?: boolean;
   /** Verified resource root; this release's files are under its `featureResourceDirectory`. */
   readonly resourceRoot: string | undefined;
@@ -121,6 +122,7 @@ type QueryEntry = (
   input: Json,
   repositoryRoot?: string,
   verifyCheckout?: VerifyCheckout,
+  sourceRoot?: string,
 ) => Effect.Effect<Json, FeatureResourceError>;
 
 /** Runs a project worker query. Byte reads require the caller's ongoing checkout authorization. */
@@ -132,6 +134,7 @@ export type QueryProjectWorker = (
   input: Json,
   repositoryRoot?: string,
   verifyCheckout?: VerifyCheckout,
+  sourceRoot?: string,
 ) => Effect.Effect<Json, ProjectWorkersError>;
 
 export class FeatureProjectWorkers extends Context.Service<
@@ -632,7 +635,14 @@ const make = Effect.gen(function* () {
                   });
                   // The project must still be the one this generation bound, before and after.
                   entry.query = Effect.fn("FeatureProjectWorkers.queryCheckout")(
-                    function* (resourceId, worktreePath, value, repositoryRoot, verifyCheckout) {
+                    function* (
+                      resourceId,
+                      worktreePath,
+                      value,
+                      repositoryRoot,
+                      verifyCheckout,
+                      sourceRoot,
+                    ) {
                       yield* admitted;
                       const unavailable = () => new FeatureResourceError({ code: "unavailable" });
                       const grant =
@@ -664,6 +674,16 @@ const make = Effect.gen(function* () {
                         ),
                         Effect.andThen(admitted),
                       );
+                      const exclusions =
+                        input.checkoutExclusions &&
+                        input.projectFolder &&
+                        bound.queryReadsFiles(resourceId)
+                          ? repositories.checkoutExclusions(
+                              project.projectId,
+                              checkoutPath,
+                              sourceRoot ?? repositoryRoot ?? project.workspaceRoot,
+                            )
+                          : undefined;
                       const result = yield* channel(
                         resourceId,
                         worktreePath,
@@ -672,7 +692,14 @@ const make = Effect.gen(function* () {
                         useBytes && checkoutBytes
                           ? { verify, read: (query) => checkoutBytes(checkoutPath, query) }
                           : undefined,
+                        exclusions &&
+                          ((query) =>
+                            admitted.pipe(
+                              Effect.andThen(exclusions.read(query)),
+                              Effect.orElseSucceed(() => ({ state: "unavailable" as const })),
+                            )),
                       );
+                      if (exclusions) yield* exclusions.verify.pipe(Effect.mapError(unavailable));
                       if (useBytes) yield* verify.pipe(Effect.mapError(unavailable));
                       else if (grant) yield* grant.verify.pipe(Effect.mapError(unavailable));
                       yield* admitted;
@@ -861,6 +888,7 @@ const make = Effect.gen(function* () {
       value,
       repositoryRoot,
       verifyCheckout,
+      sourceRoot,
     ) {
       const key = yield* encodeIdentity([projectId, workerId]);
       if (!isLive() || !input.isCurrent())
@@ -871,7 +899,7 @@ const make = Effect.gen(function* () {
       if (!isLive() || !input.isCurrent() || !entry?.active || !entry.query)
         return yield* new ProjectWorkersError({ reason: "unavailable" });
       return yield* entry
-        .query(resourceId, worktreePath, value, repositoryRoot, verifyCheckout)
+        .query(resourceId, worktreePath, value, repositoryRoot, verifyCheckout, sourceRoot)
         .pipe(
           Effect.mapError((cause) => new ProjectWorkersError({ reason: "unavailable", cause })),
         );

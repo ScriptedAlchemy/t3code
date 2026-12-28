@@ -297,6 +297,8 @@ it.live(
         resourceId,
         request,
         trackedRoot,
+        expect.anything(),
+        trackedRoot,
       );
     }).pipe(Effect.provide(testLayer)),
 );
@@ -314,6 +316,8 @@ it.live("returns the worker reply for an unchanged tracked repository", () =>
       workerId,
       resourceId,
       request,
+      trackedRoot,
+      expect.anything(),
       trackedRoot,
     );
   }).pipe(Effect.provide(testLayer)),
@@ -468,7 +472,16 @@ it.live("queries a linked worktree by an opaque id and discloses no path", () =>
     const id = listed.worktrees[0]!.id;
     expect(yield* queries.queryProjectWorktree(workerId, resourceId, request, id)).toBe(reply);
     expect(worker.mock.calls).toEqual([
-      [zeroThreadProjectId, null, workerId, resourceId, request, worktreeRoot],
+      [
+        zeroThreadProjectId,
+        null,
+        workerId,
+        resourceId,
+        request,
+        worktreeRoot,
+        expect.anything(),
+        trackedRoot,
+      ],
     ]);
     // An absent id would otherwise list everything and select the first worktree.
     for (const wrong of [

@@ -970,6 +970,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             hostApiVersion: release.hostApiVersion,
             workers: plugin.projectWorkers,
             projectFolder: release.evidence?.projectFolder === true,
+            checkoutExclusions: release.evidence?.checkoutExclusions === true,
             latestCompaction: release.evidence?.latestCompaction === true,
             resourceRoot: resourceRoots.get(release.pluginId),
             state,

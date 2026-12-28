@@ -128,6 +128,7 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
           value,
           repository.root,
           verify,
+          repository.sourceRoot,
         ),
       );
       yield* verify;
@@ -338,7 +339,16 @@ export const makeProjectWorktreeQueries = (
         if (after?.root !== worktree.root) return yield* serviceUnavailable();
       });
       const result = yield* Effect.result(
-        query(project.projectId, null, workerId, resourceId, value, worktree.root, verify),
+        query(
+          project.projectId,
+          null,
+          workerId,
+          resourceId,
+          value,
+          worktree.root,
+          verify,
+          worktree.sourceRoot,
+        ),
       );
       yield* verify;
       return yield* deliver(input, result);
