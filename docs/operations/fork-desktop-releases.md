@@ -33,4 +33,4 @@ Install the first Nightly by hand on machines that run an older preview or sourc
 
 ## Mac runners
 
-In `ScriptedAlchemy/t3code`, Apple silicon builds that the owner triggers use the self-hosted `macbook-pro` runner. Validation of the owner's own pull requests uses the same runner. Everything else, including other forks, uses GitHub-hosted Macs.
+In `ScriptedAlchemy/t3code`, signed Apple silicon builds that the owner triggers use the self-hosted `macbook-pro` runner. Validation of the owner's own pull requests runs on the same Mac, and `release-desktop.yml` refuses to start it with signing credentials. Everything else, including pull requests from other people and builds in other forks, uses GitHub-hosted Macs.
