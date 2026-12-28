@@ -70,6 +70,7 @@ import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -80,8 +81,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 import {
   memo,
+  type Ref,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -230,7 +233,7 @@ import {
   type WorktreeSetupCardProps,
   worktreeSetupHandedOff,
 } from "./WorktreeSetupCard.tsx";
-import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
+import { resolveThreadStopRequest, resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
@@ -516,10 +519,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const guestShare = useThreadGuestShare(threadRef);
 
   const confirmedStopKeys = useRef(new Set<string>());
+  const shownSetupRef = useRef<WorktreeSetupSnapshot | null>(null);
+  const readStopRequest = () => {
+    const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
+    if (current === null) return null;
+    return resolveThreadStopRequest(
+      deriveThreadStopTarget(deriveThreadStructureRuntime(current.projection)),
+      current.projection.runs,
+      shownSetupRef.current,
+    );
+  };
   const stop = async () => {
-    const target = runControls.stopTarget;
-    if (target === null) return;
-    if (!confirmedStopKeys.current.has(target.key)) {
+    const request = readStopRequest();
+    if (request === null) return;
+    if (!confirmedStopKeys.current.has(request.key)) {
       const confirmed = await confirm({
         title: m(msg("Stop agent?")),
         message: m(msg`Stop ${{ label: shell?.title ?? params.title }}?`),
@@ -528,16 +541,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       });
       if (!confirmed) return;
     }
-    const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
-    const runtime = current === null ? null : deriveThreadStructureRuntime(current.projection);
-    if (
-      deriveThreadStopTarget(runtime)?.key !== target.key ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-    ) {
-      return;
-    }
-    confirmedStopKeys.current.add(target.key);
-    void stopThread(threadRef, target.runId);
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    // The setup command finds the run that setup released, so it still stops one that has started.
+    if (request.setup === null && readStopRequest()?.key !== request.key) return;
+    confirmedStopKeys.current.add(request.key);
+    void stopThread(threadRef, request);
   };
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
@@ -1471,6 +1479,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         />
         <ThreadTimelinePane
           threadRef={threadRef}
+          shownSetupRef={shownSetupRef}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
@@ -1570,6 +1579,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
+  readonly shownSetupRef: Ref<WorktreeSetupSnapshot | null>;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
@@ -1594,6 +1604,7 @@ interface ThreadTimelinePaneProps {
 const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
   const {
     threadRef,
+    shownSetupRef,
     guestShare,
     shellPreparing,
     hasWorktree,
@@ -1749,6 +1760,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     runs: projection?.runs ?? [],
     userMessages,
   });
+  useImperativeHandle<WorktreeSetupSnapshot | null, WorktreeSetupSnapshot | null>(
+    shownSetupRef,
+    () => worktreeSetupSnapshot,
+    [worktreeSetupSnapshot],
+  );
   const setupTurnStarted = latestRun?.startedAt != null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>
