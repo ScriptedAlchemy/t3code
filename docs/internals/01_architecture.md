@@ -133,6 +133,15 @@ provider cannot roll back its conversation, reject the revert before touching th
 Thread settlement is server-owned. Clients render persisted settlement state rather than deriving it
 from local clocks or PR caches.
 
+## Pull requests
+
+Agents' pull request reads share the UI's `PullRequestService` caches, rate-limit pauses and quota
+guard. The gate on their `gh` commands may refuse one but must never rewrite it: `PullRequestSyncReactor`
+links new pull requests, and notices merges made outside T3, by parsing the command text.
+
+Current clients no longer check the `threadPullRequests` and `threadPullRequestLinking` capabilities,
+but older ones do. Keep advertising both, and keep reading and writing `linkedPullRequest`.
+
 ## Desktop process isolation
 
 Native modules never load on the Electron main process startup path. Native capabilities that can
