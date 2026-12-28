@@ -9956,23 +9956,86 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       : refName;
   });
 
-  // `git branch` writes a remote start point's upstream itself and fails outright if the
-  // config is locked, so tracking is recorded afterwards by a write that retries.
+  // `git branch` does not read a lone - as the previous checkout.
+  const branchStartPoint = (input: GitVcsDriver.GitCreateBranchInput) =>
+    input.startPoint === "-"
+      ? Effect.succeed("@{-1}")
+      : qualifyBranchName(input.cwd, input.startPoint);
+
+  // Git writes the committer into the branch's log as it creates the branch, so no crash can
+  // separate the two.
+  const launchCommitterEmail = (launchId: string) =>
+    digest
+      .digest(Digest.sha256, new TextEncoder().encode(launchId))
+      .pipe(Effect.map((hash) => `t3-launch-${Hex.encode(hash)}`));
+
+  // Anything unreadable or unexpected counts as someone else's branch.
+  const isUntouchedLaunchBranch = Effect.fn("isUntouchedLaunchBranch")(
+    function* (input: GitVcsDriver.GitCreateBranchInput, launchId: string | undefined) {
+      if (launchId === undefined) return false;
+      const ref = `refs/heads/${input.branch}`;
+      const operation = "GitVcsDriver.createWorktree.checkLeftoverBranch";
+      const [email, start, tip, log] = yield* Effect.all(
+        [
+          launchCommitterEmail(launchId),
+          branchStartPoint(input).pipe(
+            Effect.flatMap((revision) => resolveCommit({ cwd: input.cwd, revision })),
+          ),
+          runGitStdout(operation, input.cwd, [
+            "for-each-ref",
+            "--format=%(objectname)%00%(worktreepath)",
+            ref,
+          ]),
+          runGitStdout(operation, input.cwd, [
+            "reflog",
+            "show",
+            "-n",
+            "2",
+            "--format=%H%x00%ge",
+            ref,
+            "--",
+          ]),
+        ],
+        { concurrency: "unbounded" },
+      );
+      return tip === `${start.commitSha}\0\n` && log === `${start.commitSha}\0${email}\n`;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const createBranchAt = Effect.fn("createBranchAt")(function* (
     operation: string,
     input: GitVcsDriver.GitCreateBranchInput,
     fallbackErrorDetail: string,
+    launchId?: string,
   ) {
     yield* refuseRevisionAsNewBranchName(operation, input.cwd, input.branch);
-    // `git branch` does not read a lone - as the previous checkout.
-    const startPoint =
-      input.startPoint === "-" ? "@{-1}" : yield* qualifyBranchName(input.cwd, input.startPoint);
     yield* executeGitWithStableDiagnostics(
       operation,
       input.cwd,
-      ["branch", "--no-track", "--", input.branch, startPoint],
-      { fallbackErrorDetail },
+      ["branch", "--no-track", "--", input.branch, yield* branchStartPoint(input)],
+      {
+        fallbackErrorDetail,
+        ...(launchId === undefined
+          ? {}
+          : {
+              env: {
+                GIT_COMMITTER_NAME: "T3 Code",
+                GIT_COMMITTER_EMAIL: yield* launchCommitterEmail(launchId),
+              },
+            }),
+      },
     );
+    yield* trackBranchStart(operation, input);
+  });
+
+  // `git branch` writes a remote start point's upstream itself and fails outright if the
+  // config is locked, so tracking is recorded afterwards by a write that retries.
+  const trackBranchStart = Effect.fn("trackBranchStart")(function* (
+    operation: string,
+    input: GitVcsDriver.GitCreateBranchInput,
+  ) {
+    const startPoint = yield* branchStartPoint(input);
     const startRef = yield* executeGit(
       `${operation}.resolveStartPoint`,
       input.cwd,
@@ -11006,6 +11069,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return basePath;
     });
     const newRefName = input.newRefName;
+    const launchId = options?.launchId;
     // Read sparse patterns before the branch exists so a missing pattern file leaves nothing behind.
     // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
     const { rawWorktreePath, sparsePatterns, addHelp } = yield* Effect.all(
@@ -11063,24 +11127,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Each is set inside the uninterruptible step it records: a pending cancel surfaces as it ends,
     // so the cleanup below never deletes a branch this call did not create.
     let createdBranch = false;
+    let recoveredBranch = false;
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
     const { worktreePath, cloned } = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
         if (newRefName) {
+          const operation = "GitVcsDriver.createWorktree.createBranch";
+          const newBranch = { cwd: input.cwd, branch: newRefName, startPoint: input.refName };
           // Kept apart from the checkout so the shared-config lock only covers the tracking write.
-          yield* createBranchAt(
-            "GitVcsDriver.createWorktree.createBranch",
-            { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
-            "git branch failed",
-          ).pipe(
+          yield* createBranchAt(operation, newBranch, "git branch failed", launchId).pipe(
             Effect.andThen(
               Effect.sync(() => {
                 createdBranch = true;
               }),
             ),
             Effect.andThen(progress?.onBranchCreated?.() ?? Effect.void),
+            Effect.catchIf(
+              (error) => error.reason === "branch_already_exists",
+              (error) =>
+                Effect.gen(function* () {
+                  if (!(yield* isUntouchedLaunchBranch(newBranch, launchId))) return yield* error;
+                  recoveredBranch = true;
+                  if ((yield* readConfigValue(input.cwd, `branch.${newRefName}.merge`)) === null)
+                    yield* trackBranchStart(operation, newBranch);
+                }),
+            ),
             Effect.uninterruptible,
           );
         }
@@ -11098,7 +11171,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             worktreePath = `${basePath}-${suffix}`;
           }
         }
-        const early = input.path == null ? earlyWorktrees.get(input.cwd) : undefined;
+        // Only `git worktree add` refuses a branch that a rebase or bisect elsewhere is using.
+        const early =
+          input.path == null && !recoveredBranch ? earlyWorktrees.get(input.cwd) : undefined;
         if (early && newRefName) {
           const ref = `refs/heads/${newRefName}`;
           const git = (cwd: string, ...args: string[]) =>
@@ -11236,7 +11311,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return { worktreePath, cloned };
       }).pipe(
         Effect.onError((cause) =>
-          newRefName && createdBranch && !claimed
+          newRefName && (createdBranch || recoveredBranch) && !claimed
             ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
               (Cause.hasInterrupts(cause)
                 ? lockReason
@@ -11245,7 +11320,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 : Effect.void
               ).pipe(
                 Effect.andThen(
-                  deleteLocalBranch({ cwd: input.cwd, refName: newRefName, force: true }),
+                  recoveredBranch
+                    ? isUntouchedLaunchBranch(
+                        { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
+                        launchId,
+                      )
+                    : Effect.succeed(true),
+                ),
+                Effect.flatMap((ours) =>
+                  ours
+                    ? deleteLocalBranch({ cwd: input.cwd, refName: newRefName, force: true })
+                    : Effect.void,
                 ),
                 Effect.catch((cause) =>
                   Effect.logWarning("could not clean up a failed worktree or its branch", {
