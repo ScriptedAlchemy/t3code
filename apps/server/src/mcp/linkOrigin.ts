@@ -9,8 +9,10 @@ import * as Effect from "effect/Effect";
 import { assertFullAccess, type Caller } from "./threadAccess.ts";
 
 /**
- * Below full access, a link may mutate only work carrying its session and may not use our links.
- * Reads remain unfenced. This confines T3 tools, not the operating-system user running the agent.
+ * Below full access, work a link starts here (all of it carries that session in `linkOrigin`)
+ * may change only work from the same link: not the user's threads, projects or settings, nor
+ * this environment's links. Reads are not fenced. It is a routing rule for T3's tools; agents
+ * still run as this environment's user, so a full-access link is not fenced at all.
  */
 
 /** The link a caller acts for: its own session, or the link that started its thread. */
