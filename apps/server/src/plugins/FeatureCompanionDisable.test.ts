@@ -10,6 +10,8 @@ import {
   packagedPluginPinFile,
   providerInstallationRoot,
   readFeatureInstallation,
+  readFeatureLaunchPin,
+  readFeaturePin,
   readProviderInstallation,
 } from "@t3tools/plugin-api/installation";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
@@ -235,22 +237,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const { settingsPath, stateDir } = config;
           const service = yield* installer(stateDir);
           const root = path.join(stateDir, "feature-artifacts");
-          return {
-            fs,
-            path,
-            service,
-            root,
-            settingsPath,
-            pstack: { ...pstack, source: source! },
-            update: { ...update, source: updateSource! },
-            other: { ...other, source: otherSource! },
-            optOut: fs.writeFileString(settingsPath, JSON.stringify({ pstackEnabled: false })),
-            // Any settings save drops the retired key.
-            saveSettings: fs.writeFileString(settingsPath, "{}"),
-            /** Every plugin of the started selection. Undefined when none is loaded. */
-            start: FeatureRuntime.InstalledFeatures.pipe(
+          const startWith = (running: typeof config) =>
+            FeatureRuntime.InstalledFeatures.pipe(
               Effect.provide(FeatureRuntime.layerInstalled),
-              Effect.provideService(ServerConfig.ServerConfig, config),
+              Effect.provideService(ServerConfig.ServerConfig, running),
               Effect.provideService(HostProcess.Environment, {}),
               onHost,
               Effect.map(
@@ -263,7 +253,25 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
                     ]),
                   ),
               ),
-            ),
+            );
+          return {
+            fs,
+            path,
+            service,
+            root,
+            settingsPath,
+            pstack: { ...pstack, source: source! },
+            update: { ...update, source: updateSource! },
+            other: { ...other, source: otherSource! },
+            optOut: fs.writeFileString(settingsPath, JSON.stringify({ pstackEnabled: false })),
+            // Any settings save drops the retired key.
+            saveSettings: fs.writeFileString(settingsPath, "{}"),
+            stateDir,
+            /** Every plugin of the started selection. Undefined when none is loaded. */
+            start: startWith(config),
+            /** One backend start of a desktop app that read its selection at launch. */
+            startPinned: (featureActivation: typeof config.featureActivation) =>
+              startWith({ ...config, featureActivation }),
             /** Hides a file until the returned effect puts it back. */
             hide: (file: string) =>
               fs.rename(file, `${file}-hidden`).pipe(Effect.as(fs.rename(`${file}-hidden`, file))),
@@ -341,6 +349,26 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             expect(yield* t.start).toEqual({ "example/companion": true });
           }).pipe(Effect.scoped),
         );
+        it.effect("stays off when a desktop backend restarts with its launch selection", () =>
+          Effect.gen(function* () {
+            const { service, other, pstack, ...t } = yield* setup;
+            yield* service.enable(other.source, other.pin);
+            yield* service.enable(pstack.source, pstack.pin);
+            yield* t.optOut;
+            const launch = onHost(readFeatureLaunchPin(t.stateDir));
+            const pin = yield* launch;
+            expect(yield* t.startPinned(pin)).toEqual(off);
+            expect(yield* t.startPinned(pin)).toEqual(off);
+            // The migration saves the same selection, so Settings asks for no restart.
+            expect(yield* readFeaturePin(t.stateDir)).toEqual(pin);
+
+            // Until the app relaunches, a restarted backend must match its open window.
+            yield* service.enableInstalled("t3/pstack");
+            expect(yield* t.startPinned(pin)).toEqual(off);
+            expect(yield* t.startPinned(yield* launch)).toEqual(on);
+          }).pipe(Effect.scoped),
+        );
+
         it.effect("starts when only the retired key cannot be removed", () =>
           Effect.gen(function* () {
             const { service, other, pstack, ...t } = yield* setup;
@@ -433,6 +461,17 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             JSON.stringify({ pstackEnabled: false, defaultAutoPull: true }),
           );
 
+          // A desktop window can read the defaults before its backend saves the opt-out.
+          const shown = yield* onHost(
+            readFeatureInstallation(config.stateDir, "none", {
+              appPath: appPath!,
+              resourcesPath: resourcesPath!,
+            }),
+          );
+          expect(
+            shown?.selection.plugins.find(({ release }) => release.pluginId === "t3/pstack")
+              ?.enabled,
+          ).toBe(false);
           const upgraded = yield* start(defaultsAtUpgrade);
           expect(upgraded["t3/pstack"] ?? false).toBe(false);
           expect(JSON.parse(yield* fs.readFileString(config.settingsPath))).toEqual({

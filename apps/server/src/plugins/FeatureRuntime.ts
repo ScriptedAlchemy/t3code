@@ -2456,7 +2456,7 @@ const layerInstalledSelection = Layer.effect(
     if (migrated === "unavailable") return undefined;
     const installed = yield* readFeatureInstallation(
       stateDir,
-      migrated ?? featureActivation,
+      featureActivation,
       packagedPluginDefaults,
     ).pipe(
       Effect.catch((error) =>

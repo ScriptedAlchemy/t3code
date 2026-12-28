@@ -1,5 +1,6 @@
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import {
   type DesktopPackagedPluginDefaults,
@@ -1327,6 +1328,72 @@ export const disableFeatureDefault = Effect.fn("FeatureInstallation.disableDefau
   });
 });
 
+const withEntries = (
+  pointer: FeatureInstallPointer,
+  entries: ReadonlyArray<LocalFeatureInstallPointer>,
+): FeatureInstallPointer => {
+  const [first, ...rest] = entries;
+  return pointer.format === 2 && pointer.entries !== undefined
+    ? { ...pointer, entries: [first!, ...rest] }
+    : first!;
+};
+
+// Upstream has no pstack setting. A plugin cannot read host settings, so the host moves the retired
+// opt-out to the plugin selection once. Delete this with `migratePstackOptOut`.
+export const PSTACK_PLUGIN_ID = "t3/pstack";
+/** `previous` is the exact selection that still has to change once it can be read. */
+const PstackOptOut = Schema.fromJsonString(
+  Schema.Struct({ applied: Schema.Boolean, previous: Schema.optionalKey(Schema.Unknown) }),
+);
+const decodePstackOptOut = Schema.decodeUnknownEffect(PstackOptOut);
+const encodePstackOptOut = Schema.encodeEffect(PstackOptOut);
+const decodeSettings = Schema.decodeUnknownEffect(
+  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+export const readPstackSetting = Effect.fn("FeatureInstallation.readPstackSetting")(
+  function* (stateDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const raw = yield* fs.readFileString(path.join(stateDir, "settings.json"));
+    return (yield* decodeSettings(raw)).pstackEnabled;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+const pstackOptOutFile = (root: string) =>
+  Effect.map(Path.Path, (path) => path.join(root, "pstack-opt-out.json"));
+
+export const readPstackOptOut = Effect.fn("FeatureInstallation.readPstackOptOut")(
+  function* (root: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const file = yield* pstackOptOutFile(root);
+    if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) return undefined;
+    return yield* decodePstackOptOut(yield* fs.readFileString(file));
+  },
+  Effect.orElseSucceed((): typeof PstackOptOut.Type => ({ applied: false })),
+);
+
+/** Without a record, removes it. */
+export const savePstackOptOut = Effect.fn("FeatureInstallation.savePstackOptOut")(function* (
+  root: string,
+  optOut?: typeof PstackOptOut.Type,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const filePath = yield* pstackOptOutFile(root);
+  if (!optOut) return yield* fs.remove(filePath, { force: true });
+  const contents = yield* encodePstackOptOut(optOut);
+  yield* writeFileStringAtomically({ filePath, contents, mode: 0o600 });
+});
+
+/** The user turned pstack off, but the saved selection does not say so yet. */
+const isPstackOptOutPending = Effect.fnUntraced(function* (stateDir: string) {
+  const setting = yield* readPstackSetting(stateDir);
+  if (setting !== undefined && setting !== false) return false;
+  const optOut = yield* readPstackOptOut(yield* featureInstallationRoot(stateDir));
+  return optOut ? !optOut.applied : setting === false;
+});
+
 export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function* (
   stateDir: string,
 ) {
@@ -1336,6 +1403,30 @@ export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function*
     decodeFeaturePointer(activation.active, strict),
   );
 });
+
+/**
+ * The selection a desktop app keeps for its window and every backend it starts. It is read before
+ * the first backend can migrate a pstack opt-out, so it already includes that change.
+ */
+export const readFeatureLaunchPin = Effect.fn("FeatureInstallation.readLaunchPin")(
+  function* (stateDir: string) {
+    const pin = yield* readFeaturePin(stateDir);
+    if (pin === "none" || !(yield* isPstackOptOutPending(stateDir))) return pin;
+    const verified = yield* verifyFeatureInstallation(
+      yield* featureInstallationRoot(stateDir),
+      pin,
+    );
+    return withEntries(
+      pin,
+      yield* withFeaturesEnabled(verified, false, (id) => id === PSTACK_PLUGIN_ID),
+    );
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({ problem: "Cannot read feature activation.", cause }),
+  ),
+);
 
 export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(function* (
   stateDir: string,
@@ -1352,6 +1443,8 @@ export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(fun
     if (packaged === undefined) return undefined;
     const verified = yield* verifyFeatureInstallation(packaged.root, packaged.pointer);
     const disabled = yield* readDisabledFeatureDefaults(yield* featureInstallationRoot(stateDir));
+    // A desktop window can read the defaults before the first backend has saved the opt-out.
+    if (yield* isPstackOptOutPending(stateDir)) disabled.add(PSTACK_PLUGIN_ID);
     const entries = yield* withFeaturesEnabled(verified, false, (id) => disabled.has(id)).pipe(
       Effect.mapError(
         (cause) =>
@@ -1361,13 +1454,8 @@ export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(fun
     if (entries.every((entry, index) => entry === verified.entries[index])) {
       return verified.installation;
     }
-    const { pointer: defaults } = verified;
-    return (yield* verifyFeatureInstallation(
-      packaged.root,
-      defaults.format === 2 && defaults.entries !== undefined
-        ? { ...defaults, entries }
-        : entries[0],
-    )).installation;
+    return (yield* verifyFeatureInstallation(packaged.root, withEntries(verified.pointer, entries)))
+      .installation;
   }
   const root = yield* featureInstallationRoot(stateDir);
   return (yield* verifyFeatureInstallation(root, pointer)).installation;
