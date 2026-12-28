@@ -1,0 +1,283 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FeatureCheckoutGitReply } from "@t3tools/plugin-api/feature-project-workers";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { assert, expect, it } from "effect-rstest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+import * as ServerConfig from "../config.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
+
+const snapshot = { version: 1, kind: "snapshot" } as const;
+const fixtureLayer = Layer.mergeAll(
+  VcsProcess.layer,
+  SecureRandom.layerWebCrypto,
+  NodeCrypto.layerDigest,
+).pipe(Layer.provideMerge(NodeServices.layer));
+
+const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const spawnCwd = yield* HostProcess.WorkingDirectory;
+  const vcs = yield* VcsProcess.VcsProcess;
+  const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+  const calls: Array<VcsProcess.VcsProcessInput> = [];
+  const api = yield* Effect.service(CheckoutGit.FeatureCheckoutGit).pipe(
+    Effect.provide(
+      CheckoutGit.layer.pipe(
+        Layer.provide(
+          Layer.succeed(VcsProcess.VcsProcess, {
+            run: (input) => {
+              calls.push(input);
+              return vcs.run(input);
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+  const git = Effect.fn("FeatureCheckoutGitTest.git")(function* (...args: ReadonlyArray<string>) {
+    const result = yield* vcs.run({
+      operation: "test.feature-checkout-git",
+      command: "git",
+      cwd: root,
+      spawnCwd,
+      args: [
+        "-C",
+        root,
+        "-c",
+        "user.name=Git Evidence Test",
+        "-c",
+        "user.email=git@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=.",
+        "-c",
+        "core.fsync=none",
+        ...args,
+      ],
+      env: {
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
+      },
+    });
+    return result.stdout.trim();
+  });
+  const write = (name: string, text: string) => fs.writeFileString(path.join(root, name), text);
+  yield* git("init", "--template=", "-b", "main");
+  return { api, calls, fs, git, path, root, write };
+});
+
+const ready = (value: FeatureCheckoutGitReply) => {
+  assert(value.state === "ready" && value.kind === "snapshot");
+  return value;
+};
+
+it.live(
+  "reads a non-origin default and exact staged, untracked and renamed paths through VcsProcess",
+  () =>
+    Effect.gen(function* () {
+      const { api, calls, git, fs, root, path, write } = yield* fixture();
+      yield* write("the original.txt", "original\n");
+      yield* write("deletion", "delete me\n");
+      yield* git("add", ".");
+      yield* git("commit", "-m", "initial");
+      const base = yield* git("rev-parse", "HEAD");
+      yield* git("remote", "add", "upstream", "https://invalid.example.test/private/repo");
+      yield* git("update-ref", "refs/remotes/upstream/trunk", base);
+      yield* git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk");
+      yield* git("mv", "the original.txt", "the rename.txt");
+      yield* fs.remove(path.join(root, "deletion"));
+      yield* write("new", "untracked\n");
+      const threadId = ThreadId.make("thread:git-evidence");
+      const scope = { verify: Effect.void, association: { threadId } };
+      const reader = api.bind(root, scope);
+      const page = ready(yield* reader.read(snapshot, 32_000));
+      expect(page).toMatchObject({
+        head: { ref: "refs/heads/main", oid: base },
+        defaultRef: { ref: "refs/remotes/upstream/trunk", oid: base, source: "remote-head" },
+        shallow: false,
+        divergence: { ref: "refs/remotes/upstream/trunk", ahead: 0, behind: 0 },
+        association: { threadId },
+        partial: false,
+        refs: [{ ref: "refs/heads/main", oid: base, at: expect.any(Number) }],
+        changes: [
+          { path: "deletion", previousPath: null, index: ".", working: "D" },
+          { path: "the rename.txt", previousPath: "the original.txt", index: "R", working: "." },
+          { path: "new", previousPath: null, index: "?", working: "?" },
+        ],
+      });
+      const driverHead = yield* Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const local = yield* driver.statusDetailsLocal(root, {
+          includeNumstat: false,
+          includeDivergence: false,
+        });
+        return { local, defaultBranch: yield* driver.resolveDefaultBranchName(root, "upstream") };
+      }).pipe(
+        Effect.provide(
+          GitVcsDriver.layer.pipe(
+            Layer.provide(ServerConfig.layerTest(root, { prefix: "checkout-git-driver-" })),
+          ),
+        ),
+      );
+      expect(page.head).toEqual({
+        ref: "refs/heads/" + driverHead.local.branch,
+        oid: driverHead.local.headSha,
+      });
+      expect(page.defaultRef?.ref).toEqual("refs/remotes/upstream/" + driverHead.defaultBranch);
+      expect(JSON.stringify(page)).not.toContain(root);
+      expect(JSON.stringify(page)).not.toContain("invalid.example.test");
+
+      yield* git("commit", "-m", "rename");
+      const tip = yield* git("rev-parse", "HEAD");
+      expect(yield* reader.verify).toBe(false);
+      const after = api.bind(root, scope);
+      const pinned = ready(yield* after.read(snapshot, 32_000));
+      const query = {
+        version: 1,
+        kind: "compare",
+        revision: pinned.revision,
+        path: "the rename.txt",
+        base,
+        tip,
+      } as const;
+      expect(yield* after.read(query, 32_000)).toMatchObject({
+        kind: "compare",
+        mergeBase: base,
+        before: { path: "the original.txt" },
+        after: { path: "the rename.txt" },
+        directBase: null,
+        rename: { from: "the original.txt", to: "the rename.txt", similarity: 100 },
+        partial: false,
+      });
+      expect(yield* after.read({ ...query, path: "the original.txt" }, 32_000)).toMatchObject({
+        before: { path: "the original.txt" },
+        after: null,
+        rename: { from: "the original.txt", to: "the rename.txt" },
+      });
+      expect(calls.filter(({ args }) => args.includes("diff-tree"))).toHaveLength(1);
+      expect(yield* after.read({ ...query, path: "../private" }, 32_000)).toEqual({
+        state: "invalid-input",
+      });
+      expect(yield* after.read({ ...query, base: "a".repeat(base.length) }, 32_000)).toEqual({
+        state: "unavailable",
+      });
+      expect(calls.filter(({ args }) => args.includes("status"))).toHaveLength(2);
+      expect(
+        calls.every(({ env, args }) => env?.GIT_NO_LAZY_FETCH === "1" && !args.includes("fetch")),
+      ).toBe(true);
+    }).pipe(Effect.provide(fixtureLayer)),
+);
+
+it.live("binds pages to their invocation and refuses changed refs, indexes and scope", () =>
+  Effect.gen(function* () {
+    const { api, calls, git, path, root, write } = yield* fixture();
+    const scope = { verify: Effect.void, association: {} };
+    const unborn = ready(yield* api.bind(root, scope).read(snapshot, 32_000));
+    expect(unborn).toMatchObject({
+      head: { ref: "refs/heads/main", oid: null },
+      defaultRef: null,
+      divergence: null,
+    });
+    yield* git("commit", "--allow-empty", "-m", "initial");
+    const oid = yield* git("rev-parse", "HEAD");
+    yield* Effect.forEach(
+      Array.from({ length: 8 }, (_, i) => i),
+      (i) => write(`new-${i}`, "untracked\n"),
+    );
+    const reader = api.bind(root, scope);
+    const first = ready(yield* reader.read(snapshot, 520));
+    assert.isDefined(first.cursor);
+    expect(first.defaultRef).toEqual({ ref: "refs/heads/main", oid, source: "local-branch" });
+    const next = ready(yield* reader.read({ ...snapshot, cursor: first.cursor }, 520));
+    expect(next.revision).toBe(first.revision);
+    expect(calls.filter(({ args }) => args.includes("status"))).toHaveLength(2);
+    const foreign = api.bind(root, scope);
+    expect(yield* foreign.read({ ...snapshot, cursor: first.cursor }, 520)).toEqual({
+      state: "stale",
+    });
+    yield* git("branch", "new-ref");
+    expect(yield* reader.read({ ...snapshot, cursor: first.cursor }, 520)).toEqual({
+      state: "stale",
+    });
+
+    const afterRef = api.bind(root, scope);
+    const paged = ready(yield* afterRef.read(snapshot, 520));
+    assert.isDefined(paged.cursor);
+    yield* git("add", "new-0");
+    expect(yield* afterRef.read({ ...snapshot, cursor: paged.cursor }, 520)).toEqual({
+      state: "stale",
+    });
+    const denied = api.bind(root, { ...scope, verify: Effect.fail({ _tag: "ScopeRevoked" }) });
+    expect(yield* denied.read(snapshot, 520)).toEqual({ state: "stale" });
+    const linked = path.join(root, "linked-checkout");
+    yield* git("worktree", "add", "--detach", linked, oid);
+    const selected = api.bind(linked, {
+      ...scope,
+      association: { worktreeId: "selected-worktree" },
+    });
+    const linkedPage = ready(yield* selected.read(snapshot, 32_000));
+    expect(linkedPage.association).toEqual({ worktreeId: "selected-worktree" });
+    expect(linkedPage.head).toEqual({ ref: null, oid });
+    yield* git("worktree", "remove", linked);
+    yield* git("worktree", "add", "--detach", linked, oid);
+    expect(yield* selected.verify).toBe(false);
+  }).pipe(Effect.provide(fixtureLayer)),
+);
+
+it.live(
+  "reports detached shallow divergence as unknown and returns conflict stages for exactly one path",
+  () =>
+    Effect.gen(function* () {
+      const { api, fs, git, root, path, write } = yield* fixture();
+      yield* write("conflicted", "base\n");
+      yield* git("add", ".");
+      yield* git("commit", "-m", "base");
+      const base = yield* git("rev-parse", "HEAD");
+      yield* git("checkout", "-b", "side");
+      yield* write("conflicted", "side\n");
+      yield* git("commit", "-am", "side");
+      const side = yield* git("rev-parse", "HEAD");
+      yield* git("checkout", "--detach", base);
+      yield* write("conflicted", "detached\n");
+      yield* git("commit", "-am", "detached");
+      const tip = yield* git("rev-parse", "HEAD");
+      yield* git("merge", "--no-edit", side).pipe(Effect.flip);
+      const scope = { verify: Effect.void, association: {} };
+      const reader = api.bind(root, scope);
+      const page = ready(yield* reader.read(snapshot, 32_000));
+      expect(page.head).toEqual({ ref: null, oid: tip });
+      expect(page.changes).toEqual([
+        { path: "conflicted", previousPath: null, index: "U", working: "U" },
+      ]);
+      expect(
+        yield* reader.read(
+          {
+            version: 1,
+            kind: "compare",
+            revision: page.revision,
+            base: side,
+            tip,
+            path: "conflicted",
+          },
+          32_000,
+        ),
+      ).toMatchObject({
+        mergeBase: base,
+        index: [{ stage: 1 }, { stage: 2 }, { stage: 3 }],
+      });
+      yield* fs.writeFileString(path.join(root, ".git", "shallow"), `${tip}\n`);
+      const shallow = ready(yield* api.bind(root, scope).read(snapshot, 32_000));
+      expect(shallow).toMatchObject({ shallow: true, divergence: null });
+    }).pipe(Effect.provide(fixtureLayer)),
+);

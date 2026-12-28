@@ -2,6 +2,8 @@ import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import {
   FeatureCheckoutFilesPage,
   FeatureCheckoutFilesQuery,
+  FeatureCheckoutGitQuery,
+  FeatureCheckoutGitReply,
 } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Deferred from "effect/Deferred";
@@ -15,6 +17,8 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
 
 type Json = typeof PluginOperationJson.Type;
 
@@ -44,12 +48,18 @@ const encodeRequest = Schema.encodeSync(
       id: Schema.Int,
       worktreePath: Schema.NullOr(Schema.String),
       repositoryRoot: Schema.optionalKey(Schema.String),
+      checkoutGit: Schema.optionalKey(Schema.Literal(1)),
       input: PluginOperationJson,
     }),
   ),
 );
 const encodePage = Schema.encodeSync(
-  Schema.fromJsonString(Schema.Struct({ id: Schema.Int, read: FeatureCheckoutFilesPage })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Int,
+      read: Schema.Union([FeatureCheckoutFilesPage, FeatureCheckoutGitReply]),
+    }),
+  ),
 );
 const encodeCancel = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Int, cancel: Schema.Literal(true) })),
@@ -59,7 +69,10 @@ const decodeReply = Schema.decodeUnknownSync(
     Schema.Struct({ id: Schema.Int, value: PluginOperationJson }),
     Schema.Struct({
       id: Schema.Int,
-      read: Schema.Struct({ checkoutFiles: FeatureCheckoutFilesQuery }),
+      read: Schema.Union([
+        Schema.Struct({ checkoutFiles: FeatureCheckoutFilesQuery }),
+        Schema.Struct({ checkoutGit: FeatureCheckoutGitQuery }),
+      ]),
     }),
   ]),
   { onExcessProperty: "error" },
@@ -70,6 +83,7 @@ type Pending = {
   readonly reply: Deferred.Deferred<Json>;
   /** Bound to this request's checkout. Absent when its worker does not read files. */
   readonly readFiles?: (query: FeatureCheckoutFilesQuery) => Effect.Effect<string>;
+  readonly readGit?: (query: FeatureCheckoutGitQuery) => Effect.Effect<string>;
   reads: number;
   reading: boolean;
   readFiber?: Fiber.Fiber<void>;
@@ -125,11 +139,16 @@ export const makeWorkerQueryChannel = ({
           const pending = state.pending;
           if (pending?.id !== received.id) return yield* refuse();
           if ("read" in received) {
-            if (!pending.readFiles || pending.reading || ++pending.reads > MAX_HOST_READS) {
+            if (pending.reading || ++pending.reads > MAX_HOST_READS) {
               return yield* refuse();
             }
+            const read =
+              "checkoutFiles" in received.read
+                ? pending.readFiles?.(received.read.checkoutFiles)
+                : pending.readGit?.(received.read.checkoutGit);
+            if (!read) return yield* refuse();
             pending.reading = true;
-            pending.readFiber = yield* pending.readFiles(received.read.checkoutFiles).pipe(
+            pending.readFiber = yield* read.pipe(
               Effect.map((line) => {
                 pending.reading = false;
                 if (state.pending === pending) Queue.offerUnsafe(lines, line);
@@ -178,6 +197,7 @@ export const makeWorkerQueryChannel = ({
     if (limit === undefined || owner.state._tag === "Closed") {
       return yield* new FeatureResourceError({ code: "unavailable" });
     }
+    const checkoutGit = yield* CheckoutGit.BoundRead;
     const id = ++nextId;
     const line = yield* Effect.try({
       try: () =>
@@ -185,6 +205,7 @@ export const makeWorkerQueryChannel = ({
           id,
           worktreePath,
           ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
+          ...(checkoutGit && { checkoutGit: 1 }),
           input,
         }) + "\n",
       catch: () => new FeatureResourceError({ code: "invalid-input" }),
@@ -198,9 +219,13 @@ export const makeWorkerQueryChannel = ({
     const readFiles = readFilesFor?.(resourceId);
     // A query-v2 worker must be able to receive even the smallest refusal.
     const unavailable = encodePage({ id, read: { state: "unavailable" } }) + "\n";
-    if (readFiles && encoder.encode(unavailable).byteLength > limit) {
+    if ((readFiles || checkoutGit) && encoder.encode(unavailable).byteLength > limit) {
       return yield* new FeatureResourceError({ code: "invalid-input" });
     }
+    const encodeRead = (read: FeatureCheckoutFilesPage | FeatureCheckoutGitReply) => {
+      const page = encodePage({ id, read }) + "\n";
+      return encoder.encode(page).byteLength <= limit ? page : unavailable;
+    };
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Queries are serialized, so a request still pending here was abandoned. Wait only for a
@@ -243,6 +268,12 @@ export const makeWorkerQueryChannel = ({
               reply,
               reads: 0,
               reading: false,
+              ...(checkoutGit && {
+                readGit: (query: FeatureCheckoutGitQuery) =>
+                  checkoutGit
+                    .read(query, Math.max(0, limit - PAGE_OVERHEAD_BYTES))
+                    .pipe(Effect.map(encodeRead)),
+              }),
               ...(readFiles && {
                 readFiles: (query: FeatureCheckoutFilesQuery) =>
                   limit <= PAGE_OVERHEAD_BYTES
@@ -252,12 +283,7 @@ export const makeWorkerQueryChannel = ({
                         repositoryRoot,
                         query,
                         limit - PAGE_OVERHEAD_BYTES,
-                      ).pipe(
-                        Effect.map((read) => {
-                          const page = encodePage({ id, read }) + "\n";
-                          return encoder.encode(page).byteLength <= limit ? page : unavailable;
-                        }),
-                      ),
+                      ).pipe(Effect.map(encodeRead)),
               }),
             };
             if (!Queue.offerUnsafe(current.lines, line)) {
@@ -273,7 +299,7 @@ export const makeWorkerQueryChannel = ({
             if (!pending) return Effect.void;
             // A query-v2 worker can stop its own children before the abandonment deadline.
             // On Windows, killing the worker alone can leave Git running.
-            if (pending.readFiles) {
+            if (pending.readFiles || pending.readGit) {
               Queue.offerUnsafe(
                 current.lines,
                 encodeCancel({ id: pending.id, cancel: true }) + "\n",

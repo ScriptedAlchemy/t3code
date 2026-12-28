@@ -47,6 +47,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import type * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
 import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import {
@@ -175,6 +176,9 @@ const make = Effect.gen(function* () {
   const environmentId = yield* identity.getEnvironmentId;
   const configuredRoot = yield* CacheRoot;
   const checkoutFiles = yield* CheckoutFiles;
+  const checkoutGit = Option.getOrUndefined(
+    yield* Effect.serviceOption(CheckoutGit.FeatureCheckoutGit),
+  );
   const configuration = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const cacheRoot =
     configuredRoot ??
@@ -618,12 +622,28 @@ const make = Effect.gen(function* () {
                         if (!grant.checkout) return yield* unavailable();
                         yield* admitted;
                       }
+                      const gitScope = yield* CheckoutGit.InvocationScope;
+                      const gitRead =
+                        gitScope && bound.queryReadsFiles(resourceId)
+                          ? checkoutGit?.bind(
+                              repositoryRoot ?? worktreePath ?? project.workspaceRoot,
+                              {
+                                association: gitScope.association,
+                                verify: Effect.all(
+                                  [admitted, gitScope.verify, grant?.verify ?? Effect.void],
+                                  { discard: true },
+                                ),
+                              },
+                            )
+                          : undefined;
                       const result = yield* channel(
                         resourceId,
                         worktreePath,
                         value,
                         repositoryRoot,
-                      );
+                      ).pipe(Effect.provideService(CheckoutGit.BoundRead, gitRead));
+                      if (gitRead && !(yield* gitRead.verify))
+                        return yield* new FeatureResourceError({ code: "stale" });
                       if (grant) yield* grant.verify.pipe(Effect.mapError(unavailable));
                       yield* admitted;
                       return result;

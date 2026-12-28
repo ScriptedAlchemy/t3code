@@ -18,6 +18,8 @@ import type {
 import type { FeatureServices, FeatureServiceInvocation } from "./featureServices.ts";
 import type { FeatureState } from "./featureState.ts";
 
+export { FeatureCheckoutGitQuery, FeatureCheckoutGitReply } from "./featureCheckoutGit.ts";
+
 export const FeatureProjectWorkerResource = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
   kind: Schema.Literals(["data", "node-worker", "native-worker"]),
