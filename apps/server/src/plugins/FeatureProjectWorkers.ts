@@ -685,7 +685,10 @@ const make = Effect.gen(function* () {
                           ? repositories.checkoutExclusions(
                               project.projectId,
                               checkoutPath,
-                              sourceRoot ?? repositoryRoot ?? project.workspaceRoot,
+                              sourceRoot ??
+                                repositoryRoot ??
+                                grant?.sourceRoot ??
+                                project.workspaceRoot,
                             )
                           : undefined;
                       const gitScope = yield* CheckoutGit.InvocationScope;

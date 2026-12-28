@@ -97,6 +97,8 @@ export type WorkspaceAccess = (
   {
     readonly verify: Effect.Effect<void, FeatureProjectRepositoryError>;
     readonly checkout: { readonly gitDirectory: string; readonly root: string } | undefined;
+    /** The added repository this task checkout was made from. Absent for the project's own. */
+    readonly sourceRoot?: string;
   },
   FeatureProjectRepositoryError
 >;
@@ -1652,7 +1654,7 @@ const make = Effect.gen(function* () {
       access,
       result,
     );
-    return { key, result, visible, proofs: access.proofs };
+    return { key, result, visible, contexts, proofs: access.proofs };
   });
 
   const workspaceAccess = Effect.fn("FeatureProjectRepositories.workspaceAccess")(function* (
@@ -1666,7 +1668,12 @@ const make = Effect.gen(function* () {
       return yield* new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
     if (!before.result.has(worktreePath)) return yield* unavailable();
     const checkout = item?.enclosing;
+    const context = before.contexts[0]?.context;
+    const added = context?.task?.repositories.find(
+      (entry) => path.resolve(entry.worktreePath) === context.cwd,
+    );
     return {
+      ...(added && { sourceRoot: added.repositoryPath }),
       verify: observeWorkspaces(projectId, paths, [], before.proofs).pipe(
         Effect.flatMap((after) =>
           after.key === before.key ? Effect.void : Effect.fail(unavailable()),
