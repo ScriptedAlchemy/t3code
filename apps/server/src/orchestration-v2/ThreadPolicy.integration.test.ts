@@ -52,6 +52,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const builtin = { type: "builtin", localId: "chat", contractVersion: "1" } as const;
@@ -121,16 +122,17 @@ const layerRuntime = (
   name: string,
   settings?: ProviderReplayHarness.ProviderReplayLayerOptions["settings"],
   providers = ProviderAdapterRegistry.layerFromAdapters([adapter]),
+  database: typeof SqlitePersistence.layerMemory = SqlitePersistence.layerMemory,
 ) =>
   ProviderReplayHarness.layerWithRegistry({ name }, providers, {
-    databaseLayer: SqlitePersistence.layerMemory,
+    databaseLayer: database,
     runEffectWorker: false,
     ...(settings && { settings }),
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         ThreadPolicyRegistry.layer,
-        SqlitePersistence.layerMemory,
+        database,
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
         }),
@@ -1172,4 +1174,97 @@ it.effect.each(["reactivate", "thread.stop", "thread.delete"] as const)(
         Effect.scoped,
       );
     }),
+);
+
+it.effect.each([
+  { plugin: "late", stop: false },
+  { plugin: "unavailable", stop: false },
+  { plugin: "late", stop: true },
+] as const)(
+  "a crash keeps an unread steer in the held queue with its plugin $plugin (stopped: $stop)",
+  ({ plugin, stop }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const database = SqlitePersistence.layerFromPath(
+        `${yield* fs.makeTempDirectoryScoped()}/state.sqlite`,
+      ).pipe(Layer.provide(NodeServices.layer), Layer.orDie);
+      const starts: string[] = [];
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ message }) => Effect.sync(() => void starts.push(message.messageId)),
+        onSteer: () => Effect.void,
+        leavesSteersUnread: true,
+      });
+      const command = create("policy-unread-steer", selection);
+      const { threadId } = command;
+      const steer = MessageId.make("steer:message");
+      /** Each call is a server of its own on the same database. */
+      const server = <A, E, R>(use: Effect.Effect<A, E, R>) =>
+        use.pipe(
+          Effect.provide(layerRuntime("policy-unread-steer", undefined, provider.layer, database)),
+          Effect.scoped,
+        );
+      yield* server(
+        Effect.gen(function* () {
+          const api = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* activate();
+          yield* createProject(projectId);
+          yield* api.dispatch(command);
+          yield* api.dispatch(send(threadId, "first", { type: "start_immediately" }));
+          yield* worker.drain();
+          const run = (yield* api.getThreadProjection(threadId)).runs[0]!;
+          yield* awaitProviderTurn(threadId, run.id);
+          yield* api.dispatch({
+            ...send(threadId, "steer", { type: "start_immediately" }),
+            dispatchMode: { type: "steer_active", targetRunId: run.id },
+          });
+          if (stop)
+            yield* api.dispatch({
+              type: "thread.stop",
+              threadId,
+              commandId: CommandId.make("stop-before-crash"),
+            });
+        }),
+      );
+      yield* server(
+        Effect.gen(function* () {
+          const api = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+          yield* Scope.close(yield* activate(), Exit.void);
+          const steers = api
+            .getThreadProjection(threadId)
+            .pipe(
+              Effect.map(({ runs }) =>
+                runs
+                  .filter((run) => run.userMessageId === steer && run.ordinal > 1)
+                  .map((run) => [run.status, run.queueHeld === true]),
+              ),
+            );
+          const resume = (id: string) =>
+            api.dispatch({ type: "queue.resume", threadId, commandId: CommandId.make(id) });
+          const held = stop ? [] : [["queued", true]];
+          yield* recovery.recover;
+          yield* api.recoverDelegatedTasks;
+          yield* worker.drain();
+          assert.deepEqual(yield* steers, held);
+          if (plugin === "unavailable") {
+            assert.equal(yield* refusalOf(resume("resume-unavailable")), "unavailable");
+            assert.deepEqual(yield* steers, held);
+          }
+          if (plugin === "late") yield* activate();
+          // Neither the plugin's return nor another recovery pass sends it or queues it again.
+          yield* api.recoverDelegatedTasks;
+          yield* worker.drain();
+          assert.deepEqual(yield* steers, held);
+          assert.deepEqual(starts, ["first:message"]);
+          if (plugin === "unavailable" || stop) return;
+          yield* resume("resume");
+          yield* worker.drain();
+          assert.isTrue((yield* resume("resume")).replayed);
+          yield* worker.drain();
+          assert.deepEqual(starts, ["first:message", steer]);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
