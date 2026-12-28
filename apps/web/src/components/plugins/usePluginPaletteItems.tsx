@@ -196,6 +196,7 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   const [batch, setBatch] = useState<{
     owner: PaletteOwner;
     hits: ReadonlyMap<string, readonly PluginSearchResult[]>;
+    emptyMessages: ReadonlyMap<string, string>;
   }>();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancels search and in-flight operations when the authenticated owner changes.
   useEffect(() => {
@@ -210,6 +211,9 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
       ownerIsCurrent(owner, router.latestLocation.href),
     );
     const hits = new Map<string, readonly PluginSearchResult[]>();
+    const emptyMessages = new Map<string, string>();
+    const publish = () =>
+      setBatch({ owner, hits: new Map(hits), emptyMessages: new Map(emptyMessages) });
     for (const source of owner.searchSources) {
       const identity = {
         pluginId: source.pluginId,
@@ -249,7 +253,7 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
         (page) => {
           if (!isCurrent()) return;
           hits.set(source.id, [...(hits.get(source.id) ?? []), ...page]);
-          setBatch({ owner, hits: new Map(hits) });
+          publish();
         },
         async (operation, value, signal) => {
           const scope = operation.scope === "project" ? projectScope : threadScope;
@@ -260,7 +264,13 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
           const result = await client.invoke(identity, operation, value, { scope, signal });
           return isCurrent() ? result : { ok: false, code: "cancelled", retryable: false };
         },
-      ).catch(() => undefined);
+      )
+        .then((emptyMessage) => {
+          if (!emptyMessage || !isCurrent()) return;
+          emptyMessages.set(source.id, emptyMessage);
+          publish();
+        })
+        .catch(() => undefined);
     }
     return () => {
       controller.abort();
@@ -311,7 +321,7 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   }
 
   if (!owner) {
-    return { pageItems: [], searchItems: [] };
+    return { pageItems: [], searchItems: [], emptyMessages: [] };
   }
   const visible = (entry: Pick<RegisteredPluginPage, "pluginId" | "releaseId">) =>
     generation(owner.config, owner.environmentId, entry) !== null;
@@ -357,5 +367,9 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
             ];
           }),
         );
-  return { pageItems, searchItems };
+  const emptyMessages =
+    batch?.owner !== owner
+      ? []
+      : searchSources.flatMap((source) => batch.emptyMessages.get(source.id) ?? []);
+  return { pageItems, searchItems, emptyMessages };
 }
