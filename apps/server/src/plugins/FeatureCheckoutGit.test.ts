@@ -29,6 +29,7 @@ const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* () {
   const spawnCwd = yield* HostProcess.WorkingDirectory;
   const vcs = yield* VcsProcess.VcsProcess;
   const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+  const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const calls: Array<VcsProcess.VcsProcessInput> = [];
   const api = yield* Effect.service(CheckoutGit.FeatureCheckoutGit).pipe(
     Effect.provide(
@@ -37,7 +38,16 @@ const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* () {
           Layer.succeed(VcsProcess.VcsProcess, {
             run: (input) => {
               calls.push(input);
-              return vcs.run(input);
+              return vcs.run({
+                ...input,
+                env: {
+                  HOME: home,
+                  XDG_CONFIG_HOME: path.join(home, ".config"),
+                  GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
+                  GIT_CONFIG_NOSYSTEM: "1",
+                  ...input.env,
+                },
+              });
             },
           }),
         ),
@@ -74,7 +84,7 @@ const fixture = Effect.fn("FeatureCheckoutGitTest.fixture")(function* () {
   });
   const write = (name: string, text: string) => fs.writeFileString(path.join(root, name), text);
   yield* git("init", "--template=", "-b", "main");
-  return { api, calls, fs, git, path, root, write };
+  return { api, calls, fs, git, home, path, root, write };
 });
 
 const ready = (value: FeatureCheckoutGitReply) => {
@@ -280,4 +290,35 @@ it.live(
       const shallow = ready(yield* api.bind(root, scope).read(snapshot, 32_000));
       expect(shallow).toMatchObject({ shallow: true, divergence: null });
     }).pipe(Effect.provide(fixtureLayer)),
+);
+
+it.live("honors global excludes and flags only changed files that need a global filter", () =>
+  Effect.gen(function* () {
+    const { api, fs, git, home, path, root, write } = yield* fixture();
+    const marker = path.join(home, "filter-ran");
+    yield* fs.writeFileString(path.join(home, "ignore"), "*.log\n");
+    yield* fs.writeFileString(
+      path.join(home, ".gitconfig"),
+      `[core]\n\texcludesFile = ~/ignore\n[filter "pointer"]\n\tclean = "touch '${marker}'; echo pointer"\n`,
+    );
+    yield* write(".gitattributes", "*.dat filter=pointer\n");
+    yield* write("asset.dat", "pointer\n");
+    yield* write("plain.txt", "before\n");
+    yield* git("add", ".");
+    yield* git("commit", "-m", "initial");
+    yield* write("plain.txt", "after the edit\n");
+    yield* write("debug.log", "globally ignored\n");
+    yield* write("new", "untracked\n");
+    const scope = { verify: Effect.void, association: {} };
+    const plain = { path: "plain.txt", previousPath: null, index: ".", working: "M" };
+    const added = { path: "new", previousPath: null, index: "?", working: "?" };
+    expect(ready(yield* api.bind(root, scope).read(snapshot, 32_000))).toMatchObject({
+      changes: [plain, added],
+      partial: false,
+    });
+
+    yield* write("asset.dat", "content\n");
+    expect(ready(yield* api.bind(root, scope).read(snapshot, 32_000)).partial).toBe(true);
+    expect(yield* fs.exists(marker)).toBe(false);
+  }).pipe(Effect.provide(fixtureLayer)),
 );
