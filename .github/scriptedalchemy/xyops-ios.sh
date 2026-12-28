@@ -38,7 +38,8 @@ clients="$XYOPS_CACHE/native-clients-$xcode_build"
 mkdir -p "$clients" "$retained" "$HOME/.cache/t3code/native-clients/artifacts"
 ln -s "$clients" "$HOME/.cache/t3code/native-clients/artifacts/ios"
 find "$XYOPS_CACHE"/native-clients-* "$retained" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
-node scripts/mobile-native-client.ts ensure ios --app expo --prepare
+client_log="$RUNNER_TEMP/native-federation-client.log"
+node scripts/mobile-native-client.ts ensure ios --app expo --prepare > "$client_log" 2>&1 || { tail -n 80 "$client_log"; exit 1; }
 
 # The Mac runs one of these at a time, so any simulator with this name was left by an aborted job.
 xcrun simctl list devices | sed -nE 's/^ *T3 federation [^(]*\(([0-9A-Fa-f-]{36})\).*/\1/p' |
@@ -56,14 +57,24 @@ if (!/^[0-9a-f-]{36}$/i.test(udid)) throw new Error("simctl did not return an ow
 console.log(udid);
 JS
 )
+# What else uses the Mac while the simulator runs. A slow simulator misses the test runner's 10-second reads.
+load_log="$RUNNER_TEMP/mac-load.log"
+while kill -0 $$ 2>/dev/null; do
+  date; uptime; sysctl -n vm.swapusage
+  top -l 2 -s 1 -n 12 -o cpu -stats pid,user,cpu,state,command | tail -n 13
+  sleep 20
+done > "$load_log" 2>&1 &
+load_pid=$!
 finish() {
   local code=$? kept="$retained/$GITHUB_RUN_ID"
+  kill "$load_pid" 2>/dev/null || true
   xcrun simctl shutdown "$device" || true
   xcrun simctl delete "$device" || true
   mkdir -p "$kept"
-  cp -R "$evidence" "$HOME/.cache/t3code/native-clients/logs" "$kept" 2>/dev/null || true
+  cp -R "$evidence" "$HOME/.cache/t3code/native-clients/logs" "$client_log" "$load_log" "$kept" 2>/dev/null || true
   echo "Evidence kept for 14 days in $kept"
   if [[ $code != 0 ]]; then
+    tail -n 160 "$load_log"
     find "$evidence" \( -name metro.log -o -name server.log -o -name 'remote-*.log' \) -exec tail -n 40 {} + || true
   fi
   exit "$code"
