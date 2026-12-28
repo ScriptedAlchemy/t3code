@@ -8,7 +8,7 @@ import * as Predicate from "effect/Predicate";
 import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
 import soundWire from "../src/provider/testFixtures/codexSoundWire.json" with { type: "json" };
-import { projectionFor } from "../testkit/fixtures/shared.ts";
+import { projectionFor, SUBAGENT_V2_NESTED_APPROVAL_PROMPT } from "../testkit/fixtures/shared.ts";
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import {
   findReplayFixture,
@@ -204,6 +204,141 @@ describe("Codex replay fixtures", () => {
       const projection = [...result.projections.values()][0];
       assert.equal(projection?.providerTurns[0]?.promptDropped, received ? undefined : true);
     }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
+  );
+
+  it.effect.each([
+    { order: ["writer", "relay", "root"], withdraws: true },
+    { order: ["root", "relay", "writer"], withdraws: true },
+    { order: ["root", "relay", "writer"], withdraws: false },
+  ] as const)(
+    "Stop cancels each subagent approval once the turn that asked ends ($order, withdraws: $withdraws)",
+    ({ order, withdraws }) =>
+      Effect.gen(function* () {
+        const fixture = findReplayFixture("subagent_v2_nested_approval")!;
+        const result = yield* runReplayFixture({
+          fixtureName: fixture.name,
+          buildInput: () => ({
+            steps: [
+              { type: "message", text: SUBAGENT_V2_NESTED_APPROVAL_PROMPT },
+              { type: "interrupt", targetRunIndex: 1, waitForTurnItemType: "approval_request" },
+            ],
+          }),
+          driver: {
+            ...fixture.providers.find((provider) => provider.driver === "codex")!,
+            assertOutput: () => {},
+          },
+          harness: CodexOrchestratorReplayHarness,
+          materializeWorkspace: (transcript, workspace) =>
+            Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+          // The recording answers its one approval, so the direct child's approval and the
+          // frames after Stop are written by hand.
+          transformTranscript: (transcript) => {
+            const asked = transcript.entries.findIndex(
+              (entry) =>
+                entry.type === "emit_inbound" &&
+                entry.label === "item/commandExecution/requestApproval",
+            );
+            const recorded = transcript.entries.slice(0, asked + 1);
+            const [root, relay, writer] = recorded.flatMap((entry) => {
+              if (entry.type !== "emit_inbound" || entry.label !== "turn/started") return [];
+              const { params } = entry.frame as {
+                params: { threadId: string; turn: { id: string } };
+              };
+              return [{ threadId: params.threadId, turnId: params.turn.id }];
+            });
+            const turns = { root: root!, relay: relay!, writer: writer! };
+            const inbound = (label: string, frame: unknown) =>
+              ({ type: "emit_inbound", label, frame }) as const;
+            return {
+              ...transcript,
+              entries: [
+                ...recorded.slice(0, asked),
+                inbound("item/commandExecution/requestApproval", {
+                  method: "item/commandExecution/requestApproval",
+                  id: 1,
+                  params: {
+                    ...turns.relay,
+                    itemId: "relay-command",
+                    startedAtMs: 1790374269295,
+                    command: "pwd",
+                  },
+                }),
+                ...recorded.slice(asked),
+                ...[turns.root, turns.relay, turns.writer].flatMap((params, index) => [
+                  {
+                    type: "expect_outbound" as const,
+                    label: "turn/interrupt",
+                    frame: { id: 7 + index, method: "turn/interrupt", params },
+                  },
+                  inbound("turn/interrupt", { id: 7 + index, result: {} }),
+                ]),
+                ...order.flatMap((name) => {
+                  const { threadId, turnId } = turns[name];
+                  return [
+                    ...(name !== "root" && withdraws
+                      ? [
+                          inbound("serverRequest/resolved", {
+                            method: "serverRequest/resolved",
+                            params: { threadId, requestId: name === "writer" ? 0 : 1 },
+                          }),
+                        ]
+                      : []),
+                    inbound("turn/completed", {
+                      method: "turn/completed",
+                      params: {
+                        threadId,
+                        turn: {
+                          id: turnId,
+                          items: [],
+                          itemsView: "notLoaded",
+                          status: "interrupted",
+                          error: null,
+                          startedAt: 1790374265,
+                          completedAt: 1790374270,
+                          durationMs: 5000,
+                        },
+                      },
+                    }),
+                  ];
+                }),
+              ],
+            };
+          },
+        });
+        const projection = projectionFor(result, fixture.name);
+        assert.equal(projection.runs[0]?.status, "interrupted");
+        assert.lengthOf(projection.runtimeRequests, 2);
+        for (const request of projection.runtimeRequests) {
+          assert.equal(request.status, "cancelled");
+          assert.isUndefined(request.decision);
+          assert.equal(
+            projection.nodes.find((node) => node.id === request.nodeId)?.status,
+            "cancelled",
+          );
+          assert.equal(
+            projection.turnItems.find(
+              (item) => item.type === "approval_request" && item.requestId === request.id,
+            )?.status,
+            "cancelled",
+          );
+          // Only the asking turn's end settles it, whichever other turns end first.
+          const settled = result.domainEvents.findIndex(
+            (event) =>
+              event.type === "runtime-request.updated" &&
+              event.payload.id === request.id &&
+              event.payload.status === "cancelled",
+          );
+          const endedBefore = result.domainEvents
+            .slice(0, settled)
+            .flatMap((event) =>
+              event.type === "provider-turn.updated" && event.payload.status === "interrupted"
+                ? [event.payload.id]
+                : [],
+            );
+          const asker = request.nativeRequestRef?.nativeId === "relay-command" ? "relay" : "writer";
+          assert.equal(new Set(endedBefore).size, order.indexOf(asker));
+        }
+      }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
 });
 

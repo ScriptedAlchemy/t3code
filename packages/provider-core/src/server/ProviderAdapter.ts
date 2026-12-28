@@ -284,6 +284,10 @@ export const ProviderAdapterEvent = Schema.Union([
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
     runtimeRequest: OrchestrationV2RuntimeRequest,
+    /** A cancellation's own records, stored with it unless the user has already answered. */
+    cancelled: Schema.optional(
+      Schema.Struct({ node: OrchestrationV2ExecutionNode, turnItem: OrchestrationV2TurnItem }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("plan.updated"),
