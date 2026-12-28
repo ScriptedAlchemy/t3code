@@ -4495,6 +4495,8 @@
   "868c5460ca1ae356": "Impossible de copier l’ID du fil",
   "134dda79db45a126": "Copier l’ID",
   "faa445c38ffaeb3f": "Ignorer l’avis de commentaires",
+  "4080f1070c1b0802": "Mode plan. Cliquez pour revenir au mode build normal",
+  "3d6384ebc6edbc03": "Mode par défaut. Cliquez pour passer en mode plan",
   "aca49af80df5d1da": ["Autorisations : ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Autorisations : ", ["mode"]],
   "77a5a402f217da4b": "Autorisations",

@@ -4978,6 +4978,8 @@
   "868c5460ca1ae356": "Nie udało się skopiować identyfikatora wątku",
   "134dda79db45a126": "Skopiuj identyfikator",
   "faa445c38ffaeb3f": "Zamknij informację o opinii",
+  "4080f1070c1b0802": "Tryb planowania. Kliknij, aby wrócić do zwykłego trybu budowania",
+  "3d6384ebc6edbc03": "Tryb domyślny. Kliknij, aby przejść do trybu planowania",
   "aca49af80df5d1da": ["Uprawnienia: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Uprawnienia: ", ["mode"]],
   "77a5a402f217da4b": "Uprawnienia",

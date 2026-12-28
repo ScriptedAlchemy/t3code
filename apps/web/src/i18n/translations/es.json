@@ -4464,6 +4464,8 @@
   "868c5460ca1ae356": "No se pudo copiar el ID del hilo",
   "134dda79db45a126": "Copiar ID",
   "faa445c38ffaeb3f": "Descartar aviso de comentarios",
+  "4080f1070c1b0802": "Modo de planificación. Haz clic para volver al modo build normal",
+  "3d6384ebc6edbc03": "Modo predeterminado. Haz clic para entrar en el modo de planificación",
   "aca49af80df5d1da": ["Permisos: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Permisos: ", ["mode"]],
   "77a5a402f217da4b": "Permisos",
