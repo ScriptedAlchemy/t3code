@@ -1424,11 +1424,20 @@ describe("Regressions: Steering & Stop Safety", () => {
       // A user composer steer in the same window queues cleanly instead of failing.
       Story.when(Thread.send(t1, "follow up after stop", { deliveryIntent: "steer" })),
       Story.runs(t1, ["running", "queued"]),
+      // So does an agent's automatic send.
+      Story.when(
+        Thread.send(t1, "agent auto send", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          deliveryIntent: "auto",
+        }),
+      ),
+      Story.runs(t1, ["running", "queued", "queued"]),
 
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(t1)),
       Story.turnStarts(t1, "follow up after stop"),
-      Story.runs(t1, ["interrupted", "running"]),
+      Story.runs(t1, ["interrupted", "running", "queued"]),
     );
   });
 

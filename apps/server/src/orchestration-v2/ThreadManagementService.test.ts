@@ -1321,10 +1321,12 @@ it.effect.each([
     openItem: true,
     stopped: false,
   },
+  { label: "stops a running grandchild under a finished child", grandchild: true, stopped: false },
 ] satisfies ReadonlyArray<{
   label: string;
   older?: Partial<OrchestrationV2Run>;
   openItem?: boolean;
+  grandchild?: boolean;
   stopped: boolean;
 }>)("stopDelegatedTasks $label without reading its finished runs", (scenario) =>
   Effect.gen(function* () {
@@ -1342,39 +1344,43 @@ it.effect.each([
       ...("older" in scenario ? scenario.older : {}),
     });
     const newest = makeRun(child.id, RunId.make("newest"), now, { ordinal: 3 });
+    const grandchild = makeThread(ThreadId.make("thread:stop-grandchild"), now);
+    const finishedTask = (id: string, owner: OrchestrationV2Run, childThreadId: ThreadId) =>
+      ({
+        id: EventId.make(id),
+        type: "subagent.updated",
+        threadId: owner.threadId,
+        runId: owner.id,
+        occurredAt: now,
+        payload: {
+          id: NodeId.make(id),
+          threadId: owner.threadId,
+          runId: owner.id,
+          parentNodeId: NodeId.make("parent-node"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId: codexInstanceId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: null,
+          prompt: "Do child work",
+          title: null,
+          model: null,
+          status: "completed",
+          result: "Done",
+          completionDelivery: { state: "acknowledged", observedByRunId: null },
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      }) as const;
     yield* sink.write({
       events: [
         threadCreatedEvent("parent", parent),
         threadCreatedEvent("child", child),
         runEvent("parent-run", "run.created", parentRun),
-        {
-          id: EventId.make("task"),
-          type: "subagent.updated",
-          threadId: parent.id,
-          runId: parentRun.id,
-          occurredAt: now,
-          payload: {
-            id: NodeId.make("task"),
-            threadId: parent.id,
-            runId: parentRun.id,
-            parentNodeId: NodeId.make("parent-node"),
-            origin: "app_owned",
-            createdBy: "agent",
-            driver,
-            providerInstanceId: codexInstanceId,
-            providerThreadId: null,
-            childThreadId: child.id,
-            nativeTaskRef: null,
-            prompt: "Do child work",
-            title: null,
-            model: null,
-            status: "completed",
-            result: "Done",
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-          },
-        },
+        finishedTask("task", parentRun, child.id),
         runEvent("older", "run.created", older),
         runEvent("newest", "run.created", newest),
         ...("openItem" in scenario
@@ -1386,6 +1392,20 @@ it.effect.each([
                   status: "running",
                 }),
               ),
+            ]
+          : []),
+        ...("grandchild" in scenario
+          ? [
+              threadCreatedEvent("grandchild", grandchild),
+              runEvent(
+                "grandchild-run",
+                "run.created",
+                makeRun(grandchild.id, RunId.make("grandchild-run"), now, {
+                  status: "running",
+                  completedAt: null,
+                }),
+              ),
+              finishedTask("grandchild-task", newest, grandchild.id),
             ]
           : []),
       ],
@@ -1400,8 +1420,12 @@ it.effect.each([
       threadId: parent.id,
       commandId: CommandId.make("stop-parent"),
     });
-    const receipt = yield* receipts.getByCommandId(CommandId.make(`stop-parent:stop:${child.id}`));
-    expect(Option.isSome(receipt)).toBe(scenario.stopped);
+    const wasStopped = (threadId: ThreadId) =>
+      receipts
+        .getByCommandId(CommandId.make(`stop-parent:stop:${threadId}`))
+        .pipe(Effect.map(Option.isSome));
+    expect(yield* wasStopped(child.id)).toBe(scenario.stopped);
+    expect(yield* wasStopped(grandchild.id)).toBe("grandchild" in scenario);
   }).pipe(Effect.provide(makeLayer())),
 );
 
