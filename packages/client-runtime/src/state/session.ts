@@ -28,6 +28,7 @@ import {
 import type { RpcSession } from "../rpc/session.ts";
 import {
   EnvironmentSessions,
+  hostRefusalChanges,
   initialConfigChanges,
   loadEnvironmentSessionState,
   preparedConnectionChanges,
@@ -151,6 +152,10 @@ function makeEnvironmentSessionAtoms<R, E>(
     ),
   );
 
+  const hostRefusalAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(hostRefusalChanges(environmentId), { initialValue: Option.none() }),
+  );
+
   const sessionStateAtom = Atom.family((environmentId: EnvironmentId) => {
     let consecutiveFailures = 0;
     let backoffConnection: RpcSession | null = null;
@@ -162,28 +167,35 @@ function makeEnvironmentSessionAtoms<R, E>(
         const connection = AsyncResult.getOrElse(get(transportSessionAtom(environmentId)), () =>
           Option.none(),
         );
-        if (prepared === null || Option.isNone(connection)) {
-          return Effect.never;
-        }
-        if (connection.value !== backoffConnection) {
-          backoffConnection = connection.value;
-          consecutiveFailures = 0;
-        }
-        return loadEnvironmentSessionState(prepared).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              consecutiveFailures = 0;
-            }),
-          ),
-          Effect.tapError(() => {
-            const delayMs = sessionStateRetryDelayMs(consecutiveFailures);
-            consecutiveFailures += 1;
-            return Effect.sleep(delayMs).pipe(
-              Effect.andThen(Effect.sync(() => get.refreshSelf())),
-              Effect.forkScoped,
-            );
-          }),
+        const refusal = AsyncResult.getOrElse(get(hostRefusalAtom(environmentId)), () =>
+          Option.none(),
         );
+        return Effect.gen(function* () {
+          if (prepared === null || Option.isNone(connection)) {
+            // Waiting keeps the last grant through a dropped connection. A refusal ends it, and
+            // waiting on the retry that follows keeps the refusal until a new session answers.
+            return yield* Option.isSome(refusal) ? Effect.fail(refusal.value) : Effect.never;
+          }
+          if (connection.value !== backoffConnection) {
+            backoffConnection = connection.value;
+            consecutiveFailures = 0;
+          }
+          return yield* loadEnvironmentSessionState(prepared).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                consecutiveFailures = 0;
+              }),
+            ),
+            Effect.tapError(() => {
+              const delayMs = sessionStateRetryDelayMs(consecutiveFailures);
+              consecutiveFailures += 1;
+              return Effect.sleep(delayMs).pipe(
+                Effect.andThen(Effect.sync(() => get.refreshSelf())),
+                Effect.forkScoped,
+              );
+            }),
+          );
+        });
       })
       .pipe(
         Atom.swr({ staleTime: 30_000, revalidateOnMount: true }),
