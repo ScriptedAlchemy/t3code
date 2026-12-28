@@ -441,6 +441,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     recorded,
     records,
     apply,
+    committed,
   };
 });
 
@@ -586,6 +587,12 @@ it.live("names the repositories a rewind could not restore when a baseline is lo
         requestId,
         repositories: ["web"],
       });
+      assert.deepEqual(
+        thread.committed.flatMap((event) =>
+          event.type === "thread.metadata-updated" ? [event.payload.updatedAt] : [],
+        ),
+        [thread.committed[0]!.occurredAt],
+      );
     }),
   ),
 );

@@ -631,6 +631,7 @@ export const layer: Layer.Layer<
                       (repository) => repository.label ?? path.basename(repository.cwd),
                     ),
                   },
+                  updatedAt: now,
                 },
               }),
             );
