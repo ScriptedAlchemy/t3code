@@ -522,6 +522,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     const after = peekabooState(next);
     if (
       changed.has(PEEKABOO_PLUGIN_ID) ||
+      // The old host runs until the restart and may have saved access again since the disable.
+      before === "disabled" ||
       after === "disabled" ||
       (before === "ready" && after === "unavailable")
     )

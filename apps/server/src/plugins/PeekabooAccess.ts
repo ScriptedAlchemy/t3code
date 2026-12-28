@@ -248,11 +248,23 @@ const make = Effect.gen(function* () {
     return yield* grantFullAccess(expected, host, retire);
   });
 
+  // The command line forgets access by removing the file. Saving a level must not restore it.
+  const isForgotten = fs.exists(file).pipe(
+    Effect.map((exists) => !exists),
+    Effect.orElseSucceed(() => true),
+  );
   const saveRestriction = Effect.fn("PeekabooAccess.saveRestriction")(function* (
     expected: number,
     next: { grant: PeekabooGrant; host: ExecutionHost } | undefined,
   ) {
     if (expected !== revision) return yield* changed();
+    const forgotten = next !== undefined && (yield* isForgotten);
+    if (expected !== revision) return yield* changed();
+    if (forgotten) {
+      next = undefined;
+      grant = undefined;
+      pending = "revoke";
+    }
     // If the directory cannot accept a new file, still try to remove or replace the old grant.
     yield* fs
       .writeFileString(pendingFile, next ? "observe" : "revoke", { mode: 0o600 })
@@ -272,6 +284,7 @@ const make = Effect.gen(function* () {
     );
     if (expected !== revision) return yield* changed();
     pending = undefined;
+    if (forgotten) return yield* failure("Peekaboo access is off.");
   }, serial.withPermit);
 
   const restrict = Effect.fn("PeekabooAccess.restrict")(function* (
@@ -287,10 +300,20 @@ const make = Effect.gen(function* () {
     yield* saveRestriction(expected, next);
   }, Effect.uninterruptible);
 
+  const revoke = Effect.fn("PeekabooAccess.revoke")(function* (retire: Effect.Effect<void>) {
+    yield* restrict(undefined, retire);
+  });
+  const revokeIfForgotten = Effect.fn("PeekabooAccess.revokeIfForgotten")(function* (
+    retire: Effect.Effect<void>,
+  ) {
+    if (grant && (yield* isForgotten)) yield* revoke(retire);
+  });
+
   const setLevel = Effect.fn("PeekabooAccess.setLevel")(function* (
     input: LevelChange,
     retire: Effect.Effect<void>,
   ) {
+    if (input.level === "full") yield* revokeIfForgotten(retire);
     const expected = revision;
     const host = yield* requireHost;
     if (input.level === "full") return yield* grantFullAccess(expected, host, retire, input);
@@ -308,9 +331,6 @@ const make = Effect.gen(function* () {
     yield* restrict({ grant: next, host, expected }, retire);
     return next;
   });
-  const revoke = Effect.fn("PeekabooAccess.revoke")(function* (retire: Effect.Effect<void>) {
-    yield* restrict(undefined, retire);
-  });
 
   return PeekabooAccess.of({
     current: () => (disabled ? undefined : grant),
@@ -324,10 +344,7 @@ const make = Effect.gen(function* () {
     enable,
     setLevel,
     revoke,
-    revokeIfForgotten: Effect.fn("PeekabooAccess.revokeIfForgotten")(function* (retire) {
-      if (grant && !(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))))
-        yield* revoke(retire);
-    }),
+    revokeIfForgotten,
   });
 });
 
