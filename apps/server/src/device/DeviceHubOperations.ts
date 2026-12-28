@@ -133,7 +133,8 @@ export const makeDeviceHubOperations = (options: {
   readonly token?: string | undefined;
   readonly http: HttpClient.HttpClient;
   readonly run: DeviceHostReady["run"];
-  readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
+  /** Runs once per listing, so a host can answer for every platform with one check. */
+  readonly availablePlatforms: Effect.Effect<ReadonlyArray<DevicePlatform>>;
   /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
   readonly avdsAvailable?: Effect.Effect<boolean>;
 }): DeviceOperations => {
@@ -241,18 +242,17 @@ export const makeDeviceHubOperations = (options: {
       ),
       Effect.timeoutOption(Duration.seconds(LIST_TIMEOUT_SECONDS)),
     );
+    const availablePlatforms = yield* options.availablePlatforms;
     if (Option.isNone(listed)) {
       return {
         devices: [],
         detail: `The device hub did not answer within ${LIST_TIMEOUT_SECONDS} seconds.`,
-        incompletePlatforms: yield* Effect.filter(["ios", "android"] as const, (platform) =>
-          options.platformAvailable(platform),
-        ),
+        incompletePlatforms: availablePlatforms,
       };
     }
     const hubList = listed.value;
     const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
-    const androidAvailable = yield* options.platformAvailable("android");
+    const androidAvailable = availablePlatforms.includes("android");
     const avdsAvailable =
       androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
     const warnings = hubList.errors?.filter(
@@ -274,7 +274,7 @@ export const makeDeviceHubOperations = (options: {
         return boundDiagnostics(head ? `${error.message} ${head}` : error.message);
       }) ?? [];
     let iosDiscoveryIncomplete = false;
-    if (yield* options.platformAvailable("ios")) {
+    if (availablePlatforms.includes("ios")) {
       // The hub hides simulators without usage timestamps, including every freshly created device.
       const result = yield* run("xcrun", ["simctl", "list", "devices", "available", "--json"]);
       const inventory = result.code === 0 ? decodeSimulators(result.stdout) : Option.none();

@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -367,6 +368,7 @@ it.effect("probes the host while listing only until it reports the platforms it 
     let androidInstalled = false;
     let xcodeInstalled = false;
     let hostPlatform = "linux";
+    let hubLists = true;
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
@@ -438,16 +440,18 @@ it.effect("probes the host while listing only until it reports the platforms it 
       Effect.provideService(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
-          Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              new Response(
-                request.url.endsWith("/api/devices")
-                  ? JSON.stringify({ simulators: [], emulators: [] })
-                  : "ok",
+          request.url.endsWith("/api/devices") && !hubLists
+            ? Effect.never
+            : Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    request.url.endsWith("/api/devices")
+                      ? JSON.stringify({ simulators: [], emulators: [] })
+                      : "ok",
+                  ),
+                ),
               ),
-            ),
-          ),
         ),
       ),
     );
@@ -498,6 +502,21 @@ it.effect("probes the host while listing only until it reports the platforms it 
     // One probe answers for both missing platforms.
     expect(yield* names).toEqual([]);
     expect(modes.splice(0)).toEqual(["probe"]);
+
+    // Listings that time out in a row each look for Xcode again.
+    hubLists = false;
+    const incomplete = Effect.gen(function* () {
+      const listing = yield* Effect.forkChild(mac.devices.list);
+      yield* TestClock.adjust("1 minute");
+      return (yield* Fiber.join(listing)).incompletePlatforms;
+    });
+    expect(yield* incomplete).toEqual([]);
+    expect(modes.splice(0)).toEqual(["probe"]);
+    xcodeInstalled = true;
+    expect(yield* incomplete).toEqual(["ios"]);
+    expect(modes.splice(0)).toEqual(["probe"]);
+    hubLists = true;
+    xcodeInstalled = false;
 
     androidInstalled = true;
     yield* host.inspect;

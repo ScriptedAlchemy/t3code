@@ -1,5 +1,6 @@
 import {
   type DeviceHostSummary,
+  type DevicePlatform,
   type SshDeviceHostConfig,
   DevicePlatformAvailability,
   DeviceToolVersions,
@@ -336,14 +337,17 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ),
     );
 
+  const probePlatforms = provide(probe(config, owner)).pipe(
+    Effect.map((value) => {
+      summary = { ...summary, platforms: value.platforms };
+      return value.platforms;
+    }),
+  );
   const platformAvailability: DeviceHost.DeviceHost["Service"]["platformAvailability"] = (
     platform,
   ) =>
-    provide(probe(config, owner)).pipe(
-      Effect.map((value) => {
-        summary = { ...summary, platforms: value.platforms };
-        return value.platforms.find((p) => p.platform === platform)!;
-      }),
+    probePlatforms.pipe(
+      Effect.map((values) => values.find((p) => p.platform === platform)!),
       Effect.orElseSucceed(() => ({
         platform,
         available: false,
@@ -483,7 +487,6 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         cause: new Error(stderr || "SSH exited and released its forwarded ports."),
       });
     const hubOrigin = `http://127.0.0.1:${hubPort}`;
-    let androidJustProbed = false;
     const next = {
       nodePath: remote.nodePath,
       // The forward and the remote hub both require the hub's token.
@@ -494,23 +497,14 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         token: remote.hubToken,
         http,
         run,
-        // An Android SDK can appear on any host while connected, but Xcode only on a Mac.
-        platformAvailable: (platform) =>
-          Effect.suspend(() => {
-            // Listing asks for Android first, and that probe also refreshed iOS.
-            const iosFresh = androidJustProbed;
-            androidJustProbed = false;
-            if (summary.platforms.some((p) => p.platform === platform && p.available))
-              return Effect.succeed(true);
-            if (platform === "ios" && (iosFresh || remote.hostPlatform !== "darwin"))
-              return Effect.succeed(false);
-            return platformAvailability(platform).pipe(
-              Effect.map((availability) => {
-                androidJustProbed = platform === "android";
-                return availability.available;
-              }),
-            );
-          }),
+        availablePlatforms: Effect.suspend(() => {
+          const missing = (platform: DevicePlatform) =>
+            !summary.platforms.some((p) => p.platform === platform && p.available);
+          // An Android SDK can appear on any host while connected, but Xcode only on a Mac.
+          return missing("android") || (remote.hostPlatform === "darwin" && missing("ios"))
+            ? probePlatforms.pipe(Effect.orElseSucceed(() => summary.platforms))
+            : Effect.succeed(summary.platforms);
+        }).pipe(Effect.map((all) => all.filter((p) => p.available).map((p) => p.platform))),
       }),
       ...(remote.daemonPort !== undefined &&
       remote.token !== undefined &&
