@@ -61,7 +61,6 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
-        <PromptSuggestionsRow />
         <FastWorktreeCheckoutRow />
         {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
         <DeleteOldToolCallsRow />
@@ -512,30 +511,6 @@ function DeleteOldToolCallsRow() {
           checked={settings.deleteOldToolCalls}
           onCheckedChange={(checked) => updateSettings({ deleteOldToolCalls: Boolean(checked) })}
           aria-label={gt`Delete old tool calls`}
-        />
-      }
-    />
-  );
-}
-function PromptSuggestionsRow() {
-  const searchableSetting = useSearchableSetting();
-  const gt = useGT();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("prompt-suggestions-beta")}
-      settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
-      control={
-        <ScopedSwitch
-          settingKeys={["promptSuggestionsEnabled"]}
-          checked={settings.promptSuggestionsEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
-          }
-          aria-label={gt`Suggest next prompt`}
         />
       }
     />

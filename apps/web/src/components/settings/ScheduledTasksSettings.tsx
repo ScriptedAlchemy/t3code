@@ -95,7 +95,7 @@ import {
 } from "gt-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
-import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -1780,7 +1780,6 @@ function ScheduledTaskEditorForm({
     selectedProject !== undefined &&
     automaticBaseRefs.data === null &&
     automaticBaseRefs.error === null;
-  const draftSelection = draft.modelSelection;
   const instanceEntries = providerInstanceEntriesFor(
     providers,
     settings,
@@ -1788,6 +1787,7 @@ function ScheduledTaskEditorForm({
   );
 
   const firstInstance = instanceEntries[0];
+  const draftSelection = draft.modelSelection;
   const activeSelection =
     draftSelection &&
     instanceEntries.some((entry) => entry.instanceId === draftSelection.instanceId && entry.enabled)
@@ -2249,7 +2249,9 @@ function ScheduledTaskEditorForm({
                   model={activeModel}
                   modelOptions={activeSelection.options ?? []}
                   allowPromptInjectedEffort={false}
-                  planModeEnabled={settings.planModeEnabled}
+                  planModeEnabled={
+                    settings.planModeEnabled || selectsPlanAgent(activeSelection.options)
+                  }
                   disabled={saving || !connected}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                   onModelOptionsChange={(options) =>

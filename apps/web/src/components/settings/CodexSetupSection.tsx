@@ -301,14 +301,6 @@ function ManagedCodexSetup({
     },
     gt`Updated Codex`,
   );
-  const completedInstallation =
-    installation?.phase === "succeeded" && installation.source === "managed"
-      ? installation.operationId
-      : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the server provider registry when the managed CLI installation changes.
-  useEffect(() => {
-    if (completedInstallation) void refreshProviders({ environmentId, input: { instanceId } });
-  }, [completedInstallation, environmentId, instanceId, refreshProviders]);
 
   const run = async <A, E>(
     action: CodexAction,
