@@ -585,9 +585,12 @@ it.effect("with no engine up, a change still keeps a version a waiting run needs
       yield* fileSystem.writeFileString(at("hold.ts"), greet("bye").replace('"greet"', '"bye"'));
       yield* Queue.offer(changed, { _tag: "Update", path: at("hold.ts") });
       failing = false;
+      // A reload can report the change before the store is back. Wait for one that has an engine.
       yield* waitForProblem(
         workflows,
-        (text) => text?.includes("hold@1 is no longer defined") === true,
+        (text) =>
+          text?.includes("hold@1 is no longer defined") === true &&
+          !text.includes("engine did not start"),
       );
       yield* workflows.signal({ runId: held.runId, wait: "go" }, "go on", { id: "s1" });
       assert.equal(
