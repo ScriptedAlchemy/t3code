@@ -4772,7 +4772,7 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   // The first tool row releases what the open thread still holds; the count starts after it.
   command("warm-up", 2, "running");
   command("warm-up", 2, "completed");
-  await rs.waitFor(() => expect(delivered()).toContainEqual(["warm-up", "completed"]));
+  await expect.element(page.getByText("Ran pwd")).toBeVisible();
   const renders = rs.mocked(deriveTimelineWorking);
   renders.mockClear();
 
