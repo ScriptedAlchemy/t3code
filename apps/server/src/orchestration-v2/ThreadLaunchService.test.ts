@@ -33,6 +33,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
@@ -809,7 +810,7 @@ it.live(
           const launched = yield* launches.launch(input);
           yield* Deferred.await(setupEntered);
           assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
-          assert.isTrue(yield* tracker.cancel(launched.threadId));
+          assert.isTrue((yield* tracker.cancel(launched.threadId)).cancelled);
           assert.equal((yield* tracker.get(launched.threadId))?.phase, "cancelled");
           const projection = yield* threads.getThreadProjection(launched.threadId);
           assert.equal(projection.runs[0]?.status, "failed");
@@ -821,6 +822,61 @@ it.live(
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
+);
+
+it.live("a Stop for a replaced setup leaves the new setup and its run alone", () =>
+  withGitRepo("launch-stale-stop-", ({ repo }) =>
+    Effect.gen(function* () {
+      const entered = yield* Queue.unbounded<void>();
+      const finishSetup = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () =>
+          Queue.offer(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(finishSetup)),
+            Effect.as({ status: "no-script" as const }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const empty = launchInput({
+          command: "command:launch:empty",
+          thread: "thread:stale-stop",
+          workspace: { type: "worktree", baseRef: "main" },
+        });
+        const { threadId } = yield* launches.launch(empty);
+        yield* Queue.take(entered);
+        const replaced = (yield* tracker.get(threadId))!.attemptId!;
+        assert.isTrue((yield* tracker.cancel(threadId, replaced)).cancelled);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+
+        const { projection } = yield* launches.launch({
+          ...launchInput({
+            command: "command:launch:first-message",
+            thread: threadId,
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+          reuseExistingThread: true,
+        });
+        yield* Queue.take(entered);
+        const current = (yield* tracker.get(threadId))!.attemptId!;
+        const stale = { cancelled: false, superseded: true };
+        assert.deepEqual(yield* tracker.cancel(threadId, replaced), stale);
+        assert.equal((yield* tracker.get(threadId))?.phase, "running");
+
+        yield* Deferred.succeed(finishSetup, undefined);
+        assert.equal((yield* preparationSettled(threadId)).runs[0]?.status, "starting");
+        assert.deepEqual(yield* tracker.cancel(threadId, replaced), stale);
+        assert.deepEqual(yield* tracker.cancel(threadId, current), {
+          cancelled: false,
+          superseded: false,
+          runId: projection.runs[0]!.id,
+        });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
 );
 
 it.live.each([

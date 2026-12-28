@@ -19,9 +19,14 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { createEnvironmentRpcCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentCommand,
+  createEnvironmentRpcCommand,
+  createEnvironmentSubscriptionAtomFamily,
+} from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { cancelWorktreeSetup } from "../operations/commands.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import {
@@ -466,9 +471,9 @@ export function createVcsEnvironmentAtoms<R, E>(
         subscribe(WS_METHODS.subscribeWorktreeSetup, { threadId, includeProjectCheck: true }),
       idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
     }),
-    cancelWorktreeSetup: createEnvironmentRpcCommand(runtime, {
+    cancelWorktreeSetup: createEnvironmentCommand(runtime, {
       label: "environment-data:vcs:cancel-worktree-setup",
-      tag: WS_METHODS.worktreeSetupCancel,
+      execute: cancelWorktreeSetup,
     }),
     removeWorktree: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:remove-worktree",

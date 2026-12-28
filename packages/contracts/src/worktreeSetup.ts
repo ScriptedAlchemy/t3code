@@ -4,6 +4,7 @@ import {
   GitRefName,
   IsoDateTime,
   NonNegativeInt,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -82,11 +83,17 @@ export type WorktreeSetupStreamEvent = typeof WorktreeSetupStreamEvent.Type;
 
 export const WorktreeSetupCancelInput = Schema.Struct({
   threadId: ThreadId,
+  /** Cancels only this attempt. Older clients omit it and cancel whichever setup is running. */
+  attemptId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type WorktreeSetupCancelInput = typeof WorktreeSetupCancelInput.Type;
 
 export const WorktreeSetupCancelResult = Schema.Struct({
   cancelled: Schema.Boolean,
+  /** Answers `attemptId`: another setup replaced that attempt. */
+  superseded: Schema.optionalKey(Schema.Boolean),
+  /** The run `attemptId` prepared, when that attempt is no longer cancellable but still current. */
+  runId: Schema.optionalKey(RunId),
 });
 export type WorktreeSetupCancelResult = typeof WorktreeSetupCancelResult.Type;
 
