@@ -9,6 +9,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
@@ -96,6 +97,12 @@ export const layerTasks = Layer.unwrap(
   Layer.provideMerge(Layer.merge(DomainCommit.layer, GenerationPort.layer)),
   Layer.provideMerge(domainRegistries),
   Layer.provide(stores),
+);
+
+/** Checkout byte reads for `query-v3` workers. `layerProjects` refuses those workers without it. */
+export const layerCheckoutBytes = Layer.effect(
+  FeatureProjectWorkers.CheckoutBytes,
+  Effect.map(WorkspaceFileSystem.WorkspaceFileSystem, (fs) => fs.readCheckoutBytes),
 );
 
 export const layerProjects = FeatureProjectWorkers.layer.pipe(

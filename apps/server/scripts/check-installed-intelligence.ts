@@ -44,6 +44,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
+import { layerCheckoutBytes } from "../testkit/CheckoutBytes.ts";
 import { makeThread, threadCreatedEvent } from "../testkit/PersistenceFixtures.ts";
 import type * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as RpcAuthorization from "../src/auth/RpcAuthorization.ts";
@@ -247,7 +248,7 @@ const hostLayer = (layout: Layout) => {
       Layer.mergeAll(
         DomainRegistry.layer,
         TaskRegistry.layer,
-        FeatureHostLayers.layerProjects,
+        FeatureHostLayers.layerProjects.pipe(Layer.provide(layerCheckoutBytes)),
         EventSink.layerFromStoresWithDomains,
         ContextCoordinator.layer,
       ),
