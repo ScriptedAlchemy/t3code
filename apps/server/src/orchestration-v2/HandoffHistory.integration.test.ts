@@ -554,9 +554,17 @@ describe("conversation history across a handoff", () => {
   // the new prompt. The run waits again, but its first message was delivered.
   // Older servers stored a failed turn without a checkpoint. The next turn's baseline is then the
   // only place to rewind to, and it holds no files.
-  it.live("resends the history when the first prompt after an old failed turn is edited", () =>
+  it.live.each([
+    "is edited",
+    "is edited and the edit is refused",
+    "is replaced by a slash command",
+    "is edited and its delivery is not recorded",
+  ] as const)("resends the history when the first prompt after an old failed turn %s", (edit) =>
     Effect.gen(function* () {
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const refuseStartOnce = yield* Ref.make(false);
+      const failResumeOnce = yield* Ref.make(false);
+      const nativeThreadGeneration = yield* Ref.make(0);
       yield* unverifiedReplacementHarness(
         "failed-turn-without-checkpoint",
         [
@@ -577,6 +585,9 @@ describe("conversation history across a handoff", () => {
             responseByRunOrdinal: {},
             capturedTurns,
             rollback: "truncates",
+            refuseStartOnce,
+            failResumeOnce,
+            nativeThreadGeneration,
           }),
         ],
         ({ orchestrator, worker, dispatchRequest, awaitSettled }) =>
@@ -643,13 +654,84 @@ describe("conversation history across a handoff", () => {
               ["failed", "rolled_back", "rolled_back"],
             );
 
-            yield* dispatchRequest(4, CODEX_MODEL_SELECTION);
-            yield* awaitSettled(4);
-            const edited = (yield* Ref.get(capturedTurns)).at(-1)!.text;
-            assert.isTrue(edited.endsWith("Request 4"));
-            assert.lengthOf(edited.split("\nRequest 1"), 2);
-            assert.notInclude(edited, "Request 2");
-            assert.notInclude(edited, "Request 3");
+            const request = (ordinal: number) =>
+              dispatchRequest(ordinal, CODEX_MODEL_SELECTION).pipe(
+                Effect.andThen(awaitSettled(ordinal)),
+              );
+            const last = Ref.get(capturedTurns).pipe(Effect.map((turns) => turns.at(-1)!));
+            const expectHistory = (text: string, ordinals: ReadonlyArray<number>) =>
+              assert.deepEqual(
+                [...text.matchAll(/^Request \d$/gm)].map(([line]) => line),
+                ordinals.map((ordinal) => `Request ${ordinal}`),
+              );
+            if (edit === "is edited") {
+              yield* request(4);
+              expectHistory((yield* last).text, [1, 4]);
+            } else if (edit === "is edited and the edit is refused") {
+              yield* Ref.set(refuseStartOnce, true);
+              yield* request(4);
+              const { runs, providerThreads, thread } =
+                yield* orchestrator.getThreadProjection(threadId);
+              assert.equal(runs.at(-1)!.status, "failed");
+              yield* orchestrator.dispatch({
+                type: "provider-session.detach",
+                commandId: CommandId.make("failed-turn-without-checkpoint:detach"),
+                threadId,
+                providerSessionId: providerThreads.find(
+                  ({ id }) => id === thread.activeProviderThreadId,
+                )!.providerSessionId!,
+              });
+              yield* worker.drain();
+              yield* Ref.set(failResumeOnce, true);
+              // A fresh session still needs the edit that no provider accepted.
+              yield* request(5);
+              expectHistory((yield* last).text, [1, 4, 5]);
+            } else if (edit === "is replaced by a slash command") {
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("failed-turn-without-checkpoint:slash"),
+                threadId,
+                messageId: MessageId.make("failed-turn-without-checkpoint:slash"),
+                createdBy: "user",
+                creationSource: "web",
+                text: "/goal ship it",
+                attachments: [],
+                modelSelection: CODEX_MODEL_SELECTION,
+                dispatchMode: { type: "start_immediately" },
+              });
+              yield* awaitSettled(4);
+              const slash = yield* last;
+              assert.equal(slash.text, "/goal ship it");
+              yield* request(5);
+              const prompt = yield* last;
+              assert.equal(prompt.nativeThreadId, slash.nativeThreadId);
+              expectHistory(prompt.text, [1, 5]);
+            } else {
+              const record = sink.write;
+              const unrecorded = rs
+                .spyOn(sink, "write")
+                .mockImplementation((input) =>
+                  input.events.some(
+                    (event) =>
+                      event.type === "context-handoff.updated" &&
+                      event.payload.delivery?.status === "inline",
+                  )
+                    ? Effect.fail(
+                        new EventSink.EventSinkWriteError({ eventCount: input.events.length }),
+                      )
+                    : record(input),
+                );
+              yield* request(4).pipe(Effect.ensuring(Effect.sync(() => unrecorded.mockRestore())));
+              const accepted = yield* last;
+              assert.equal(
+                (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!.status,
+                "completed",
+              );
+              yield* request(5);
+              const recovered = yield* last;
+              assert.notEqual(recovered.nativeThreadId, accepted.nativeThreadId);
+              expectHistory(recovered.text, [1, 4, 5]);
+            }
           }),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
