@@ -7892,7 +7892,6 @@
   "4dbdc71612e3ca08": "Proveedor",
   "f96e428a9455fea1": "Restablecer",
   "414fa5c5df73621c": "No hay proveedores configurados.",
-  "09455633d6d8eb3a": "Color de acento",
   "f817505ada9990ba": "Los ajustes siguientes se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "c2beebce85252a36": "Nombre visible",
   "502e1de56ce98af5": "Etiqueta de la instancia",
@@ -7961,8 +7960,6 @@
   "1cc8fef50064a1d3": ["Introduce un color con seis dígitos hexadecimales, como ", ["example"], "."],
   "92dc35c84197a455": "Color de acento",
   "96e93f6b3214eaaf": "Origen",
-  "340fc68974240080": "Color de acento hexadecimal personalizado",
-  "0c2070457f10893f": "Borrar color",
   "69e76525c4ea77a0": ["Quitar argumento ", ["number"]],
   "efb19324bb4104ae": ["Referencia de ", ["label"]],
   "caa8ec64b0e6c62c": "Comprobar que el secreto se resuelve",
@@ -8646,5 +8643,7 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "1d2712edba0b66f1": "Predeterminado",
+  "49bebc42afdc9546": "El nombre de esta carpeta termina con un espacio en blanco, que las rutas de proyecto no pueden conservar. Cambia el nombre de la carpeta y vuelve a seleccionarla."
 }

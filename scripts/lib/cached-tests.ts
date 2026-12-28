@@ -83,7 +83,10 @@ export function cachedTestTasks(
   if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
-  const files: Array<string> = [];
+  // Vite+ takes ready tasks in descending name order. Rank before grouping so
+  // the server sequencer's longest files keep priority throughout the shard.
+  const ranks = new Map<string, number>();
+  const rankWidth = String(request.files.length).length;
   for (const file of request.files) {
     if (
       typeof file !== "string" ||
@@ -93,10 +96,10 @@ export function cachedTestTasks(
     ) {
       throw new Error("Cached tests must be test files inside the checkout");
     }
-    files.push(file);
+    if (!ranks.has(file)) ranks.set(file, request.files.length - ranks.size);
   }
   const tasks: Record<string, CachedTestTask> = {};
-  const sorted = [...new Set(files)].sort();
+  const sorted = [...ranks.keys()].sort();
   const packages = new Map<string, Array<string>>();
   const owners = new Map<string, string>();
   for (const file of sorted) {
@@ -156,7 +159,8 @@ export function cachedTestTasks(
           ? ["--include", shellQuote(relative.replace(/[\\*?[\]{}()!+@|]/g, "\\$&"))]
           : [shellQuote(`"./${relative}"`)];
       });
-      tasks[`test-cache:${key}`] = {
+      const rank = group.reduce((best, file) => Math.max(best, ranks.get(file)!), 0);
+      tasks[`test-cache:${String(rank).padStart(rankWidth, "0")}-${key}`] = {
         dependsOn: dependencies,
         command: `${script} ${args.join(" ")}`,
         ...(cwd ? { cwd } : {}),

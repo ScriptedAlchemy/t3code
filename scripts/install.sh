@@ -24,6 +24,8 @@ base_path="${base_url%%\?*}"
 base_query="${base_url#"$base_path"}"
 while [ "${base_path%/}" != "$base_path" ]; do base_path="${base_path%/}"; done
 t3_home="${T3CODE_HOME:-$HOME/.t3}"
+# A quoted value or a service file leaves `~` for us to expand, as the server does.
+case "$t3_home" in "~" | "~/"*) t3_home="$HOME${t3_home#"~"}" ;; esac
 case "$t3_home" in
   /*) ;;
   *)

@@ -176,44 +176,16 @@ export function SourceControlWritingSettingsSection() {
     settings,
     writerEntries,
   );
-  const reviewGuideModelDisabledReason = useScopedModelDisabledReason(
-    "reviewGuideModelSelection",
-    settings,
-    instanceEntries,
+  const writerInstanceEntry = writerEntries.find(
+    (entry) => entry.instanceId === activeSelection.instanceId,
   );
+  const usesReviewGuideModel = settings.reviewGuideModelSelection !== null;
   // Resolve against agents this project can use, so the fallback never lands on one it turned off.
   const projectAgentProviders = reviewGuideProviders.filter((provider) =>
     instanceEntries.some(
       (entry) => entry.instanceId === provider.instanceId && entry.enabled && entry.isAvailable,
     ),
   );
-  const initialReviewGuideSelection = (() => {
-    if (projectAgentProviders.length === 0) return;
-    const preferred = resolveAppModelSelectionState(
-      { ...settings, textGenerationModelSelection: activeSelection },
-      projectAgentProviders,
-    );
-    if (reviewGuideModelDisabledReason(preferred.instanceId, preferred.model) === null)
-      return preferred;
-    for (const provider of projectAgentProviders) {
-      const candidate = resolveAppModelSelectionState(settings, [provider]);
-      if (reviewGuideModelDisabledReason(candidate.instanceId, candidate.model) === null)
-        return candidate;
-      for (const model of modelOptionsByInstance.get(provider.instanceId) ?? []) {
-        if (
-          !model.isUnavailable &&
-          reviewGuideModelDisabledReason(provider.instanceId, model.slug) === null
-        )
-          return createModelSelection(provider.instanceId, model.slug);
-      }
-    }
-  })();
-  const canEnableDedicatedReviewGuideModel =
-    canEnableDedicatedModel && initialReviewGuideSelection !== undefined;
-  const writerInstanceEntry = writerEntries.find(
-    (entry) => entry.instanceId === activeSelection.instanceId,
-  );
-  const usesReviewGuideModel = settings.reviewGuideModelSelection !== null;
   const reviewGuideSelection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -230,6 +202,11 @@ export function SourceControlWritingSettingsSection() {
     projectAgentProviders,
     reviewGuideSelection.instanceId,
     reviewGuideSelection.model,
+  );
+  const reviewGuideModelDisabledReason = useScopedModelDisabledReason(
+    "reviewGuideModelSelection",
+    settings,
+    instanceEntries,
   );
   const canEnableReviewGuideModel = instanceEntries.some(
     (entry) =>
@@ -412,7 +389,7 @@ export function SourceControlWritingSettingsSection() {
                       instanceEntries={instanceEntries}
                       modelOptionsByInstance={reviewGuideModelOptionsByInstance}
                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                      triggerAriaLabel={gt`Review guide model`}
+                      settingLabel={gt`Review guide model`}
                       {...(mixedReviewGuideModel ? { triggerLabel: gt`Mixed` } : {})}
                       getModelDisabledReason={reviewGuideModelDisabledReason}
                       onInstanceModelChange={(instanceId, model) => {
@@ -463,13 +440,15 @@ export function SourceControlWritingSettingsSection() {
                   <Switch
                     mixed={mixedReviewGuideModel}
                     checked={mixedReviewGuideModel ? false : usesReviewGuideModel}
-                    disabled={!usesReviewGuideModel && !canEnableDedicatedReviewGuideModel}
+                    disabled={!usesReviewGuideModel && !canEnableReviewGuideModel}
                     onCheckedChange={(checked) => {
                       if (!checked) {
                         updateSettings({ reviewGuideModelSelection: null });
                         return;
                       }
-                      if (initialReviewGuideSelection === undefined) return;
+                      const writerIsAgent = projectAgentProviders.some(
+                        (provider) => provider.instanceId === activeSelection.instanceId,
+                      );
                       const seed = separateModelSeed({
                         key: "reviewGuideModelSelection",
                         targets,
@@ -477,7 +456,7 @@ export function SourceControlWritingSettingsSection() {
                         settings,
                         providers: projectAgentProviders,
                         entries: instanceEntries,
-                        preferred: initialReviewGuideSelection,
+                        preferred: writerIsAgent ? activeSelection : reviewGuideSelection,
                       });
                       const reason = reviewGuideModelDisabledReason(seed.instanceId, seed.model);
                       if (reason) {
@@ -488,13 +467,7 @@ export function SourceControlWritingSettingsSection() {
                         });
                         return;
                       }
-                      updateSettings({
-                        reviewGuideModelSelection: createModelSelection(
-                          seed.instanceId,
-                          seed.model,
-                          seed.options,
-                        ),
-                      });
+                      updateSettings({ reviewGuideModelSelection: seed });
                     }}
                     aria-label={gt`Use a separate review guide model`}
                   />
@@ -619,7 +592,7 @@ export function SourceControlWritingSettingsSection() {
                     instanceEntries={writerEntries}
                     modelOptionsByInstance={modelOptionsByInstance}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                    triggerAriaLabel={gt`Source control writer model`}
+                    settingLabel={gt`Source control writer model`}
                     {...(mixedWriterModel ? { triggerLabel: gt`Mixed` } : {})}
                     {...(environmentId
                       ? {

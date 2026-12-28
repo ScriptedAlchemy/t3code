@@ -8050,7 +8050,6 @@
   "4dbdc71612e3ca08": "Anbieter",
   "f96e428a9455fea1": "Zurücksetzen",
   "414fa5c5df73621c": "Keine Anbieter konfiguriert.",
-  "09455633d6d8eb3a": "Akzentfarbe",
   "f817505ada9990ba": "Die folgenden Einstellungen gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
   "c2beebce85252a36": "Anzeigename",
   "502e1de56ce98af5": "Instanzbezeichnung",
@@ -8119,8 +8118,6 @@
   "1cc8fef50064a1d3": ["Gib eine Farbe als sechs Hex-Ziffern ein, zum Beispiel ", ["example"], "."],
   "92dc35c84197a455": "Akzentfarbe",
   "96e93f6b3214eaaf": "Quelle",
-  "340fc68974240080": "Eigene Akzentfarbe als Hex-Wert",
-  "0c2070457f10893f": "Farbe entfernen",
   "69e76525c4ea77a0": ["Argument ", ["number"], " entfernen"],
   "efb19324bb4104ae": ["Referenz für ", ["label"]],
   "caa8ec64b0e6c62c": "Prüfen, ob das Geheimnis aufgelöst wird",
@@ -8804,5 +8801,7 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "1d2712edba0b66f1": "Standard",
+  "49bebc42afdc9546": "Der Ordnername endet mit einem Leerzeichen oder einem anderen Leerraumzeichen. Projektpfade können diese Zeichen am Ende nicht beibehalten. Benenne den Ordner um und wähle ihn erneut aus."
 }

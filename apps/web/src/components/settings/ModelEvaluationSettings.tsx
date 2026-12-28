@@ -267,7 +267,7 @@ export function ModelEvaluationSettings() {
               }
               getModelDisabledReason={disabledReason}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              triggerAriaLabel={gt`Judge model`}
+              settingLabel={gt`Judge model`}
               {...(mixedJudge
                 ? { triggerLabel: gt`Mixed` }
                 : selectionIssue

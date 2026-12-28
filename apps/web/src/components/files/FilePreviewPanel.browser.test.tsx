@@ -320,6 +320,36 @@ function deepActiveElement() {
   return active;
 }
 
+// The editor moves its caret after the click or key returns, and keys sent before that are lost.
+async function waitForCaret(root: ShadowRoot, line: number) {
+  await rs.waitFor(() => {
+    expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+    const caret = root.querySelector("[data-caret]")!.getBoundingClientRect();
+    const row = root.querySelector(`[data-line="${line}"]`)!.getBoundingClientRect();
+    const middle = (caret.top + caret.bottom) / 2;
+    expect(middle).toBeGreaterThan(row.top);
+    expect(middle).toBeLessThan(row.bottom);
+  });
+}
+
+async function placeCaret(root: ShadowRoot, line: number) {
+  await asLocator(root.querySelector<HTMLElement>(`[data-line="${line}"]`)!).click();
+  await waitForCaret(root, line);
+}
+
+async function selectSourceLines(root: ShadowRoot, from: number, keys: string) {
+  await placeCaret(root, from);
+  // Anchor the selection at the start of the file regardless of the click column.
+  await pressKeys(
+    isMacPlatform(navigator.platform) ? "{Meta>}{ArrowUp}{/Meta}" : "{Control>}{Home}{/Control}",
+  );
+  await waitForCaret(root, 1);
+  await pressKeys(`{Shift>}${keys}`);
+  // The toolbar reads the selection when Shift is released.
+  await rs.waitFor(() => expect(root.querySelector("[data-selection-range]")).not.toBeNull());
+  await pressKeys("{/Shift}");
+}
+
 describe("source file focus", () => {
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();
@@ -489,7 +519,11 @@ describe("source file focus", () => {
 
     await rs.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
     await asLocator(editor()!).click();
-    await pressKeys("{Control>}{Home}{/Control}x");
+    await pressKeys(
+      isMacPlatform(navigator.platform)
+        ? "{Meta>}{ArrowUp}{/Meta}x"
+        : "{Control>}{Home}{/Control}x",
+    );
     await rs.waitFor(() => expect(editor()?.textContent).toContain("xconst server"));
     expect(state.optimistic?.contents).toContain("xconst server");
     await pressKeys(
@@ -1409,14 +1443,7 @@ describe("source file highlight quoting", () => {
         return shadowRoot!;
       });
     const root = await findRoot();
-    const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
-    await asLocator(firstLine).click({ position: { x: 12, y: 8 } });
-    await rs.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
-    });
-
-    await pressKeys("{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{/Shift}");
+    await selectSourceLines(root, 1, "{ArrowDown}{ArrowDown}{ArrowRight}");
     const quoteButton = await rs.waitFor(() => {
       const toolbar = document.querySelector("[data-file-selection-toolbar]");
       expect(toolbar).not.toBeNull();
@@ -1449,15 +1476,8 @@ describe("source file highlight quoting", () => {
     });
 
     // Highlight again and click Comment -> inline form exposes zero-note Quote action.
-    const commentRoot = await findRoot();
-    await asLocator(commentRoot.querySelector<HTMLElement>('[data-line="1"]')!).click({
-      position: { x: 12, y: 8 },
-    });
-    await rs.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(commentRoot.querySelector("[data-caret]")).not.toBeNull();
-    });
-    await pressKeys("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    // Start elsewhere so a fast second click cannot select a word as a double click.
+    await selectSourceLines(await findRoot(), 2, "{ArrowDown}{ArrowRight}");
     const commentButton = await rs.waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>(
         '[data-file-selection-toolbar] button[aria-label="Comment on selection"]',
@@ -1530,6 +1550,103 @@ describe("source file highlight quoting", () => {
         screen.container.querySelector("[data-diff-comment-annotation]")?.textContent ?? "",
       ).toContain("Rename these"),
     );
+  });
+
+  it("keeps a file comment's full range through an edit inside it, undo and redo", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("range-comment-edit-thread") };
+    const original = [
+      "const one = 1;",
+      "const two = 2;",
+      "const three = 3;",
+      "const four = 4;",
+    ].join("\n");
+    state.file = {
+      relativePath: "src/range.ts",
+      contents: original,
+      byteLength: original.length,
+      truncated: false,
+    };
+    useComposerDraftStore.getState().addReviewComment(
+      thread,
+      buildFileReviewComment({
+        id: "range-comment",
+        filePath: "src/range.ts",
+        startLine: 2,
+        endLine: 3,
+        text: "Keep this range",
+        contents: original,
+      }),
+    );
+
+    await using screen = await render(filePreview("src/range.ts", null, null, thread));
+    await rs.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("const three = 3;");
+    });
+    const shadow = screen.container.querySelector("diffs-container")!.shadowRoot!;
+    await placeCaret(shadow, 2);
+    const savedComment = () =>
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(thread)
+        ?.reviewComments.find((entry) => entry.id === "range-comment");
+    const quoted = "const two = 2;\nconst three = 3;";
+    const grown = "const two = 2;\n\nconst three = 3;";
+    const split = "const two = 2;\n\nconst\n three = 3;";
+    const expectSaved = (rangeLabel: string, diff: string) =>
+      rs.waitFor(() => expect(savedComment()).toMatchObject({ rangeLabel, diff }));
+    const undo = "{ControlOrMeta>}z{/ControlOrMeta}";
+    const redo = "{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}";
+
+    await pressKeys("{End}{Enter}");
+    await expectSaved("L2 to L4", grown);
+    await pressKeys(
+      "{ArrowDown}{Home}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{Enter}",
+    );
+    await expectSaved("L2 to L5", split);
+    await pressKeys(undo);
+    await expectSaved("L2 to L4", grown);
+    await pressKeys(undo);
+    await expectSaved("L2 to L3", quoted);
+    await pressKeys(redo);
+    await expectSaved("L2 to L4", grown);
+    await pressKeys(redo);
+    await expectSaved("L2 to L5", split);
+
+    await pressKeys("{End}{Delete}");
+    await expectSaved("L2 to L5", `${split}const four = 4;`);
+    await pressKeys(undo);
+    await expectSaved("L2 to L5", split);
+
+    // An open draft keeps its typed text when edits move it onto or delete another comment, or delete its own line.
+    await asLocator(shadow.querySelector<HTMLElement>('[data-column-number="6"]')!).click();
+    await screen.getByRole("textbox", { name: "Comment on lines L6" }).fill("Not sent yet");
+    const expectDraft = (line: string) =>
+      expect
+        .element(screen.getByRole("textbox", { name: `Comment on lines ${line}` }))
+        .toHaveValue("Not sent yet");
+    await placeCaret(shadow, 5);
+    await pressKeys("{End}{Delete}");
+    await expectDraft("L5");
+    await pressKeys(undo);
+    await expectDraft("L6");
+    await placeCaret(shadow, 1);
+    await pressKeys(
+      "{End}{Shift>}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{End}{/Shift}{Delete}",
+    );
+    await expectDraft("L2");
+    await pressKeys(undo);
+    await expectDraft("L6");
+    await placeCaret(shadow, 5);
+    await pressKeys("{End}{Shift>}{ArrowDown}{End}{/Shift}{Delete}");
+    await expectDraft("L5");
+    await pressKeys(undo);
+    await expectDraft("L6");
+    await expectSaved("L2 to L5", split);
   });
 
   it.each([
@@ -1662,14 +1779,7 @@ describe("source file highlight quoting", () => {
       expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
       return shadowRoot!;
     });
-    const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
-    await asLocator(firstLine).click();
-    await rs.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
-    });
-
-    await pressKeys("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    await selectSourceLines(root, 1, "{ArrowDown}{ArrowRight}");
     await rs.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );
@@ -1679,12 +1789,8 @@ describe("source file highlight quoting", () => {
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
 
-    await asLocator(firstLine).click();
-    await rs.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
-    });
-    await pressKeys("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    // Start elsewhere so a fast second click cannot select a word as a double click.
+    await selectSourceLines(root, 2, "{ArrowDown}{ArrowRight}");
     await rs.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );

@@ -80,3 +80,10 @@ it.each([
     expect(text).toContain("T3 started this turn to run a scheduled task.");
   if (expected === undefined) expect(text).toContain("collaborator report or system event");
 });
+
+it("tells an agent asked from another machine which one it runs on", () => {
+  const message = { ...agent, linkedSender: { ...sender, receiverLabel: "Box" } };
+  expect(formatMessageWithProvenance("Hi", messageProvenance(message))).toContain(
+    'You are running on "Box", not on that environment.',
+  );
+});

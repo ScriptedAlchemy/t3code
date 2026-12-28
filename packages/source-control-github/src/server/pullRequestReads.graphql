@@ -71,6 +71,7 @@ fragment CheckContextBase on StatusCheckRollupContext {
     description
   }
   ... on CheckRun {
+    id
     databaseId
     title
     name

@@ -31,7 +31,7 @@ About 80 conflicts is a reviewable step. Merge one step before starting the next
 3. Run `node scripts/merge-upstream-translations.ts`, then `vp run i18n:generate` in each app that had conflicts. The script keeps keys from both sides and `generate` removes the unused ones.
 4. Resolve the rest with `git checkout --conflict=diff3 -- <file>`. Compare each side with the base and keep both intents. When the fork moved the code, port upstream's change to its new home.
 5. Renumber migrations as described below.
-6. Install dependencies, then type check. This also finds Vitest calls the script cannot trace, such as `.element()` on a locator a helper returns.
+6. Install dependencies, then type check. This also finds Vitest calls the script cannot trace, such as `.element()` on a locator a helper returns. It does not find an Effect returned from `beforeAll`: `effect-rstest` ignores it, so run it with `Effect.runPromise`.
 7. Run every test file the merge changed, and rerun failures alone before calling them load. A package without its own `rstack.config.ts` needs `-c ../../rstack.config.ts`, or its tests miss their setup files. Some conflicts compile: in the first step, a rule for confirming steers and a lazy import failed only in tests.
 
 Land the pull request with a merge commit. Squashing or rebasing drops upstream's commits from the history, and the next step then repeats every conflict.
@@ -74,5 +74,7 @@ A file without conflicts can still be wrong. Look at these every time:
 - A component upstream splits up. The eighth step replaced the provider card with a list and a detail page. The fork's plugin connections and unavailable-plugin state had to be added to the new parts.
 - Something upstream sends in place of the prompt. In the ninth step a grouped slash command can run without the prepared prompt, so the fork must leave plugin context out of that turn. Otherwise it is recorded as sent and never arrives.
 - A version check that assumes stable releases. The ninth step's installer compared plain `X.Y.Z` versions, but the fork publishes only nightlies of one `X.Y.Z`.
+- A field upstream adds to an object that the fork rebuilds. In the tenth step a linked sender gained the name of the receiving machine. The fork copies that object field by field in two places and formats the note itself, so the name would have been dropped without an error.
+- A list of build entries. The tenth step rebundles the Windows server from three named entries and stops when the build holds a module they do not reach. A new server entry in the fork must be added there too.
 
 To find such losses, list the lines the fork added since the merge base that are in neither the base nor the merged file. Explain each one, in clean and conflicted files alike.
