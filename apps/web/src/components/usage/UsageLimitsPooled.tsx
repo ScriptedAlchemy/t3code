@@ -153,8 +153,8 @@ function AccountName({
 
 function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3">
-      <dt className="text-muted-foreground">{label}</dt>
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3">
+      <dt className="wrap-break-word text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-foreground tabular-nums">{children}</dd>
     </div>
   );
