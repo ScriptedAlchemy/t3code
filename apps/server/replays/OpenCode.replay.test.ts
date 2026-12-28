@@ -6,6 +6,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
   ProviderReplayEntry,
+  ProviderReplayTranscript,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -20,6 +21,7 @@ import {
   OPENCODE2_HTTP_PROTOCOL,
   OpenCode2OrchestratorReplayHarness,
 } from "../src/orchestration-v2/Adapters/OpenCode2Adapter.testkit.ts";
+import { ProviderAdapterRegistryV2 } from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import type { OrchestratorV2ScenarioStep } from "../testkit/OrchestratorScenario.ts";
 import {
@@ -29,7 +31,10 @@ import {
   runReplayFixture,
   type ReplayFixtureCase,
 } from "../testkit/ProviderReplayFixtures.ts";
-import { runOrchestratorV2ProviderReplayScenario } from "../testkit/ProviderReplayHarness.ts";
+import {
+  runOrchestratorV2ProviderReplayScenario,
+  type OrchestratorV2ProviderReplayHarness,
+} from "../testkit/ProviderReplayHarness.ts";
 
 // OpenCode fixtures are recorded against either the v1 or the v2 HTTP protocol.
 function runOpenCodeReplayFixture(input: ReplayFixtureCase) {
@@ -116,6 +121,32 @@ const threadCommands = (name: string, worktreePath: string) => {
       }) satisfies OrchestrationV2Command,
   };
 };
+
+/** Holds Stop at the adapter until the scenario releases the "stop" gate. */
+const holdStop = <Transcript extends ProviderReplayTranscript, Error>(
+  harness: OrchestratorV2ProviderReplayHarness<Transcript, Error>,
+): OrchestratorV2ProviderReplayHarness<Transcript, Error> => ({
+  ...harness,
+  makeProviderAdapterRegistryLayer: (transcript, options) =>
+    Layer.effect(
+      ProviderAdapterRegistryV2,
+      Effect.map(ProviderAdapterRegistryV2, (registry) => ({
+        ...registry,
+        get: (instanceId) =>
+          Effect.map(registry.get(instanceId), (adapter) => ({
+            ...adapter,
+            openSession: (input) =>
+              Effect.map(adapter.openSession(input), (session) => ({
+                ...session,
+                interruptTurn: (interrupt) =>
+                  Effect.promise(() => options!.replayGate!.beforeEmit("stop")).pipe(
+                    Effect.andThen(session.interruptTurn(interrupt)),
+                  ),
+              })),
+          })),
+      })),
+    ).pipe(Layer.provide(harness.makeProviderAdapterRegistryLayer(transcript, options))),
+});
 
 const layerReplayDeps = IdAllocator.layer.pipe(
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
@@ -206,6 +237,130 @@ describe("OpenCode replay fixtures", () => {
           ),
         }),
       }),
+  );
+
+  it.effect.each([
+    {
+      version: 1,
+      fixture: "opencode_child_approval",
+      itemType: "approval_request",
+      answer: { decision: "accept" },
+    },
+    {
+      version: 2,
+      fixture: "opencode2_question",
+      itemType: "user_input_request",
+      answer: { answers: { q0: "blue" } },
+    },
+  ] as const)(
+    "keeps an answer stored while OpenCode $version is stopping ($itemType)",
+    ({ version, fixture, itemType, answer }) =>
+      Effect.gen(function* () {
+        const name = `opencode-answer-during-stop-${version}`;
+        const cwd = yield* checkpointWorkspace(name);
+        const recorded = yield* readProviderReplayTranscript(
+          new URL(`../testkit/fixtures/${fixture}/opencode_transcript.ndjson`, import.meta.url),
+        );
+        const sessionID = recorded.metadata?.["nativeSessionId"];
+        const answered = recorded.entries.findIndex(
+          (entry) =>
+            entry.type === "expect_outbound" &&
+            (entry.label === "permission.reply" || entry.label === "session.form.reply"),
+        );
+        assert.isAtLeast(answered, 0);
+        const abort = out("session.abort", { sessionID });
+        const aborted = reply("session.abort", true);
+        const idle: ProviderReplayEntry = {
+          type: "emit_inbound",
+          frame: {
+            type: "sdk.event",
+            event: {
+              id: "evt_idle",
+              type: "session.status",
+              properties: { sessionID, status: { type: "idle" } },
+            },
+          },
+        };
+        const children = [out("session.children", { sessionID }), reply("session.children", [])];
+        const transcript: ProviderReplayTranscript = {
+          ...recorded,
+          scenario: name,
+          // The recordings deliver the answer; here Stop ends the turn first.
+          entries: [
+            ...recorded.entries
+              .slice(0, answered)
+              .map((entry) =>
+                entry.type === "expect_outbound" && entry.label === "session.promptAsync"
+                  ? out("session.promptAsync", "<any>")
+                  : entry,
+              ),
+            ...(version === 1
+              ? [abort, idle, aborted, ...children, abort, aborted, ...children]
+              : [
+                  out("session.interrupt", { sessionID }),
+                  reply("session.interrupt", { interrupted: true }),
+                  event("session.execution.interrupted", { sessionID, reason: "user" }),
+                ]),
+            { type: "runtime_exit", status: "success" },
+          ],
+        };
+        const { threadId, command, create, message } = threadCommands(name, cwd);
+        const runId = (yield* IdAllocator.IdAllocatorV2).derive.run({ threadId, ordinal: 1 });
+        const start = message("start");
+        const scenario = {
+          name,
+          commands: [create, start],
+          steps: [
+            { type: "dispatch", command: create },
+            { type: "advance_clock", duration: "1 millis" },
+            { type: "dispatch", command: start, await: false },
+            { type: "advance_clock", duration: "1 millis" },
+            { type: "await_run_turn_item", threadId, runId, itemType },
+            {
+              type: "dispatch",
+              command: { type: "run.interrupt", commandId: command("stop"), threadId, runId },
+            },
+            {
+              type: "respond_to_next_runtime_request",
+              threadId,
+              commandId: command("answer"),
+              ...answer,
+            },
+            { type: "release_replay_gate", label: "stop" },
+            { type: "advance_clock", duration: "1 millis" },
+            { type: "await_run_status", threadId, runId, status: "interrupted" },
+            { type: "await_thread_idle", threadId },
+          ] satisfies ReadonlyArray<OrchestratorV2ScenarioStep>,
+        };
+        const run = <Transcript extends ProviderReplayTranscript, Error>(
+          harness: OrchestratorV2ProviderReplayHarness<Transcript, Error>,
+        ) =>
+          harness.decodeTranscript(transcript).pipe(
+            Effect.flatMap((decoded) =>
+              runOrchestratorV2ProviderReplayScenario(
+                { ...scenario, transcript: decoded },
+                holdStop(harness),
+              ),
+            ),
+            provideDeterministicTestRuntime,
+          );
+        const result =
+          version === 1
+            ? yield* run(OpenCodeOrchestratorReplayHarness)
+            : yield* run(OpenCode2OrchestratorReplayHarness);
+        const projection = result.projections.get(threadId);
+        assert.lengthOf(projection?.runtimeRequests ?? [], 1);
+        const request = projection!.runtimeRequests[0]!;
+        assert.deepInclude(request, { status: "resolved", ...answer });
+        assert.equal(
+          projection?.nodes.find((node) => node.id === request.nodeId)?.status,
+          "completed",
+        );
+        assert.equal(
+          projection?.turnItems.find((item) => item.type === itemType)?.status,
+          "completed",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerReplayDeps)),
   );
 
   it.effect("forks before the next prompt using OpenCode 2 native fork", () =>

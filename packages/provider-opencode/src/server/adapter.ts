@@ -2716,6 +2716,25 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           const pending = pendingRequestsByNativeId.get(nativeRequestId);
           if (pending === undefined) return;
           const now = yield* DateTime.now;
+          const itemStatus = status === "resolved" ? "completed" : "cancelled";
+          const node: OrchestrationV2ExecutionNode = {
+            id: pending.nodeId,
+            threadId: pending.turn.threadId,
+            runId: pending.turn.runId,
+            parentNodeId: pending.parentNodeId,
+            rootNodeId: pending.turn.rootNodeId,
+            kind: pending.question === undefined ? "approval_request" : "user_input_request",
+            status: itemStatus,
+            countsForRun: false,
+            providerThreadId: pending.state.providerThread.id,
+            providerTurnId: pending.turn.providerTurnId,
+            nativeItemRef: providerRef(nativeRequestId),
+            runtimeRequestId: pending.requestId,
+            checkpointScopeId: null,
+            startedAt: pending.createdAt,
+            completedAt: now,
+          };
+          const turnItem = runtimeRequestTurnItem(pending, itemStatus, now, now);
           const current = pending.state.runtimeRequests.get(String(pending.requestId));
           if (current !== undefined) {
             const resolved: OrchestrationV2RuntimeRequest = {
@@ -2729,39 +2748,18 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               driver: OPENCODE_PROVIDER,
               threadId: pending.turn.threadId,
               runtimeRequest: resolved,
+              // Sent as one event so an answer already stored but not yet delivered keeps all three.
+              ...(status === "cancelled" ? { cancelled: { node, turnItem } } : {}),
             });
           }
-          yield* emitProviderEvent({
-            type: "node.updated",
-            driver: OPENCODE_PROVIDER,
-            node: {
-              id: pending.nodeId,
-              threadId: pending.turn.threadId,
-              runId: pending.turn.runId,
-              parentNodeId: pending.parentNodeId,
-              rootNodeId: pending.turn.rootNodeId,
-              kind: pending.question === undefined ? "approval_request" : "user_input_request",
-              status: status === "resolved" ? "completed" : "cancelled",
-              countsForRun: false,
-              providerThreadId: pending.state.providerThread.id,
-              providerTurnId: pending.turn.providerTurnId,
-              nativeItemRef: providerRef(nativeRequestId),
-              runtimeRequestId: pending.requestId,
-              checkpointScopeId: null,
-              startedAt: pending.createdAt,
-              completedAt: now,
-            },
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver: OPENCODE_PROVIDER,
-            turnItem: runtimeRequestTurnItem(
-              pending,
-              status === "resolved" ? "completed" : "cancelled",
-              now,
-              now,
-            ),
-          });
+          if (status === "resolved") {
+            yield* emitProviderEvent({ type: "node.updated", driver: OPENCODE_PROVIDER, node });
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: OPENCODE_PROVIDER,
+              turnItem,
+            });
+          }
           pendingRequests.delete(String(pending.requestId));
           pendingRequestsByNativeId.delete(nativeRequestId);
           const hasOtherPending = Array.from(pendingRequests.values()).some(

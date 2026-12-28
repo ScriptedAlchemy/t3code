@@ -3225,22 +3225,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (!(yield* forgetRequest(entry)) || entry.answering) return;
       const now = yield* DateTime.now;
       const itemStatus = status === "resolved" ? "completed" : "cancelled";
+      const node = { ...entry.node, status: itemStatus, completedAt: now } as const;
+      const turnItem = {
+        ...entry.item,
+        status: itemStatus,
+        completedAt: now,
+        updatedAt: now,
+      } as const;
       yield* emit({
         type: "runtime_request.updated",
         driver,
         threadId: entry.turn.input.threadId,
         runtimeRequest: { ...entry.request, status, resolvedAt: now },
+        // Sent as one event so an answer already stored but not yet delivered keeps all three.
+        ...(status === "cancelled" ? { cancelled: { node, turnItem } } : {}),
       });
-      yield* emit({
-        type: "node.updated",
-        driver,
-        node: { ...entry.node, status: itemStatus, completedAt: now },
-      });
-      yield* emit({
-        type: "turn_item.updated",
-        driver,
-        turnItem: { ...entry.item, status: itemStatus, completedAt: now, updatedAt: now },
-      });
+      if (status === "cancelled") return;
+      yield* emit({ type: "node.updated", driver, node });
+      yield* emit({ type: "turn_item.updated", driver, turnItem });
     });
 
     const noteDecline = (
