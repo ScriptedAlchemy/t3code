@@ -105,8 +105,8 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly worktreeSetup?: {
     readonly latest: WorktreeSetupSnapshot | null;
     readonly cancels: WorktreeSetupCancelInput[];
-    /** Set for a server that compares attempts. */
-    readonly result?: WorktreeSetupCancelResult;
+    /** Answers in order, the last one repeating. Set for a server that compares attempts. */
+    readonly results?: ReadonlyArray<WorktreeSetupCancelResult>;
   };
 }) {
   const client = {
@@ -136,8 +136,9 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
       Stream.succeed(input.worktreeSetup?.latest ?? null).pipe(Stream.concat(Stream.never)),
     [WS_METHODS.worktreeSetupCancel]: (cancel: WorktreeSetupCancelInput) =>
       Effect.sync(() => {
-        input.worktreeSetup?.cancels.push(cancel);
-        return input.worktreeSetup?.result ?? { cancelled: true };
+        const { cancels = [], results = [] } = input.worktreeSetup ?? {};
+        cancels.push(cancel);
+        return results[cancels.length - 1] ?? results.at(-1) ?? { cancelled: true };
       }),
     [WS_METHODS.projectsMutate]: (mutation: ProjectMutation) =>
       Effect.sync(() => {
@@ -164,7 +165,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         capabilities: {
           repositoryIdentity: true,
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
-          ...(input.worktreeSetup?.result ? { worktreeSetupAttemptCancel: true } : {}),
+          ...(input.worktreeSetup?.results ? { worktreeSetupAttemptCancel: true } : {}),
         },
       },
     } as never),
@@ -1102,10 +1103,12 @@ describe("V2 environment commands", () => {
   const laterRun = { ...setupRun, requestedAt: DateTime.makeUnsafe("2026-06-06T00:02:00.000Z") };
   const retriedRun = { ...setupRun, activeAttemptId: RunAttemptId.make("run-attempt-2") };
 
+  const handedOff = { cancelled: false, superseded: false, runId: setupRun.id };
+
   it.effect.each<{
     name: string;
     /** What a server that compares attempts answers; omitted for an older server. */
-    answer?: WorktreeSetupCancelResult;
+    answers?: ReadonlyArray<WorktreeSetupCancelResult>;
     latest?: WorktreeSetupSnapshot | null;
     run?: typeof setupRun;
     knows?: "setup" | "setup and run" | "run";
@@ -1113,18 +1116,24 @@ describe("V2 environment commands", () => {
   }>([
     {
       name: "interrupts the run its setup released",
-      answer: { cancelled: false, superseded: false, runId: setupRun.id },
+      answers: [handedOff, handedOff],
       sends: "interrupt",
     },
     {
+      name: "leaves a retry alone when it lands before the run is read",
+      answers: [handedOff, { cancelled: false, superseded: true }],
+      run: retriedRun,
+      sends: "nothing",
+    },
+    {
       name: "does nothing once the setup's run has finished",
-      answer: { cancelled: false, superseded: false, runId: setupRun.id },
+      answers: [handedOff],
       run: { ...setupRun, status: "completed" },
       sends: "nothing",
     },
     {
       name: "leaves a replacement setup alone",
-      answer: { cancelled: false, superseded: true },
+      answers: [{ cancelled: false, superseded: true }],
       knows: "setup and run",
       sends: "nothing",
     },
@@ -1163,7 +1172,7 @@ describe("V2 environment commands", () => {
       knows: "run",
       sends: "nothing",
     },
-  ])("Stop during setup: $name", ({ answer, latest = null, run, knows = "setup", sends }) =>
+  ])("Stop during setup: $name", ({ answers, latest = null, run, knows = "setup", sends }) =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const cancels: WorktreeSetupCancelInput[] = [];
@@ -1174,7 +1183,7 @@ describe("V2 environment commands", () => {
           ...v2Projection,
           runs: sends === "thread-wide cancel" ? [] : [run ?? setupRun],
         },
-        worktreeSetup: { latest, cancels, ...(answer ? { result: answer } : {}) },
+        worktreeSetup: { latest, cancels, ...(answers ? { results: answers } : {}) },
       });
 
       yield* stopWorktreeSetup({
@@ -1190,14 +1199,16 @@ describe("V2 environment commands", () => {
                 type: "run.interrupt",
                 runId: setupRun.id,
                 // A retry can still land between this client's check and the server's.
-                ...(knows === "run" ? { expectedAttemptId: setupRun.activeAttemptId } : {}),
+                ...(answers || knows === "run"
+                  ? { expectedAttemptId: setupRun.activeAttemptId }
+                  : {}),
               }),
             ]
           : [],
       );
       expect(cancels).toEqual(
-        answer
-          ? [{ threadId: v2ThreadId, attemptId: "attempt-a" }]
+        answers
+          ? answers.map(() => ({ threadId: v2ThreadId, attemptId: "attempt-a" }))
           : sends === "thread-wide cancel"
             ? [{ threadId: v2ThreadId }]
             : [],

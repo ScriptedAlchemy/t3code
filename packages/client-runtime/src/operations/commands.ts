@@ -1221,13 +1221,25 @@ export const stopWorktreeSetup = Effect.fn("EnvironmentCommands.stopWorktreeSetu
     Effect.map(({ runs }) => runs.findLast(isStoppableRun)),
   );
   if (setup?.attemptId !== undefined && (yield* honorsSetupAttempt)) {
-    const result = yield* request(WS_METHODS.worktreeSetupCancel, {
+    const cancelNamedSetup = request(WS_METHODS.worktreeSetupCancel, {
       threadId,
       attemptId: setup.attemptId,
     });
-    const runId = run?.id ?? result.runId;
-    if (result.cancelled || result.superseded === true || runId === undefined) return;
-    if ((yield* currentRun)?.id === runId) yield* interruptThreadTurn({ threadId, runId });
+    const first = yield* cancelNamedSetup;
+    const runId = run?.id ?? first.runId;
+    if (first.cancelled || first.superseded === true || runId === undefined) return;
+    const current = yield* currentRun;
+    if (current?.id !== runId) return;
+    // Asked again after reading the run: a setup still current here prepared the attempt just read.
+    const second = yield* cancelNamedSetup;
+    if (second.cancelled || second.superseded === true) return;
+    // A restarted server has forgotten the setup, so only the run shown can name the attempt.
+    if (second.runId === undefined && current.activeAttemptId !== run?.activeAttemptId) return;
+    yield* interruptThreadTurn({
+      threadId,
+      runId,
+      ...(current.activeAttemptId === null ? {} : { expectedAttemptId: current.activeAttemptId }),
+    });
     return;
   }
 

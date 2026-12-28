@@ -59,13 +59,13 @@ const makeFixture = Effect.fn("CodexHistory.test.fixture")(function* (
   const state: {
     homePath: string;
     thread: NativeThread;
-    list: CodexSchema.V2ThreadListResponse;
+    listPage: (params: CodexSchema.V2ThreadListParams) => CodexSchema.V2ThreadListResponse;
     items: CodexSchema.V2ThreadItemsListResponse;
     error: CodexErrors.CodexAppServerError | null;
   } = {
     homePath: continuationKey.slice("codex:home:".length),
     thread: thread(),
-    list: { data: [thread()], nextCursor: null },
+    listPage: () => ({ data: [thread()], nextCursor: null }),
     items: { data: [message("Build failed in the compiler.")], nextCursor: null },
     error: null,
   };
@@ -87,7 +87,9 @@ const makeFixture = Effect.fn("CodexHistory.test.fixture")(function* (
           list: (params) =>
             Effect.suspend(() => {
               calls.list.push(params);
-              return state.error ? Effect.fail(state.error) : Effect.succeed(state.list);
+              return state.error
+                ? Effect.fail(state.error)
+                : Effect.succeed(state.listPage(params));
             }),
           read: (params) =>
             Effect.suspend(() => {
@@ -119,28 +121,69 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Codex native his
     }),
   );
   it.effect(
-    "discovers interactive native sources across projects without treating a filtered page as the end",
+    "pages through interactive conversations without naming an excluded one in any cursor",
     () =>
       Effect.gen(function* () {
         const { history, state, calls } = yield* makeFixture();
-        state.list = {
-          data: [
-            thread(),
-            thread({ id: "editor", cwd: "/another-project", source: "vscode" }),
-            thread({ id: "app", source: "appServer" }),
-            thread({ id: "exec", source: "exec" }),
-            thread({ id: "ephemeral", ephemeral: true }),
-          ],
-          nextCursor: "more-threads",
+        const owned = (count: number, at: (index: number) => number) =>
+          Array.from({ length: count }, (_, index) => ({
+            at: at(index),
+            thread: thread({ id: `excluded-${at(index)}-${index}`, originator: "T3 Code" }),
+          }));
+        // Newest first, as Codex sorts them. Ties are ordered by ID, also descending.
+        const rows = [
+          ...owned(2, () => 900),
+          { at: 900, thread: thread({ id: "cli" }) },
+          { at: 899, thread: thread({ id: "excluded-exec", source: "exec" }) },
+          { at: 898, thread: thread({ id: "excluded-ephemeral", ephemeral: true }) },
+          { at: 897, thread: thread({ id: "editor", cwd: "/another-project", source: "vscode" }) },
+          ...owned(120, (index) => 800 - index),
+          // The read limit falls inside this tie, where a time alone would skip "app".
+          ...owned(60, () => 600),
+          { at: 600, thread: thread({ id: "app", source: "appServer" }) },
+          ...owned(1, () => 500),
+        ].map((row) => ({ ...row, time: `2026-01-01T00:00:00.${row.at}Z` }));
+        state.listPage = ({ cursor, limit }) => {
+          const [time, id] = cursor?.split("|") ?? [];
+          const start =
+            time === undefined
+              ? 0
+              : id === undefined
+                ? rows.findIndex((row) => row.time < time)
+                : rows.findIndex((row) => row.thread.id === id) + 1;
+          const end = start + limit!;
+          const last = rows[end - 1];
+          return {
+            data: rows.slice(start, end).map((row) => row.thread),
+            nextCursor: end < rows.length ? `${last!.time}|${last!.thread.id}` : null,
+          };
         };
-        const all = yield* history.list({ cwd: "/operational-cwd", archived: true });
-        expect(all.threads.map((value) => value.nativeThreadId)).toEqual([
-          "native-thread",
-          "editor",
-          "app",
-        ]);
-        expect(all.nextCursor).toBe("more-threads");
-        expect(calls.cwd).toEqual(["/operational-cwd"]);
+        const readAll = Effect.fn(function* (filterCwd?: string) {
+          const found: Array<string> = [];
+          const cursors: Array<string> = [];
+          let cursor: string | null = null;
+          do {
+            const before = calls.list.length;
+            const page: Effect.Success<ReturnType<ProviderNativeHistory["list"]>> =
+              yield* history.list({
+                cwd: "/operational-cwd",
+                archived: true,
+                ...(filterCwd === undefined ? {} : { filterCwd }),
+                ...(cursor === null ? {} : { cursor }),
+              });
+            expect(calls.list.length - before).toBeLessThanOrEqual(110);
+            found.push(...page.threads.map((value) => value.nativeThreadId));
+            cursor = page.nextCursor;
+            if (cursor !== null) cursors.push(cursor);
+          } while (cursor !== null);
+          expect(cursors.filter((value) => value.includes("excluded"))).toEqual([]);
+          return { found, cursors };
+        });
+
+        const all = yield* readAll();
+        expect(all.found).toEqual(["cli", "editor", "app"]);
+        expect(all.cursors.some((value) => !value.includes("|"))).toBe(true);
+        expect(calls.cwd[0]).toBe("/operational-cwd");
         expect(calls.list[0]).toMatchObject({
           archived: true,
           sourceKinds: ["cli", "vscode", "appServer"],
@@ -148,14 +191,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Codex native his
           useStateDbOnly: true,
         });
         expect(calls.list[0]).not.toHaveProperty("cwd");
-        const filtered = yield* history.list({
-          cwd: "/operational-cwd",
-          filterCwd: "/another-project/",
-        });
-        expect(filtered.threads.map((value) => value.nativeThreadId)).toEqual(["editor"]);
-        const empty = yield* history.list({ cwd: "/operational-cwd", filterCwd: "/no-matches" });
-        expect(empty.threads).toEqual([]);
-        expect(empty.nextCursor).toBe("more-threads");
+        expect((yield* readAll("/another-project/")).found).toEqual(["editor"]);
       }),
   );
 
@@ -421,7 +457,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Codex native his
             .items({ cwd: "/project", nativeThreadId: "native-thread", cursor: "stuck" })
             .pipe(Effect.flip)).reason,
         ).toBe("invalid_cursor");
-        state.list = { data: [thread()], nextCursor: "stuck" };
+        state.listPage = () => ({ data: [thread()], nextCursor: "stuck" });
         expect(
           (yield* history.list({ cwd: "/project", cursor: "stuck" }).pipe(Effect.flip)).reason,
         ).toBe("invalid_cursor");

@@ -52,12 +52,15 @@ export interface ProviderNativeHistoryItem {
 }
 
 export interface ProviderNativeHistory {
+  /**
+   * Returns at most one conversation. Skips T3 Code's own, and never names a skipped one in
+   * `nextCursor`, which clients can read.
+   */
   readonly list: (input: {
     readonly cwd: string;
     readonly filterCwd?: string;
     readonly archived?: boolean;
     readonly cursor?: string;
-    readonly limit?: number;
   }) => Effect.Effect<
     {
       readonly threads: ReadonlyArray<ProviderNativeHistoryThread>;

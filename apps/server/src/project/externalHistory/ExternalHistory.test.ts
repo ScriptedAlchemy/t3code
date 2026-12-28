@@ -562,7 +562,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
         filterCwd: "/source-project",
       });
       expect(calls.list).toEqual([
-        { cwd: "/operational-project", filterCwd: "/source-project", archived: false, limit: 1 },
+        { cwd: "/operational-project", filterCwd: "/source-project", archived: false },
       ]);
       expect(calls.items).toEqual([
         {
@@ -647,36 +647,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
       expect(sharedEnabled.operation === "sources" && sharedEnabled.sources[0]?.status).toBe(
         "ready",
       );
-    }),
-  );
-
-  it.effect("excludes native Codex sessions marked as T3 conversations", () =>
-    Effect.gen(function* () {
-      const { service, state, instance, native, calls } = yield* makeFixture();
-      state.instances = [
-        {
-          ...instance,
-          nativeHistory: {
-            ...native,
-            list: () =>
-              Effect.succeed({ threads: [{ ...thread, originator: "T3 Code" }], nextCursor: null }),
-          },
-        },
-      ];
-      const catalog = yield* service.query({ operation: "sources" });
-      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
-      const result = yield* service.query({
-        operation: "search",
-        sourceId: catalog.sources[0]!.id,
-        query: "needle",
-      });
-      expect(result).toEqual({
-        operation: "search",
-        matches: [],
-        examinedItems: 0,
-        nextCursor: null,
-      });
-      expect(calls.items).toEqual([]);
     }),
   );
 
