@@ -29,7 +29,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import { resolveModelRoles } from "../provider/modelRoles.ts";
+import { resolveModelRoles } from "@t3tools/shared/modelRoles";
 import { readOrchestrationProviders } from "../provider/orchestrationTargets.ts";
 import { isProcessAlive } from "../serverRuntimeState.ts";
 import {
