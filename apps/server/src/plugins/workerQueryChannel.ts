@@ -134,7 +134,8 @@ export const makeWorkerQueryChannel = ({
                 pending.reading = false;
                 if (state.pending === pending) Queue.offerUnsafe(lines, line);
               }),
-              Effect.forkIn(owner),
+              // A worker exit must also stop a read that never got a reply.
+              Effect.forkChild,
             );
             return;
           }

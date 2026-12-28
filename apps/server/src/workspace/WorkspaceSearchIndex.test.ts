@@ -1399,6 +1399,7 @@ it.live("pages past the list cap and reports changes only while nothing could be
     const first = yield* snapshot;
     expect(first.files).toEqual(names);
     expect(first.page.gaps).toEqual([]);
+    expect(yield* index.readFiles({}, 4)).toEqual({ state: "unavailable" });
     const revision = first.page.revision!;
     const emit = (kind: WatchEvent["kind"], name: string, from?: string) => ({
       kind,
@@ -1411,6 +1412,7 @@ it.live("pages past the list cap and reports changes only while nothing could be
       emit("renamed", "src/b.ts", "src/a.ts"),
       emit("created", "nested/hidden.ts"),
     ]);
+    expect(yield* index.readFiles({ since: revision }, 4)).toEqual({ state: "unavailable" });
     const changes = yield* ready({ since: revision });
     expect(changes).toMatchObject({ kind: "changes", more: false });
     expect(changes.files).toEqual(["new.ts", "src/b.ts", "src/a.ts"]);

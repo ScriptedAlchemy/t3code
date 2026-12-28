@@ -323,6 +323,29 @@ describe("workerQueryChannel", () => {
     }),
   );
 
+  it.effect("interrupts the checkout read when its worker exits without a reply", () =>
+    Effect.gen(function* () {
+      const began = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const worker = yield* makeWorker({
+        limit: 65_536,
+        readFiles: () =>
+          Deferred.succeed(began, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.ensuring(Deferred.succeed(stopped, undefined)),
+          ),
+      });
+      const query = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const { id } = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, { id, read: { checkoutFiles: {} } });
+      yield* Deferred.await(began);
+      yield* Queue.end(session.frames);
+      yield* expectError(Fiber.join(query), "process");
+      expect(yield* Deferred.isDone(stopped)).toBe(true);
+    }),
+  );
+
   it.effect("reads files only for the pending request and only from its checkout", () =>
     Effect.gen(function* () {
       const roots: Array<ReadonlyArray<string | null | undefined>> = [];

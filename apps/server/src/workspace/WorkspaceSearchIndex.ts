@@ -2874,6 +2874,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (query.since !== undefined) {
         const changes = unwatch ? journal.since(query.since, maxPageBytes) : undefined;
         if (!changes) return { state: "rescan" as const };
+        // Repeating a revision cannot make a path fit the worker's input budget.
+        if (changes.more && changes.revision === query.since) {
+          return { state: "unavailable" as const };
+        }
         return {
           state: "ready" as const,
           kind: "changes" as const,
@@ -2896,6 +2900,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         return { state: "rescan" as const };
       }
       const { page, more } = takePage(files.slice(offset, offset + maxPageBytes / 3), maxPageBytes);
+      if (page.length === 0 && offset < files.length) return { state: "unavailable" as const };
       const next = offset + page.length;
       return {
         state: "ready" as const,
