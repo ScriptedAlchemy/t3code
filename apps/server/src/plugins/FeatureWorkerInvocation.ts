@@ -100,6 +100,7 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
             Effect.provideService(CheckoutGit.InvocationScope, {
               verify,
               association: { threadId: scope.threadId },
+              checkout,
             }),
           ),
         );
@@ -225,7 +226,7 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
       );
     const result = yield* Effect.result(
       query(project.projectId, null, workerId, resourceId, value, undefined, verify).pipe(
-        Effect.provideService(CheckoutGit.InvocationScope, { verify, association: {} }),
+        Effect.provideService(CheckoutGit.InvocationScope, { verify, association: {}, checkout }),
       ),
     );
     yield* verify;

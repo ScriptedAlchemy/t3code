@@ -832,14 +832,16 @@ export const make = Effect.gen(function* () {
           );
           try {
             signal.throwIfAborted();
-            if (!matches(await handle.stat({ bigint: true })) || !(await stillCurrent())) {
-              return { state: "changed" };
-            }
+            if (!matches(await handle.stat({ bigint: true }))) return { state: "changed" };
             const version = checkoutFileVersion(root, file.path, before);
-            if (file.version === version) return { state: "unchanged", size, version };
-            if (validateOnly) return { state: "changed" };
-            if (size > remaining) return { state: "oversized", size, reason: "budget" };
+            if (file.version === version || validateOnly || size > remaining) {
+              if (!(await stillCurrent())) return { state: "changed" };
+              if (file.version === version) return { state: "unchanged", size, version };
+              if (validateOnly) return { state: "changed" };
+              return { state: "oversized", size, reason: "budget" };
+            }
 
+            // The check after the read covers the path too, so nothing read here escapes it.
             const bytes = await readStart(handle, size, signal);
             signal.throwIfAborted();
             if (
