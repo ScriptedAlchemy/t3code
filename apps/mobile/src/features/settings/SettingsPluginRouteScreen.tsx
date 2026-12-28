@@ -1,4 +1,5 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
 import { findCatalogPlugin, pluginOrigin } from "@t3tools/client-runtime/pluginCatalog";
 import {
   type PluginAction,
@@ -20,7 +21,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
-import { PluginOptions } from "./PluginOptions";
+import { ExternalHistoryPermission, PluginOptions } from "./PluginOptions";
 import { pluginActionKey, usePlugins } from "./plugins";
 
 /** One plugin on one environment. */
@@ -164,12 +165,27 @@ export function SettingsPluginRouteScreen({
                 ) : null}
               </SettingsSection>
             )}
-            {plugin.installed ? (
-              <PluginOptions environmentId={environmentId} plugin={plugin} />
-            ) : null}
           </>
         )}
+        {route.params.pluginId === EXTERNAL_HISTORY_PLUGIN_ID ? (
+          // Outside the listing, so it can be turned off when the listing can't be read.
+          <ExternalHistoryPermission environmentId={environmentId} />
+        ) : null}
+        {plugin?.installed ? <PluginOptions environmentId={environmentId} plugin={plugin} /> : null}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+/** Where links to the search that used to be built in now lead. They name only the environment. */
+export function SettingsExternalHistoryRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly environmentId: string }>) {
+  return (
+    <SettingsPluginRouteScreen
+      route={{
+        params: { environmentId: route.params.environmentId, pluginId: EXTERNAL_HISTORY_PLUGIN_ID },
+      }}
+    />
   );
 }

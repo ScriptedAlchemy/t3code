@@ -60,6 +60,8 @@ import {
 } from "./PluginNotices";
 import { PluginOptionNames, PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginToolApprovals } from "./PluginToolApprovals";
+import { ExternalHistoryPermission } from "./ExternalHistoryPermission";
+import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
 import { pluginHostSurface } from "@t3tools/client-runtime/pluginCatalog/screens";
 import {
   isRunning,
@@ -123,11 +125,19 @@ export function PluginDetailsPanel(props: PluginDetailsProps) {
               Update T3 Code on <Var>{environment.label}</Var> to manage its plugins here.
             </T>
           </p>
+          <HostAccess {...props} environment={environment} />
           <PluginOptions {...props} environment={environment} />
         </>
       )}
     </SettingsPageContainer>
   );
+}
+
+/** Access T3 Code keeps itself. It works whether or not the plugin's listing can be read. */
+function HostAccess({ pluginId, environment }: ScopedProps) {
+  return pluginId === EXTERNAL_HISTORY_PLUGIN_ID ? (
+    <ExternalHistoryPermission environmentId={environment.environmentId} />
+  ) : null;
 }
 
 type ScopedProps = PluginDetailsProps & { readonly environment: EnvironmentPresentation };
@@ -139,10 +149,15 @@ function PluginDetails(props: ScopedProps) {
   const actions = usePluginActions(api, label);
   const { catalog } = api;
   if (!catalog) {
-    return api.error ? (
-      <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
-    ) : (
-      <LoadingPlugin />
+    return (
+      <>
+        {api.error ? (
+          <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
+        ) : (
+          <LoadingPlugin />
+        )}
+        <HostAccess {...props} />
+      </>
     );
   }
   const plugin = findCatalogPlugin(catalog, pluginId, props.source);
@@ -186,6 +201,7 @@ function PluginDetails(props: ScopedProps) {
             </T>
           </p>
         )}
+        <HostAccess {...props} />
         <PluginOptions {...props} peekabooPlugin="absent" />
       </>
     );
@@ -214,6 +230,7 @@ function PluginDetails(props: ScopedProps) {
         pluginId={pluginId}
         onError={actions.reportError}
       />
+      <HostAccess {...props} />
       {plugin.installed ? (
         <InstalledPluginOptions
           {...props}
@@ -572,6 +589,7 @@ function InstalledPluginOptions(
     editors.length > 0 ||
     footers.length > 0 ||
     intelligence.length > 0 ||
+    plugin.pluginId === EXTERNAL_HISTORY_PLUGIN_ID ||
     plugin.pluginId === PEEKABOO_PLUGIN_ID;
   return (
     <>

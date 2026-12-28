@@ -3,12 +3,14 @@ import {
   MIN_CONTEXT_RESTART_ABOVE_TOKENS,
 } from "@t3tools/contracts/settings";
 import {
+  EXTERNAL_HISTORY_PLUGIN_ID,
   externalHistoryNeedsPlugin,
   externalHistoryPluginNotice,
 } from "@t3tools/client-runtime/externalHistory";
+import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 
-import { ExternalHistoryButton } from "../externalHistory/ExternalHistoryDialog";
+import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -113,13 +115,28 @@ function ExternalHistoryRow() {
       }
       control={
         <div className="flex flex-wrap gap-2">
-          {connectedEnvironments.map((environment) => (
-            <ExternalHistoryButton
-              key={environment.environmentId}
-              environmentId={environment.environmentId}
-              label={environment.label}
-            />
-          ))}
+          {connectedEnvironments
+            .filter(
+              ({ serverConfig }) =>
+                serverConfig?.environment.capabilities.externalHistory === 1 ||
+                externalHistoryNeedsPlugin(serverConfig),
+            )
+            .map(({ environmentId, label }) => (
+              <Button
+                key={environmentId}
+                variant="outline"
+                size="sm"
+                render={
+                  <Link
+                    to="/settings/plugins/$"
+                    params={{ _splat: EXTERNAL_HISTORY_PLUGIN_ID }}
+                    search={{ machine: environmentId, project: undefined, checkout: undefined }}
+                  />
+                }
+              >
+                {label}
+              </Button>
+            ))}
         </div>
       }
     />

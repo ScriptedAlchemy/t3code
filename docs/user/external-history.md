@@ -4,9 +4,9 @@ In **Settings → Plugins**, select the environment that holds the conversations
 
 This search was built in before it became a plugin. If you had turned it on, the server keeps your setting, and Settings tells you to install the plugin.
 
-Return to **Settings → Plugins**. Under **LCM (lossless context management)**, select the environment name beside **External history**. On mobile, select the environment under **LCM: external history**. In the Nitro mobile trial, open **External history** in the plugin list instead. Turn on **Allow external history search**. Web, desktop, and mobile search the selected server's sources, including when you connect remotely. You can also open **External history** in **Settings → Plugins** and choose **Search external history** on any client. This screen is in English.
+Return to **Settings → Plugins** and open **External history**. Turn on **Allow external history search**, then choose **Search external history**. Web, desktop, and mobile search the selected server's sources, including when you connect remotely. The search screen uses the app's language when your version of the plugin includes it, and English otherwise. If the app says to update instead, update T3 Code on that server, then its External history plugin.
 
-External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a ready source, enter text, and search. **Refresh sources** checks for newly available stores.
+External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a source, enter text, and search. Opening the screen again checks for newly available stores.
 
 ## Automatically discovered history
 
@@ -18,7 +18,7 @@ Directory filters appear when the selected source supports them. Archived conver
 
 ## Search and verify evidence
 
-Search matches literal text without regard to case across complete visible messages and tool evidence. It can find old messages and messages earlier in long conversations. Search automatically skips pages without matches and shows the total number of items examined during the search. You can stop and resume scanning. Use **Continue search** to look for more matches.
+Search matches literal text without regard to case across complete visible messages and tool evidence. It can find old messages and messages earlier in long conversations. Search skips pages without matches and shows the total number of items examined. Select **Stop** to pause and **Resume** to carry on from the same place. An older server or plugin searches for a few seconds at a time and offers **Continue search** instead.
 
 Open a match to read its original visible evidence in pages. A digest binds the result to the complete evidence. Changed or missing sources require a new search. Appending to a local transcript can invalidate an earlier result. Pages preserve Unicode boundaries. Oversized evidence produces an explicit capacity error.
 

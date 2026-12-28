@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
+import { externalHistoryUpdateNotice } from "@t3tools/client-runtime/externalHistory";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -17,11 +17,13 @@ import {
   settlePluginForm,
 } from "@t3tools/client-runtime/pluginCatalog/forms";
 import {
+  externalHistoryNeedsUpdate,
   pluginHostSurface,
   pluginSurfaceUsesProjects,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { settingSecretSources } from "@t3tools/client-runtime/secret-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PluginCatalogEntry,
@@ -42,7 +44,7 @@ import { View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
@@ -92,10 +94,6 @@ export function PluginOptions(props: {
           />
         </GroupedSection>
       ) : null}
-      {plugin.pluginId === EXTERNAL_HISTORY_PLUGIN_ID &&
-      config?.environment.capabilities.externalHistory === 1 ? (
-        <ExternalHistoryPermission environmentId={environmentId} />
-      ) : null}
       {shown.length > 0 ? (
         <GroupedSection separated>
           {shown.map((screen) => (
@@ -137,14 +135,16 @@ export function PluginOptions(props: {
 }
 
 /** apps/mobile's ExternalHistory switch. The server refuses every search and read while it is off. */
-function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentId }) {
+export function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentId }) {
   const { environmentId } = props;
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const canWrite = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const canWrite = useAtomValue(environmentSession.sessionStateAtom(environmentId), (session) =>
+    sessionHasScope(session, AuthSettingsWriteScope),
+  );
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  if (!config) return null;
+  if (config?.environment.capabilities.externalHistory !== 1) return null;
   const policy = config.managedPolicy;
   const managed = isManagedSettingPath(policy, "externalHistory.enabled");
   const save = async (enabled: boolean) => {
@@ -160,27 +160,30 @@ function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentI
     setProblem(pluginCommandProblem(result, m));
   };
   return (
-    <GroupedSection
-      problem={problem ?? undefined}
-      footer={
-        managed
-          ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
-          : canWrite
-            ? m(
-                msg(
-                  "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
-                ),
-              )
-            : m(msg("This connection cannot change environment settings."))
-      }
-    >
-      <ToggleRow
-        title={m(msg("Allow external history search"))}
-        value={config.settings.externalHistory.enabled}
-        disabled={managed || !canWrite || pending}
-        onChange={(enabled) => void save(enabled)}
-      />
-    </GroupedSection>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
+      {externalHistoryNeedsUpdate(config) ? <Note>{m(externalHistoryUpdateNotice)}</Note> : null}
+      <GroupedSection
+        problem={problem ?? undefined}
+        footer={
+          managed
+            ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
+            : canWrite
+              ? m(
+                  msg(
+                    "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
+                  ),
+                )
+              : m(msg("This connection cannot change environment settings."))
+        }
+      >
+        <ToggleRow
+          title={m(msg("Allow external history search"))}
+          value={config.settings.externalHistory.enabled}
+          disabled={managed || !canWrite || pending}
+          onChange={(enabled) => void save(enabled)}
+        />
+      </GroupedSection>
+    </View>
   );
 }
 

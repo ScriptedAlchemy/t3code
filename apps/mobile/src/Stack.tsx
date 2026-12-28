@@ -72,7 +72,6 @@ import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
-import { ExternalHistoryRouteScreen } from "./features/external-history/ExternalHistoryRouteScreen";
 import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
@@ -150,7 +149,10 @@ import {
 import { SettingsTextGeneratorModelsRouteScreen } from "./features/settings/SettingsTextGeneratorModelsRouteScreen";
 import { SettingsTextGeneratorRouteScreen } from "./features/settings/SettingsTextGeneratorRouteScreen";
 import { SettingsUsageSourceRouteScreen } from "./features/settings/SettingsUsageSourceRouteScreen";
-import { SettingsPluginRouteScreen } from "./features/settings/SettingsPluginRouteScreen";
+import {
+  SettingsExternalHistoryRouteScreen,
+  SettingsPluginRouteScreen,
+} from "./features/settings/SettingsPluginRouteScreen";
 import { SettingsPluginScreenRouteScreen } from "./features/settings/SettingsPluginScreenRouteScreen";
 import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
@@ -419,7 +421,7 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsExternalHistory: createNativeStackScreen({
-    screen: ExternalHistoryRouteScreen,
+    screen: SettingsExternalHistoryRouteScreen,
     linking: "settings/environments/:environmentId/external-history",
     options: settingsPage(),
   }),

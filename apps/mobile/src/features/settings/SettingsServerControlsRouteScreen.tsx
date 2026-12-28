@@ -700,10 +700,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                           key={target.environmentId}
                           icon="magnifyingglass"
                           label={target.label}
-                          value="Find and search local agent conversations"
+                          value={gt`Find and search local agent conversations`}
                           onPress={() =>
-                            navigation.navigate("SettingsExternalHistory", {
+                            navigation.navigate("SettingsPlugin", {
                               environmentId: target.environmentId,
+                              pluginId: EXTERNAL_HISTORY_PLUGIN_ID,
                             })
                           }
                         />

@@ -10,7 +10,6 @@ const reactTests = [
   "src/features/connection/LinkedEnvironmentsSection.test.tsx",
   "src/features/home/home-list-options.test.tsx",
   "src/state/entities.test.tsx",
-  "src/features/external-history/ExternalHistoryRouteScreen.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/previews/PluginPreviewFrame.test.tsx",
   "src/features/settings/ReadAloudSection.test.tsx",

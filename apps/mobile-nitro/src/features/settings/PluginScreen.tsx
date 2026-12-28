@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
 import { findCatalogPlugin, pluginOrigin } from "@t3tools/client-runtime/pluginCatalog";
 import {
   type PluginAction,
@@ -18,7 +19,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { pluginActionKey, usePlugins } from "./plugins.ts";
-import { PluginOptions } from "./PluginOptions.tsx";
+import { ExternalHistoryPermission, PluginOptions } from "./PluginOptions.tsx";
 import { RestartingSection, RestartSection } from "./PluginsScreen.tsx";
 
 /** apps/mobile's plugin page: one plugin on one environment. */
@@ -156,11 +157,15 @@ export function PluginScreen() {
                 ) : null}
               </GroupedSection>
             )}
-            {plugin.installed ? (
-              <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
-            ) : null}
           </>
         )}
+        {pluginId === EXTERNAL_HISTORY_PLUGIN_ID ? (
+          // Outside the listing, so it can be turned off when the listing can't be read.
+          <ExternalHistoryPermission key="history" environmentId={environmentId} />
+        ) : null}
+        {plugin?.installed ? (
+          <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
+        ) : null}
       </SettingsPage>
     </View>
   );
