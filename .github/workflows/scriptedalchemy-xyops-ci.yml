@@ -11,7 +11,8 @@ jobs:
   report:
     if: >-
       github.repository == 'ScriptedAlchemy/t3code' &&
-      github.event.workflow_run.event == 'pull_request'
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'skipped'
     # The routed Fork Check already verifies the selected Linux result.
     # Do not start a report for every pending, mobile, bundle or relay status.
     concurrency:
@@ -23,7 +24,7 @@ jobs:
       pull-requests: read
       statuses: write
     steps:
-      # Both triggers load this workflow from main. Nothing checks out PR code.
+      # The workflow runs from main. Nothing checks out PR code.
       - name: Report the combined result as GitHub Actions
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
@@ -53,19 +54,22 @@ jobs:
               head_sha: sha,
               per_page: 20,
             });
-            let forkCheck, routed = false, hosted = false;
+            let forkCheck, completedRun, routed = false, hosted = false;
             for (const run of runs.data.workflow_runs) {
-              if (!pulls.some(pull =>
+              const matching = pulls.filter(pull =>
                 pull.head.ref === run.head_branch &&
                 pull.head.repo?.id === run.head_repository?.id &&
-                (run.pull_requests.length === 0 || run.pull_requests.some(candidate =>
-                  candidate.number === pull.number && candidate.base.ref === pull.base.ref,
+                ((!personal && run.pull_requests.length === 0) || run.pull_requests.some(candidate =>
+                  candidate.number === pull.number && candidate.base.ref === pull.base.ref &&
+                  candidate.head.sha === sha,
                 )),
-              )) continue;
+              );
+              if (!matching.length) continue;
               // Ignored labels are skipped. A newer real run may not have
               // created its final job yet, so never fall back to an older pass.
               if (run.conclusion === "skipped") continue;
               if (run.status !== "completed") break;
+              completedRun = run;
               const jobs = await github.rest.actions.listJobsForWorkflowRun({
                 owner,
                 repo,
@@ -77,7 +81,7 @@ jobs:
                 hosted = jobs.data.jobs.some(job =>
                   job.name === "Checks and build" && job.conclusion === "success",
                 );
-                routed = pulls.some(pull => run.display_title === `T3 Linux PR ${pull.number}`) &&
+                routed = matching.some(pull => run.display_title === `T3 Linux PR ${pull.number}`) &&
                   jobs.data.jobs.some(job => job.name === "Changes" &&
                     job.steps?.some(step => step.name === "Verify the bridge decision for this PR, head and base" &&
                       step.conclusion === "success"));
@@ -91,35 +95,21 @@ jobs:
               ref: sha,
               per_page: 100,
             });
-            // Fork Check already requires the MacBook's mobile result when a PR
-            // affects it. Other PRs never get that status, so don't wait for it.
-            const linux = statuses.data.find(status =>
-              status.context === "xyOps / T3 Code Linux CI" && status.creator?.id === ownerId &&
-              /^http:\/\/100\.125\.144\.4:5522\/#Job\?id=[a-z0-9]+$/.test(status.target_url),
-            );
-            // Old merge refs can run the full hosted suite before the bridge
-            // mirrors its result. No second status event wakes this workflow.
-            if (hosted && linux?.state === "pending" &&
-                linux.description === "Ubuntu busy. Waiting for GitHub-hosted Linux.") {
-              routed = true;
-            }
+            // Fork Check validates affected Mac jobs on both routes. A full
+            // hosted build (including manual run-ci) needs no worker status.
             let state = "pending";
             let description = "Waiting for Fork Check";
-            let target = forkCheck?.html_url;
-            if (personal && !routed && ["failure", "error"].includes(linux?.state)) {
-              state = "failure";
-              description = "Linux CI on ubuntu-main failed";
-              target = linux.target_url;
-            } else if (forkCheck?.status === "completed" && forkCheck.conclusion !== "success") {
-              state = "failure";
-              description = "Fork Check failed";
-            } else if (forkCheck?.conclusion === "success") {
-              if (personal && !routed && linux?.state !== "success") {
-                description = "Waiting for Linux CI on ubuntu-main";
-                target = linux?.target_url;
+            const target = forkCheck?.html_url ?? completedRun?.html_url;
+            if (completedRun) {
+              if (completedRun.conclusion !== "success" || forkCheck?.conclusion !== "success") {
+                state = "failure";
+                description = "Fork Check failed or did not run";
+              } else if (personal && !hosted && !routed) {
+                state = "failure";
+                description = "Missing Linux build or verified bridge decision";
               } else {
                 state = "success";
-                description = personal && !routed ? "Linux CI and Fork Check passed" : "Fork Check passed";
+                description = "Fork Check passed";
               }
             }
 
