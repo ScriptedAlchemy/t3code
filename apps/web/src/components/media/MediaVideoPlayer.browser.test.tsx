@@ -1,6 +1,6 @@
 import { commands } from "@rstest/browser";
 import { StrictMode } from "react";
-import { describe, expect, it, rs } from "@rstest/core";
+import { describe, expect, it } from "@rstest/core";
 
 import { act, render, stubGlobal, type Screen } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
@@ -27,27 +27,18 @@ async function loadMetadata(screen: Screen) {
 
 describe("MediaVideoPlayer", () => {
   it("cancels the metadata request when the player closes", async () => {
-    const paused = rs.fn<(event: { networkId?: string }) => void>();
-    const failed = rs.fn();
-    await commands.traceRequests("*/pending-video.mp4");
+    await commands.tracePendingRequests();
     try {
       await using screen = await render(
         <StrictMode>
-          <MediaVideoPlayer src="/pending-video.mp4" label="clip" preload="metadata" />
+          <MediaVideoPlayer src="/__test-pending/video.mp4" label="clip" preload="metadata" />
         </StrictMode>,
       );
-      await rs.waitFor(async () => {
-        for (const event of await commands.takePausedRequests()) paused(event);
-        expect(paused).toHaveBeenCalledTimes(1);
-      });
-      const requestId = paused.mock.calls[0]![0].networkId;
+      const { requestId } = await commands.waitForPausedRequest(0);
       expect(requestId).toBeDefined();
-      await expectVideoSrc(screen, "/pending-video.mp4");
+      await expectVideoSrc(screen, "/__test-pending/video.mp4");
       await screen.unmount();
-      await rs.waitFor(async () => {
-        for (const event of await commands.takeFailedRequests()) failed(event);
-        expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true }));
-      });
+      expect(await commands.waitForRequestCancellation(requestId!)).toBe(1);
     } finally {
       await commands.stopTracingRequests();
     }
