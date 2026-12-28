@@ -44,9 +44,10 @@ type Options = ScreenOptions & {
   readonly unstable_headerToolbarItems?: () => ToolbarItem[];
 };
 
-type MenuElementInput =
+type MenuElementInput = (
   | NativeStackHeaderItemMenu["menu"]["items"][number]
-  | HeaderBarButtonItemWithMenu["menu"]["items"][number];
+  | HeaderBarButtonItemWithMenu["menu"]["items"][number]
+) & { readonly id?: string };
 type MenuInput = { readonly title?: string; readonly items: readonly MenuElementInput[] };
 
 function convertIcon(
@@ -82,7 +83,8 @@ function convertMenu(menu: MenuInput, id: string): StackHeaderMenuIOS {
     }
     return [
       {
-        id: childId,
+        // An open UIKit menu reports the pressed row by id, even after that row was removed.
+        id: item.id ?? childId,
         type: "menuItem" as const,
         itemType: "action" as const,
         title: "label" in item ? item.label : item.title,
