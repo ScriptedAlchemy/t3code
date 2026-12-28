@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { OrchestrationV2MessageProvenance } from "./messageProvenance.ts";
 
 import {
   IsoDateTime,
@@ -10,10 +9,12 @@ import {
   TrimmedString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { OrchestrationV2MessageProvenance } from "./messageProvenance.ts";
 
 export const OrchestrationThreadSearchSource = Schema.Literals(["user", "assistant"]);
 export type OrchestrationThreadSearchSource = typeof OrchestrationThreadSearchSource.Type;
 
+/** Longer queries are cut to this before they are sent. */
 export const THREAD_SEARCH_QUERY_MAX_LENGTH = 200;
 
 const SearchQuery = TrimmedString.check(
@@ -32,6 +33,8 @@ export const ThreadSearchCursor = Schema.Struct({
   threadId: ThreadId,
 });
 
+// The server's SQLite client is synchronous and single-connection. Bound both
+// scan input and response size so a search cannot monopolize that connection.
 export const OrchestrationSearchThreadsInput = Schema.Struct({
   query: SearchQuery,
   cursor: Schema.optionalKey(ThreadSearchCursor),
@@ -47,7 +50,6 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   source: OrchestrationThreadSearchSource,
   provenance: Schema.optionalKey(OrchestrationV2MessageProvenance),
-  messageId: Schema.optionalKey(MessageId),
   itemId: Schema.optionalKey(TurnItemId),
   digest: Schema.optionalKey(Schema.String),
   archived: Schema.optionalKey(Schema.Boolean),
@@ -62,6 +64,8 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   quality: Schema.optionalKey(Schema.Finite),
   /** How many of the thread's newest messages match. Older servers omit it. */
   hits: Schema.optionalKey(Schema.Int),
+  /** The message the snippet is from. Older servers omit it. */
+  messageId: Schema.optionalKey(MessageId),
 });
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 
