@@ -90,7 +90,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -2448,20 +2447,16 @@ const layerInstalledSelection = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
-    const { stateDir, settingsPath, featureActivation, packagedPluginDefaults } =
+    const { stateDir, featureActivation, packagedPluginDefaults } =
       yield* ServerConfig.ServerConfig;
     const migrated = yield* Effect.flatMap(
       FeaturePluginInstaller.FeaturePluginInstaller,
-      (installer) => installer.migratePstackOptOut(settingsPath),
-    ).pipe(Effect.provide(FeaturePluginInstaller.layer(stateDir)), Effect.result);
-    if (Result.isFailure(migrated)) {
-      // Loading plugins now could run one the user turned off. The next start tries again.
-      yield* Effect.logWarning("Feature plugins are off.", migrated.failure);
-      return undefined;
-    }
+      (installer) => installer.migratePstackOptOut,
+    ).pipe(Effect.provide(FeaturePluginInstaller.layer(stateDir)));
+    if (migrated === "unavailable") return undefined;
     const installed = yield* readFeatureInstallation(
       stateDir,
-      migrated.success ?? featureActivation,
+      migrated ?? featureActivation,
       packagedPluginDefaults,
     ).pipe(
       Effect.catch((error) =>

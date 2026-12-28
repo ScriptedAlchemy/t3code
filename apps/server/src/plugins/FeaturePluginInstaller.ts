@@ -51,6 +51,7 @@ import {
   readSavedRegistries,
   releaseSource,
 } from "@t3tools/plugin-api/provider-sources";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -86,6 +87,13 @@ const isFeatureSha256 = Schema.is(FeatureSha256);
 
 const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(InstalledFeatureSelection));
 const isFeatureInstallPointer = Schema.is(FeatureInstallPointer);
+const PSTACK_PLUGIN_ID = "t3/pstack";
+/** `previous` is the exact selection that still has to change once it can be read. */
+const PstackOptOut = Schema.fromJsonString(
+  Schema.Struct({ applied: Schema.Boolean, previous: Schema.optionalKey(Schema.Unknown) }),
+);
+const decodePstackOptOut = Schema.decodeUnknownEffect(PstackOptOut);
+const encodePstackOptOut = Schema.encodeEffect(PstackOptOut);
 type Verified = ReturnType<typeof checkDependencies>;
 type Activation = Effect.Success<ReturnType<typeof readFeatureActivation>>;
 
@@ -229,9 +237,14 @@ export class FeaturePluginInstaller extends Context.Service<
   {
     /** An environment variable replaces the saved selection, so every change is refused. */
     readonly overridden: boolean;
-    readonly migratePstackOptOut: (
-      settingsPath: string,
-    ) => Effect.Effect<FeatureInstallPointer | undefined, ProviderInstallationError>;
+    /**
+     * "unavailable" means plugins must stay off for this start. Fails only when the opt-out could not
+     * be saved: starting anyway would let the next settings save erase it.
+     */
+    readonly migratePstackOptOut: Effect.Effect<
+      FeatureInstallPointer | "unavailable" | undefined,
+      ProviderInstallationError
+    >;
     readonly stage: (
       source: string,
       pin: string,
@@ -661,6 +674,145 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     return `Staged ${variant.release.pluginId} ${variant.release.releaseId} (${variant.inventorySha256}). Feature activation unchanged.`;
   }, Effect.provide(context));
 
+  const withEnabled = Effect.fn("FeaturePluginInstaller.withEnabled")(function* (
+    current: Verified,
+    enabled: boolean,
+    pluginId?: string,
+  ) {
+    const entries = yield* withFeaturesEnabled(
+      current,
+      enabled,
+      (id) => pluginId === undefined || id === pluginId,
+    );
+    return entries.every((entry, index) => entry === current.entries[index])
+      ? current
+      : yield* inspect(selectionPointer(entries, savedComposer(current)));
+  });
+
+  // Upstream has no pstack setting. The plugin cannot read host settings, so this one-time migration
+  // is the only host code that names it. Delete it once upgrades from bundled pstack are unsupported.
+  const settingsPath = path.join(stateDir, "settings.json");
+  const optOutPath = path.join(root, "pstack-opt-out.json");
+  const readPstackSetting = readSettingsObject(settingsPath).pipe(
+    Effect.map(({ settings }) => settings.pstackEnabled),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const readOptOut = Effect.gen(function* () {
+    if (!(yield* fs.exists(optOutPath).pipe(Effect.orElseSucceed(() => false)))) return undefined;
+    return yield* decodePstackOptOut(yield* fs.readFileString(optOutPath));
+  }).pipe(Effect.orElseSucceed((): typeof PstackOptOut.Type => ({ applied: false })));
+  const writeOptOut = Effect.fnUntraced(function* (optOut: typeof PstackOptOut.Type) {
+    const contents = yield* encodePstackOptOut(optOut);
+    yield* writeFileStringAtomically({ filePath: optOutPath, contents, mode: 0o600 });
+  });
+  /** Call after the selection is saved. A setting that cannot be cleared must not count again. */
+  const finishOptOut = Effect.fn("FeaturePluginInstaller.finishOptOut")(function* (
+    previous?: unknown,
+  ) {
+    yield* previous === undefined
+      ? fs.remove(optOutPath, { force: true })
+      : writeOptOut({ applied: true, previous });
+    if ((yield* readPstackSetting) === undefined) return;
+    yield* (yield* PluginSettingsLock)(
+      updateSettingsFile(settingsPath, ({ pstackEnabled: _retired, ...settings }) => settings),
+    ).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not remove the retired pstack setting.", { cause }).pipe(
+          Effect.andThen(previous === undefined ? writeOptOut({ applied: true }) : Effect.void),
+        ),
+      ),
+    );
+  });
+  /** Call under the lock, before anything uses or rewrites the previous selection. */
+  const settlePreviousOptOut = Effect.gen(function* () {
+    const optOut = yield* readOptOut;
+    if (!optOut?.applied) return;
+    const activation = yield* readFeatureActivation(root);
+    const { previous } = optOut;
+    if (
+      previous === undefined ||
+      !isFeatureInstallPointer(activation?.active) ||
+      canonicalizeJson(activation.previous ?? null) !== canonicalizeJson(previous)
+    )
+      return yield* finishOptOut();
+    const disabled = yield* inspect(previous).pipe(
+      Effect.flatMap((saved) => withEnabled(saved, false, PSTACK_PLUGIN_ID)),
+      Effect.option,
+    );
+    if (Option.isNone(disabled)) return yield* finishOptOut(previous);
+    yield* activate(activation.active, disabled.value.pointer);
+    yield* finishOptOut();
+  });
+
+  const migratePstackOptOut = Effect.gen(function* () {
+    if (overridden) return undefined;
+    const setting = yield* readPstackSetting;
+    if (setting !== undefined && setting !== false) {
+      yield* finishOptOut().pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not remove the retired pstack setting.", { cause }),
+        ),
+      );
+      return undefined;
+    }
+    if (setting === undefined && !(yield* readOptOut)) return undefined;
+
+    return yield* exclusive(
+      "migrate pstack enablement",
+      Effect.gen(function* () {
+        const optOut = yield* readOptOut;
+        if (optOut?.applied) {
+          yield* settlePreviousOptOut;
+          return undefined;
+        }
+        if (!optOut && (yield* readPstackSetting) !== false) return undefined;
+        // Packaged defaults apply whenever no activation exists, now or after an uninstall.
+        yield* disableFeatureDefault(root, PSTACK_PLUGIN_ID);
+        const activation = yield* readFeatureActivation(root);
+        if (!activation) {
+          yield* finishOptOut();
+          return undefined;
+        }
+        const current = yield* inspect(activation.active);
+        const disabled = yield* withEnabled(current, false, PSTACK_PLUGIN_ID);
+        const saved =
+          activation.previous === undefined
+            ? Option.none()
+            : yield* inspect(activation.previous).pipe(
+                Effect.flatMap((previous) => withEnabled(previous, false, PSTACK_PLUGIN_ID)),
+                Effect.option,
+              );
+        const previous = Option.isSome(saved) ? saved.value.pointer : activation.previous;
+        if (
+          disabled !== current ||
+          canonicalizeJson(previous ?? null) !== canonicalizeJson(activation.previous ?? null)
+        )
+          yield* select(disabled, disabled.pointer, previous, current);
+        yield* finishOptOut(Option.isSome(saved) ? undefined : previous);
+        return disabled.pointer;
+      }),
+    ).pipe(
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          const optOut = yield* readOptOut;
+          yield* Effect.logWarning("Could not finish turning pstack off. The next start retries.", {
+            cause,
+          });
+          if (optOut?.applied) return undefined;
+          if (!optOut) yield* writeOptOut({ applied: false });
+          return "unavailable" as const;
+        }),
+      ),
+    );
+  }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ProviderInstallationError({ problem: "Could not save the pstack opt-out.", cause }),
+    ),
+    Effect.withSpan("FeaturePluginInstaller.migratePstackOptOut"),
+    Effect.provide(context),
+  );
+
   const installSelection = Effect.fn("FeaturePluginInstaller.installSelection")(function* (
     pointer: FeatureInstallPointer,
     activation: Activation,
@@ -669,9 +821,10 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       readonly changed?: string;
       readonly before?: Verified | undefined;
       readonly changesSource?: boolean | undefined;
+      readonly firstInstall?: boolean | undefined;
     } = {},
   ) {
-    const { changed, before = current, changesSource } = options;
+    const { changed, before = current, changesSource, firstInstall } = options;
     const unchanged =
       activation !== undefined && canonicalizeJson(activation.active) === canonicalizeJson(pointer);
     const previous = unchanged ? activation.previous : activation?.active;
@@ -684,6 +837,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       const selected = selectionPointer(installed.entries, savedComposer(installed));
       yield* select(installed, selected, previous, before, { changesSource });
     }
+    // An update or repair does not say that the user wants pstack back.
+    if (firstInstall && changed === PSTACK_PLUGIN_ID) yield* finishOptOut();
     return yield* report(installed, previous !== undefined);
   });
 
@@ -712,6 +867,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         return yield* installSelection(pointer, activation, current, {
           changed: pluginId,
           changesSource: expected?.changesSource,
+          firstInstall: expected?.firstInstall,
         });
       }),
     );
@@ -776,6 +932,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           return yield* installSelection(pointer, activation, current, {
             changed: pluginId,
             changesSource: expected?.changesSource,
+            firstInstall: expected?.firstInstall,
           });
         }),
       );
@@ -858,21 +1015,6 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       : yield* report(current, canRollback);
   }, Effect.provide(context));
 
-  const withEnabled = Effect.fn("FeaturePluginInstaller.withEnabled")(function* (
-    current: Verified,
-    enabled: boolean,
-    pluginId?: string,
-  ) {
-    const entries = yield* withFeaturesEnabled(
-      current,
-      enabled,
-      (id) => pluginId === undefined || id === pluginId,
-    );
-    return entries.every((entry, index) => entry === current.entries[index])
-      ? current
-      : yield* inspect(selectionPointer(entries, savedComposer(current)));
-  });
-
   const setEnabled = Effect.fn("FeaturePluginInstaller.setEnabled")(function* (
     target: {
       readonly pluginId?: string;
@@ -907,80 +1049,12 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         }
         const changed = yield* withEnabled(current, enabled, pluginId);
         if (enabled) yield* requireActivatable(changed, current, pluginId);
-        if (changed === current) return yield* report(current, activation.previous !== undefined);
-        yield* select(changed, changed.pointer, current.pointer, current);
-        return yield* report(changed, true);
+        if (changed !== current) yield* select(changed, changed.pointer, current.pointer, current);
+        if (enabled && pluginId === PSTACK_PLUGIN_ID) yield* finishOptOut();
+        return yield* report(changed, changed !== current || activation.previous !== undefined);
       }),
     );
   }, Effect.provide(context));
-
-  // Upstream has no pstack setting. The plugin cannot read host settings, so this one-time migration
-  // is the only host code that names it. Delete it once upgrades from bundled pstack are unsupported.
-  const migratePstackOptOut = Effect.fn("FeaturePluginInstaller.migratePstackOptOut")(
-    function* (settingsPath: string) {
-      if (overridden) return undefined;
-      // Any settings save erases the retired key, so a failed migration keeps the opt-out here.
-      const pending = path.join(root, "pstack-opt-out-pending");
-      const read = Effect.gen(function* () {
-        const settings = yield* readSettingsObject(settingsPath).pipe(
-          Effect.map((saved) => saved.settings),
-          Effect.orElseSucceed((): Readonly<Record<string, unknown>> => ({})),
-        );
-        return {
-          retired: Object.hasOwn(settings, "pstackEnabled"),
-          optedOut: settings.pstackEnabled === false || (yield* fs.exists(pending)),
-        };
-      });
-      const disable = Effect.gen(function* () {
-        // Packaged defaults apply whenever no activation exists, now or after an uninstall.
-        yield* disableFeatureDefault(root, "t3/pstack");
-        const activation = yield* readFeatureActivation(root);
-        if (!activation) return undefined;
-        const current = yield* inspect(activation.active);
-        const disabled = yield* withEnabled(current, false, "t3/pstack");
-        // Rollback must not turn pstack back on. A previous selection that cannot be read is dropped.
-        const previous =
-          activation.previous === undefined
-            ? undefined
-            : yield* inspect(activation.previous).pipe(
-                Effect.flatMap((saved) => withEnabled(saved, false, "t3/pstack")),
-                Effect.map((saved) => saved.pointer),
-                Effect.orElseSucceed(() => undefined),
-              );
-        if (
-          disabled !== current ||
-          canonicalizeJson(previous ?? null) !== canonicalizeJson(activation.previous ?? null)
-        )
-          yield* select(disabled, disabled.pointer, previous, current);
-        return disabled.pointer;
-      });
-      const found = yield* read;
-      if (!found.retired && !found.optedOut) return undefined;
-
-      return yield* exclusive(
-        "migrate pstack enablement",
-        Effect.gen(function* () {
-          const { retired, optedOut } = yield* read;
-          const pointer = optedOut
-            ? yield* disable.pipe(Effect.tapError(() => fs.writeFileString(pending, "")))
-            : undefined;
-          // Clear the old setting only after the plugin selection has been saved.
-          if (retired)
-            yield* updateSettingsFile(
-              settingsPath,
-              ({ pstackEnabled: _retired, ...settings }) => settings,
-            );
-          yield* fs.remove(pending, { force: true });
-          return pointer;
-        }),
-      );
-    },
-    Effect.mapError(
-      (cause) =>
-        new ProviderInstallationError({ problem: "Could not migrate pstack enablement.", cause }),
-    ),
-    Effect.provide(context),
-  );
 
   const companionInventory = Effect.fn("FeaturePluginInstaller.companionInventory")(function* (
     pin: string,
@@ -998,6 +1072,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     return yield* exclusive(
       "uninstall",
       Effect.gen(function* () {
+        yield* settlePreviousOptOut;
         const activation = yield* readFeatureActivation(root);
         const current = activation && (yield* inspect(activation.active));
         const installed = current?.requestedSelection.plugins.some(
@@ -1150,6 +1225,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     return yield* exclusive(
       "roll back",
       Effect.gen(function* () {
+        yield* settlePreviousOptOut;
         const activation = yield* readFeatureActivation(root);
         if (activation?.previous === undefined) {
           return yield* new ProviderInstallationError({
