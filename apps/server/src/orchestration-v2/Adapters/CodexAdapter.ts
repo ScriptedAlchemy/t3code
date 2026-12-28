@@ -3012,6 +3012,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
+        // Without the config, a load cannot keep the user's own PATH over the gh launcher's, or
+        // switch off the MCP servers the user disabled, so those loads fail with the read.
+        const readLoadConfig = Effect.fnUntraced(function* (
+          threadId: ThreadId | null | undefined,
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
+        ) {
+          const session = threadId == null ? undefined : yield* mcpSessions.read(threadId);
+          return yield* readThreadConfig(
+            runtimePolicy,
+            environment.T3_GH_SHIM_DIR === undefined &&
+              !session?.tools?.disabledAgentMcpServers?.length,
+          );
+        });
         const threadEnvironment = (runtimePolicy = input.runtimePolicy) =>
           Ref.get(configuredShellPaths).pipe(
             Effect.map((configured) =>
@@ -10601,7 +10614,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* rejectIfRetired;
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
-              const { mcpServerNames } = yield* readThreadConfig(threadInput.runtimePolicy);
+              const { mcpServerNames } = yield* readLoadConfig(
+                appThreadId,
+                threadInput.runtimePolicy,
+              );
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const asyncCompaction = yield* backgroundCompactionEnabled;
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
@@ -12070,7 +12086,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
-              const { mcpServerNames } = yield* readThreadConfig(threadInput.runtimePolicy);
+              const { mcpServerNames } = yield* readLoadConfig(
+                threadInput.targetThreadId,
+                threadInput.runtimePolicy,
+              );
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
               const mcpSession = yield* readThreadMcpSession(
                 threadInput.targetThreadId,
