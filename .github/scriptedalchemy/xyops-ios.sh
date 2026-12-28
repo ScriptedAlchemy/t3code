@@ -4,6 +4,8 @@ set -euo pipefail
 export APP_VARIANT=development CI=1 EXPO_NO_DOTENV=1 NODE_OPTIONS=--max-old-space-size=4096
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export T3_NATIVE_CLIENT_CACHE=off T3_NATIVE_CLIENT_VERBOSE=1
+# Otherwise a stopping daemon leaves the XCTest runner of an open session running.
+export AGENT_DEVICE_IOS_RUNNER_DETACH=0
 export npm_config_cache="$XYOPS_CACHE/npm" npm_config_store_dir="$XYOPS_CACHE/pnpm"
 evidence="$RUNNER_TEMP/native-federation-device"
 retained="$XYOPS_CACHE/ios-evidence"
@@ -65,25 +67,34 @@ while kill -0 $$ 2>/dev/null; do
   sleep 20
 done > "$load_log" 2>&1 &
 load_pid=$!
-# pgrep and pkill leave out this script, because it is their ancestor.
-stop_job_processes() {
-  pkill -f -- "$1" || return 0
-  for _ in {1..20}; do
-    pgrep -f -- "$1" >/dev/null || return 0
-    sleep 0.5
-  done
-  pkill -KILL -f -- "$1" || true
+owned_pid=
+run_owned() {
+  local code=0
+  "$@" &
+  owned_pid=$!
+  wait "$owned_pid" || code=$?
+  owned_pid=
+  return "$code"
 }
 finish() {
-  local code=$? kept="$retained/$GITHUB_RUN_ID"
+  local code=$? kept="$retained/$GITHUB_RUN_ID" state
+  # The job folder cannot be deleted while these processes write in it.
+  # An interrupted check stops its own Metro, server and fixture before it exits.
+  if [[ -n $owned_pid ]]; then
+    kill "$owned_pid" 2>/dev/null || true
+    wait "$owned_pid" || true
+  fi
+  # Each check leaves its own device daemon running. This command verifies the recorded process first.
+  for state in "$evidence"/run-*/agent-device-state; do
+    [[ -d $state ]] || continue
+    node scripts/node_modules/agent-device/bin/agent-device.mjs daemon stop --state-dir "$state" || true
+  done
   kill "$load_pid" 2>/dev/null || true
   xcrun simctl shutdown "$device" || true
   xcrun simctl delete "$device" || true
   mkdir -p "$kept"
   cp -R "$evidence" "$HOME/.cache/t3code/native-clients/logs" "$client_log" "$load_log" "$kept" 2>/dev/null || true
   echo "Evidence kept for 14 days in $kept"
-  # The device daemon and Metro outlive the test. While they write, the job folder cannot be deleted.
-  stop_job_processes "${GITHUB_WORKSPACE%/src}/"
   if [[ $code != 0 ]]; then
     tail -n 160 "$load_log"
     find "$evidence" \( -name metro.log -o -name server.log -o -name 'remote-*.log' \) -exec tail -n 40 {} + || true
@@ -97,8 +108,8 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl spawn "$device" defaults write com.apple.launchservices.schemeapproval \
   'com.apple.CoreSimulator.CoreSimulatorBridge-->t3code-dev' -string com.t3tools.t3code.dev
 
-node scripts/mobile-native-client.ts ensure ios "$device" --app expo
-node scripts/check-native-federation-device.ts --platform ios --device "$device" --out "$evidence"
+run_owned node scripts/mobile-native-client.ts ensure ios "$device" --app expo
+run_owned node scripts/check-native-federation-device.ts --platform ios --device "$device" --out "$evidence"
 xcrun simctl uninstall "$device" com.t3tools.t3code.dev
-node scripts/mobile-native-client.ts ensure ios "$device" --app expo
-node scripts/check-native-federation-device.ts --server-read --platform ios --device "$device" --out "$evidence"
+run_owned node scripts/mobile-native-client.ts ensure ios "$device" --app expo
+run_owned node scripts/check-native-federation-device.ts --server-read --platform ios --device "$device" --out "$evidence"
