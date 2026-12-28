@@ -72,25 +72,11 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 }
 ```
 
-## Model defaults
-
-T3 Code remembers your provider, model, and model options for new threads. A
-project's configured model takes precedence; resetting that project setting
-returns to the remembered selection.
-
-Leaving reasoning level or service tier unset uses the provider's own configuration.
-
 ## Project memory
 
-T3 Code has no memory of its own. To save decisions, conventions and constraints for a project, and
-have related ones sent with your messages, install the
-[TraceDecay](https://github.com/ScriptedAlchemy/tracedecay) plugin on the server that holds the
-project. Its **Project memory** panel lists, adds, edits and forgets facts, and turns automatic recall
-on. Facts saved by earlier T3 Code versions stay in the server's database, but T3 Code no longer shows
-them or sends them to agents.
+To save decisions, conventions and constraints for a project, and have related ones sent with your messages, install the [TraceDecay](https://github.com/ScriptedAlchemy/tracedecay) plugin on the server that holds the project. Its **Project memory** panel lists and edits facts, and turns automatic recall on. Facts saved by earlier T3 Code versions stay in the server's database, but T3 Code no longer shows them or sends them to agents.
 
-To search the current project's conversations and code symbols at once, choose **Search conversations
-and symbols** in the command palette or press `mod+alt+f`.
+To search the current project's conversations and code symbols at once, choose **Search conversations and symbols** in the command palette or press `mod+alt+f`.
 
 ## Quote an assistant response
 
@@ -118,20 +104,18 @@ On web and desktop, select **Edit from here** under a sent message to rewind the
 - **Revert and keep changes**: Rewinds the conversation only.
 - **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory.
 
-If the page closes during a rewind, the message is not lost. Open the thread again in the same browser and it is shown above the composer. Select **Put back in composer** to continue with it, or **Discard**. The same happens when the composer has text by then: the rewind leaves it alone. If the thread is gone, find the message in **Settings → Archive**. T3 Code keeps these messages in this browser and does not start a rewind when it cannot save one.
+If the page closes during a rewind, or the composer already has text, the message is kept in this browser and shown above the composer. Select **Put back in composer** or **Discard**. If the thread is gone, find the message in **Settings → Archive**.
 
 Rewinding removes later messages from the active thread and provider history (requires provider rewind support), but cannot undo external actions or separate provider memory.
 
 ## Drafts in several tabs
 
-On web and desktop, unsent text is saved in the browser as you type, with its attachments. Another tab with the same thread shows it too, so you can go on there. If you wrote something different in both, each tab keeps its own text and shows the other one above the composer:
+On web and desktop, unsent text and attachments are saved in the browser and shared between tabs. If two tabs hold different text for the same thread, each keeps its own and shows the other above the composer:
 
-- **Use this version** puts it in the composer. The text you had stays, as the other version.
-- **Discard** deletes it, after a question. If there are more, the next one appears.
+- **Use this version** puts it in the composer and keeps your current text as the other version.
+- **Discard** deletes it after you confirm.
 
-Once you send a message, its draft is gone from your other tabs too. If you press Send in a tab that did not know yet, nothing is sent: the composer shows what is there now and says so. A message that could not be sent returns to the composer, or above it if you typed on.
-
-If browser storage is full or blocked, T3 Code says that the draft is not saved. Keep the page open until there is room again.
+If a draft was already sent or changed in another tab, pressing Send sends nothing and shows the current draft instead. If browser storage is full or blocked, T3 Code says that the draft is not saved, so keep the page open.
 
 ## Prompt stash
 
@@ -203,80 +187,39 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 
 Type `:skill-name` to use the same skill picker as a text expander on web, desktop, or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
 
-The slash menu also includes skills unless you turn off **Settings → Chat →
-Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
-If the [pstack](./pstack.md) plugin is installed, its skills are listed for every provider.
-
-After you add or change skills, plugins, or MCP servers, use **Restart agent
-session** in the command palette on web and desktop. The conversation continues,
-and your next message starts the agent again with the new setup.
+- Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced). If the [pstack](./pstack.md) plugin is installed, its skills are listed for every provider.
+- Provider commands must start the message. `/model` and `$` skills work on any line.
+- `/fork` opens a new thread with the conversation through the last completed agent reply.
+- `/compact` reduces context usage when supported by the provider.
+- `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
+- After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
+- Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
 ### One skills library for every provider
 
-Turn on **Settings → Plugins → Skills library** to keep one set of
-skills for every provider and account on that environment. T3 Code moves each skill
-folder from `~/.claude/skills`, `~/.codex/skills`, and Antigravity's user skill folders
-into `~/.agents/skills` and links it back, and links every skill there into Claude's
-and Antigravity's skill folders. Codex,
-Cursor, OpenCode, and other agents that read `~/.agents/skills` see the same set. Configured
-Claude and Codex homes participate too.
+Share one set of skills between Claude, Codex, and Antigravity accounts, along with Cursor, OpenCode, and other agents that read `~/.agents/skills`:
 
-A skill found in two places with identical contents is kept once. When the contents
-differ, nothing is moved for that skill and the setting lists both paths; delete or
-rename one copy, then select **Refresh**. The same holds for two skills whose names differ
-only in case, and for a skill folder that links to a file outside itself, since moving it
-would break the link. A skill you add to `~/.agents/skills` by hand
-reaches Claude at the next refresh, server start, or new account.
+1. In **Settings → Plugins**, install the **Skills library** plugin on the environment that runs your agents, then restart.
+2. Turn on **Skills library** on the same page. T3 Code moves each skill folder into `~/.agents/skills` and links it back.
 
-At the next refresh, T3 restores library links in configured homes that are no longer shared.
-Homes still used by another account stay shared. Turning the library off copies each linked skill back into
-Claude's and Antigravity's folders and removes the links, including previously used homes. Codex keeps reading `~/.agents/skills` directly. Each environment has
-its own library, so turn it on for every machine you want it on.
+- **Conflicts**: Nothing moves for a skill whose copies differ, whose name differs only in case, or whose folder links to a file outside itself. The setting lists the paths. Fix or remove one copy, then select **Refresh**.
+- **New skills**: A skill you add to `~/.agents/skills` by hand reaches Claude and Antigravity at the next refresh, server start, or new account.
+- **Turning it off**: Claude and Antigravity get their own copies back, and the links are removed. Codex keeps reading `~/.agents/skills`. Turn sharing off and wait for the folders to be restored **before** you disable or uninstall the plugin, which would otherwise leave the links in place.
 
-Provider commands must start the message to run. `/model` and skill mentions
-work on any line. `/fork` opens a new thread with the conversation through the
-last completed agent reply.
-
-Type `@` followed by part of a model or provider name, such as `@opus` or `@gpt`,
-to insert a reference naming that model for the agent. This is useful for
-delegation, for example “delegate this to …”. It does not change the thread's
-model. Mentions can't contain spaces, so join words with `:`, `/` or `-`.
-
-Send `/compact` in an existing conversation to reduce context usage when the
-provider supports it.
-
-Send `/clear` on its own, or pick it from the slash menu, to start a fresh session
-in the same thread. Your next message goes to a new provider session that doesn't see the
-earlier messages, and the thread marks where it began with **New session**.
-Earlier messages and diffs stay in the thread. Dismiss the notice above the
-composer to keep the current session instead.
-
-On web and desktop, turn on **Context window** in **Settings → Appearance →
-Thread details** to see context usage in the thread details card. It appears
-once the provider reports usage.
-
-Claude instances can also compact idle threads for you. See
-[compact long conversations](./providers-claude.md#compact-long-conversations).
+Each environment has its own library.
 
 ## Goals
 
 With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.
 
-- `/goal` alone shows the current goal. `/goal clear` removes it.
-- Codex and OpenCode also support `/goal pause` and `/goal resume`. Stopping
-  their goal pauses it. Codex also pauses when its work ends without meeting the goal.
-  **Resume** on the goal line restarts a paused or blocked goal. While the agent
-  works, it waits for the current turn to end.
-- Stopping Claude ends the current turn, but the goal stays set. Claude checks it
-  again at the end of your next message.
-- Sending a new goal, or `/goal resume`, while the agent works stops the current
-  turn and starts the goal, unless you queue it. `/goal clear` and `/goal pause`
-  stop the turn only when it is working on the goal. Other goal commands wait for
-  the turn to end.
+- `/goal` shows the current goal; `/goal clear` removes it.
+- Codex and OpenCode support `/goal pause` and `/goal resume` (stopping pauses the goal).
+- On Claude, stopping ends the current turn but keeps the goal active for your next message.
+- Sending a new goal or `/goal resume` while working interrupts the current turn unless queued; `/goal clear` and `/goal pause` interrupt only when the agent is actively working on the goal.
 
 ## Context in your message
 
-Attached context—files, terminal excerpts, diff/file review comments, preview annotations, pull requests, and threads—appears as inline chips at your cursor. Click a chip to inspect or open its source; copy/paste and [Prompt stash](#prompt-stash) preserve chips across drafts. For plugin chips, paste the latest copy in the same T3 window. The plugin’s data stays in that window, and the destination must allow the chip. If a link cannot be restored, remove it or attach the context again before sending.
+Attached context—files, terminal excerpts, diff/file review comments, preview annotations, pull requests, and threads—appears as inline chips at your cursor. Click a chip to inspect or open its source; copy/paste and [Prompt stash](#prompt-stash) preserve chips across drafts. Paste a plugin's chip in the same T3 Code window you copied it from; if its link cannot be restored, remove it or attach the context again before sending.
 
 - **Pull requests (`#`)**: On web and desktop, type `#` to browse recent PRs in the current repository (linked PRs appear first), type digits to match by number, or type a word to search by text.
 - **Threads (`@`)**: Type `@` and part of a thread title to reference a thread on the same server (or on a linked machine when Linked environments is enabled). You can also drag threads from the sidebar onto the composer, or paste a copied thread link. The prompt carries only a reference—the agent reads the thread on demand. Dropping a thread from an unlinked environment attaches a snapshot transcript file instead.

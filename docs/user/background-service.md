@@ -53,12 +53,13 @@ If your projects don't appear, sign in to T3 Connect, or run `t3 pair` and add t
 ## Local network access
 
 A new service answers only on this machine until T3 Connect is on. Your signed-in
-desktop and mobile apps then connect directly over your local network or
-Tailscale when they can reach the machine there, and through T3 Connect
-otherwise. There is nothing to turn on, and it does not answer on public
-addresses. A Linux virtual machine opens only Tailscale by itself, because its
-other network can belong to a hosting provider. If it is on your own network, run
-`t3 up --lan`. Direct connections use plain HTTP. On a network you don't trust, add
+desktop and mobile apps then connect directly over Tailscale when they can reach
+the machine there, and through T3 Connect otherwise. They use your local network
+only when no other route answers, unless you
+[move that route up](./remote-access.md#reach-one-machine-several-ways). There is
+nothing to turn on, and the service does not answer on public addresses. A Linux
+virtual machine opens only Tailscale by itself, because its other network can
+belong to a hosting provider. If it is on your own network, run `t3 up --lan`. Direct connections use plain HTTP. On a network you don't trust, add
 `T3CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside T3
 Connect. The upstream hosted web app at app.t3.codes stays on T3 Connect, because
 browsers block plain HTTP from an HTTPS page.
