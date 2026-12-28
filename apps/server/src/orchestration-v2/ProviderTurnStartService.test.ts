@@ -60,6 +60,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import {
   withCheckpointRestoreReservation,
+  withGitActionLease,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -2055,7 +2056,7 @@ effectIt.effect.each([
           Effect.succeed({ committed: false, storedEvents: [] }),
         );
 
-      yield* forkFails === "missing_transcript" ? harness.startWithRetry : harness.start;
+      yield* forkFails ? harness.startWithRetry : harness.start;
       if (forkFails === "missing_transcript") {
         expect(harness.events).toContainEqual(
           expect.objectContaining({
@@ -2090,7 +2091,7 @@ effectIt.effect.each([
       expect(harness.projection().contextTransfers).toMatchObject([
         { id: "side-chat-fork", status: transferStatus },
       ]);
-      // A failed native fork, once retries are spent, starts fresh with portable history.
+      // Retrying cannot fix these fork failures, so the first attempt starts fresh with portable history.
       const adoptedNativeFork = forks && forkFails === false;
       expect(harness.startTurn.mock.calls[0]?.[0].message.text.includes("PARENT_HISTORY")).toBe(
         !adoptedNativeFork,
@@ -2229,7 +2230,12 @@ effectIt.effect.each(["cleanup-first", "startup-first"])(
         order === "startup-first"
           ? yield* cleanupEffect.pipe(Effect.forkChild({ startImmediately: true }))
           : undefined;
-      if (order === "startup-first") expect(cleanupEntered).toBe(false);
+      if (order === "startup-first") {
+        // Cleanup looks up its lease key asynchronously. A Git action shares that lookup and may
+        // overlap a turn start, so it finishes only once cleanup has entered or is waiting.
+        yield* withGitActionLease(worktreePath, () => Effect.void);
+        expect(cleanupEntered).toBe(false);
+      }
       yield* Deferred.succeed(release, undefined);
       if (cleanup !== undefined) yield* Fiber.join(cleanup);
       yield* Fiber.join(startup);
