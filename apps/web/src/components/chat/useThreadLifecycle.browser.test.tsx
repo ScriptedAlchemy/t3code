@@ -2,11 +2,13 @@ import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 
 const state = rs.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
+  syncedShells: [] as EnvironmentThreadShell[],
   switchRef: (async () => undefined) as (input: unknown) => Promise<unknown>,
   threadActions: {} as Record<string, unknown>,
 }));
@@ -42,15 +44,21 @@ rs.mock(import("../../hooks/useThreadActions"), () => ({
 rs.mock(import("../../state/entities"), () => ({
   ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   useChildThreadInputs: (() => state.childThreadInputs) as never,
+  readThreadShell: ((ref: ScopedThreadRef) =>
+    state.syncedShells.find(
+      (shell) => shell.environmentId === ref.environmentId && shell.id === ref.threadId,
+    ) ?? null) as never,
 }));
 
 import { render } from "../../../test/render";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
 
 function setup() {
   state.childThreadInputs = [];
+  state.syncedShells = [];
   state.switchRef = async () => undefined;
   state.threadActions = {};
 }
@@ -85,7 +93,9 @@ type Shortcuts = ReturnType<typeof useThreadLifecycle>["shortcuts"];
 it.each([
   { remote: true, approval: false, link: "Open question" },
   { remote: true, approval: true, link: "Open approval" },
-])("opens the child in its environment ($remote, $link)", async ({ remote, approval, link }) => {
+  { remote: true, approval: true, link: "Child", synced: true },
+])("opens the child in its environment ($remote, $link)", async (scenario) => {
+  const { remote, approval, link, synced = false } = scenario;
   setup();
   const parent = threadInput("parent", "main");
   const childEnvironmentId = remote ? EnvironmentId.make("remote") : environmentId;
@@ -98,6 +108,7 @@ it.each([
       lineage: { sideChat: false },
     } as EnvironmentThreadShell,
   ];
+  if (synced) state.syncedShells = state.childThreadInputs;
   await using screen = await render(
     <RestoreBranchHarness
       thread={parent}
@@ -113,6 +124,39 @@ it.each([
       `/${encodeURIComponent(childEnvironmentId)}/child`,
     ),
   );
+});
+
+it("opens a child on this machine beside its parent", async () => {
+  setup();
+  const parent = threadInput("parent-with-panel", "main");
+  const child = {
+    id: ThreadId.make("child"),
+    environmentId,
+    title: "Child",
+    hasPendingApprovals: true,
+    lineage: { sideChat: false },
+  } as EnvironmentThreadShell;
+  state.childThreadInputs = [child];
+  state.syncedShells = [child];
+  await using screen = await render(
+    <RestoreBranchHarness
+      thread={parent}
+      currentRouteThreadKeyRef={{ current: parent.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+    />,
+    { router: "/environment:test/parent-with-panel" },
+  );
+  await screen.getByRole("button", { name: "Open approval" }).click();
+  await rs.waitFor(() =>
+    expect(
+      selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        parent.activeThreadRef,
+      ),
+    ).toMatchObject({ kind: "thread", threadId: child.id }),
+  );
+  expect(screen.router?.state.location.pathname).toBe("/environment:test/parent-with-panel");
 });
 
 function RestoreBranchHarness(props: {
