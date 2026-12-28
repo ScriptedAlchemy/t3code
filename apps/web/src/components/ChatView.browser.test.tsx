@@ -26,12 +26,18 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  pendingWorktreeSetupStage,
+  WORKTREE_SETUP_STAGE_ORDER,
+  type WorktreeSetupSnapshot,
+} from "@t3tools/contracts/worktreeSetup";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -345,6 +351,116 @@ it("a first New worktree send reaches launch while Git status is pending", async
   launch.release();
   await expect.element(projectCheck).not.toBeAttached();
   await expect.element(editor).toHaveText("Start without waiting for status");
+});
+
+/** A New worktree thread the server accepted and listed, whose setup still runs. */
+async function renderAcceptedWorktreeThread(
+  name: string,
+  message: Partial<OrchestrationV2ConversationMessage> = {},
+) {
+  await using stack = new AsyncDisposableStack();
+  stack.use(await resizeWindow(1400, 900));
+  const threadId = ThreadId.make(`thread-${name}`);
+  const history = threadWithHistory(threadId, 1);
+  const run = {
+    ...history.runs[0]!,
+    status: "preparing" as const,
+    startedAt: null,
+    completedAt: null,
+  };
+  const at = run.requestedAt;
+  const thread: FakeThread = {
+    ...history,
+    runs: [run],
+    items: history.items.slice(0, 1),
+    messages: [
+      {
+        id: run.userMessageId,
+        threadId,
+        runId: run.id,
+        nodeId: null,
+        role: "user",
+        text: "Original prompt",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: at,
+        updatedAt: at,
+        ...message,
+      },
+    ],
+  };
+  stack.use(installFakeEnvironment([thread]));
+  const startedAt = DateTime.formatIso(at);
+  const setup: WorktreeSetupSnapshot = {
+    threadId,
+    phase: "running",
+    startedAt,
+    endedAt: null,
+    branch: null,
+    baseRef: "main",
+    worktreePath: null,
+    setupScript: null,
+    stages: WORKTREE_SETUP_STAGE_ORDER.map(pendingWorktreeSetupStage),
+    error: null,
+    sequence: 1,
+    attemptId: "attempt-1",
+  };
+  stack.use(
+    answerRpc(WS_METHODS.subscribeWorktreeSetup, () =>
+      Stream.make(setup).pipe(Stream.concat(Stream.never)),
+    ),
+  );
+  const cancels: unknown[] = [];
+  const cancelAnswer = Promise.withResolvers<{ readonly cancelled: boolean }>();
+  stack.use(
+    answerRpc(WS_METHODS.worktreeSetupCancel, (input) => {
+      cancels.push(input);
+      return Effect.promise(() => cancelAnswer.promise);
+    }),
+  );
+  const app = stack.use(await openApp(`/${ENVIRONMENT_ID}/${threadId}`));
+  const workLocally = page.getByRole("button", { name: "Work locally", exact: true });
+  await expect.element(workLocally).toBeVisible();
+  const owned = stack.move();
+  return {
+    app,
+    cancels,
+    cancelAnswer,
+    thread,
+    workLocally,
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
+  };
+}
+
+it("Work locally sends an accepted thread's first message again once, in the project checkout", async () => {
+  await using setup = await renderAcceptedWorktreeThread("work-locally");
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  using _launch = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    (input: OrchestrationV2ThreadLaunchInput) => {
+      launches.push(input);
+      publishFakeThreads([setup.thread, threadWithHistory(input.threadId!, 1)]);
+      return Effect.succeed({ threadId: input.threadId });
+    },
+  );
+  await setup.workLocally.dblclick();
+  await rs.waitFor(() => expect(setup.cancels).toHaveLength(1));
+  expect(launches).toEqual([]);
+  setup.cancelAnswer.resolve({ cancelled: true });
+  await rs.waitFor(() =>
+    expect(setup.app.router.state.location.pathname).toBe(
+      `/${ENVIRONMENT_ID}/${launches[0]?.threadId}`,
+    ),
+  );
+  expect(setup.cancels).toHaveLength(1);
+  expect(launches).toHaveLength(1);
+  expect(launches[0]).toMatchObject({
+    workspaceStrategy: { type: "root" },
+    initialMessage: { text: "Original prompt" },
+  });
+  expect(launches[0]!.threadId).not.toBe(setup.thread.id);
 });
 
 it("reports a first send that stopped because the user left, and keeps the draft", async () => {
