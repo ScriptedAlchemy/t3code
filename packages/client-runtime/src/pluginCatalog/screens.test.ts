@@ -21,6 +21,7 @@ import {
   followPluginScreen,
   pluginHostSurface,
   pluginScreenAccessKey,
+  pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenChangeOf,
   pluginScreenReading,
@@ -203,6 +204,32 @@ it("submits every input of a screen, edited or not, under the button's own param
     from: "400",
   });
   expect(submittedScreenParameters(view, {}, undefined)).toEqual({ query: "", drafts: true });
+});
+
+it("keeps the form only when an answer asks to correct the text as typed", () => {
+  const form = (value: string, message?: { text: string; tone?: "danger" }) =>
+    decodeView({
+      sections: [
+        { items: [{ kind: "text", text: "Summaries stopped.", tone: "danger" }] },
+        {
+          items: [
+            ...(message ? [{ kind: "text", ...message }] : []),
+            { kind: "text-input", id: "limit", label: "Requests per hour", value },
+          ],
+        },
+      ],
+    });
+  const problem = { text: "Enter a whole number from 1 to 60.", tone: "danger" as const };
+  const asks = (next: PluginScreenView, inputs = { limit: "72" }) =>
+    pluginScreenAsksForCorrection(form("12"), inputs, next);
+  expect(asks(form("72", problem))).toBe(true);
+  // The user typed on, or the plugin changed the text: the native input would show something else.
+  expect(asks(form("72", problem), { limit: "7" })).toBe(false);
+  expect(asks(form("60", problem))).toBe(false);
+  // Search results and a saved form start over, whatever another section says.
+  expect(asks(form("72", { text: "3 results" }))).toBe(false);
+  expect(asks(form("72"))).toBe(false);
+  expect(asks({ sections: [] })).toBe(false);
 });
 
 it("runs only a command that fits the screen", () => {

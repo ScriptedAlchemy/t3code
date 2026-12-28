@@ -4,6 +4,7 @@ import {
   pluginHostSurface,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
+  pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenReading,
   type PluginScreen,
@@ -95,16 +96,19 @@ function ScreenBody(props: {
   const refresh = useAtomRefresh(atom);
   const data = AsyncResult.getOrElse(result, () => null);
   // The last answer stays up while the next one loads. Its inputs are uncontrolled, so each answer
-  // gets new ones.
+  // gets new ones, unless it asks to correct the text they already show.
   const [answered, setAnswered] = useState<PluginScreenAnswer & { readonly answer: number }>();
   if (data && data !== answered?.view) {
     // While it reads on, the user can already type the next search.
     const typing = answered?.view.continues !== undefined;
+    const keepsInputs =
+      typing ||
+      (answered !== undefined && pluginScreenAsksForCorrection(answered.view, inputs, data));
     setAnswered({
       view: data,
       parameters,
       locale,
-      answer: (answered?.answer ?? 0) + (typing ? 0 : 1),
+      answer: (answered?.answer ?? 0) + (keepsInputs ? 0 : 1),
     });
     if (!typing) setInputs({});
   }
