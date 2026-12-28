@@ -8,6 +8,8 @@ import {
 } from "@t3tools/client-runtime/pluginCatalog/forms";
 import {
   pluginHostSurface,
+  pluginScreenAccessKey,
+  pluginScreenKeepsAnswer,
   type PluginScreen,
   type PluginScreenChange,
   type PluginScreenOutcome,
@@ -148,7 +150,7 @@ export function PluginScreens({
           {current && screen ? (
             <ScreenPanel
               // A link can open the same screen again with other parameters.
-              key={stack.length}
+              key={`${stack.length}:${pluginScreenAccessKey(screen)}`}
               environmentId={environmentId}
               projectId={projectId}
               screen={screen}
@@ -211,9 +213,9 @@ function ScreenPanel({
     }),
   );
   // The last answer stays up while the next one loads.
-  const [view, setView] = useState<PluginScreenView | null>(null);
-  if (query.data && query.data !== view) {
-    setView(query.data);
+  const [answer, setAnswer] = useState<PluginScreenView | null>(null);
+  if (query.data && query.data !== answer) {
+    setAnswer(query.data);
     setInputs({});
   }
   const change = (id: string, value: string | boolean) =>
@@ -265,6 +267,7 @@ function ScreenPanel({
   const confirm = asking?.change.command.confirm;
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
   const problem = outcome?.status === "done" && outcome.close ? null : query.error;
+  const view = problem && !pluginScreenKeepsAnswer(screen) ? null : answer;
   const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
   return (
     <>
