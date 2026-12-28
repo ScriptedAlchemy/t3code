@@ -303,6 +303,30 @@ export const submittedScreenParameters = (
   ...fixed,
 });
 
+/**
+ * Whether an answer asks the user to correct what they just submitted: its text inputs still show
+ * what was typed, and a danger text sits in a section with one. The cursor then stays in its field.
+ * Any other answer, such as search results, starts a new form.
+ */
+export const pluginScreenAsksForCorrection = (
+  previous: PluginScreenView,
+  inputs: PluginScreenParameters,
+  next: PluginScreenView,
+): boolean => {
+  const typed = submittedScreenParameters(previous, inputs, undefined);
+  const forms = next.sections.filter(({ items }) =>
+    items.some(({ kind }) => kind === "text-input"),
+  );
+  return (
+    forms.some(({ items }) =>
+      items.some((item) => item.kind === "text" && item.tone === "danger"),
+    ) &&
+    forms.every(({ items }) =>
+      items.every((item) => item.kind !== "text-input" || item.value === typed[item.id]),
+    )
+  );
+};
+
 type CommandItem = Extract<PluginScreenItem, { readonly kind: "command" }>;
 
 /** Whether a view can change anything, so the app can say when this connection may not. */
