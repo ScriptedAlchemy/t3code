@@ -1253,6 +1253,64 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
+  it.effect.each(["retries", "switches back"] as const)(
+    "sends side chat context once when a provider that took the history refuses the prompt and the user %s",
+    (next) => {
+      const parent = Thread.ref(`side-chat-refused-parent-${next.replace(" ", "-")}`);
+      const side = Thread.ref(`side-chat-refused-child-${next.replace(" ", "-")}`);
+      const injecting = Story.make({
+        name: "provider-switch-injected-history",
+        defaultModel: claudeModel,
+        providers: {
+          codex: { driver: "codex", injectsHistory: true },
+          claude: { driver: "claudeAgent" },
+        },
+      });
+      const framing =
+        /^(?:(?!You are in a side chat)[\s\S])*You are in a side chat beside the main thread\.(?![\s\S]*You are in a side chat)/;
+      const unframed = /^(?![\s\S]*You are in a side chat)/;
+      return injecting(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "check side detail")),
+        Story.call(claude.forkThread, { threadId: side }),
+        Story.succeed(claude.forkThread),
+        Story.turnStarts(side, framing),
+        Story.emit(Provider.turnCompleted(side)),
+
+        Story.when(Thread.switchProvider(side, codexModel)),
+        Story.when(Thread.send(side, "follow up")),
+        Story.call(claude.unloadThread, { threadId: side }),
+        Story.succeed(claude.unloadThread),
+        Story.call(codex.startTurn, { threadId: side, text: framing }),
+        Story.fail(
+          codex.startTurn,
+          Provider.startError("usage limit reached", { refusedBeforePrompt: true }),
+        ),
+        Story.runs(side, ["completed", "failed"]),
+
+        ...(next === "retries"
+          ? [
+              Story.when(Thread.send(side, "retry")),
+              Story.turnStarts(side, framing, { provider: codex }),
+              Story.emit(Provider.turnCompleted(side)),
+              Story.when(Thread.send(side, "thanks")),
+              Story.turnStarts(side, "thanks", { provider: codex }),
+            ]
+          : [
+              // Claude's session already took it on the first side chat turn.
+              Story.when(Thread.switchProvider(side, claudeModel)),
+              Story.when(Thread.send(side, "back on claude")),
+              Story.call(codex.unloadThread, { threadId: side }),
+              Story.succeed(codex.unloadThread),
+              Story.turnStarts(side, unframed, { provider: claude }),
+            ]),
+        Story.emit(Provider.turnCompleted(side)),
+      );
+    },
+  );
+
   it.effect(
     "preserves inherited parent history when a queued explicit-model provider switch starts after rewinding all local side-chat turns",
     () => {

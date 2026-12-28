@@ -3985,9 +3985,13 @@ export const layer: Layer.Layer<
           handoff.toProviderThreadId === targetThread.id &&
           handoff.delivery !== undefined &&
           handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
+        // The target refused the prompt, maybe after taking the summary apart from it.
+        const owedToTarget = (handoff: OrchestrationV2ContextHandoff) =>
+          handoff.toProviderThreadId === targetThread.id && handoff.delivery?.status === "pending";
         return activeSideChatHandoffs.find(
           (handoff) =>
-            (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
+            owedToTarget(handoff) ||
+            ((hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff)),
         );
       };
       const hasFeatureContext =
@@ -4655,10 +4659,28 @@ export const layer: Layer.Layer<
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               unsentBeforePrompt(error)
-                ? Effect.catchCause(delivery.unsent, () =>
-                    Effect.logWarning("Failed to restore unsent context handoffs", {
-                      runId: run.id,
-                    }),
+                ? Effect.all(
+                    [
+                      delivery.unsent,
+                      // Owed to this target only: the session named in the receipt still holds it.
+                      ...(activeSideChatHandoff?.delivery === undefined
+                        ? []
+                        : [
+                            persistHandoff({
+                              ...activeSideChatHandoff,
+                              targetRunId: run.id,
+                              toProviderThreadId: targetThread.id,
+                              delivery: { ...activeSideChatHandoff.delivery, status: "pending" },
+                            }),
+                          ]),
+                    ],
+                    { discard: true },
+                  ).pipe(
+                    Effect.catchCause(() =>
+                      Effect.logWarning("Failed to restore unsent context handoffs", {
+                        runId: run.id,
+                      }),
+                    ),
                   )
                 : Effect.void,
             ),
