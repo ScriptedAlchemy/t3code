@@ -1357,13 +1357,14 @@ it.effect.each([
         commandId,
       });
       const effectId = `effect:${commandId}:delegated-tasks.stop`;
+      const reopenCleanup = sql`
+        UPDATE orchestration_v2_effect_outbox
+        SET status = 'pending', completed_at = NULL
+        WHERE effect_id = ${effectId}
+      `;
       const cleanUp = Effect.gen(function* () {
         yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
-        yield* sql`
-          UPDATE orchestration_v2_effect_outbox
-          SET status = 'pending', completed_at = NULL
-          WHERE effect_id = ${effectId}
-        `;
+        yield* reopenCleanup;
         yield* worker.drain();
         assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
       });
@@ -1429,8 +1430,14 @@ it.effect.each([
         assert.equal(task?.status, "completed");
         return;
       }
+      // Pending cleanup must neither refuse the retried run's task nor stop it.
+      yield* reopenCleanup;
       yield* delegateFrom(released, "task from the retried run");
-      assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).subagents, 1);
+      yield* cleanUp;
+      const { subagents } = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.lengthOf(subagents, 1);
+      assert.equal((yield* projections.getRun(childThreadId, released.id))?.status, "starting");
+      assert.deepEqual((yield* threadState(subagents[0]!.childThreadId!)).runs, ["starting"]);
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -3365,63 +3372,6 @@ it.effect.each(["agent", "user"] as const)(
       yield* cleanUpAfterStop(effectId);
       assert.deepEqual((yield* threadState(childThreadId)).runs, after);
     }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("a workspace retry after Stop can delegate before cleanup finishes", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentThreadId = ThreadId.make("thread:trace-6");
-    yield* createWatchingThread(parentThreadId, 1);
-    yield* send(parentThreadId, "parent", "start_immediately");
-    const childThreadId = yield* delegate(parentThreadId, "child");
-    yield* endRun((yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!, "completed");
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("trace-6:prepare"),
-      threadId: childThreadId,
-      messageId: MessageId.make("message:trace-6"),
-      text: "work in a worktree",
-      attachments: [],
-      dispatchMode: {
-        type: "defer_start",
-        workspaceStrategy: { type: "worktree", baseRef: "main" },
-      },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const prepared = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
-    const target = { threadId: childThreadId, runId: prepared.id };
-    const effectId = yield* stopParent(parentThreadId);
-    yield* orchestrator
-      .dispatch({
-        ...target,
-        type: "prepared-run.fail",
-        commandId: CommandId.make("trace-6:fail"),
-        failure: {
-          class: "validation_error",
-          message: "no worktree",
-          code: null,
-          retryable: false,
-        },
-      })
-      .pipe(Effect.ignore);
-    yield* orchestrator.dispatch({
-      ...target,
-      type: "prepared-run.retry",
-      commandId: CommandId.make("trace-6:retry"),
-    });
-    yield* orchestrator.dispatch({
-      ...target,
-      type: "prepared-run.release",
-      commandId: CommandId.make("trace-6:release"),
-    });
-    const released = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
-    yield* delegateFrom(released, "task from the retried run");
-    yield* cleanUpAfterStop(effectId);
-    assert.deepEqual((yield* threadState(childThreadId)).runs, ["completed", "starting"]);
-    const child = yield* orchestrator.getThreadProjection(childThreadId);
-    assert.deepEqual((yield* threadState(child.subagents[0]!.childThreadId!)).runs, ["starting"]);
-  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a child run that finished before cleanup cannot delegate late", () =>
