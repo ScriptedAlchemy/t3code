@@ -1072,6 +1072,66 @@ it.effect("scores a delegated child once that child settles", () => {
   );
 });
 
+it.effect.each(["provider-error", "unsupported-citation"] as const)(
+  "keeps the earlier score when its refresh ends in %s",
+  (kind) => {
+    let failing = false;
+    return Effect.gen(function* () {
+      yield* seed();
+      yield* recordChild("child-a", "running", null, 2);
+      const service = yield* ModelEvaluations.ModelEvaluations;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* service.evaluateRun(input);
+      yield* recordChild("child-a", "completed", "alpha-result", 2);
+      yield* service.evaluateRun(input);
+      const [scored] = (yield* service.list(scope)).records;
+      assert.equal(scored?.status, "scored");
+
+      const nextJudge = { instanceId, model: "next-judge" };
+      yield* settings.updateSettings({ modelEvaluationModelSelection: nextJudge });
+      yield* recordChild("child-b", "completed", "beta-result", 3);
+      failing = true;
+      yield* TestClock.adjust("1 minute");
+      yield* service.evaluateRun(input);
+      const [kept] = (yield* service.list(scope)).records;
+      assert.deepEqual({ ...kept!, reason: null }, scored);
+      assert.match(kept!.reason ?? "", /latest refresh failed/);
+
+      yield* service.enqueueSettledSubagentRefreshes();
+      const refreshes = yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox
+        WHERE effect_id LIKE 'effect:model-evaluation.generate:%'`;
+      assert.deepEqual(refreshes, []);
+
+      failing = false;
+      yield* recordChild("child-c", "completed", "gamma-result", 4);
+      yield* service.evaluateRun(input);
+      const [refreshed] = (yield* service.list(scope)).records;
+      assert.equal(refreshed?.status, "scored");
+      assert.isNull(refreshed?.reason);
+      assert.deepEqual(refreshed?.evaluatorSelection, nextJudge);
+    }).pipe(
+      Effect.provide(
+        makeLayer((request) => {
+          const output = verdict(request.packet);
+          if (!failing) return Effect.succeed(output);
+          return kind === "provider-error"
+            ? Effect.fail(
+                new TextGenerationError({
+                  operation: "generateModelEvaluation",
+                  detail: "Claude CLI request timed out.",
+                }),
+              )
+            : Effect.succeed({
+                ...output,
+                rationale: { text: "Unfounded claim", citations: ["E999"] },
+              });
+        }),
+      ),
+    );
+  },
+);
+
 it.effect("waits to rescore until every delegated child has settled", () => {
   const calls: Array<Parameters<Generate>[0]> = [];
   return Effect.gen(function* () {
