@@ -33,7 +33,7 @@ import type {
   PluginSettingsPageFields,
 } from "@t3tools/contracts/pluginScreens";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -198,6 +198,7 @@ function ScreenPanel({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
   const [stopped, setStopped] = useState(false);
   // Leaving the query ends its read.
@@ -215,13 +216,14 @@ function ScreenPanel({
             },
             projectId: screen.scope === "project" ? projectId : null,
             parameters,
+            locale,
           },
         }),
   );
   // The last answer stays up while the next one loads.
   const [answer, setAnswer] = useState<PluginScreenAnswer | null>(null);
   if (query.data && query.data !== answer?.view) {
-    setAnswer({ view: query.data, parameters });
+    setAnswer({ view: query.data, parameters, locale });
     // While it reads on, the user can already type the next search.
     if (answer?.view.continues === undefined) setInputs({});
   }
@@ -279,6 +281,7 @@ function ScreenPanel({
   const view = problem && last ? pluginScreenBesideError(screen, last) : last;
   const reading = pluginScreenReading(screen, {
     parameters,
+    locale,
     answer,
     pending: query.isPending,
     stopped,

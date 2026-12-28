@@ -163,8 +163,9 @@ it.effect("follows a screen until it ends, stops at once, and never repeats a st
 it("resumes a stopped read where its last answer ended", () => {
   const { screens } = pluginHostSurface({ featurePlugins: [plugin] }, plugin.pluginId);
   const parameters = { at: "0" };
-  const answer = { view: step("1", "2"), parameters };
-  const read = { parameters, answer, pending: false, stopped: false, failed: false };
+  const locale = "de";
+  const answer = { view: step("1", "2"), parameters, locale };
+  const read = { parameters, locale, answer, pending: false, stopped: false, failed: false };
   const reading = (
     change: Omit<Partial<typeof read>, "answer"> & { answer?: typeof answer | null },
   ) => pluginScreenReading(screens[0]!, { ...read, ...change });
@@ -176,6 +177,9 @@ it("resumes a stopped read where its last answer ended", () => {
   const other = { at: "other" };
   expect(reading({ stopped: true, parameters: other })).toEqual({ action: "resume", from: other });
   expect(reading({ pending: true, answer: null })).toBeNull();
+  // The language changed: the old answer is still up, and this read starts over.
+  expect(reading({ pending: true, locale: "sv" })).toBeNull();
+  expect(reading({ stopped: true, locale: "sv" })).toEqual({ action: "resume", from: parameters });
 });
 
 it("submits every input of a screen, edited or not, under the button's own parameters", () => {

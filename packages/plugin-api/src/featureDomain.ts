@@ -7,9 +7,9 @@ import {
   type PluginProjectScope,
 } from "@t3tools/contracts/plugins";
 import {
+  PluginScreenCommandRequest,
   PluginScreenCommandResult,
   PluginScreenProblem,
-  PluginScreenRequest,
 } from "@t3tools/contracts/pluginScreens";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
@@ -345,7 +345,7 @@ export function defineFeatureScreenCommand<
 >(definition: Declaration) {
   return Object.freeze({
     ...definition,
-    input: PluginScreenRequest,
+    input: PluginScreenCommandRequest,
     output: PluginScreenCommandResult,
     error: PluginScreenProblem,
   });

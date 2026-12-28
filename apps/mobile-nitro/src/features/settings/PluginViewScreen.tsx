@@ -30,7 +30,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens.ts";
@@ -69,6 +69,7 @@ function ScreenBody(props: {
 }) {
   const { params, screen } = props;
   const m = useMessages();
+  const locale = useLocale();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const [parameters, setParameters] = useState<PluginScreenParameters>(params.parameters ?? {});
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
@@ -87,6 +88,7 @@ function ScreenBody(props: {
           },
           projectId: params.projectId ?? null,
           parameters,
+          locale,
         },
       });
   const result = useAtomValue(atom);
@@ -98,7 +100,12 @@ function ScreenBody(props: {
   if (data && data !== answered?.view) {
     // While it reads on, the user can already type the next search.
     const typing = answered?.view.continues !== undefined;
-    setAnswered({ view: data, parameters, answer: (answered?.answer ?? 0) + (typing ? 0 : 1) });
+    setAnswered({
+      view: data,
+      parameters,
+      locale,
+      answer: (answered?.answer ?? 0) + (typing ? 0 : 1),
+    });
     if (!typing) setInputs({});
   }
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(params.environmentId));
@@ -135,6 +142,7 @@ function ScreenBody(props: {
   const shown = answered && view ? { view, answer: answered.answer } : undefined;
   const reading = pluginScreenReading(screen, {
     parameters,
+    locale,
     answer: answered ?? null,
     pending: result.waiting,
     stopped,
