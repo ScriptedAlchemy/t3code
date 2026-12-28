@@ -65,6 +65,15 @@ while kill -0 $$ 2>/dev/null; do
   sleep 20
 done > "$load_log" 2>&1 &
 load_pid=$!
+# pgrep and pkill leave out this script, because it is their ancestor.
+stop_job_processes() {
+  pkill -f -- "$1" || return 0
+  for _ in {1..20}; do
+    pgrep -f -- "$1" >/dev/null || return 0
+    sleep 0.5
+  done
+  pkill -KILL -f -- "$1" || true
+}
 finish() {
   local code=$? kept="$retained/$GITHUB_RUN_ID"
   kill "$load_pid" 2>/dev/null || true
@@ -73,6 +82,8 @@ finish() {
   mkdir -p "$kept"
   cp -R "$evidence" "$HOME/.cache/t3code/native-clients/logs" "$client_log" "$load_log" "$kept" 2>/dev/null || true
   echo "Evidence kept for 14 days in $kept"
+  # The device daemon and Metro outlive the test. While they write, the job folder cannot be deleted.
+  stop_job_processes "${GITHUB_WORKSPACE%/src}/"
   if [[ $code != 0 ]]; then
     tail -n 160 "$load_log"
     find "$evidence" \( -name metro.log -o -name server.log -o -name 'remote-*.log' \) -exec tail -n 40 {} + || true
