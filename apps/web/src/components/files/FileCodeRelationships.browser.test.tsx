@@ -84,7 +84,6 @@ rs.mock(
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { FileCodeRelationships } from "./FileCodeRelationships";
 import { within } from "@testing-library/dom";
-import { accessibleName } from "../../../test/browserActions";
 
 const threadRef = {
   environmentId: EnvironmentId.make("code-browser"),
@@ -344,9 +343,7 @@ it("offers only the views this connection and server can answer", async () => {
   await using screen = await renderSection(registry);
   await screen.getByRole("button", { name: "Code relationships" }).click();
   await expect.element(screen.getByRole("button", { name: /^greet/ })).toBeVisible();
-  expect(
-    within(screen.container).queryAllByRole("button", { name: accessibleName("Prior work", true) }),
-  ).toHaveLength(0);
+  expect(within(screen.container).queryAllByRole("button", { name: "Prior work" })).toHaveLength(0);
 });
 
 it("shows a static index badge and tests reaching the selected symbol", async () => {

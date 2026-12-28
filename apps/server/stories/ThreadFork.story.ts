@@ -254,6 +254,15 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.turnStarts(parent, /FORK_BENCHMARK_2X_FASTER[\s\S]*apply merged findings/),
         Story.emit(Provider.turnCompleted(parent)),
 
+        // With the first consumed, the sibling can merge, and brings only its own delta.
+        Story.when(Thread.mergeBack(sibling, parent)),
+        Story.when(Thread.send(parent, "apply second findings")),
+        Story.turnStarts(
+          parent,
+          /^(?![\s\S]*FORK_BENCHMARK_2X_FASTER)[\s\S]*SIBLING_RESULT[\s\S]*apply second findings/,
+        ),
+        Story.emit(Provider.turnCompleted(parent)),
+
         Story.when(Thread.send(parent, "follow up without re-merge")),
         Story.turnStarts(parent, "follow up without re-merge"),
         Story.emit(Provider.turnCompleted(parent)),

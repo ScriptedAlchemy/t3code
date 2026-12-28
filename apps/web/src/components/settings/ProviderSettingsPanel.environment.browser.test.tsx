@@ -185,7 +185,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
-import { accessibleName, asLocator } from "../../../test/browserActions";
+import { asLocator } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -386,7 +386,7 @@ describe("EnvironmentProviderSettings routing", () => {
     await using _screen = await render(panel({ openInstanceId: instanceId }));
     const link = page.getByRole("link", { name: "Continue authentication" });
     within(document.body)
-      .getByRole("link", { name: accessibleName("Continue authentication", false) })
+      .getByRole("link", { name: "Continue authentication" })
       .addEventListener("click", (event) => event.preventDefault());
     await asLocator(link).click();
 
@@ -462,7 +462,7 @@ describe("EnvironmentProviderSettings routing", () => {
     await expect.element(page.getByRole("button", { name: "Reconnect account" })).toBeVisible();
     await asLocator(
       within(document.body).getByRole("button", {
-        name: accessibleName("Use existing CLI", false),
+        name: "Use existing CLI",
       }),
     ).click();
 

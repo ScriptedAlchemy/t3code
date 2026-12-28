@@ -28,7 +28,7 @@ import {
 } from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
-import { accessibleName, pressKeys, asLocator, typeKeys } from "../../../test/browserActions";
+import { pressKeys, asLocator, typeKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 rs.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
@@ -185,9 +185,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).toBeChecked();
-        within(screen.container)
-          .getByRole("switch", { name: accessibleName("Streaming transcription", false) })
-          .focus();
+        within(screen.container).getByRole("switch", { name: "Streaming transcription" }).focus();
         await pressKeys(" ");
         await rs.waitFor(() => expect(readBrowserClientSettings()?.speechStreaming).toBe(false));
         prepared = remote;
@@ -214,9 +212,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         await expect.element(screen.getByText(gpuBenchmark)).not.toBeAttached();
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).not.toBeChecked();
-        within(screen.container)
-          .getByRole("switch", { name: accessibleName("Streaming transcription", false) })
-          .focus();
+        within(screen.container).getByRole("switch", { name: "Streaming transcription" }).focus();
         await pressKeys(" ");
         await rs.waitFor(() => expect(readBrowserClientSettings()?.speechStreaming).toBe(true));
       },
@@ -358,7 +354,7 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("Not downloaded", { exact: true })).toBeVisible();
           expect(
             within(screen.container).queryByRole("button", {
-              name: accessibleName("Set up voice input", false),
+              name: "Set up voice input",
             }),
           ).toBeNull();
           await asLocator(download).click();
@@ -367,7 +363,7 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(testModel).toBeVisible();
           expect(
             within(screen.container).queryByRole("button", {
-              name: accessibleName("Set up voice input", false),
+              name: "Set up voice input",
             }),
           ).toBeNull();
           await asLocator(testModel).click();
@@ -387,7 +383,7 @@ it("tests the selected model after download and preserves its transcript across 
             .toBeVisible();
           expect(
             within(document.body).queryByRole("menuitemcheckbox", {
-              name: accessibleName("French", true),
+              name: "French",
             }),
           ).toBeNull();
           await asLocator(languageSearch).fill("fr");
@@ -529,12 +525,12 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
           await expect.element(screen.getByText("No speech heard", { exact: true })).toBeVisible();
           expect(
             within(screen.container).queryByRole("button", {
-              name: accessibleName("Record again", false),
+              name: "Record again",
             }),
           ).toBeNull();
           expect(
             within(screen.container).queryByRole("button", {
-              name: accessibleName("Dismiss voice input error", false),
+              name: "Dismiss voice input error",
             }),
           ).toBeNull();
         },

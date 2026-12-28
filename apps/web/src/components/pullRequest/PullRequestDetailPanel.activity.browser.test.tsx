@@ -118,7 +118,7 @@ rs.mock(import("~/state/pullRequests"), () => {
 
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
-import { accessibleName, asLocator } from "../../../test/browserActions";
+import { asLocator } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("environment");
@@ -278,7 +278,7 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   const editor = screen.getByRole("textbox", { name: "Edit comment" });
   await expect.element(editor).toBeVisible();
   const editorElement = within(screen.container).getByRole("textbox", {
-    name: accessibleName("Edit comment", false),
+    name: "Edit comment",
   });
   await asLocator(editor).fill("Original comment body + unsaved draft");
   await expect.element(editor).toHaveValue("Original comment body + unsaved draft");
@@ -289,9 +289,9 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   // Network reads stay deferred while backgrounded, yet the editor stays mounted with its draft.
   expect(harness.activityCalls).toEqual([]);
   await expect.element(editor).toBeAttached();
-  expect(
-    within(screen.container).getByRole("textbox", { name: accessibleName("Edit comment", false) }),
-  ).toBe(editorElement);
+  expect(within(screen.container).getByRole("textbox", { name: "Edit comment" })).toBe(
+    editorElement,
+  );
   await expect.element(editor).toHaveValue("Original comment body + unsaved draft");
 
   // Simulate the activity atom restarting as pending when returning to the visible thread.
@@ -301,9 +301,9 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await screen.rerender(renderPanel(1, false));
   expect(harness.activityCalls).toContain(1);
   await expect.element(editor).toBeVisible();
-  expect(
-    within(screen.container).getByRole("textbox", { name: accessibleName("Edit comment", false) }),
-  ).toBe(editorElement);
+  expect(within(screen.container).getByRole("textbox", { name: "Edit comment" })).toBe(
+    editorElement,
+  );
   await expect.element(editor).toHaveValue("Original comment body + unsaved draft");
 
   // Settling the refreshed activity still preserves the mounted editor and draft.
@@ -311,9 +311,9 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
     appAtomRegistry.set(activityAtom1, AsyncResult.success(activity1));
   });
   await expect.element(editor).toBeVisible();
-  expect(
-    within(screen.container).getByRole("textbox", { name: accessibleName("Edit comment", false) }),
-  ).toBe(editorElement);
+  expect(within(screen.container).getByRole("textbox", { name: "Edit comment" })).toBe(
+    editorElement,
+  );
   await expect.element(editor).toHaveValue("Original comment body + unsaved draft");
 
   // Switching to a different PR resets retained activity so PR #1's comment never leaks into PR #2.

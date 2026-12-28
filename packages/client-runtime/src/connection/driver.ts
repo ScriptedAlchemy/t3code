@@ -20,9 +20,9 @@ import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
+  connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
-  connectionRouteId,
   credentialConnectionId,
   routeEntry,
   routeHttpBaseUrl,

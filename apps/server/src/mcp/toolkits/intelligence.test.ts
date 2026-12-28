@@ -97,10 +97,11 @@ it.effect.each([
     {
       projectId: "project",
       threadId: "thread",
-      repositoryId: "there",
+      repositoryId: `${"a".repeat(64)}.${"b".repeat(64)}`,
       query: { operation: "status" },
     },
   ],
+  ["t3_project_code_query", { projectId: "project", query: { operation: "status" } }],
   ["t3_project_file_history", { projectId: "project", path: "src/cache.ts" }],
 ] as const)("routes %s to its selected environment before reading local ids", ([tool, input]) =>
   Effect.gen(function* () {

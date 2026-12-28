@@ -720,6 +720,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
+    readonly environment?: NodeJS.ProcessEnv;
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -738,7 +739,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
     ...(options.enableComputerUse && { enableComputerUse: true }),
-    environment: {},
+    environment: options.environment ?? {},
     clientFactory: {
       open: () =>
         Effect.succeed(
@@ -3961,6 +3962,73 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #695 a refused config/read failed every resume and fork, though upstream continues
+  it.effect.each(
+    (["resume", "fork"] as const).flatMap((load) => [
+      { load, when: "nothing needs the config", loads: true },
+      { load, when: "the gh launcher is on", launcher: true, loads: false },
+      { load, when: "the user disabled an MCP server", disabled: ["figma"], loads: false },
+    ]),
+  )("$load after a refused config/read when $when", ({ load, launcher, disabled, loads }) =>
+    Effect.gen(function* () {
+      const scenario = `codex-refused-config-${load}`;
+      const targetThreadId = ThreadId.make(`thread-${scenario}-target`);
+      for (const threadId of [ThreadId.make(`thread-${scenario}`), targetThreadId]) {
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId,
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [],
+            disabledSkills: [],
+            ...(disabled === undefined ? {} : { disabledAgentMcpServers: disabled }),
+            fingerprint: "a",
+          },
+        });
+      }
+      let refuse = false;
+      const { thread, controller } = yield* openCodexHarness({
+        scenario,
+        ...(launcher ? { environment: { T3_GH_SHIM_DIR: "/shim", PATH: "/shim:/usr/bin" } } : {}),
+        client: {
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "config/read" && refuse
+              ? Effect.fail(codexRpcError(method, -32603, "bad config"))
+              : method === "thread/resume"
+                ? Effect.succeed({
+                    thread: {
+                      id: (params as { readonly threadId: string }).threadId,
+                      updatedAt: 1,
+                    },
+                  })
+                : fallback(),
+        },
+      });
+      refuse = true;
+      const turn = makeSourceTurn({
+        id: "provider-turn-first",
+        ordinal: 1,
+        nativeId: "native-turn-first",
+        providerThreadId: thread.currentProviderThread().id,
+        now: yield* DateTime.now,
+      });
+      const outcome = yield* Effect.exit<unknown, unknown, never>(
+        load === "resume"
+          ? thread.resume()
+          : thread.fork({ sourceProviderTurns: [turn], providerTurnId: turn.id, targetThreadId }),
+      );
+      assert.equal(Exit.isSuccess(outcome), loads);
+      if (Exit.isFailure(outcome))
+        assert.nestedPropertyVal(Cause.squash(outcome.cause), "cause.method", "config/read");
+      const sent = controller.requests().filter((r) => r.method === `thread/${load}`);
+      assert.equal(sent.length, loads ? 1 : 0);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: a thread loaded without its effort ignored a higher turn/start effort
   it.effect("resumes and forks a thread at the selected reasoning effort", () =>
     Effect.gen(function* () {
@@ -3989,6 +4057,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         };
         assert.equal(req?.config?.["model_reasoning_effort"], "high");
       }
+      const fork = controller.requests().find((r) => r.method === "thread/fork")?.params as {
+        readonly lastTurnId?: string;
+      };
+      assert.equal(fork?.lastTurnId, "native-turn-first");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

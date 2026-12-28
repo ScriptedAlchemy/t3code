@@ -1393,6 +1393,36 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
     );
 
+    it.effect("keeps Peekaboo access through an update, but not from before a re-enable", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+        const service = yield* installer(stateDir);
+        const first = yield* fs.makeTempDirectoryScoped();
+        const second = yield* fs.makeTempDirectoryScoped();
+        const old = yield* writeCompanion(first, { hosted: true, pluginId: PEEKABOO_PLUGIN_ID });
+        const update = yield* writeCompanion(second, {
+          hosted: true,
+          pluginId: PEEKABOO_PLUGIN_ID,
+          releaseId: "companion-v2",
+        });
+        yield* service.enable(first, old.pin);
+        yield* fs.writeFileString(access, "saved");
+        yield* service.enable(second, update.pin);
+        yield* service.enable(second, update.pin);
+        expect(yield* fs.readFileString(access)).toBe("saved");
+
+        yield* service.disable(PEEKABOO_PLUGIN_ID);
+        expect(yield* fs.exists(access)).toBe(false);
+        // Until T3 restarts, the old host still runs and can save access again.
+        yield* fs.writeFileString(access, "saved by the old host");
+        yield* service.enable(second, update.pin);
+        expect(yield* fs.exists(access)).toBe(false);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each(["uninstall", "rollback"] as const)(
       "%s removes a plugin's permissions first, and a reinstall starts without them",
       (operation) =>

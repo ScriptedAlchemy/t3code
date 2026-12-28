@@ -105,7 +105,7 @@ describe("TypographySection", () => {
     await expect.element(input).toHaveValue("monospace ");
     expect(
       await dispatchEscape(
-        within(screen.container).getByRole("textbox", { name: /Interface font family/i }),
+        within(screen.container).getByRole("textbox", { name: "Interface font family" }),
       ),
     ).toEqual({ defaultPrevented: false, propagated: true });
     await page.keyboard.tab();

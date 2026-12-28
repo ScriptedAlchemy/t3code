@@ -9,8 +9,6 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
-} from "@t3tools/contracts/messageProvenance";
-import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2RunAttempt,
 } from "@t3tools/contracts/orchestrationV2";

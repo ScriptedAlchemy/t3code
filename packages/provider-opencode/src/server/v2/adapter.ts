@@ -3429,9 +3429,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         nativeRequestId: native.id,
       });
       const nodeId = idAllocator.derive.approvalNode({ requestId });
+      const initiatorThreadId = threads.get(sessionId)?.subagent?.appThread.id;
       const request: OrchestrationV2RuntimeRequest = {
         id: requestId,
         nodeId,
+        ...(initiatorThreadId === undefined ? {} : { initiatorThreadId }),
         providerTurnId: turn.providerTurn.id,
         nativeRequestRef: ref(native.id),
         kind: body.type === "approval_request" ? body.requestKind : "user_input",

@@ -87,7 +87,7 @@ import * as actualComponentsFilesReadOnlySourcePreview from "~/components/files/
 import * as actualComponentsWorkflowsWorkflowThreadPane from "~/components/workflows/WorkflowThreadPane" with {
   rstest: "importActual",
 };
-import { pressKeys, accessibleName } from "./browserActions";
+import { pressKeys } from "./browserActions";
 import { within } from "@testing-library/dom";
 
 const gates = rs.hoisted(() => ({
@@ -513,7 +513,7 @@ it("opens another project's request over the page and returns focus to the contr
   await expect.element(dialog).toBeVisible();
   expect(
     within(document.body)
-      .getByRole("dialog", { name: accessibleName(`${host.foreign.title} · ${other.title}`, true) })
+      .getByRole("dialog", { name: `${host.foreign.title} · ${other.title}` })
       .querySelector(requestSelector),
   ).toBe(document.activeElement);
   expect(host.router.history.location.href).toBe(path);
@@ -609,7 +609,7 @@ it("sends only the user's approval to its owner, then opens the exact source fro
   await rs.waitFor(() =>
     expect(
       within(document.body)
-        .getByRole("dialog", { name: accessibleName(fileName, true) })
+        .getByRole("dialog", { name: fileName })
         .contains(document.activeElement),
     ).toBe(true),
   );
@@ -835,7 +835,7 @@ it("opens its own and another project's file, and another's request, from a pane
   // Neither name is cut off while the tab has room to grow.
   await document.fonts.ready;
   for (const name of within(host.screen.container)
-    .getByRole("button", { name: accessibleName(title, true) })
+    .getByRole("button", { name: title })
     .querySelectorAll("bdi"))
     expect(name.scrollWidth).toBe(name.clientWidth);
   expect(host.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${host.own.id}`);

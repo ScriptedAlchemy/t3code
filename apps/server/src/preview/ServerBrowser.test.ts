@@ -1031,6 +1031,7 @@ it.effect("navigate returns the committed page while its load event is still pen
         page.emit("request", {
           url: () => next,
           isNavigationRequest: () => true,
+          redirectedFrom: () => null,
           frame: () => page,
         });
         if (options?.waitUntil === "load") throw timedOut("page.goto", options.timeout);
@@ -1251,6 +1252,7 @@ it.effect("viewer navigate Stop settles", () =>
         url: () => "https://example.com/pending",
         method: () => "GET",
         isNavigationRequest: () => true,
+        redirectedFrom: () => null,
         frame: () => page,
         failure: () => ({ errorText: "net::ERR_ABORTED" }),
       };
@@ -4786,6 +4788,7 @@ it.effect("reports why a page failed to load while the tab shows the error page"
         url: () => certificateError.url,
         method: () => "GET",
         isNavigationRequest: () => true,
+        redirectedFrom: () => null,
         frame: () => page,
         failure: () => ({ errorText: "net::ERR_CERT_AUTHORITY_INVALID" }),
       };

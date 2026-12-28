@@ -1123,9 +1123,9 @@ layer("ProviderEventIngestorV2", (it) => {
       }),
   );
 
-  it.effect(
-    "preserves an answer committed after terminal normalization reads a pending question",
-    () =>
+  it.effect.each(["question", "subagent approval"] as const)(
+    "preserves an answer committed after its %s is being closed",
+    (asked) =>
       Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const eventStore = yield* EventStore.EventStoreV2;
@@ -1152,7 +1152,7 @@ layer("ProviderEventIngestorV2", (it) => {
           nodeId,
           providerTurnId,
           nativeRequestRef: null,
-          kind: "user_input",
+          kind: asked === "question" ? "user_input" : "command",
           status: "pending",
           responseCapability: { type: "live", providerSessionId },
           createdAt: now,
@@ -1164,7 +1164,7 @@ layer("ProviderEventIngestorV2", (it) => {
           runId: null,
           parentNodeId: null,
           rootNodeId: nodeId,
-          kind: "user_input_request",
+          kind: asked === "question" ? "user_input_request" : "approval_request",
           status: "waiting",
           countsForRun: false,
           providerThreadId,
@@ -1190,9 +1190,10 @@ layer("ProviderEventIngestorV2", (it) => {
           startedAt: now,
           completedAt: null,
           updatedAt: now,
-          type: "user_input_request",
           requestId: request.id,
-          questions: [],
+          ...(asked === "question"
+            ? { type: "user_input_request", questions: [] }
+            : { type: "approval_request", requestKind: "command" }),
         };
         const seedEvents: Array<OrchestrationV2DomainEvent> = [threadEvent];
         for (const payload of [
@@ -1226,30 +1227,45 @@ layer("ProviderEventIngestorV2", (it) => {
             providerSessionId,
             providerInstanceId: modelSelection.instanceId,
             threadId,
-            event: {
-              type: "provider_turn.updated",
-              driver: CODEX_DRIVER,
-              providerTurn: {
-                id: providerTurnId,
-                providerThreadId,
-                nodeId,
-                runAttemptId: null,
-                nativeTurnRef: null,
-                ordinal: 1,
-                status: "completed",
-                startedAt: now,
-                completedAt: now,
-              },
-            },
+            event:
+              asked === "question"
+                ? {
+                    type: "provider_turn.updated",
+                    driver: CODEX_DRIVER,
+                    providerTurn: {
+                      id: providerTurnId,
+                      providerThreadId,
+                      nodeId,
+                      runAttemptId: null,
+                      nativeTurnRef: null,
+                      ordinal: 1,
+                      status: "completed",
+                      startedAt: now,
+                      completedAt: now,
+                    },
+                  }
+                : {
+                    type: "runtime_request.updated",
+                    driver: CODEX_DRIVER,
+                    threadId,
+                    runtimeRequest: { ...request, status: "cancelled", resolvedAt: now },
+                    cancelled: {
+                      node: { ...node, status: "cancelled", completedAt: now },
+                      turnItem: { ...item, status: "cancelled", completedAt: now },
+                    },
+                  },
           })
           .pipe(Effect.forkScoped);
         yield* Deferred.await(normalized);
-        const answers = { decision: "Use the existing workspace" };
+        const answer =
+          asked === "question"
+            ? { answers: { decision: "Use the existing workspace" } }
+            : { decision: "accept" as const };
         const responseEvents: Array<OrchestrationV2DomainEvent> = [];
         for (const payload of [
           {
             type: "runtime-request.updated" as const,
-            payload: { ...request, status: "resolved" as const, answers, resolvedAt: now },
+            payload: { ...request, status: "resolved" as const, ...answer, resolvedAt: now },
           },
           {
             type: "node.updated" as const,
@@ -1271,12 +1287,12 @@ layer("ProviderEventIngestorV2", (it) => {
         const committedTerminal = yield* Fiber.join(terminal);
         assert.deepEqual(
           committedTerminal.map((stored) => stored.event.type),
-          ["provider-turn.updated"],
+          asked === "question" ? ["provider-turn.updated"] : [],
         );
         const projection = yield* projections.getThreadProjection(threadId);
         const answered = projection.runtimeRequests.find((entry) => entry.id === request.id)!;
         assert.equal(answered.status, "resolved");
-        assert.deepEqual(answered.answers, answers);
+        assert.deepInclude(answered, answer);
         assert.equal(projection.nodes.find((entry) => entry.id === nodeId)!.status, "completed");
         assert.equal(
           projection.turnItems.find((entry) => entry.id === item.id)!.status,

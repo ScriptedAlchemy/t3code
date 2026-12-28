@@ -14,7 +14,6 @@ import { expect, it, rs } from "@rstest/core";
 import { composerLayoutRelease } from "../../../test/uiReleases.ts";
 import { act, render } from "../../../test/render";
 import { ComposerControl } from "./ComposerControl";
-import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 it("revokes a removed composer contribution without revoking the host or active siblings", async () => {
@@ -147,7 +146,7 @@ it("revokes a removed composer contribution without revoking the host or active 
     ["Decorator", decorator],
   ] as const) {
     const element = within(screen.container).getByRole("button", {
-      name: accessibleName(name, false),
+      name,
     });
     expect(element.closest("[data-owner]")?.getAttribute("data-owner")).toBe(expected.pluginId);
   }

@@ -8,7 +8,7 @@ import { page } from "@rstest/browser";
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
 import { ComposerStashMenu, stashEntrySnippet } from "./ComposerStashMenu";
-import { pressKeys, accessibleName } from "../../../test/browserActions";
+import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 import { modelMentionKey, modelMentionKeysAtom } from "./ModelMentionChip";
 
@@ -116,7 +116,7 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
   await expect.element(stash()).toBeAttached();
   await focus(
     within(document.body).getByRole("button", {
-      name: accessibleName("Delete stashed prompt", false),
+      name: "Delete stashed prompt",
     }),
   );
   await press("{Enter}");
@@ -126,9 +126,7 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
 
 it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Backspace", async () => {
   await using _screen = await render(<Composer />);
-  await focus(
-    within(document.body).getByRole("textbox", { name: accessibleName("Message", false) }),
-  );
+  await focus(within(document.body).getByRole("textbox", { name: "Message" }));
 
   for (const chord of [
     "{Control>}{Shift>}{Backspace}{/Shift}{/Control}",

@@ -59,7 +59,8 @@ The judge scores task completion, correctness, instruction following, and verifi
 When the evidence cannot establish a score, that dimension stays unscored. A claim that tests passed
 is not the same as a recorded test result. Failed evaluation calls and insufficient evidence remain
 visible in recent evaluations with a short cause, such as a timeout or an unavailable judge, instead
-of becoming poor performance scores for the evaluated model.
+of becoming poor performance scores for the evaluated model. If a refresh after delegated work
+finishes fails, the earlier result and its judge stay in place with a note about the failure.
 
 ## Inspect and use guidance
 

@@ -149,7 +149,6 @@
         "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
         "test/fixtures/plugin-host/{alpha,beta,child,context}.tsx",
-        "test/*.renders.tsx",
         "test/{browserSetup,browser-toolbar.setup,composer-ui.driver,i18n,realTabEntry}.ts",
         "test/*.rstack.config.ts",
         "rstack.config.ts",

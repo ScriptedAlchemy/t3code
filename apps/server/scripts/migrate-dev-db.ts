@@ -543,6 +543,12 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
       WHERE recency_rank <= ${input.threadsPerProject}
     )`;
 
+  // Adopting a folder can move one member of a family to another project; keep that project too.
+  yield* sql`INSERT INTO kept_projects
+    SELECT DISTINCT project_id FROM orchestration_v2_projection_threads
+    WHERE thread_id IN (SELECT thread_id FROM kept_threads)
+      AND project_id NOT IN (SELECT project_id FROM kept_projects)`;
+
   const tablesWithColumn = (column: string) => sql<{ name: string }>`
     SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c
     WHERE m.type = 'table' AND c.name = ${column}`;

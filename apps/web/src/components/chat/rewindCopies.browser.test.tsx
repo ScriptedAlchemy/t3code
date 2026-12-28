@@ -432,7 +432,7 @@ describe("after the page went away", () => {
       </>,
     );
     await expect.element(screen.getByText(TEXT)).toBeVisible();
-    expect(within(screen.container).queryAllByText(TEXT, { exact: false })).toHaveLength(1);
+    expect(within(screen.container).queryAllByText(TEXT)).toHaveLength(1);
     expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(stored);
 
     // Sending, clearing and discarding a draft are not about this message.

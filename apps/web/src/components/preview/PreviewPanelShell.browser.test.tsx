@@ -4,7 +4,6 @@ import { describe, expect, it, rs } from "@rstest/core";
 import stylesheet from "~/index.css?inline";
 import { act, render, type Screen, stubGlobal } from "../../../test/render";
 import { PreviewPanelShell } from "./PreviewPanelShell";
-import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 function Workspace(props: { open: boolean; present?: boolean; children?: ReactNode }) {
@@ -27,11 +26,7 @@ function Workspace(props: { open: boolean; present?: boolean; children?: ReactNo
 async function openPanelFromComposer(screen: Screen) {
   await screen.getByRole("textbox", { name: "Message New thread" }).click();
   await screen.rerender(<Workspace open />);
-  await act(() =>
-    within(screen.container)
-      .getByRole("region", { name: accessibleName("Open a surface", false) })
-      .focus(),
-  );
+  await act(() => within(screen.container).getByRole("region", { name: "Open a surface" }).focus());
 }
 
 describe("PreviewPanelShell focus", () => {
@@ -78,7 +73,7 @@ describe("PreviewPanelShell resize", () => {
       const handle = within(screen.container).getByRole("separator");
       const host = handle.parentElement!;
       const content = within(screen.container).getByRole("region", {
-        name: accessibleName("Panel content", false),
+        name: "Panel content",
       });
       const inheritedWidth = () => getComputedStyle(content).getPropertyValue("--resizable-width");
       const before = inheritedWidth();

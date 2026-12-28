@@ -1,4 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no lstat or nonrecursive directory removal.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +9,6 @@ import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export type OverlayAdopt =
-  | { readonly _tag: "Move" }
   | { readonly _tag: "Conflict" }
   | {
       readonly _tag: "Replace";
@@ -55,15 +54,7 @@ export class HomeOverlayFileSystemError extends Schema.TaggedError<HomeOverlayFi
   "HomeOverlayFileSystemError",
   {
     ...HomeOverlayContext,
-    operation: Schema.Literals([
-      "readLink",
-      "makeDirectory",
-      "readDirectory",
-      "remove",
-      "symlink",
-      "stat",
-      "rename",
-    ]),
+    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -125,10 +116,6 @@ type LinkState =
 
 // Finder writes .DS_Store into any folder it shows, so it never makes two copies differ.
 const IGNORED_CONTENT_NAMES = new Set([".DS_Store"]);
-
-/** Where a directory Move parks an equal source while deleting it. */
-const discardPath = (path: Path.Path, source: string) =>
-  path.join(path.dirname(source), `.${path.basename(source)}.t3-discard`);
 
 /** True when both paths hold the same tree: equal names, bytes, executable bits, and link targets. */
 export async function sameContent(path: Path.Path, left: string, right: string): Promise<boolean> {
@@ -230,107 +217,6 @@ export const materializeHomeOverlay = Effect.fn("materializeHomeOverlay")(functi
     return yield* new HomeOverlayPathConflictError({ sharedRoot, accountDir });
   }
 
-  const moveDirectory = Effect.fn("materializeHomeOverlay.moveDirectory")(function* (
-    source: string,
-    target: string,
-  ): Effect.fn.Return<void, HomeOverlayError> {
-    const entryName = path.relative(accountDir, source);
-    const conflict = new HomeOverlayEntryConflictError({
-      sharedRoot,
-      accountDir,
-      entryName,
-      linkPath: source,
-      targetPath: target,
-    });
-    const sourceState = yield* readLinkState(entryName, source);
-    if (sourceState._tag === "Missing") return;
-    if (sourceState._tag === "Symlink") return yield* conflict;
-    const info = yield* fileSystem
-      .stat(source)
-      .pipe(Effect.mapError(fileSystemError("stat", source)));
-    if (info.type !== "Directory") return yield* conflict;
-    const targetState = yield* readLinkState(entryName, target);
-    if (targetState._tag === "NotSymlink") {
-      const equal = yield* Effect.tryPromise({
-        try: () => sameContent(path, source, target),
-        catch: (cause) =>
-          new HomeOverlayFileSystemError({
-            sharedRoot,
-            accountDir,
-            operation: "stat",
-            path: target,
-            cause,
-          }),
-      });
-      if (!equal) return yield* conflict;
-      // Renamed aside first so a crash mid-delete leaves the entry missing, not half-removed.
-      const discarded = discardPath(path, source);
-      const parked = yield* Effect.tryPromise({
-        try: async () => {
-          const stale = await NodeFSP.lstat(discarded).then(
-            () => true,
-            (cause: NodeJS.ErrnoException) => {
-              if (cause.code === "ENOENT") return false;
-              throw cause;
-            },
-          );
-          // Only an earlier discard, which equals the shared copy, is ours to delete.
-          if (stale && !(await sameContent(path, discarded, target))) return false;
-          await NodeFSP.rm(discarded, { recursive: true, force: true });
-          await NodeFSP.rename(source, discarded);
-          await NodeFSP.rm(discarded, { recursive: true, force: true });
-          return true;
-        },
-        catch: (cause) =>
-          new HomeOverlayFileSystemError({
-            sharedRoot,
-            accountDir,
-            operation: "remove",
-            path: source,
-            cause,
-          }),
-      });
-      if (!parked) {
-        return yield* new HomeOverlayEntryConflictError({
-          sharedRoot,
-          accountDir,
-          entryName,
-          linkPath: discarded,
-          targetPath: target,
-        });
-      }
-      return;
-    }
-    if (targetState._tag !== "Missing") return yield* conflict;
-    const missing = yield* Effect.tryPromise({
-      try: () =>
-        NodeFSP.lstat(target).then(
-          () => false,
-          (cause: NodeJS.ErrnoException) => {
-            if (cause.code === "ENOENT") return true;
-            throw cause;
-          },
-        ),
-      catch: (cause) =>
-        new HomeOverlayFileSystemError({
-          sharedRoot,
-          accountDir,
-          operation: "stat",
-          path: target,
-          cause,
-        }),
-    });
-    if (!missing) return yield* conflict;
-    return yield* fileSystem.rename(source, target).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          cause.reason._tag === "AlreadyExists"
-            ? Effect.fail(conflict)
-            : Effect.fail(fileSystemError("rename", source, { targetPath: target })(cause)),
-      }),
-    );
-  });
-
   const ensureLink = Effect.fn("materializeHomeOverlay.ensureLink")(function* (
     entry: OverlayEntry,
   ) {
@@ -383,10 +269,6 @@ export const materializeHomeOverlay = Effect.fn("materializeHomeOverlay")(functi
         linkPath: link,
         targetPath: target,
       });
-    }
-    if (entry.adopt._tag === "Move") {
-      yield* moveDirectory(link, target);
-      return yield* createLink;
     }
     const defer = entry.adopt.defer;
     if (defer) {

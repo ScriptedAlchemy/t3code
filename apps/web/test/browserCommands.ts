@@ -27,12 +27,21 @@ const cdpSession = (page: Page) => {
 };
 
 interface RequestTrace {
+  startedBy: "Fetch.requestPaused" | "Network.requestWillBeSent";
   paused: { networkId?: string }[];
   failed: { requestId: string; canceled?: boolean }[];
   session: CDPSession;
 }
 
 const traces = new WeakMap<Page, RequestTrace>();
+
+async function startRequestTrace({ provider }: Context, startedBy: RequestTrace["startedBy"]) {
+  const session = await provider.context.newCDPSession(provider.page);
+  const trace: RequestTrace = { session, startedBy, paused: [], failed: [] };
+  traces.set(provider.page, trace);
+  session.on("Network.loadingFailed", (event) => trace.failed.push(event));
+  return trace;
+}
 
 interface ArchiveTrace {
   session: CDPSession;
@@ -81,14 +90,19 @@ export const browserCommands = {
     }
     if (release) await releaseKeys(page);
   },
-  async traceRequests({ provider }: Context, urlPattern: string) {
-    const session = await provider.context.newCDPSession(provider.page);
-    const trace: RequestTrace = { session, paused: [], failed: [] };
-    traces.set(provider.page, trace);
-    session.on("Fetch.requestPaused", (event) => trace.paused.push(event));
-    session.on("Network.loadingFailed", (event) => trace.failed.push(event));
+  async traceRequests(context: Context, urlPattern: string) {
+    const { session, paused } = await startRequestTrace(context, "Fetch.requestPaused");
+    session.on("Fetch.requestPaused", (event) => paused.push(event));
     await session.send("Network.enable");
     await session.send("Fetch.enable", { patterns: [{ urlPattern }] });
+  },
+  // Follows requests the test server holds open under /__test-pending/, without interception.
+  async tracePendingRequests(context: Context) {
+    const { session, paused } = await startRequestTrace(context, "Network.requestWillBeSent");
+    session.on("Network.requestWillBeSent", ({ requestId, request }) => {
+      if (request.url.includes("/__test-pending/")) paused.push({ networkId: requestId });
+    });
+    await session.send("Network.enable");
   },
   takePausedRequests: ({ provider }: Context) => traces.get(provider.page)!.paused.splice(0),
   takeFailedRequests: ({ provider }: Context) => traces.get(provider.page)!.failed.splice(0),
@@ -98,14 +112,14 @@ export const browserCommands = {
       await new Promise<void>((resolve, reject) => {
         const done = () => {
           if (trace.paused[index]) {
-            trace.session.off("Fetch.requestPaused", done);
+            trace.session.off(trace.startedBy, done);
             trace.session.off("close", closed);
             resolve();
           }
         };
         const closed = () =>
           reject(new Error("The request trace closed before the request paused"));
-        trace.session.on("Fetch.requestPaused", done);
+        trace.session.on(trace.startedBy, done);
         trace.session.once("close", closed);
       });
     }

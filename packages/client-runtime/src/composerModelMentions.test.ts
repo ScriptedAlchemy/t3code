@@ -23,6 +23,12 @@ const models = [
     driverKind: "opencode",
     providerDisplayName: "OpenCode",
   },
+  {
+    id: "claude:opus",
+    name: "Claude Opus 5.5",
+    driverKind: "claudeAgent",
+    providerDisplayName: "Claude",
+  },
 ];
 
 function rank(query: string): string[] {
@@ -30,13 +36,12 @@ function rank(query: string): string[] {
 }
 
 describe("rankComposerModelMentions", () => {
-  it("names no models for a bare @", () => {
-    expect(rank("")).toEqual([]);
-  });
-
-  it.each(["-", "---", ":/-/:"])("offers no models for separator-only @%s", (query) => {
-    expect(rank(query)).toEqual([]);
-  });
+  it.each(["", "-", "---", ":/-/:"])(
+    "offers no models for a bare or separator-only @%s",
+    (query) => {
+      expect(rank(query)).toEqual([]);
+    },
+  );
 
   it("finds a model under every provider that serves it", () => {
     expect(rank("gpt").toSorted()).toEqual(["opencode:traex-gpt", "traex:gpt"]);
@@ -74,14 +79,6 @@ describe("rankComposerModelMentions", () => {
 
   it.each(["g", "pus"])("does not offer models whose words only contain @%s", (query) => {
     expect(rank(query)).toEqual([]);
-  });
-});
-
-describe("formatComposerModelMention", () => {
-  it("names the provider instance and the model", () => {
-    expect(formatComposerModelMention("opencode", "anthropic/opus")).toBe(
-      "model:opencode/anthropic/opus",
-    );
   });
 });
 

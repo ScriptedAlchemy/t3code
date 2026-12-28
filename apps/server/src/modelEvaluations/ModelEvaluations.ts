@@ -73,7 +73,7 @@ function evaluatorFailureCause(detail: string): string {
 }
 
 function evaluatorFailureReason(error: { readonly _tag: string; readonly detail: string }) {
-  return `The evaluator could not complete this evaluation (${error._tag}: ${evaluatorFailureCause(error.detail)}). No model score was recorded.`;
+  return `The evaluator could not complete this evaluation (${error._tag}: ${evaluatorFailureCause(error.detail)}).`;
 }
 
 function settledRunOutcome(status: string): ModelEvaluationRunOutcome | undefined {
@@ -506,6 +506,7 @@ const make = Effect.gen(function* () {
         ? "The request was an automated wake, not a user prompt. No model score was recorded."
         : "The run has no complete request and final response to evaluate.";
       let verdict: ModelEvaluationRecord["verdict"] = null;
+      let failure: string | null = null;
       if (!automatedWake && !attributed)
         reason = "The executed model could not be attributed to one stable model selection.";
       if (!automatedWake && !settled)
@@ -549,16 +550,17 @@ const make = Effect.gen(function* () {
         );
         if (withheld) return;
         if (generated.failure !== null) {
-          status = "failed";
-          reason = generated.failure;
+          failure = generated.failure;
         } else if (!validateModelEvaluationVerdict(generated.verdict, evidence.packet)) {
-          status = "failed";
-          reason =
-            "The evaluator returned unsupported scores or evidence references. No model score was recorded.";
+          failure = "The evaluator returned unsupported scores or evidence references.";
         } else {
           verdict = generated.verdict;
           status = verdict.outcome;
           reason = null;
+        }
+        if (failure !== null) {
+          status = "failed";
+          reason = `${failure} No model score was recorded.`;
         }
       }
       const retry = yield* settings.withSettingsSnapshot((current) =>
@@ -613,6 +615,21 @@ const make = Effect.gen(function* () {
               return true;
             }
             yield* requireProject(projectId);
+            if (replacing && failure !== null) {
+              // Advancing the source sequence keeps the earlier verdict readable and stops
+              // every restart from queueing the same failed refresh again.
+              const kept = yield* sql`UPDATE model_evaluations SET
+                project_id = ${projectId},
+                source_sequence = ${source.sourceSequence},
+                payload_json = json_set(
+                  payload_json,
+                  '$.projectId', ${projectId},
+                  '$.reason', ${`The latest refresh failed, so this result does not cover delegated work that finished later. ${failure}`}
+                )
+                WHERE run_id = ${runId} AND json_extract(payload_json, '$.verdict') IS NOT NULL
+                RETURNING run_id`;
+              if (kept.length > 0) return false;
+            }
             const record: ModelEvaluationRecord = {
               projectId,
               threadId,
