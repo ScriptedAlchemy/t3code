@@ -377,8 +377,8 @@ it.live("reads a zero-thread project's root and registered repositories without 
       reply,
     );
     expect(worker.mock.calls).toEqual([
-      [zeroThreadProjectId, null, workerId, resourceId, request],
-      [zeroThreadProjectId, null, workerId, resourceId, request, trackedRoot],
+      [zeroThreadProjectId, null, workerId, resourceId, request, undefined, expect.anything()],
+      [zeroThreadProjectId, null, workerId, resourceId, request, trackedRoot, expect.anything()],
     ]);
     // The listing never discloses a checkout path.
     expect(JSON.stringify(listed)).not.toContain(zeroThreadRoot);

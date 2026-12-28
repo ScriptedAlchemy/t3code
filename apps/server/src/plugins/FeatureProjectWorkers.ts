@@ -691,16 +691,13 @@ const make = Effect.gen(function* () {
                       const gitScope = yield* CheckoutGit.InvocationScope;
                       const gitRead =
                         gitScope && bound.queryReadsFiles(resourceId)
-                          ? checkoutGit?.bind(
-                              checkoutPath,
-                              {
-                                association: gitScope.association,
-                                verify: Effect.all(
-                                  [admitted, gitScope.verify, grant?.verify ?? Effect.void],
-                                  { discard: true },
-                                ),
-                              },
-                            )
+                          ? checkoutGit?.bind(checkoutPath, {
+                              association: gitScope.association,
+                              verify: Effect.all(
+                                [admitted, gitScope.verify, grant?.verify ?? Effect.void],
+                                { discard: true },
+                              ),
+                            })
                           : undefined;
                       const result = yield* channel(
                         resourceId,
