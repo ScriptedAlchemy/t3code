@@ -1,6 +1,6 @@
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts";
-import { resolveModelRoles } from "../provider/modelRoles.ts";
+import { resolveModelRoles } from "@t3tools/shared/modelRoles";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "effect-rstest";

@@ -9,7 +9,7 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import type { ResolvedModelRole } from "../provider/modelRoles.ts";
+import type { ResolvedModelRole } from "@t3tools/shared/modelRoles";
 
 type ComposerMessage = Pick<
   OrchestrationV2ConversationMessage,
