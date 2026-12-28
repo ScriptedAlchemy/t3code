@@ -737,6 +737,12 @@ function ThreadRouteHeader(
   );
 }
 
+interface ConfirmedStop {
+  readonly threadKey: string;
+  /** Null when Stop was confirmed during setup, before the run reached this client. */
+  readonly runKey: string | null;
+}
+
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
     readonly detailStatus: ReturnType<typeof useSelectedThreadDetailStatus>;
@@ -1130,31 +1136,23 @@ function ThreadRouteContent(
     void navigation.navigate("Connections");
   };
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedKey: string | null) => {
-    const target = composer.stopTarget;
+  const handleStopThread = useStableCallback((confirmed: ConfirmedStop) => {
     if (
       !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      target === null
+      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== confirmed.threadKey ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
-    // Setup can be stopped before its run reaches this client. Only that run records workspace
-    // preparation, so a newer message's run is never stopped in its place.
-    const confirmed =
-      confirmedKey === null
-        ? selectedThreadDetail?.runs.some(
-            (run) => run.id === target.runId && run.workspacePreparation !== undefined,
-          )
-        : target.key === confirmedKey;
-    if (!confirmed) return;
+    const { environmentId, id: threadId } = selectedThread;
+    if (confirmed.runKey === null) {
+      return interruptThreadTurn({ environmentId, input: { threadId, setupRunOnly: true } });
+    }
+    const target = composer.stopTarget;
+    if (target?.key !== confirmed.runKey) return;
     return interruptThreadTurn({
-      environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        ...(target.runId === null ? {} : { runId: target.runId }),
-      },
+      environmentId,
+      input: { threadId, ...(target.runId === null ? {} : { runId: target.runId }) },
     });
   });
 
@@ -1413,28 +1411,34 @@ function ThreadRouteContent(
   };
   const stopTarget =
     selectedThread && (awaitingBootstrapTurn || composer.stopTarget !== null)
-      ? JSON.stringify([
-          selectedThread.environmentId,
-          selectedThread.id,
-          composer.stopTarget?.key ?? worktreeSetup?.startedAt,
-        ])
+      ? {
+          key: JSON.stringify([
+            selectedThread.environmentId,
+            selectedThread.id,
+            composer.stopTarget?.key ?? worktreeSetup?.startedAt,
+          ]),
+          threadKey: scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+          runKey: composer.stopTarget?.key ?? null,
+        }
       : null;
-  const stopConfirmedRun = useStableCallback(async (target: string) => {
-    if (!selectedThread || target !== stopTarget) return;
-    const confirmedStopKey = composer.stopTarget?.key ?? null;
-    confirmedStopTargetsRef.current.add(target);
+  const stopConfirmedRun = useStableCallback(async (confirmed: NonNullable<typeof stopTarget>) => {
+    if (
+      !selectedThread ||
+      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== confirmed.threadKey ||
+      (confirmed.runKey !== null && confirmed.runKey !== composer.stopTarget?.key)
+    ) {
+      return;
+    }
+    confirmedStopTargetsRef.current.add(confirmed.key);
     if (awaitingBootstrapTurn) {
       const result = await handleCancelWorktreeSetup();
       if (result?._tag !== "Success" || result.value.cancelled) return;
     }
-    void handleStopThread(
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-      confirmedStopKey,
-    );
+    void handleStopThread(confirmed);
   });
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
-    if (confirmedStopTargetsRef.current.has(stopTarget)) {
+    if (confirmedStopTargetsRef.current.has(stopTarget.key)) {
       void stopConfirmedRun(stopTarget);
       return;
     }
