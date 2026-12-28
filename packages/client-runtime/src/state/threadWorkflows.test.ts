@@ -127,6 +127,34 @@ describe("thread workflows", () => {
     expect(threadSupportsProviderHandoff(projection)).toBe(true);
   });
 
+  it("recognizes a promoted message returning under a new run until it leaves the queue", () => {
+    const active = { id: "active", status: "running", ordinal: 1 };
+    const original = { id: "original", userMessageId: "m", status: "queued", ordinal: 2 };
+    const cancelled = { ...original, status: "cancelled", startedAt: null };
+    const other = { ...original, id: "other", userMessageId: "other", ordinal: 3 };
+    const returned = { ...original, id: "replacement", ordinal: 4 };
+    const requeuedIds = (...runs: object[]) =>
+      deriveThreadQueueWorkflowState({
+        thread: {},
+        runs,
+        turnItems: [],
+        messages: [
+          { id: "m", text: "Same" },
+          { id: "other", text: "Same" },
+        ],
+        providerTurns: [],
+        providerThreads: [],
+        providerSessions: [],
+      } as never)
+        .queuedRuns.filter((entry) => entry.wasRequeued)
+        .map((entry) => entry.run.id);
+
+    expect(requeuedIds(active, original)).toEqual([]);
+    expect(requeuedIds(active, cancelled)).toEqual([]);
+    expect(requeuedIds(active, cancelled, other, returned)).toEqual(["replacement"]);
+    expect(requeuedIds(cancelled, other, { ...returned, status: "running" })).toEqual([]);
+  });
+
   it("sorts queued messages and gates promotion from capabilities", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },

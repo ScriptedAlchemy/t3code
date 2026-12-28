@@ -84,6 +84,24 @@ export function useThreadQueuedCount(target: QueueTarget | null) {
   );
 }
 
+function RequeuedMessageNotice() {
+  return (
+    <Text accessibilityLiveRegion="polite" className="text-xs text-foreground-muted">
+      <T>Couldn’t send now. Your message is back in the queue.</T>
+    </Text>
+  );
+}
+
+export function ThreadQueueNotice({ target }: { readonly target: QueueTarget }) {
+  const workflow = useThreadQueueWorkflow(target);
+  if (!workflow?.queuedRuns.some((entry) => entry.wasRequeued)) return null;
+  return (
+    <View className="px-4 py-2">
+      <RequeuedMessageNotice />
+    </View>
+  );
+}
+
 type QueuedRunMessage = NonNullable<
   NonNullable<ReturnType<typeof useThreadQueueWorkflow>>["queuedRuns"][number]["message"]
 >;
@@ -448,6 +466,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
+                      {queuedRuns[index]!.wasRequeued ? <RequeuedMessageNotice /> : null}
                       {waitsForRequest ? (
                         <Text numberOfLines={1} className="text-2xs text-foreground-muted">
                           <T>Waiting for its request to start</T>
