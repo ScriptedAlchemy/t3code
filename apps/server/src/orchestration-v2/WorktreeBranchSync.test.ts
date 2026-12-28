@@ -45,6 +45,7 @@ it.effect.each(["safe", "conflict", "default", "held", "replaced", "busy", "unbo
         activeRunId: scenario === "busy" && id === "shared" ? RunId.make("running") : null,
         archivedAt: id === "archived" ? DateTime.makeUnsafe(3) : null,
         createdAt: DateTime.makeUnsafe(id === "generated" ? 0 : id === "shared" ? 1 : 2),
+        updatedAt: DateTime.makeUnsafe(id === "generated" ? 1 : 0),
       }) as OrchestrationV2ThreadShell;
     const snapshot = {
       schemaVersion: 2,
@@ -91,8 +92,8 @@ it.effect.each(["safe", "conflict", "default", "held", "replaced", "busy", "unbo
         }),
         writable
           ? [
-              ["generated", "union", "t3/unify-converter-branches", "/worktree"],
               ["shared", "union", "t3/bfc349ae", "/link/worktree"],
+              ["generated", "union", "t3/unify-converter-branches", "/worktree"],
               ["archived", "union", "t3/bfc349ae", "/worktree"],
             ]
           : [],
